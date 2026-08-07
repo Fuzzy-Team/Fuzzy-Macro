@@ -18,10 +18,6 @@ COREML_MODELS = (
     "Blooms-and-petals-light.mlmodelc",
     "Blooms-and-petals-mini.mlmodelc",
     "sprinkler_detection_standard.mlmodelc",
-    "token_detection_small.mlmodelc",
-    "token_detection_mini.mlmodelc",
-    "loot_detection_small.mlmodelc",
-    "loot_detection_mini.mlmodelc",
 )
 ONNX_MODELS = (
     "token_detection_standard.onnx",
