@@ -1508,9 +1508,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Check if this field is enabled in gather tab
                 for i in range(len(macro.setdat["fields_enabled"])):
                     if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                        # A field alt gathers in the main's field while the main has one.
+                        # A field alt gathers in the main's field while the main has one. Otherwise a
+                        # field boosted by the Wind Shrine takes the place of the planned field.
                         mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        runTask(macro.gather, args=(mainField or fieldName,), resetAfter=False)
+                        runTask(macro.gather, args=(mainField or macro.windGatherField() or fieldName,), resetAfter=False)
                         executedTasks.add(taskId)
                         return True
                 
