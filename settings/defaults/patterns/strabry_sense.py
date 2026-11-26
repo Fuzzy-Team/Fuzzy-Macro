@@ -1,4 +1,5 @@
 # StrabrySense (v19).
+# Original pattern by EliTheLegoGuy
 # Size and width are not used. The pattern runs from modules.misc.sense_patterns.
 from modules.misc.sense_patterns import StrabrySense
 
