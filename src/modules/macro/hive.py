@@ -25,6 +25,31 @@ def hiveRedMask(hsv):
     return cv2.inRange(hsv, np.array([0, 130, 200]), np.array([3, 255, 255]))
 
 
+# Windows: points on the claim arrow that runs from spawn to hive 6, in window heights (x from the centre, y from the top).
+# Measured at 1024x768, where the arrowhead is off the left edge.
+PAD6_ARROW_POINTS = ((-0.651, 0.235), (-0.5625, 0.2734), (-0.4974, 0.3014), (-0.4063, 0.3411))
+
+
+def pad6ArrowOffScreen(bgr, windowWidth, windowHeight, bandX, bandY):
+    """True when hive 6's pad is out of view and its arrow's thin red line is on all those points."""
+    if windowWidth / 2 >= 0.8 * windowHeight:  # the pad is in view, so the arrowhead is found the usual way
+        return False
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, np.array([0, 150, 170]), np.array([9, 255, 255])) > 0
+    thickness = max(3, round(0.0117 * windowHeight))  # 9 px at 768
+    for x, y in PAD6_ARROW_POINTS:
+        column = round(windowWidth / 2 + x * windowHeight) - bandX
+        row = round(y * windowHeight) - bandY
+        if not (0 <= column < red.shape[1] and 2 * thickness <= row < red.shape[0] - 2 * thickness):
+            return False
+        onLine = red[row - thickness // 2:row + thickness // 2 + 1, column]
+        above = red[row - 2 * thickness, column]
+        below = red[row + 2 * thickness, column]
+        if onLine.mean() < 0.7 or above or below:
+            return False
+    return True
+
+
 def _restore_reset_state_on_interrupt(func):
     """Restore reset state if an interrupt escapes before a normal reset return."""
     def wrapper(self, *args, **kwargs):
@@ -826,6 +851,10 @@ class HiveMixin:
             pad = ((xs[top] - view_left) / view_w - first_pad) / pad_pitch
             if 0 <= round(pad) <= 5 and abs(pad - round(pad)) < 0.4:
                 slots.add(6 - round(pad))
+        if sys.platform == "win32" and pad6ArrowOffScreen(
+                bgr, self.robloxWindow.mw, self.robloxWindow.mh,
+                int(self.robloxWindow.mw * 0.01), int(self.robloxWindow.mh * 0.12)):
+            slots.add(6)
         return sorted(slots)
 
     def chooseDetectedHiveSlot(self, available_slots, preferred_slot, excluded_slots=None):
