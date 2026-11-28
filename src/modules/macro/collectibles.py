@@ -197,7 +197,14 @@ class CollectiblesMixin:
 
         if not foundItem:
             self.logger.webhook("", f"Wind Shrine offering failed: could not find {item.title()} in shrine selector", "red", "screen")
-            self.keyboard.press("e")
+            if sys.platform == "win32":
+                # E leaves the picker open on Windows. Click Cancel, then the message that follows it.
+                mouse.moveTo(selectorCenterX + 78, selectorCenterY + 127)
+                mouse.click()
+                time.sleep(0.5)
+                clickWindShrineDialogsUntilGone()
+            else:
+                self.keyboard.press("e")
             if questDonation:
                 self.questItemShort[questDonation["id"]] = time.time()
             return None
