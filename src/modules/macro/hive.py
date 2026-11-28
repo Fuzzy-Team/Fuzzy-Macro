@@ -802,8 +802,14 @@ class HiveMixin:
 
         # Pad centers as a fraction of the band width (measured at 1920x1080).
         first_pad, pad_pitch = 0.0393, 0.1526
-        min_area = 0.00004 * band_w ** 2  # small enough for a head half-covered by another player
-        max_stroke = 0.013 * band_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
+        # On Windows the 3D view scales with the window height around its centre, so use the band a 16:9 window
+        # of this height would have. At 4:3, pad 1 was rejected, pad 5 read as 6, and pad 6 is out of view.
+        view_w, view_left = band_w, 0.0
+        if sys.platform == "win32":
+            view_w = band_w * (16 * self.robloxWindow.mh) / (9 * self.robloxWindow.mw)
+            view_left = (band_w - view_w) / 2
+        min_area = 0.00004 * view_w ** 2  # small enough for a head half-covered by another player
+        max_stroke = 0.013 * view_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
 
         num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         slots = set()
@@ -817,7 +823,7 @@ class HiveMixin:
             # the head sits on the disk row, which skips red hive faces at the top edge and stray red lower down
             if not 0.08 * band_h <= ys[top] <= 0.28 * band_h:
                 continue
-            pad = (xs[top] / band_w - first_pad) / pad_pitch
+            pad = ((xs[top] - view_left) / view_w - first_pad) / pad_pitch
             if 0 <= round(pad) <= 5 and abs(pad - round(pad)) < 0.4:
                 slots.add(6 - round(pad))
         return sorted(slots)
