@@ -92,11 +92,8 @@ class HourlyReport():
         self.configuredUptimeBuffs = normalizeUptimeBuffSelection(configuredUptimeBuffs)
         self.configuredHourlyBuffs = normalizeHourlyBuffSelection(configuredHourlyBuffs)
 
-        # hourly snapshot buff detection config (template-based)
-        # key → [position, transform, stackable]
         self.hourBuffs = {k: ["top", True, True] for k in self.configuredHourlyBuffs if k not in ("tide_blessing", "mondo")}
         self.hourBuffs.update({k: list(v) for k, v in SIDE_BUFF_DETECTORS.items()})
-        # keep only the buffs that are actually configured
         self.hourBuffs = {k: v for k, v in self.hourBuffs.items() if k in self.configuredHourlyBuffs}
 
         self.uptimeBearBuffs = {
@@ -108,7 +105,6 @@ class HourlyReport():
             "bearmorph6": ["top", True, False],
         }
 
-        # pixel-color detection for continuous uptime buffs
         self.uptimeBuffsColors = {
             "baby_love":    [0xff8de4f3, (5, 1)],
             "haste":        [0xfff0f0f0, (5, 1)],
@@ -120,7 +116,6 @@ class HourlyReport():
             "blue_boost":   [0xff56a4e4, (4, 2)],
             "red_boost":    [0xffe46156, (4, 2)],
             "inspire":      [0xfff4ef14, (5, 1)],
-            # new buffs — colors for pixel detection (added to extend detection support)
             "reindeerfetch":[0xffcc2c2c, (5, 1)],
             "wealth_clock": [0xffe2ac35, (5, 1)],
             "tide_blessing":[0xff91c2fd, (5, 1)],
@@ -169,7 +164,6 @@ class HourlyReport():
         self.buffDetector = buffDetector
         self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
 
-        # store theme for re-applying when settings change
         self._theme = theme
         self._palette = THEMES.get(theme)
 
@@ -272,11 +266,9 @@ class HourlyReport():
     def filterOutliers(self, values, threshold=3):
         nonZeroValues = [x for x in values if x]
         
-        # If no non-zero values or insufficient data, return original values
         if len(nonZeroValues) < 2:
             return values
         
-        # Calculate the mean and standard deviation
         mean = np.mean(nonZeroValues)
         std_dev = np.std(nonZeroValues)
 
@@ -284,10 +276,8 @@ class HourlyReport():
         if std_dev == 0:
             return values 
         
-        # Calculate Z-scores
         z_scores = [(x - mean) / std_dev for x in values]
         
-        # Filter out values with Z-scores greater than the threshold
         filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
         
         return filtered_values
@@ -363,7 +353,6 @@ class HourlyReport():
             ]
             fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": False})
 
-        # Activity breakdown
         gath = hourlyReportStats.get("gathering_time", 0)
         conv = hourlyReportStats.get("converting_time", 0)
         bug  = hourlyReportStats.get("bug_run_time", 0)
@@ -377,7 +366,6 @@ class HourlyReport():
         activity_lines.append(f"🔵 Travelling: {fmtTime(misc)}")
         fields.append({"name": "Activity", "value": "\n".join(activity_lines), "inline": False})
 
-        # Bugs / quests / vicious bees (compact inline)
         stats_parts = []
         if hourlyReportStats.get("bugs", 0):
             stats_parts.append(f"🐛 Bugs: {hourlyReportStats['bugs']}")
@@ -388,7 +376,6 @@ class HourlyReport():
         if stats_parts:
             fields.append({"name": "Stats", "value": "  •  ".join(stats_parts), "inline": False})
 
-        # Nectars (non-zero)
         nectar_names = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
         nectar_order = [0, 2, 4, 3, 1]
         nectar_parts = []
@@ -398,7 +385,6 @@ class HourlyReport():
         if nectar_parts:
             fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": False})
 
-        # Planters
         if planterData:
             planter_parts = []
             for i in range(len(planterData.get("planters", []))):
@@ -425,9 +411,7 @@ class HourlyReport():
         self.latestBuffQuantity = list(buffQuantity)
         self.latestBuffKeys = list(self.hourBuffs.keys())
         self.latestNectarQuantity = list(nectarQuantity)
-        #mssScreenshot(save=True)
 
-        #get the hourly report data
 
         planterData = loadReportPlanterData(setdat)
 
@@ -446,11 +430,10 @@ class HourlyReport():
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
         honeyPerMin = FinalReport._buildHoneyPerSec(self.hourlyReportStats["honey_per_min"])
         
-        #calculate some stats
         if len(set(self.hourlyReportStats["honey_per_min"])) <= 1:
             onlyValidHourlyHoney = self.hourlyReportStats["honey_per_min"].copy()
         else:
-            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x] #removes all zeroes
+            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x]
         # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
         sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney) if startHoney else 0
@@ -469,12 +452,10 @@ class HourlyReport():
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
-        # the report theme (colors and accent) follows the macro's GUI theme
         gui_theme = setdat.get("gui_theme", "Brown") if isinstance(setdat, dict) else "Brown"
         theme  = resolveReportTheme(gui_theme, setdat)
         send_embed_text = setdat.get("hourly_report_embed_text", True) if isinstance(setdat, dict) else True
 
-        # parse configurable buff lists from settings (comma-separated strings)
         raw_uptime = setdat.get("hourly_report_uptime_buffs", "") if isinstance(setdat, dict) else ""
         uptime_buffs = normalizeUptimeBuffSelection(raw_uptime, self.configuredUptimeBuffs)
         detectedBuffByKey = {
@@ -500,7 +481,6 @@ class HourlyReport():
                                                           sessionStats=sessionStats)
         saveReportCanvas(canvas, "hourlyReport.png")
 
-        # generate embed text fields (stored as attribute for caller to use)
         if send_embed_text:
             self.lastEmbedFields = self.generateEmbedFields(
                 hourlyReportStats, sessionTime, sessionHoney, honeyThisHour,
@@ -596,7 +576,6 @@ class HourlyReport():
         with self._saveLock:
             self._dirty = False
             self._lastSave = time.time()
-            # dumps snapshots the stats in one pass; no separate deep copy needed
             data = pickle.dumps({
                 "hourlyReportStats": self.hourlyReportStats,
                 "sessionReportStats": self.sessionReportStats,

@@ -19,7 +19,6 @@ if True:
         use_slot = False
 
     if use_slot:
-        # perform approach movements then press the configured gumdrop slot
         self.keyboard.walk("a",1.4)
         self.keyboard.walk("w",0.15)
         self.keyboard.walk("a",0.3)

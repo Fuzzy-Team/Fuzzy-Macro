@@ -1,7 +1,3 @@
-#Ahk code converted by Fuzzy Macro
-
-
-# your config
 x=0 # height offset
 y=0 # width offset
 z=0 # alignment offset, should be bigger than height offset

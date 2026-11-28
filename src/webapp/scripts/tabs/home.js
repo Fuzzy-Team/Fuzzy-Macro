@@ -1,9 +1,3 @@
-/*
-=============================================
-Home Tab
-=============================================
-*/
-
 //show the start/stop button for a run state (0 = stopping, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
   const startKey = settings.start_keybind || "F1";
@@ -13,7 +7,6 @@ function renderRunButtons(runState, settings) {
   const stopBtn = document.getElementById("stop-btn");
 
   if (runState === 2) {
-    // Running: show Stop button
     if (startBtn) startBtn.classList.add("d-none");
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
@@ -38,7 +31,6 @@ function renderRunButtons(runState, settings) {
       stopBtn.textContent = `Reconnecting... Stop [${stopKey}]`;
     }
   } else if (runState === 6) {
-    // Paused: show Unpause button
     if (startBtn) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
@@ -47,7 +39,6 @@ function renderRunButtons(runState, settings) {
     }
     if (stopBtn) stopBtn.classList.add("d-none");
   } else {
-    // Stopped: show Start button only
     if (startBtn) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
@@ -58,23 +49,21 @@ function renderRunButtons(runState, settings) {
   }
 }
 
-//update the button text with current keybinds and state
 async function updateStartButtonText() {
   const settings = await loadAllSettings();
   try {
     renderRunButtons(await eel.getRunState()(), settings);
   } catch (error) {
-    renderRunButtons(3, settings); // run state unknown: show the start button
+    renderRunButtons(3, settings);
   }
 }
 
-//toggle the start/stop/pause button visuals based on run state
 eel.expose(toggleStartStop);
 async function toggleStartStop() {
   const settings = await loadAllSettings();
   try {
     renderRunButtons(await eel.getRunState()(), settings);
-    return true; // Success
+    return true;
   } catch (error) {
     return false;
   }
@@ -158,33 +147,26 @@ function secondsToMinsAndHours(time) {
   return `${hours}h ${minutes}m`;
 }
 
-//load the tasks
-//also set max-height for logs
 eel.expose(loadTasks);
-// Prevent updates while user is actively changing the dropdown
 let isUserChangingMode = false;
 let modeUpdateTimeout = null;
 
 eel.expose(updateMacroMode);
 async function updateMacroMode() {
-  // Don't update if user is currently changing the dropdown
   if (isUserChangingMode) {
     return;
   }
 
-  // Clear any pending updates
   if (modeUpdateTimeout) {
     clearTimeout(modeUpdateTimeout);
   }
 
-  // Debounce updates to prevent flashing
   modeUpdateTimeout = setTimeout(async () => {
     const settings = await loadAllSettings();
     const macroModeDropdown = document.getElementById("macro_mode");
     if (macroModeDropdown && !isUserChangingMode) {
       const currentValue = settings.macro_mode || "normal";
 
-      // Only update if the value actually differs to prevent unnecessary DOM updates
       if (macroModeDropdown.value !== currentValue) {
         macroModeDropdown.value = currentValue;
         refreshVicHopStats();
@@ -201,7 +183,6 @@ async function loadTasks() {
   const plantersVisible = (setdat.macro_mode || "normal") === "normal" && Number(setdat["planters_mode"]) > 0;
   if (planterTimerContainer && !plantersVisible) planterTimerContainer.classList.remove("show");
 
-  // Update macro mode dropdown to match current settings (only if user is not actively changing it)
   const macroModeDropdown = document.getElementById("macro_mode");
   if (macroModeDropdown && !isUserChangingMode) {
     const currentValue = setdat.macro_mode || "normal";
@@ -218,19 +199,15 @@ async function loadTasks() {
     return;
   }
 
-  // Check if field-only mode is enabled
   if (setdat.macro_mode === "field") {
     out += taskHTML("Field Only Mode", "🌾 Gathering in fields only");
 
-    // Get priority order and filter to only include gather tasks for enabled fields
     const priorityOrder = setdat.task_priority_order || [];
     const fieldOnlyTasks = [];
 
-    // Filter priority order to only include gather tasks for enabled fields
     for (const taskId of priorityOrder) {
       if (taskId.startsWith("gather_")) {
         const fieldName = taskId.replace("gather_", "").replace("_", " ");
-        // Check if this field is enabled
         for (let i = 0; i < setdat.fields_enabled.length; i++) {
           if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
             fieldOnlyTasks.push(taskId);
@@ -240,7 +217,6 @@ async function loadTasks() {
       }
     }
 
-    // If no gather tasks are in priority order, fall back to sequential order of enabled fields
     if (fieldOnlyTasks.length === 0) {
       for (let i = 0; i < setdat.fields_enabled.length; i++) {
         if (setdat.fields_enabled[i]) {
@@ -250,7 +226,6 @@ async function loadTasks() {
       }
     }
 
-    // Display gather tasks in priority order
     let gatherIndex = 1;
     for (const taskId of fieldOnlyTasks) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
@@ -261,16 +236,13 @@ async function loadTasks() {
       gatherIndex++;
     }
 
-    // Display the tasks
     document.getElementById("task-list").innerHTML = out;
     return;
   }
 
-  // Check if quest mode is enabled
   if (setdat.macro_mode === "quest") {
     out += taskHTML("Quest Mode", "📜 Doing quests only");
 
-    // Add quest tasks that are enabled
     const questTasks = [
       { key: "honey_bee_quest", name: "Honey Bee Quest", emoji: "🐝" },
       { key: "bucko_bee_quest", name: "Bucko Bee Quest", emoji: "🏴‍☠️" },
@@ -291,12 +263,10 @@ async function loadTasks() {
       }
     }
 
-    // Display the tasks
     document.getElementById("task-list").innerHTML = out;
     return;
   }
 
-  // Show the dedicated server-hopping mode.
   if (setdat.macro_mode === "vic") {
     out += taskHTML("Vic Hop Mode", "Search public servers for night and hunt Vicious Bee");
     document.getElementById("task-list").innerHTML = out;
@@ -306,7 +276,6 @@ async function loadTasks() {
   if (setdat.macro_mode === "bug") {
     out += taskHTML("Bug Run Mode", "🐞 Doing bug runs only (including bosses)");
 
-    // Get priority order and filter to only include enabled kill tasks
     const priorityOrder = setdat.task_priority_order || [];
     const bugOnlyTasks = [];
 
@@ -355,14 +324,11 @@ async function loadTasks() {
     out += taskHTML("Resources Mode", "📦 Kills and collects only");
   }
 
-  // Get priority order from settings, or use default order if not set
   const priorityOrder = (setdat.task_priority_order || []).filter((id) => !modeRunsTask || modeRunsTask(id));
 
-  // Helper function to check if a task is enabled and get its display info
   function getTaskDisplayInfo(taskId) {
     if (taskId.startsWith("gather_")) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      // Check if this field is enabled
       for (let i = 0; i < setdat.fields_enabled.length; i++) {
         if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
           const emoji = fieldEmojis[fieldName.replaceAll(" ", "_")] || "";
@@ -379,7 +345,6 @@ async function loadTasks() {
     if (taskId.startsWith("collect_")) {
       const collectName = taskId.replace("collect_", "");
 
-      // Handle special cases
       if (collectName === "sticker_printer") {
         if (!setdat.sticker_printer) return { enabled: false };
         return {
@@ -418,7 +383,6 @@ async function loadTasks() {
         };
       }
 
-      // Regular collect items
       if (!setdat[collectName]) return { enabled: false };
       const emoji = collectEmojis[collectName] || "";
       return {
@@ -430,7 +394,6 @@ async function loadTasks() {
 
     if (taskId.startsWith("kill_")) {
       const mob = taskId.replace("kill_", "");
-      // Check if this mob is enabled
       if (!setdat[mob]) return { enabled: false };
       const displayName = mob === "rhinobeetle" ? "rhino beetle" : mob;
       const emoji = killEmojis[mob] || "";
@@ -463,7 +426,6 @@ async function loadTasks() {
       };
     }
 
-    // Special tasks
     if (taskId === "blender") {
       if (!setdat.blender_enable) return { enabled: false };
       const selectedBlenderItems = {};
@@ -531,7 +493,6 @@ async function loadTasks() {
       };
     }
 
-    // Field boosters (blue_booster, red_booster, mountain_booster)
     if (
       taskId === "collect_blue_booster" ||
       taskId === "collect_red_booster" ||
@@ -552,7 +513,6 @@ async function loadTasks() {
 
   // Show all tasks in priority order, but expand gather tasks to show all instances from fields array
   if (priorityOrder && priorityOrder.length > 0) {
-    // Process each task in priority order
     for (const taskId of priorityOrder) {
       if (taskId.startsWith("gather_")) {
         // For gather tasks, show all instances of that field type from fields array
@@ -567,7 +527,6 @@ async function loadTasks() {
           }
         }
       } else {
-        // For non-gather tasks, show them normally
         const taskInfo = getTaskDisplayInfo(taskId);
         if (taskInfo.enabled) {
           out += taskHTML(taskInfo.title, taskInfo.desc);
@@ -575,8 +534,6 @@ async function loadTasks() {
       }
     }
   } else if (!modeRunsTask) {
-    // Fallback to old order for non-gather tasks if no priority order is set
-    //load quest givers
     for (const [k, v] of Object.entries(questGiverEmojis)) {
       if (!setdat[k]) continue;
       out += taskHTML(
@@ -585,12 +542,10 @@ async function loadTasks() {
       );
     }
 
-    //load collect
     for (const [k, v] of Object.entries(collectEmojis)) {
       if (!setdat[k]) continue;
       out += taskHTML("Collect", `${v} ${toTitleCase(k.replaceAll("_", " "))}`);
     }
-    //blender
     if (setdat["blender_enable"]) {
       const selectedBlenderItems = {};
       const blenderItemSlots = setdat.blender_slots;
@@ -602,18 +557,15 @@ async function loadTasks() {
       }
       out += taskHTML("Blender", toImgArray(selectedBlenderItems).join("<br>"));
     }
-    //planters
     if (setdat["planters_mode"]) {
       const type = setdat["planters_mode"] == 1 ? "Manual" : "Auto";
       out += taskHTML("Planters", type);
     }
-    //load kill
     for (let [k, v] of Object.entries(killEmojis)) {
       if (!setdat[k]) continue;
       if (k == "rhinobeetle") k = "rhino beetle";
       out += taskHTML("Kill", `${v} ${toTitleCase(k.replaceAll("_", " "))}`);
     }
-    //load field boosters
     for (const [k, v] of Object.entries(fieldBoosterEmojis)) {
       if (!setdat[k]) continue;
       out += taskHTML(
@@ -621,7 +573,6 @@ async function loadTasks() {
         `${v} ${toTitleCase(k.replaceAll("_", " "))}`
       );
     }
-    //load sticker stack
     for (const [k, v] of Object.entries(stickerStackIcon)) {
       if (!setdat[k]) continue;
       out += taskHTML(
@@ -630,7 +581,6 @@ async function loadTasks() {
       );
     }
 
-    //load gather tasks (enabled fields)
     for (let i = 0; i < setdat.fields_enabled.length; i++) {
       if (setdat.fields_enabled[i]) {
         const field = setdat.fields[i];
@@ -640,15 +590,12 @@ async function loadTasks() {
     }
   }
 
-  //display the tasks
   document.getElementById("task-list").innerHTML = out;
 
-  //planter timers
 
   function getPlanterHTML(planter, field, harvestTime, index) {
     const currTime = Date.now() / 1000;
     const timeRemaining = secondsToMinsAndHours(harvestTime - currTime);
-    // Normalize field to fieldNectarIcons key format (lowercase, spaces -> underscores)
     const fieldKey = (field || "").toLowerCase().replace(/\s+/g, "_");
     const nectarIcon = fieldNectarIcons[fieldKey]
       ? `<img src="./assets/icons/${fieldNectarIcons[fieldKey]}.png" class="planter-nectar-overlay">`
@@ -716,7 +663,6 @@ function closeWindow() {
   new_window.top.close();
 }
 
-// Function to periodically check and update button state
 async function checkAndUpdateButtonState() {
   try {
     const runState = await eel.getRunState()();
@@ -724,7 +670,6 @@ async function checkAndUpdateButtonState() {
     const settings = cachedSettings;
     renderRunButtons(runState, settings);
 
-    // Update field-only mode dropdown to match current settings
     const macroModeDropdown = document.getElementById("macro_mode");
     if (macroModeDropdown && !isUserChangingMode) {
       const currentValue = settings.macro_mode || "normal";
@@ -738,7 +683,6 @@ async function checkAndUpdateButtonState() {
   }
 }
 
-// Start polling for button state updates
 let buttonStateInterval;
 
 $("#home-placeholder")
@@ -746,7 +690,6 @@ $("#home-placeholder")
     await loadTasks();
     await updateStartButtonText();
 
-    // Load recent logs from backend
     try {
       const recentLogs = await eel.getRecentLogs()();
       if (recentLogs && recentLogs.length > 0) {
@@ -762,7 +705,6 @@ $("#home-placeholder")
     const logSearchInput = document.getElementById("log-search-input");
     if (logSearchInput) logSearchInput.addEventListener("input", filterLogs);
 
-    // Initialize macro mode dropdown
     const settings = await loadAllSettings();
     const macroModeDropdown = document.getElementById("macro_mode");
     if (macroModeDropdown && !isUserChangingMode) {
@@ -771,20 +713,8 @@ $("#home-placeholder")
       await refreshVicHopStats();
     }
 
-    // Start checking button state every 500ms
     if (!buttonStateInterval) buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
-  }) //load home tab
-  // .on("click", "#pause-btn", async (event) => {
-  //   //pause/resume button - toggle between pause and resume
-  //   const runState = await eel.getRunState()();
-  //   if (runState === 2) {
-  //     // Running -> Pause
-  //     eel.pause();
-  //   } else if (runState === 6) {
-  //     // Paused -> Resume
-  //     eel.resume();
-  //   }
-  // })
+  })
   .on("click", "#clear-timers-btn", async (event) => {
     const btn = event.currentTarget;
     if (btn.classList.contains("active")) return;
@@ -816,7 +746,6 @@ $("#home-placeholder")
       await eel.resetAutoPlanterTimer(index)();
     }
     
-    // Remove the planter element from display
     const planterElement = btn.closest(".planter");
     if (planterElement) {
       planterElement.remove();
@@ -870,7 +799,6 @@ $("#home-placeholder")
     }
   });
 
-//start/stop and the mode picker are on the Home tab with the sidebar, or in the top bar
 $(document)
   .on("click", "#start-btn", async (event) => {
     const settings = await loadAllSettings();
@@ -880,9 +808,7 @@ $(document)
     const stopBtn = document.getElementById("stop-btn");
 
     if (runState === 6) {
-      // Paused -> resume
       await eel.resume()();
-      // Update button state optimistically (show stop button immediately)
       if (startBtn) startBtn.classList.add("d-none");
       if (stopBtn) {
         stopBtn.classList.remove("d-none");
@@ -890,13 +816,11 @@ $(document)
         stopBtn.textContent = `Stop [${stopKey}]`;
       }
     } else {
-      // Stopped -> start
       const result = await eel.start()();
       if (result && result.ok === false) {
         alert(result.message);
         return;
       }
-      // Update button state optimistically (show stop button immediately)
       if (startBtn) startBtn.classList.add("d-none");
       if (stopBtn) {
         stopBtn.classList.remove("d-none");
@@ -906,7 +830,6 @@ $(document)
     }
   })
   .on("click", "#stop-btn", async (event) => {
-    //stop button - stops the macro completely
     const startBtn = document.getElementById("start-btn");
     const stopBtn = document.getElementById("stop-btn");
     if (startBtn) startBtn.classList.add("d-none");
@@ -918,20 +841,16 @@ $(document)
     await eel.stop()();
   })
   .on("change", "#macro_mode", async (event) => {
-    // Set flag to prevent updates during user interaction
     isUserChangingMode = true;
 
     try {
-      // Handle macro mode dropdown
       const selectedValue = event.currentTarget.value;
 
       await eel.saveGeneralSetting("macro_mode", selectedValue)();
 
-      // Reload tasks to reflect the change
       await loadTasks();
       await refreshVicHopStats();
     } finally {
-      // Clear the flag after a short delay to allow any pending updates
       setTimeout(() => {
         isUserChangingMode = false;
       }, 100);

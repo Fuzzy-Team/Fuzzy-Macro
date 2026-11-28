@@ -1,6 +1,5 @@
 <div align="center">
 
-<!-- logo banner -->
 <picture>
   <source width="200" height="200" media="(prefers-color-scheme: dark)"
           srcset="https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/.github/fuzzy.png">
@@ -10,7 +9,6 @@
        src="https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/.github/fuzzy.png">
 </picture>
 
-<!-- shields and contents -->
 ![Discord](https://img.shields.io/discord/1462647649021853912?label=Discord&color=7289da&logo=discord&logoColor=white&link=https://discord.gg/rGRVG8Rpsb)
 ![Repo Stars](https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=Stars&color=fff240&logo=github&logocolor=white&link=https://github.com/Fuzzy-Team/Fuzzy-Macro/stargazers)
 ![Version](https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro)

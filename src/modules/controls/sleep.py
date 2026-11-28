@@ -1,11 +1,9 @@
-#custom sleep function with pause support
 import faulthandler
 import os
 import re
 import time
 import threading
 
-# Module-level reference to the run state (multiprocessing.Value)
 _run_state = None
 _interrupt_action = None
 _resume_callback = None
@@ -213,9 +211,8 @@ def sleep(duration, get_now=time.perf_counter):
 
     raise_if_interrupted()
 
-    # Check for pause before sleeping
     if wait_while_paused():
-        return  # Stop was requested
+        return
 
     now = get_now()
     end = now + duration

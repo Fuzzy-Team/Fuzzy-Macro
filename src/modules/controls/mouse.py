@@ -6,7 +6,6 @@ from pynput.mouse import Button, Controller
 from modules.controls.sleep import heartbeat
 
 pynputMouse = Controller()
-#move the mouse instantly
 def teleport(x,y):
     pag.moveTo(*virtual_display.to_global(x, y))
 

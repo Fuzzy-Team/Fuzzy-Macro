@@ -82,7 +82,6 @@ class macro(
         self.skipTask = skipTask
         self.skipServer = skipServer
         
-        # Set the run state for pause-aware sleep functions
         if run is not None:
             set_run_state(run)
             set_resume_callback(self._redetect_y_offset_after_resume)
@@ -133,7 +132,6 @@ class macro(
 
         self.planterCooldowns = {}
 
-        #memory match
         self.latestMM = "normal"
         self.questItemUses = {}
         self.questItemShort = {}
@@ -171,7 +169,6 @@ class macro(
         self.cannonFromHive = False
         self._inactiveHoneyResetResumeBlockUntil = 0.0
 
-        #auto field boost
         self.failed = False
         self.AFBLIMIT = False
         self.AFBglitter = False
@@ -219,7 +216,6 @@ class macro(
                     self._fieldBoosterGlitterGeneration += 1
             self.tadAltSync.update_settings(self.setdat)
             self.fieldSettings = copy.deepcopy(profile["fields"])
-            # Update logger with new webhook settings
             pingSettings = {key: self.setdat.get(key, False) for key in PING_SETTING_KEYS}
             self.logger.enableWebhook = logModule.delivery_uses_webhook(self.setdat)
             self.logger.enableDiscordBot = logModule.delivery_uses_bot_messages(self.setdat)
@@ -237,7 +233,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            # Update hourly report time format
             self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
@@ -253,11 +248,9 @@ class macro(
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
         self.collectCooldowns["sticker_printer"] = 1*60*60
         self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False))
-        #fields vic can appear in, filtered to the ones the player enabled
         vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
 
-    #get the size of the roblox window and update the relevant variables
     def setRobloxWindowInfo(self, setYOffset=True):
         self.robloxWindow.setRobloxWindowBounds(setYOffset=setYOffset)
 
@@ -294,7 +287,6 @@ class macro(
         if self.run is None:
             return False
         self.raiseIfInterrupted()
-        # Wait while paused (state 6)
         wasPaused = False
         while is_paused():
             wasPaused = True
@@ -309,7 +301,6 @@ class macro(
         if wasPaused:
             self._inactiveHoneyResetResumeBlockUntil = time.monotonic() + 2
             self._redetect_y_offset_after_resume()
-        # Check if stop was requested (state 0)
         if stop_event is not None and stop_event.is_set():
             return True
         return self.run.value == 0
@@ -338,7 +329,6 @@ class macro(
     def saveTiming(self, name):
         return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("timings.txt"))
 
-    #returns true if the cooldown is up
     #note that cooldown is in seconds
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getTiming(name)
@@ -375,7 +365,6 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        #night detection
         if self.enableNightDetection:
             self.detectNight()
         self.scanBlueTextAnnouncements()
@@ -401,7 +390,6 @@ class macro(
             hotbarSlotTimings = {}
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
-            #check if use when is correct
             if slotUseWhen == "never":
                 continue
             elif self.status.value == "rejoining":
@@ -420,8 +408,6 @@ class macro(
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
                 continue
-            # If 'always', or matches any of the above, allow
-            #check cd
             cdSecs = self.setdat[f"hotbar{i}_use_every_value"]
             if self.setdat[f"hotbar{i}_use_every_format"] == "mins": 
                 cdSecs *= 60
@@ -442,7 +428,6 @@ class macro(
             if is_stopped() or is_paused():
                 return
             print(f"pressed hotbar {i}")
-            #press the key
             for _ in range(2):
                 keyboard.pagPress(str(i))
                 # One bean is used per press that actually went out, so count it now.
@@ -451,7 +436,6 @@ class macro(
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
-            #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
 
@@ -471,14 +455,12 @@ class macro(
             raw_time.sleep(1)
 
     def startDetect(self):
-        #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
         #check roblox scaling
         #this is done by checking if all pixels at the top of the screen are black
         topScreen = mssScreenshot(0, 0, self.robloxWindow.mw, 2)
         extrema = topScreen.convert("L").getextrema()
-        #all are black
         if extrema == (0, 0):
             messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera"', title='Roblox scaling')
         time.sleep(1)
@@ -503,7 +485,6 @@ class macro(
         if self.setdat.get("macro_mode", "normal") != "alt":
             self.tadAltSync.initialize_alts()
 
-        #enable background threads
         self.nightDetectStreaks = 0
         self.hourlyReport.loadHourlyReportData()
         if getattr(self.hourlyReport, "itemMonitorSnapshot", None):

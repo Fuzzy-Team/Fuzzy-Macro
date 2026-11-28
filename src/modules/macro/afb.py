@@ -19,7 +19,6 @@ class AFBMixin:
         now = time.time()
         rebuffCooldown = max(0, float(self.setdat.get("AFB_rebuff", 0) or 0) * 60)
 
-        # Start the AFB time-limit window fresh on each macro run.
         data["AFB_limit"] = now
         # Make startup behave as "ready after the configured rebuff interval"
         # instead of "just used right now", which can skew the dice/glitter order.
@@ -266,7 +265,7 @@ class AFBMixin:
         # roll; _AFBRun clears the latch when the next boost is actually due.
         return bool(canUseGlitter or canUseDice)
 
-    def AFB(self, gatherInterrupt = False, turnOffShiftLock = False):  # Auto Field Boost - WOOHOO
+    def AFB(self, gatherInterrupt = False, turnOffShiftLock = False):
         """Returns the target fields on a boost. On a gather interrupt, other exits return whether
         the player was reset out of the field; the time limit always returns False."""
 

@@ -39,7 +39,6 @@ class MobMixin:
             #hopping keeps looking for mondos until MONDO_HOP_UNTIL, and a mondo that was just done doesn't block the next server
             now = datetime.now(timezone.utc)
             return (now.minute + now.second/60 < MONDO_HOP_UNTIL or self.isMondoPrepWindow()) and self.hasRespawned("mondo", 20*60)
-        #set respawn time to 20mins
         #mostly just to prevent the macro from going to mondo over and over again for the 10mins
         return (minute <= 10 or self.isMondoPrepWindow()) and self.hasRespawned("mondo", 20*60)
 
@@ -70,7 +69,6 @@ class MobMixin:
     def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
-        #go to mondo buff
         if not self.travelViaCannon("Mondo Buff"):
             self.clear_task_status()
             return False
@@ -104,7 +102,7 @@ class MobMixin:
                 self.logger.webhook("","Collected: Mondo Buff","light green", ping_category="ping_mondo_buff")
             else:
                 self.logger.webhook("", "Mondo: the mondo was never found", "red", "screen")
-        elif self.setdat["mondo_buff_loot"]: # If looting is enabled, wait until mondo is defeated
+        elif self.setdat["mondo_buff_loot"]:
             self.logger.webhook("", "Waiting for Mondo to be defeated", "light green")
             self.enableShiftLock() #moves slightly up (or down) when hitting wall, so this reduces that
             result = self.mondoFight()
@@ -141,8 +139,7 @@ class MobMixin:
                 self.hourlyReport.addHourlyStat("bosses", 1)
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
-                #loot
-                mondo_loot_times = self.setdat["mondo_loot_times"] #how many loops based on what the user inputted
+                mondo_loot_times = self.setdat["mondo_loot_times"]
                 time.sleep(0.1)
                 self.keyboard.walk("d",1,False)
                 time.sleep(0.1)
@@ -183,19 +180,16 @@ class MobMixin:
                     self.logger.webhook("", "Mondo hop: this mondo is done, hopping to another server", "light blue")
                     self.clear_task_status()
                     return self.mondoHop()
-                #too late for another mondo this hour
                 self.saveTiming("mondo")
                 if self.mondoHopped and self._getRejoinServerLinks(True):
                     self.clear_task_status()
                     return self.mondoHopReturn()
-        else: #if loot off, just idle
+        else:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             mondo_buff_wait_label = f"{mondo_buff_wait:g}" if isinstance(mondo_buff_wait, float) else str(mondo_buff_wait)
             end_time = time.perf_counter() + mondo_buff_wait * 60  
             self.logger.webhook("", f"Collecting for: {mondo_buff_wait_label} minutes", "yellow")
-            # if collecting tokens produced by bees
             if self.setdat["mondo_collect_token"]:
-                # enable shiftlock
                 self.enableShiftLock()
                 while time.perf_counter() < end_time and not is_stopped():
                     self.keyboard.walk("a", 0.45)
@@ -210,7 +204,6 @@ class MobMixin:
                 return False
             self.saveTiming("mondo") 
             self.logger.webhook("","Collected: Mondo Buff","light green", ping_category="ping_mondo_buff")
-        #done
         self.reset(convert=True)
         if is_stopped():
             self.clear_task_status()
@@ -247,7 +240,6 @@ class MobMixin:
             timingName = self.formatMobTimingName(m, field)
             if not timingName in timings:
                 continue
-            #check respawn
             if self.hasMobRespawned(m, field, timings[timingName]):
                 timings[timingName] = time.time()
                 self.hourlyReport.addHourlyStat("bugs", regularMobQuantitiesInFields[field][m])
@@ -333,10 +325,8 @@ class MobMixin:
             if is_stopped():
                 self.clear_task_status()
                 return
-            #attack the mob
             attackThread.start()
         else:
-            #attack the mob
             #attack thread will start in the path
             self.canDetectNight = False
             try:
@@ -380,9 +370,7 @@ class MobMixin:
                 if is_stopped():
                     self.mobRunStatus = "done"
                     break
-                # Check if paused and wait
                 if self.checkPauseAndWait():
-                    # Stop was requested while paused
                     self.mobRunStatus = "done"
                     break
                 for k, t in walkPattern:
@@ -421,9 +409,7 @@ class MobMixin:
         if is_stopped():
             self.clear_task_status()
             return
-        #loot
         self.logger.webhook("", "Looting: {}".format(mobName.title()), "bright green", "screen")
-        #start another background thread to check for token link/time limit
         lootThread = threading.Thread(target=self.mobRunLootingBackground)
         lootThread.daemon = True
         lootThread.start()
@@ -439,9 +425,8 @@ class MobMixin:
                 startFrontKey = "w"
 
             while True:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
-                    return  # Stop was requested
+                    return
                 for _ in range(2):
                     self.keyboard.walk(startFrontKey, 0.72*f)
                     if self.mobRunStatus == "done": return
@@ -478,8 +463,6 @@ class MobMixin:
         if is_stopped():
             self.mobRunStatus = "done"
             return
-        #check if there are paths for the macro to walk to other fields for mob runs
-        #run a path in the field format
         updateHourlyTime()
         self.runPath(f"mob_runs/{field}", fileMustExist=False)
 
@@ -697,11 +680,10 @@ class MobMixin:
                     return
         finally:
             endFight()  # also on stop or interrupt, so no keys or mouse button stay held
-            self.set_task_status(None, update_presence=False)  # Reset status after attack
+            self.set_task_status(None, update_presence=False)
         if is_stopped():
             self.clear_task_status()
             return
-        #handle the other stump snail
         self.hourlyReport.addHourlyStat("bosses", 1)
         self.logger.webhook("","Stump Snail Killed","bright green", "screen", ping_category="ping_mob_events")
         self.saveTiming("stump_snail")
@@ -743,7 +725,6 @@ class MobMixin:
                 mouse.click()
         elif amulet == "wait for command":
             self.set_task_status("amulet_wait", update_presence=False)
-            #wait for user to send command to bot
             self.moveMouseToDefault()
             while self.status.value == "amulet_wait" and not is_stopped():
                 if self.checkPauseAndWait():
@@ -757,7 +738,6 @@ class MobMixin:
 
         self.clear_task_status()
 
-    #implementation of natro's nm_loot function
     def nmLoot(self, length, reps, dirKey):
         for _ in range(reps):
             self.keyboard.tileWalk("w", length)
@@ -815,7 +795,6 @@ class MobMixin:
                 try:
                     while not is_stopped():
                         mouse.mouseDown()
-                        #simplified version of natro's coco crab pattern
                         for i in range(2):
                             self.keyboard.walk("a",6, False)
                             self.keyboard.walk("d",6-i*1.8, False)
@@ -823,7 +802,6 @@ class MobMixin:
                         time.sleep(4.5)
                         self.keyboard.walk("w",1)
                         mouse.mouseUp()
-                        # Respect user-configurable max kill time (minutes)
                         max_kill_time = self.setdat.get("coconut_crab_max_kill_time", 15)
                         if self.bossStatus is None and not self.died and time.time() - st > max_kill_time * 60:
                             self.bossStatus = "timelimit"
@@ -889,23 +867,19 @@ class MobMixin:
 
             kingBeetleDeadline = time.time() + 15*60
 
-            # Continue the movement pattern and check for defeat
             while self.bossStatus is None and not self.died and not is_stopped():
                 if time.time() >= kingBeetleDeadline:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 
@@ -913,7 +887,6 @@ class MobMixin:
                 self.clear_task_status()
                 return
 
-            # Collect rewards if defeated
             if self.bossStatus == "defeated":
                 self.keyboard.walk("a", 1)
                 self.keyboard.walk("w", 3)
@@ -964,23 +937,19 @@ class MobMixin:
                 return
             tunnelBearDeadline = time.time() + 150
 
-            # Continue the movement pattern and check for defeat
             while self.bossStatus is None and not self.died and not is_stopped():
                 if time.time() >= tunnelBearDeadline:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 
@@ -988,7 +957,6 @@ class MobMixin:
                 self.clear_task_status()
                 return
 
-            # Collect rewards if defeated
             if self.bossStatus == "defeated":
                 self.keyboard.walk("d", 2.5)
                 self.keyboard.walk("a", 5)

@@ -575,13 +575,13 @@ def stop():
 
 @eel.expose
 def pause():
-    if run.value != 2: return #only pause if running
+    if run.value != 2: return
     run.value = 6  # 6 = paused
     return {"ok": True}
 
 @eel.expose
 def resume():
-    if run.value != 6: return #only resume if paused
+    if run.value != 6: return
     run.value = 2  # 2 = running (resume)
     return {"ok": True}
 
@@ -633,7 +633,6 @@ def getPatterns():
                 }
             )
     except Exception:
-        # folder may not exist yet
         pass
     return sorted(patterns, key=lambda pattern: pattern["name"].lower())
 
@@ -666,7 +665,6 @@ def importPatterns(patterns):
     """
     results = {"saved": [], "errors": []}
     target_dir = os.path.join(os.path.dirname(__file__), "..", "settings", "patterns")
-    # normalize path
     target_dir = os.path.normpath(target_dir)
     try:
         os.makedirs(target_dir, exist_ok=True)
@@ -683,7 +681,6 @@ def importPatterns(patterns):
                 continue
             # sanitize name to avoid directory traversal
             name = os.path.basename(name)
-            # normalize extension: allow .py and .ahk, default to .py
             root, ext = os.path.splitext(name)
             ext = ext.lower() or '.py'
             if ext not in ('.py', '.ahk'):
@@ -866,11 +863,9 @@ def resetManualPlanterTimer(index):
         
         planterData = ast.literal_eval(planterDataRaw)
         
-        # Check if index is valid
         if index < 0 or index >= len(planterData.get("planters", [])):
             return False
         
-        # Clear the specific planter
         if "planters" in planterData and len(planterData["planters"]) > index:
             planterData["planters"][index] = ""
         if "fields" in planterData and len(planterData["fields"]) > index:
@@ -898,11 +893,9 @@ def resetAutoPlanterTimer(index):
             settingsManager.saveUserJson("auto_planters.json", data)
             return True
 
-        # Check if index is valid
         if index < 0 or index >= len(data.get("planters", [])):
             return False
         
-        # Clear the specific planter
         data["planters"][index] = emptyAutoPlanterSlot()
         
         settingsManager.saveUserJson("auto_planters.json", data)
@@ -979,10 +972,8 @@ def resetFieldToDefault(field_name):
     try:
         default_fields = settingsManager.loadDefaultFields()
 
-        # Get the default settings for the specified field
         if field_name in default_fields:
             default_settings = settingsManager.normalizeFieldSettings(field_name, default_fields[field_name], default_fields)
-            # Save the default settings for this field
             settingsManager.saveField(field_name, default_settings)
             return True
         else:
@@ -1026,11 +1017,9 @@ def exportDebugZip(profile_name=None):
         import zipfile
         import platform
 
-        # Decide profile to export
         if not profile_name:
             profile_name = settingsManager.getCurrentProfile()
 
-        # Try to get exported profile JSON
         try:
             exported = settingsManager.exportProfile(profile_name)
         except Exception as e:
@@ -1038,19 +1027,16 @@ def exportDebugZip(profile_name=None):
 
         mem = io.BytesIO()
         with zipfile.ZipFile(mem, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Add profile export
             try:
                 if isinstance(exported, (list, tuple)) and exported and exported[0] is True:
                     _, json_content, json_fname = exported
                     zf.writestr(json_fname, json_content.encode("utf-8"))
                 else:
-                    # include error text
                     err = exported[1] if isinstance(exported, (list, tuple)) and len(exported) > 1 else str(exported)
                     zf.writestr("profile_export_error.txt", str(err).encode("utf-8"))
             except Exception as e:
                 zf.writestr("profile_export_error.txt", f"Failed to include profile: {e}".encode("utf-8"))
 
-            # Add recent logs from in-memory store
             try:
                 logs = list(_recent_logs) if _recent_logs else []
                 log_lines = []
@@ -1067,16 +1053,13 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
-            # Add system info
             try:
                 machine = platform.machine() or "unknown"
                 plat = platform.platform() or "unknown"
                 pyv = platform.python_version()
-                # include fuller python info (version string and executable path)
                 py_full = sys.version.replace('\n', ' ')
                 py_exec = sys.executable or "unknown"
                 macrov = settingsManager.getMacroVersion()
-                # Determine chip label
                 mlow = machine.lower()
                 if "x86" in mlow or "amd64" in mlow:
                     chip = "Intel"
@@ -1353,7 +1336,6 @@ def update():
             pass
 
     try:
-        # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
         updated = updateModule.update(update_channel=update_channel, progress_callback=send_update_progress)
@@ -1396,7 +1378,6 @@ def updateFromHash(commit_hash):
 def checkForUpdates():
     """Check for updates silently and return update information"""
     try:
-        # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
         update_info = updateModule.check_for_updates_silent(update_channel)
@@ -1435,7 +1416,6 @@ eel.expose(settingsManager.saveProfileSetting)
 eel.expose(settingsManager.saveGeneralSetting)
 eel.expose(settingsManager.saveDictProfileSettings)
 
-# Profile management functions
 eel.expose(settingsManager.listProfiles)
 eel.expose(settingsManager.getCurrentProfile)
 eel.expose(settingsManager.switchProfile)
@@ -1446,7 +1426,6 @@ eel.expose(settingsManager.exportProfile)
 eel.expose(settingsManager.importProfileContent)
 
 def updateGUI():
-    # Load settings, ensure Brown Bear keys exist, then load into frontend
     settings = settingsManager.loadAllSettings()
 
     # Ensure any missing default settings are present in the profile.
@@ -1480,7 +1459,6 @@ def updateGUI():
 def toggleStartStop():
     eel.toggleStartStop()
 
-# Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
 _run_state = 3
 
@@ -1491,7 +1469,6 @@ def setRunState(state):
 def getRunState():
     return _run_state
 
-# Expose functions to eel
 eel.expose(getRunState)
 eel.expose(setRunState)
 
@@ -1501,22 +1478,18 @@ def setRecentLogs(logs):
 
 @eel.expose
 def getRecentLogs():
-    # Return as a list of dicts for the frontend
     return list(_recent_logs)
 
 @eel.expose
 def clearRecentLogs():
     global _recent_logs
-    # Clear the shared list
     try:
-        # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):
             _recent_logs.clear()
         else:
             del _recent_logs[:]
     except Exception as e:
         print(f"Error clearing logs: {e}")
-        # Fallback to re-initializing if clear fails
         _recent_logs = []
 
 def launch():
@@ -1546,11 +1519,9 @@ def launch():
         if origin and origin not in allowed_origins:
             abort(403, "Forbidden origin")
 
-    # Ensure important functions are exposed to the frontend before eel starts
     try:
         eel.expose(getRecentLogs)
     except Exception:
-        # ignore if already exposed or if exposure fails at import time
         pass
 
     def openInDefaultBrowser():

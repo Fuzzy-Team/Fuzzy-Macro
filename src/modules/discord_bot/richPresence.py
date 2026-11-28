@@ -25,7 +25,6 @@ def withOverrides(activity, overrides):
 class RichPresenceManager:
     """Manages Discord Rich Presence updates based on macro status"""
     
-    # Hardcoded Application ID for Fuzzy Macro
     DISCORD_APP_ID = "1468035015194710068"
     
     def __init__(self, status_value, enabled: bool = False, presence_value=None):
@@ -55,9 +54,7 @@ class RichPresenceManager:
         except Exception:
             pass
 
-        # Build asset lookup mapping from provided assets and sensible defaults
         asset_mapping = {}
-        # Known quest NPCs
         asset_mapping.update({
             "polar_bear": "polar_bear",
             "polar bear": "polar_bear",
@@ -72,7 +69,6 @@ class RichPresenceManager:
             "riley_bee": "riley_bee",
             "riley bee": "riley_bee",
         })
-        # Add assets lists from the map (if present)
         assets_section = self.map.get("assets", {})
         for group, lst in assets_section.items():
             for name in lst:
@@ -80,7 +76,6 @@ class RichPresenceManager:
                 asset_mapping[key] = key
                 asset_mapping[name] = key
 
-        # Allow optional explicit lookup section
         explicit = self.map.get("asset_lookup", {}) or {}
         for k, v in explicit.items():
             asset_mapping[k] = v
@@ -100,7 +95,6 @@ class RichPresenceManager:
             print("Discord Rich Presence connected")
             return True
         except Exception:
-            # Silently fail if Discord client isn't running
             self.connected = False
             return False
     
@@ -139,24 +133,20 @@ class RichPresenceManager:
                 else:
                     status_str = str(task)
 
-        # Treat empty, whitespace-only, or explicit 'none' values as idle
         if not status_str or (isinstance(status_str, str) and status_str.strip().lower() in ("", "none")):
             status_str = "idle_main_menu"
         
         status_lower = str(status_str).lower()
 
-        # exact matches from map (use lowercase keys for safety)
         exact = {k.lower(): v for k, v in self.map.get("exact", {}).items()}
         if status_lower in exact:
             return withOverrides(exact[status_lower], payload_overrides)
 
-        # prefix matches
         for pfx, data in self.map.get("prefix", {}).items():
             if status_lower.startswith(pfx.lower()):
                 key = status_lower[len(pfx):]
                 field = key.replace("_", " ").title()
                 payload = dict(data)
-                # substitute placeholders
                 payload["state"] = payload["state"].replace("{field}", field).replace("{key}", key)
                 payload["details"] = payload.get("details", "").replace("{field}", field).replace("{key}", key)
                 payload["small_text"] = payload.get("small_text", "").replace("{field}", field).replace("{key}", key)
@@ -173,7 +163,6 @@ class RichPresenceManager:
         if self.map.get("default"):
             return withOverrides(self.map["default"], payload_overrides)
 
-        # final fallback if no map is loaded
         return withOverrides({
             "state": str(status_str).replace("_", " ").title(),
             "details": "Macro active",
@@ -189,7 +178,6 @@ class RichPresenceManager:
             return False
         
         try:
-            # Build presence payload
             payload = {
                 "state": activity_data["state"],
                 "details": activity_data["details"],
@@ -198,7 +186,6 @@ class RichPresenceManager:
                 "start": self.start_time,
             }
             
-            # Add small image if available
             if activity_data["small_image"]:
                 payload["small_image"] = activity_data["small_image"]
                 payload["small_text"] = activity_data["small_text"]
@@ -206,7 +193,6 @@ class RichPresenceManager:
             self.rpc.update(**payload)
             return True
         except Exception:
-            # Silently handle errors (e.g., Discord closed)
             self.connected = False
             return False
     
@@ -214,20 +200,17 @@ class RichPresenceManager:
         """Background thread to monitor status and update RPC"""
         while self.running:
             try:
-                # Check if enabled
                 if not self.enabled:
                     if self.connected:
                         self.disconnect()
                     time.sleep(2)
                     continue
                 
-                # Try to connect if not connected
                 if not self.connected:
                     self.connect()
                     time.sleep(2)
                     continue
                 
-                # Get current status (presence overrides status when available)
                 presence_status = ""
                 if self.presence is not None:
                     try:
@@ -240,15 +223,13 @@ class RichPresenceManager:
                 else:
                     current_status = self.status.value
                 
-                # Update if status changed
                 if current_status != self.last_activity:
                     activity_data = self.parse_activity(current_status)
                     if self.update_presence(activity_data):
                         self.last_activity = current_status
                 
-                time.sleep(1)  # Check every second
+                time.sleep(1)
             except Exception:
-                # Silently handle any errors
                 time.sleep(2)
     
     def start(self):

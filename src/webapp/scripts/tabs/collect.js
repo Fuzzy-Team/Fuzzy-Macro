@@ -1,10 +1,3 @@
-/*
-=============================================
-Collect Tab
-=============================================
-*/
-
-
 function clearBlenderData(ele){
     flashButton(ele, () => eel.clearBlender())
 }
@@ -18,7 +11,7 @@ function stepBlenderInput(id, delta, min){
 
 const BLENDER_SLOT_KEYS = ["item", "quantity", "quantity_max", "repeat", "repeat_inf"]
 const BLENDER_SLOT_DEFAULT = ["none", 1, false, 1, false]
-const BLENDER_MAX_SLOTS = 20 // BLENDER_ITEM_SLOTS in settings_defaults.py
+const BLENDER_MAX_SLOTS = 20
 
 function readBlenderSlot(slot){
     return BLENDER_SLOT_KEYS.map((key) => getInputValue(`blender_${key}_${slot.dataset.slot}`))

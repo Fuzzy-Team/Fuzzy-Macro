@@ -57,7 +57,7 @@ def _macos_version():
 # Older systems use the ONNX models.
 COREML_MIN_MACOS = (12, 3)
 
-_coreml = False  # not imported yet
+_coreml = False
 _coreml_lock = threading.Lock()
 
 

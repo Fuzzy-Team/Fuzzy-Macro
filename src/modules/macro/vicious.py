@@ -125,7 +125,6 @@ class ViciousMixin:
         return result
 
     def viciousSearchRoute(self):
-        # Camera sensitivity and key-delay defaults for the Vicious route.
         self.setdat.setdefault("vicious_camera_sensitivity", 1)
         self.setdat.setdefault("vicious_key_delay_ms", 20)
         def search(field, approach):
@@ -159,7 +158,6 @@ class ViciousMixin:
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
-        # Detect before rotating toward the next field.
         enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
         found = enabled and self.detectViciousBee()
         self.viciousRotate("right", 1)

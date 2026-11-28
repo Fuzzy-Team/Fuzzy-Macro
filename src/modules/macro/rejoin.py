@@ -289,7 +289,6 @@ class RejoinMixin:
             joinErrorScanAfter = loadStartTime + 5
             signUpImage = self.adjustImage("./images/menu", "signup")
             disconnectImage = self.adjustImage("./images/menu", "disconnect")
-            # prepare rejoin color-based detection
             try:
                 sample_colors = get_sample_colors()
             except Exception:
@@ -427,7 +426,6 @@ class RejoinMixin:
                     rejoinSuccess = False
                     break
 
-                # Check for sustained dominant color (light/dark) that indicates a stuck screen.
                 try:
                     if appManager.isAppFocused("Roblox"):
                         matched = False

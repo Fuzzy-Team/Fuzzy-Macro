@@ -920,7 +920,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'auto_gifted_basic_bee_start_keybind': '',
  'macro_mode': 'normal',
  'ignore_petal_quests': False,
- # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
  'rejoin_attempts': 5,
  'gui_theme': 'Brown',

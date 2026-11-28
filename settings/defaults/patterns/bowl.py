@@ -1,12 +1,9 @@
-#original by dully176, converted by chillketchup
-
 #change to True if you are using digital bee
 digistops = False
 
 #amount of field drift compensation, recommend having it low.
 passivefdc = 0.3
 
-#other variables, don't change unless you know what you are doing
 stepsize = 3
 rightdrift = 2
 rightoff = 2
@@ -29,7 +26,6 @@ size *= sizemulti
 passivefdc *= sizemulti
 
 
-#pattern code
 self.keyboard.press(rotup)
 self.keyboard.press(rotup)
 self.keyboard.press(rotup)
@@ -151,5 +147,3 @@ self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
-
-#hi

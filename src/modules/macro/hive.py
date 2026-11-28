@@ -50,8 +50,6 @@ class HiveMixin:
             if not self.isBesideEImage("makehoney"): 
                 self.alreadyConverted = False
                 return False
-        #start convert
-        #check that the game has started converting
         for _ in range(3):  #must always be an odd number
             self.keyboard.press("e")
             time.sleep(1)
@@ -69,7 +67,6 @@ class HiveMixin:
             liveGatherReport = self.createLiveGatherReport("conversion_events")
             liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
 
-        #check if convert balloon
         conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
         convertBalloon = (conv_setting == "always") or \
                 self.isBalloonEveryDue() or \
@@ -97,9 +94,7 @@ class HiveMixin:
             self.keyboard.press(",")
         
         while True:
-            # Check if paused and wait
             if self.checkPauseAndWait():
-                # Stop was requested while paused
                 self.clear_task_status()
                 if liveGatherReport:
                     liveGatherReport.stop()
@@ -107,9 +102,7 @@ class HiveMixin:
                 self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                 return False
             
-            #check if the macro is done converting/not converting
             text = self.getTextBesideE()
-            #done converting
             doneConverting = False
             if not "stop" in text and not "making" in text:
                 for i in ["pollen", "flower", "field"]:
@@ -118,7 +111,6 @@ class HiveMixin:
                         break
             if doneConverting: 
                 break
-            #not converting
             if "make" in text and not "stop" in text:
                 self.keyboard.press("e")
                 time.sleep(2)
@@ -166,13 +158,11 @@ class HiveMixin:
                     return self.convert(forced_convert_balloon=forced_convert_balloon)
                 return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
             
-            #check if backpack is done
             if not convertedBackpack:
                 for _ in range(4):
                     backpack = self.getBackpack()
-                    if backpack: break #continue converting
+                    if backpack: break
                 else:
-                    #backpack is done converting, now convert balloon
                     convertedBackpack = True
                     if not convertBalloon: break
                     # Backpack honey is already counted, so the rise from here is the balloon's.
@@ -180,7 +170,6 @@ class HiveMixin:
                     balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                     self.logger.webhook("", "Converting Balloon", "light blue")
 
-            # Check for conversion timeout
             max_convert_time = self.setdat.get("max_convert_time", 5)
             if time.time()-st > max_convert_time*60:
                 timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
@@ -208,13 +197,10 @@ class HiveMixin:
                         return True
                     return False
 
-                # Default behavior is "move on"
                 timedOut = True
                 break
 
-            #check for afb
             if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
-                #glitter is not up, but dice is
                 if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed: 
                     self.stop = True
                     self.cAFBDice = True
@@ -223,8 +209,7 @@ class HiveMixin:
                     self.AFB()
                     self.cAFBDice = False
                     self.logger.webhook("", "Still converting", "brown")
-                #glitter is up, g
-                elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
+                elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb:
                     self.clear_task_status()
                     self.stop = True
                     self.cAFBglitter = True
@@ -244,7 +229,6 @@ class HiveMixin:
         self.clear_task_status()
         if liveGatherReport:
             liveGatherReport.stop()
-        #deal with the extra delay
         balloonLines = []
         if convertBalloon and convertedBackpack:
             endHoney = self.getHoney()
@@ -278,22 +262,18 @@ class HiveMixin:
         self.alreadyConverted = False
         self.keyboard.releaseMovement()
 
-        # Show that we're returning to hive while performing reset actions
         try:
             self.set_task_status("travelling_hive", activity="travelling", field="hive")
         except Exception:
             pass
 
-        #reset until player is at hive
         for i in range(5):
             if is_stopped():
                 return _finish_reset(False)
             self.logger.webhook("", f"Resetting character, Attempt: {i+1}", "orange")
-            #set mouse and execute hotkeys
-            #mouse.teleport(self.robloxWindow.mw/(self.xsm*4.11)+40,(self.robloxWindow.mh/(9*self.ysm))+yOffset)
             self.canDetectNight = False
             st = time.time()
-            closeImg = self.adjustImage("./images/menu", "close") #sticker printer
+            closeImg = self.adjustImage("./images/menu", "close")
             print(f"adjusted sticker printer image: {time.time()-st}")
             if locateImageOnScreen(closeImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(100), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.7):
                 if is_stopped():
@@ -301,7 +281,7 @@ class HiveMixin:
                 self.keyboard.press("e")
             print(f"check sticker printer popup: {time.time()-st}")
             
-            mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
+            mmImg = self.adjustImage("./images/menu", "mmopen")
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8):
                 self.canDetectNight = False
                 try:
@@ -310,7 +290,7 @@ class HiveMixin:
                     self.canDetectNight = True
             print(f"checked memory match popup: {time.time()-st}")
 
-            blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
+            blenderImg = self.adjustImage("./images/menu", "blenderclose")
             if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8):
                 self.closeBlenderGUI()
             print(f"checked blender popup: {time.time()-st}")
@@ -325,7 +305,7 @@ class HiveMixin:
                 time.sleep(0.2)
                 mouse.click()
 
-            noImg = self.adjustImage("./images/menu", "no") #yes/no popup
+            noImg = self.adjustImage("./images/menu", "no")
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
             y = self.robloxWindow.my
             res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
@@ -338,7 +318,7 @@ class HiveMixin:
                 time.sleep(0.1)
                 mouse.click()
 
-            stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
+            stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose")
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
             res = locateImageOnScreen(stickerBookImg, x, y, 100, 80, 0.8)
@@ -353,7 +333,6 @@ class HiveMixin:
                 mouse.click()
             print(f"checked sticker book popup: {time.time()-st}")
 
-            # ensure movement is released immediately before pressing reset keys
             if is_stopped():
                 return _finish_reset(False)
             self.keyboard.releaseMovement()
@@ -372,7 +351,6 @@ class HiveMixin:
             emptyHealth = self.adjustImage("./images/menu", "emptyhealth_new")
             healthBar = False #check if the health bar appears when the player resets. For some reason, the empty health bar doesnt always appear
             st = time.time()
-            #wait for empty health bar to appear
             while time.time() - st < 3: 
                 if locateImageOnScreen(emptyHealth, self.robloxWindow.mx+(self.robloxWindow.mw-150), self.robloxWindow.my, 150, 60, 0.8):
                     healthBar = True
@@ -406,7 +384,6 @@ class HiveMixin:
 
             self.canDetectNight = True
             self.location = "spawn"
-            #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
 
             self.keyboard.releaseMovement()
@@ -457,9 +434,7 @@ class HiveMixin:
         """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen."""
         for i in range(4):
             screen = pillowToCv2(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-100), self.robloxWindow.my+(self.robloxWindow.mh-10), 200, 10))
-            # Convert the image from BGR to HLS color space
             hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            # Create a mask for the color range
             mask1 = cv2.inRange(hsl, resetLower1, resetUpper1)
             mask2 = cv2.inRange(hsl, resetLower2, resetUpper2)
             mask = cv2.bitwise_or(mask1, mask2)
@@ -469,7 +444,6 @@ class HiveMixin:
             print(f"spin {i+1}")
             if contours:
                 return True
-            #failed to detect, spin
             for _ in range(4):
                 self.keyboard.press(".")
             time.sleep(0.1)
@@ -634,14 +608,12 @@ class HiveMixin:
         deadline = time.monotonic() + 10
         try:
             self.keyboard.keyDown(direction, False)
-            # Wait until the current pad's prompt disappears.
             for _ in range(40):
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     return 0
                 if time.monotonic() >= deadline or not self.anyHivePromptVisible():
                     break
                 time.sleep(0.01)
-            # Walk until the next pad's claim/occupied prompt appears.
             while True:
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     break

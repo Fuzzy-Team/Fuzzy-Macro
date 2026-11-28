@@ -14,7 +14,6 @@ def msgBox(title, text):
 def msgBoxOkCancel(title, text):
     #message box with OK/Cancel buttons and callback functions
     
-    #appleScript
     script = f'''
     try
         set response to display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}" buttons {{"Cancel", "OK"}} default button "OK" cancel button "Cancel"

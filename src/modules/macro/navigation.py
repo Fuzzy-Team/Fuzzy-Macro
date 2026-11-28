@@ -18,14 +18,11 @@ class NavigationMixin:
     def runPath(self, name, fileMustExist = True):
         ws = self.setdat["movespeed"]  # read by path files
         path = f"../paths/{name}"
-        #try running a automator workflow
-        #if it doesnt exist, run the .py file instead
 
         if os.path.exists(path+".workflow"):
             os.system(f"/usr/bin/automator {path}.workflow")
         else:
             pyPath = f"{path}.py"
-            #ensure that path exists
             if not fileMustExist and not os.path.isfile(pyPath): return
             # A path may set result when its caller needs a success value.
             namespace = locals()
@@ -35,7 +32,7 @@ class NavigationMixin:
 
     def faceDirection(self, field, dir):
         keys = fieldFaceNorthKeys[field]
-        if dir == "south": #invert the keys
+        if dir == "south":
             if keys is None:
                 keys = ["."]*4
             elif len(keys) == 4:
@@ -47,19 +44,15 @@ class NavigationMixin:
             for k in keys:
                 self.keyboard.press(k)
 
-    #run the path to go to a field
     #faceDir what direction to face after landing in a field (default, north, south)
     #returns False if the field couldn't be reached (joining Hive Hub failed)
     def goToField(self, field, faceDir = "default", startLocation = "center", fromRamp = False, usePrivateServer = None):
-        # Accept a string or a list/tuple of tokens/words and normalize to a
-        # single field name (e.g. ["blue", "flower"] -> "blue flower").
         if isinstance(field, (list, tuple)):
             try:
                 field = " ".join([str(f) for f in field])
             except Exception:
                 field = str(field)
 
-        # Normalize field name to handle both space and underscore formats
         normalized_field = str(field).replace('_', ' ').strip()
         self.location = normalized_field
         if normalized_field == "hive hub":
@@ -78,7 +71,6 @@ class NavigationMixin:
             self.location = normalized_field
             if is_stopped():
                 return False
-            #HIVE HUB PATH
             self.enableShiftLock()
             for key, seconds in (
                 ("w", 6),
@@ -123,7 +115,6 @@ class NavigationMixin:
         path = f"field_to_field/{start}/{field}"
         return path if os.path.isfile(f"../paths/{path}.py") else None
 
-    #walk from the planter spot to the center of its field, then straight to another field
     def walkDirectToField(self, field):
         start = self.location[len("planter "):]
         self.runPath(f"planter_to_center/{start}", fileMustExist=False)

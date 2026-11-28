@@ -64,7 +64,6 @@ class MondoMixin:
         the right. Red wins; green is only used when asked and there is no red."""
         run = int(frame.shape[0] * 0.002)
         def both(color):
-            # One colour mask serves both scan directions.
             mask = _colorMask(frame, color, run=run)
             return _middle([_firstInMask(mask), _firstInMask(mask, rightToLeft=True)])
         return both(HEALTH_RED) or (both(HEALTH_GREEN) if withGreen else None)

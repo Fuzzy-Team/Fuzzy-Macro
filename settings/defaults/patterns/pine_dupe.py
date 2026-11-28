@@ -1,4 +1,3 @@
-# PineDupe
 # Width is the source's reps; size and inverted movement keys are not used.
 
 def move(distance, *keys):
@@ -186,7 +185,7 @@ def pine_steps(reps):
         (2.49, "a"), (2.49, "w", "a"), (2.49, "w"), (1.24, "w", "d"),
         (1, "w", "a"),                                    # go to bigger octogon
         ("search", 0),
-        ("tap", ","),                                     # rotate camera 45 degrees
+        ("tap", ","),
         (1.66, "d"), (3.31, "d", "s"), (3.31, "s"), (3.31, "a", "s"), (3.31, "a"),
         (3.31, "w", "a"), (3.31, "w"), (3.31, "w", "d"), (1.66, "d"),
         ("search", 1),
@@ -204,7 +203,7 @@ def pine_steps(reps):
         (1.66, "w"), (1.66, "w", "d"), (1.66, "d"), (0.83, "s", "d"),
         (3.5, "w", "d"),
         ("search", 2),
-        ("tap", "."), ("tap", "."),                       # rotate camera 90 degrees
+        ("tap", "."), ("tap", "."),
     )
 
 
@@ -217,7 +216,7 @@ if not globals().get("pine_started"):
     for _ in range(4):
         if self.checkPauseAndWait():
             break
-        self.keyboard.press(rotup, 0.017)  # Camera tap hold: 17 ms.
+        self.keyboard.press(rotup, 0.017)
     pine_started = True
 
 for step in pine_steps(width):

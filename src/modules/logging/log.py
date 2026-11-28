@@ -266,7 +266,7 @@ def logException(excType, exc, tb):
         with open(os.path.join(getLogDir(), "errors.log"), "a", encoding="utf-8") as f:
             f.write(header + "".join(traceback.format_exception(excType, exc, tb)) + "\n")
     except Exception:
-        pass  # if the log can't be written there is nothing more to do
+        pass
 
 
 def logHang(trace):
@@ -316,7 +316,6 @@ class webhookQueue:
 
     def _process_queue(self):
         while True:
-            # Wait for a message from the queue
             data = self.queue.get()
             if data is None:
                 self.queue.task_done()
@@ -325,7 +324,6 @@ class webhookQueue:
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
-                # Send the webhook
                 logWebhook.webhook(**data)
             except Exception as exc:
                 print(f"Webhook queue error: {exc}")
@@ -364,7 +362,6 @@ class log:
         self.webhookQueue = webhookQueue()
 
     def log(self, msg):
-        # Display in GUI or macro logs (to be implemented)
         pass
 
     def _capture_image(self, ss=None, imagePath=None):
@@ -522,7 +519,6 @@ class log:
         print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
     def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None):
-        # Update logs
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
         logData = {
             "type": "webhook",

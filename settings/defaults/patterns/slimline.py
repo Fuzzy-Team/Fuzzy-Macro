@@ -1,6 +1,3 @@
-#Ahk code converted by Fuzzy Macro
-
-
 self.keyboard.keyDown(tclrkey, False)
 self.keyboard.tileWait(( 4 * size ) + ( width * 0.1 ) - 0.1)
 self.keyboard.keyUp(tclrkey, False)

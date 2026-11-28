@@ -1,26 +1,15 @@
-/*
-=============================================
-Config Tab
-=============================================
-*/
-
 async function switchConfigTab(target) {
   setActiveSubtab("activeConfigSubtab", target.id);
-  //remove the active classes and hide all tabs
   Array.from(document.getElementsByClassName("config-tab-item")).forEach(
     (x) => {
       x.classList.remove("active");
       document.getElementById(x.id.split("-")[1]).style.display = "none";
     }
   );
-  //add active class
   target.classList.add("active");
-  //get the element of the page to show
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
-  //scroll back to top
   showElement.scrollTo(0, 0);
-  // If switching to profiles subtab, load profiles content
   if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
     await loadProfiles();
   }
@@ -33,20 +22,16 @@ async function loadConfig() {
   updateDiscordUniversalRouteText();
   await loadModelStatus();
 
-  // Restore active subtab
   // a remembered sub-tab that no longer exists (the old Stream tab) opens the first one
   switchConfigTab(
     document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")) ||
       document.getElementById("setting-bss")
   );
 
-  // Initialize drag and drop for priority list
   initializeDragAndDrop();
 
-  // Initialize search functionality
   initializePrioritySearch();
 
-  // Initialize quick action buttons
   initializeQuickActions();
 }
 
@@ -373,7 +358,6 @@ function saveDragOrder(container) {
           (item) => item.dataset.id
         );
 
-  // Save to settings
   const data = { task_priority_order: order };
   eel.saveDictProfileSettings(data);
 }
@@ -420,7 +404,6 @@ function initializeQuickActions() {
   if (priorityQuickActionsInitialized) return;
   priorityQuickActionsInitialized = true;
 
-  // Handle move to top buttons
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("move-to-top")) {
       const item = e.target.closest(".drag-item");
@@ -441,7 +424,6 @@ function initializeQuickActions() {
       saveDragOrder(container);
     }
 
-    // Handle move to bottom buttons
     if (e.target.classList.contains("move-to-bottom")) {
       const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
@@ -494,29 +476,22 @@ async function resetTaskPriorities() {
 }
 
 $("#config-placeholder")
-  .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
+  .load("../htmlImports/tabs/config.html", loadConfig)
   .on("click", ".config-tab-item", (event) =>
     switchConfigTab(event.currentTarget)
-  ) //navigate between fields
+  )
   .on("click", "#reset-task-priorities-button", (event) => {
     event.preventDefault();
     resetTaskPriorities();
   });
 
-/*
-=============================================
-Profiles subtab logic (migrated from tabs/profiles.js)
-=============================================
-*/
 
 async function loadProfiles() {
   const settings = await loadAllSettings();
   loadInputs(settings);
 
-  // Load profile list
   await loadProfileList();
 
-  // Set up file input event listener after HTML is loaded
   setupFileInputListener();
 }
 
@@ -525,7 +500,6 @@ async function loadProfileList() {
     const profiles = await eel.listProfiles()();
     const currentProfile = await eel.getCurrentProfile()();
 
-    // Update current profile display
     const currentProfileDisplay = document.getElementById(
       "current-profile-display"
     );
@@ -533,7 +507,6 @@ async function loadProfileList() {
       currentProfileDisplay.textContent = currentProfile;
     }
 
-    // Update profile list
     const profileList = document.getElementById("profile-list");
     if (profileList) {
       profileList.innerHTML = "";
@@ -574,7 +547,6 @@ async function loadProfileList() {
       });
     }
 
-    // Update duplicate source dropdown
     const duplicateSelect = document.getElementById("duplicate-source-profile");
     if (duplicateSelect) {
       duplicateSelect.innerHTML = "";
@@ -589,7 +561,6 @@ async function loadProfileList() {
       });
     }
 
-    // Update export profile dropdown
     const exportSelect = document.getElementById("export-profile-select");
     if (exportSelect) {
       exportSelect.innerHTML = "";
@@ -614,10 +585,8 @@ async function switchToProfile(profileName) {
     if (success) {
       showProfileStatus("create-profile-status", message, "success");
 
-      // Fully refresh GUI like a page reload
       await refreshAllSettings();
 
-      // Reload profile list
       await loadProfileList();
     } else {
       showProfileStatus("create-profile-status", message, "error");
@@ -629,54 +598,43 @@ async function switchToProfile(profileName) {
 
 async function refreshAllSettings() {
   try {
-    // Load all settings from the new profile
     const settings = await loadAllSettings();
 
-    // Update all input elements with new settings
     loadInputs(settings);
     updateDiscordUniversalRouteText();
 
-    // Reload gather tab (field settings)
     const currentGatherTab = document.querySelector(".gather-tab-item.active");
     if (currentGatherTab && typeof switchGatherTab === "function") {
       await switchGatherTab(currentGatherTab);
     } else if (typeof switchGatherTab === "function") {
-      // Default to field 1 if no active tab
       const field1Tab = document.getElementById("field-1");
       if (field1Tab) await switchGatherTab(field1Tab);
     }
 
-    // Reload collect tab
     if (typeof loadCollect === "function") {
       await loadCollect();
     }
 
-    // Reload boost tab
     if (typeof loadBoost === "function") {
       loadBoost();
     }
 
-    // Reload kill tab
     if (typeof loadKill === "function") {
       loadKill();
     }
 
-    // Reload quests tab
     if (typeof loadQuests === "function") {
       loadQuests();
     }
 
-    // Reload planters tab
     if (typeof loadPlanters === "function") {
       await loadPlanters();
     }
 
-    // Reload home tasks
     if (typeof loadTasks === "function") {
       await loadTasks();
     }
 
-    // Reload config tab
     if (typeof loadConfig === "function") {
       await loadConfig();
     }
@@ -807,7 +765,6 @@ async function exportProfile() {
     const [success, contentOrMessage, filename] = result;
 
     if (success) {
-      // Create download link for the JSON content
       const blob = new Blob([contentOrMessage], { type: "application/json" });
       const url = URL.createObjectURL(blob);
 
@@ -843,7 +800,6 @@ function showImportModal(fileName) {
     profileNameInput.value = "imported_profile";
     modal.style.display = "flex";
 
-    // Focus and select the input after modal is shown
     setTimeout(() => {
       profileNameInput.focus();
       profileNameInput.select();
@@ -857,7 +813,6 @@ function showImportModal(fileName) {
         );
       }
 
-      // Add keyboard event listener for Enter/Escape
       const handleKeyPress = function (e) {
         if (e.key === "Enter") {
           confirmImportProfile();
@@ -868,7 +823,6 @@ function showImportModal(fileName) {
 
       profileNameInput.addEventListener("keydown", handleKeyPress);
 
-      // Store the handler so we can remove it later
       profileNameInput._keyHandler = handleKeyPress;
     }, 100);
   }
@@ -884,7 +838,6 @@ function hideImportModal() {
     modal.style.display = "none";
   }
 
-  // Clean up keyboard event listener
   if (profileNameInput && profileNameInput._keyHandler) {
     profileNameInput.removeEventListener(
       "keydown",
@@ -893,7 +846,6 @@ function hideImportModal() {
     delete profileNameInput._keyHandler;
   }
 
-  // Reset file input and display
   if (fileInput) {
     fileInput.value = "";
     delete fileInput.dataset.selectedFile;
@@ -928,10 +880,8 @@ async function confirmImportProfile() {
   const file = fileInput.files[0];
 
   try {
-    // Read file content as text
     const fileContent = await file.text();
 
-    // Import the profile
     const [success, message] = await eel.importProfileContent(
       fileContent,
       profileName
@@ -943,15 +893,12 @@ async function confirmImportProfile() {
       await loadProfileList();
     } else {
       showProfileStatus("import-profile-status", message, "error");
-      // Don't hide modal on error so user can try again
     }
   } catch (error) {
     showProfileStatus("import-profile-status", `Error: ${error}`, "error");
-    // Don't hide modal on error
   }
 }
 
-// Set up file input event listener (called after HTML is loaded)
 // loadProfiles() runs on every visit to the Profiles subtab, so bind only once.
 function setupFileInputListener() {
   const importFileInput = document.getElementById("import-profile-file");
@@ -965,10 +912,8 @@ function setupFileInputListener() {
         const fileName = e.target.files[0].name;
         console.log("Selected file:", fileName);
 
-        // Store the selected file temporarily
         e.target.dataset.selectedFile = fileName;
 
-        // Show the import modal
         showImportModal(fileName);
 
         console.log("Modal shown for file:", fileName);
@@ -993,14 +938,12 @@ function showProfileStatus(elementId, message, type) {
     status.className = `profile-status ${type}`;
     status.textContent = message;
     statusElement.replaceChildren(status);
-    // Clear status after 5 seconds
     setTimeout(() => {
       statusElement.innerHTML = "";
     }, 5000);
   }
 }
 
-// Trigger beta update from commit hash
 async function triggerBetaUpdate() {
   const el = document.getElementById("beta_commit_hash");
   if (!el) return alert("Beta commit input not found.");
@@ -1012,7 +955,6 @@ async function triggerBetaUpdate() {
 
   try {
     if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
-    // call backend updater
     // The app closes on success, so returning at all means the update failed.
     await eel.updateFromHash(hash)();
     alert("Update failed or was aborted. Check logs for details.");
@@ -1026,7 +968,6 @@ function openLogFolder() {
   eel.openLogFolder()();
 }
 
-// Export debug folder (profile, logs, system info)
 async function exportDebugFolder() {
   try {
     const current = await eel.getCurrentProfile()();

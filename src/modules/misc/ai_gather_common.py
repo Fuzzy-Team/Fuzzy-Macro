@@ -1539,7 +1539,6 @@ def require_coreml_or_raise():
     return ct
 
 
-# --- Helpers shared by the AI gather patterns (BloomsAI, Fuzzy AI Gather) ---
 
 
 def common_pattern_settings(

@@ -3,7 +3,6 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-// Expose a function to reset the update button from Python
 window.updateButtonReset = function () {
   const updateBtn = document.getElementById("update-btn");
   if (updateBtn) {
@@ -36,17 +35,14 @@ window.updateProgress = function (percent, message) {
 };
 if (window.eel) eel.expose(window.updateProgress, "updateProgress");
 
-// Auto-update check functionality
 async function checkForUpdatesOnStartup() {
   try {
-    // Check if auto-update checking is disabled
     const isDisabled = await eel.getAutoUpdateCheckDisabled()();
     if (isDisabled) {
       console.log("Auto-update check is disabled");
       return;
     }
 
-    // Check for updates
     const updateInfo = await eel.checkForUpdates()();
     if (updateInfo && updateInfo.available) {
       showUpdateModal(updateInfo);
@@ -57,13 +53,11 @@ async function checkForUpdatesOnStartup() {
 }
 
 function showUpdateModal(updateInfo) {
-  // Remove any existing modal
   const existingModal = document.getElementById("update-notification-modal");
   if (existingModal) {
     existingModal.remove();
   }
 
-  // Create modal
   const modal = document.createElement("div");
   modal.id = "update-notification-modal";
   modal.style.cssText = `
@@ -142,7 +136,6 @@ async function startUpdate() {
     modal.remove();
   }
 
-  // Trigger the existing update function
   const updateBtn = document.getElementById("update-btn");
   if (updateBtn && !updateBtn.classList.contains("active")) {
     purpleButtonToggle(updateBtn, ["Update", "Updating"]);
@@ -160,11 +153,9 @@ document.addEventListener("DOMContentLoaded", function () {
     checkForUpdatesOnStartup();
   }, 1000);
 });
-//change the styling of the purple buttons
 //element: the purple button element
 //label: the text labels of the button [not-active-label, active-label]
 function purpleButtonToggle(element, labels) {
-  //check for active class
   if (element.classList.contains("active")) {
     element.innerText = labels[0];
     element.classList.remove("active");
@@ -228,7 +219,6 @@ async function loadAllSettings() {
   return cachedSettings;
 }
 
-// Refresh the currently visible tab content after backend-triggered profile swaps
 window.refreshCurrentTabContent = async function () {
   try {
     // SSA Roller settings are profile data outside loadInputs; refresh them even
@@ -352,25 +342,20 @@ async function saveSettingValue(type, id, value) {
   return result.ok;
 }
 
-//save the setting
-//element
 //type: setting type, eg: profile, general
 async function saveSetting(ele, type) {
-  //apply element binding (only for checkboxes)
   if (ele.dataset && ele.dataset.inputBind) {
     const bindTargetId = ele.dataset.inputBind;
     const bindTarget = document.getElementById(bindTargetId);
     if (ele.checked) {
       bindTarget.checked = false;
-      try { await eel.saveProfileSetting(bindTargetId, false)(); } catch (e) { /* ignore */ }
+      try { await eel.saveProfileSetting(bindTargetId, false)(); } catch (e) {  }
     }
   }
   const id = ele.dataset && ele.dataset.settingId ? ele.dataset.settingId : ele.id;
   const value = ele.dataset && ele.dataset.settingId ? getInputValueFromElement(ele) : getInputValue(id);
-  // Enforce limits for specific settings before saving
   let valueToSave = value;
   if (type == "general" && (id === "max_cannon_attempts" || id === "cannon_hive_resync_attempts")) {
-    // Ensure numeric and clamp cannon retry settings.
     let n = parseInt(value, 10);
     const min = id === "cannon_hive_resync_attempts" ? 0 : 1;
     if (Number.isNaN(n)) n = min;
@@ -387,11 +372,10 @@ async function saveSetting(ele, type) {
       if (hiveResyncAttempts >= n) {
         hiveResyncAttempts = Math.max(0, n - 1);
         hiveResyncInput.value = hiveResyncAttempts;
-        try { await eel.saveGeneralSetting("cannon_hive_resync_attempts", hiveResyncAttempts)(); } catch (e) { /* ignore */ }
+        try { await eel.saveGeneralSetting("cannon_hive_resync_attempts", hiveResyncAttempts)(); } catch (e) {  }
       }
     }
     valueToSave = n;
-    // Update the displayed input to reflect clamped value
     const inputEl = document.getElementById(id);
     if (inputEl) inputEl.value = n;
   }
@@ -409,7 +393,6 @@ async function saveSetting(ele, type) {
   }
 
   if (type == "profile") {
-    // Refresh priority/drag-list highlights after profile setting changes
     try {
       loadAllSettings().then((settings) => {
         if (typeof refreshPriorityHighlights === "function") {
@@ -417,7 +400,6 @@ async function saveSetting(ele, type) {
         }
       });
     } catch (e) {
-      // ignore
     }
   }
 
@@ -675,7 +657,6 @@ function buildPriorityOrderFromContainer(container) {
   );
 }
 
-// Update enabled/disabled state for all drag items based on settings
 function refreshPriorityHighlights(settings) {
   if (!settings) return;
   const items = document.querySelectorAll('.drag-item[data-id]');
@@ -697,7 +678,6 @@ function refreshPriorityHighlights(settings) {
   });
 }
 
-//returns a object based on the settings
 //proprties: an array of property names
 //note: element corresponding to the property must have the same id as that property
 function generateSettingObject(properties) {
@@ -714,13 +694,11 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   const container = dragListElement.querySelector(".drag-list-container");
   if (!container) return;
 
-  // Reset priority search to avoid cached filters when reloading settings
   if (dragListElement.id === "task_priority_order") {
     const searchInput = document.getElementById("priority-search-input");
     if (searchInput) searchInput.value = "";
   }
 
-  // Clear existing items
   container.innerHTML = "";
 
   const isPriorityList = dragListElement.id === "task_priority_order";
@@ -729,11 +707,9 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     : { order: orderArray.slice() };
   const renderOrder = lockAnchors.order;
 
-  // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
     if (taskId.startsWith("gather_")) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      // Check if this field is enabled
       if (settings.fields_enabled && settings.fields) {
         for (let i = 0; i < settings.fields_enabled.length; i++) {
           if (settings.fields_enabled[i] && settings.fields[i] === fieldName) {
@@ -746,7 +722,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
 
     if (taskId.startsWith("collect_")) {
       const collectName = taskId.replace("collect_", "");
-      // Handle special cases
       if (collectName === "sprouts") {
         return settings.sprouts_enable || false;
       }
@@ -759,7 +734,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       if (collectName === "sticker_stack") {
         return settings.sticker_stack || false;
       }
-      // Regular collect items
       return settings[collectName] || false;
     }
 
@@ -777,7 +751,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       return settings[`${taskId.replace("badge_", "")}_badge`] || false;
     }
 
-    // Special tasks
     if (taskId === "mondo_buff") {
       return settings.mondo_buff || false;
     }
@@ -801,7 +774,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return false;
   }
 
-  // Helper function to get category
   function getCategory(taskId) {
     if (taskId.startsWith("gather_")) return "gather";
     if (taskId.startsWith("collect_")) return "collect";
@@ -811,7 +783,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return "special";
   }
 
-  // Helper function to get category badge
   function getCategoryBadge(category) {
     const badges = {
       gather: "GATHER",
@@ -824,18 +795,15 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return badges[category] || "";
   }
 
-  // Exposed so other code can update enabled/disabled states
   window._isTaskEnabledForSettings = (taskId, settingsObj) =>
     Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
 
-  // Create items in the specified order
   let questHeaderInserted = false;
   let planterHeaderInserted = false;
 
   renderOrder.forEach((taskId) => {
-    let taskName = taskId; // Default to taskId if not found in map
+    let taskName = taskId;
 
-    // Convert task ID to display name
     const displayNames = {
       gather_pine_tree: "Gather: Pine Tree",
       gather_sunflower: "Gather: Sunflower",
@@ -990,7 +958,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   });
 }
 
-//load fields based on the obj data
 eel.expose(loadInputs);
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
@@ -1001,13 +968,11 @@ function loadInputs(obj, save = "") {
     } else if (ele.className.includes("custom-select")) {
       setDropdownValue(ele, v);
     } else if (ele.className.includes("keybind-input")) {
-      // Handle keybind elements
       const keybind = normalizeKeybindString(v);
       ele.dataset.keybind = keybind;
       const displayText = keybind ? keybindDisplayText(keybind) : "Click to record";
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
-      // Handle drag list elements
       loadDragListOrder(ele, v, obj);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
@@ -1028,7 +993,6 @@ function loadInputs(obj, save = "") {
   }
 
   for (const [k, v] of Object.entries(obj)) {
-    // Specific logic for theme switching
     if (k === "gui_theme") {
       applyTheme(v);
     }
@@ -1039,7 +1003,6 @@ function loadInputs(obj, save = "") {
       if (boundEle !== ele) setInputElementValue(boundEle, v);
     });
 
-    //check if element exists
     if (!ele && !document.querySelector(`[data-setting-id="${k}"]`)) {
       continue;
     }
@@ -1048,19 +1011,16 @@ function loadInputs(obj, save = "") {
     eel.saveDictProfileSettings(obj);
   }
   loadCustomColors(obj);
-  // Update visibility of any dependent fields after loading inputs
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try { updateDependentFields(); } catch (e) {  }
 
   // Ensure the beta commit input is never pre-filled from saved settings
   try {
     const betaEl = document.getElementById("beta_commit_hash");
     if (betaEl) betaEl.value = "";
   } catch (e) {
-    // ignore
   }
 }
 
-// Show/hide inputs that depend on the 'return' dropdown value
 function updateDependentFields() {
   updateReturnDependentFields();
   updateScheduledRejoinDependentFields();
@@ -1072,7 +1032,7 @@ function updateDependentFields() {
 function updateReturnDependentFields() {
   const returnEle = document.getElementById("return");
   if (!returnEle) return;
-  const val = getDropdownValue(returnEle); // normalized lower-case value without emoji
+  const val = getDropdownValue(returnEle);
   const fallbackEle = document.getElementById("use_whirlwig_fallback");
   if (!fallbackEle) return;
   const form = fallbackEle.closest("form");
@@ -1109,13 +1069,7 @@ function updateScheduledRejoinDependentFields() {
   if (atTimeForm) atTimeForm.style.display = val === "daily" ? "flex" : "none";
   if (timeZoneForm) timeZoneForm.style.display = val === "daily" ? "flex" : "none";
 }
-/*
-=============================================
-Utils
-=============================================
-*/
 
-//utility to run after content has loaded
 //to be fired as a callback in ajax .load
 function textboxRestriction(ele, evt) {
   var charCode = evt.which ? evt.which : evt.keyCode;
@@ -1130,7 +1084,6 @@ function textboxRestriction(ele, evt) {
     //nothing goes in front of the minus sign, or "-2" could become "1-2"
     if (ele.value.startsWith("-") && ele.selectionStart === 0 && ele.selectionEnd === 0) return false;
     if (charCode == 46) {
-      //Check if the text already contains the . character
       if (ele.value.indexOf(".") === -1) {
         return true;
       } else {
@@ -1198,15 +1151,6 @@ function pickCustomColor(picker) {
   saveCustomColor(box);
 }
 
-//disable browser actions
-/*
-window.oncontextmenu = function(event) {
-    // block right-click / context-menu
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-};
-*/
 const keybindModifierOrder = ["Ctrl", "Alt", "Shift", "Cmd"];
 const keybindIds = [
   "start_keybind",
@@ -1365,9 +1309,7 @@ async function clearKeybind(elementId, event) {
   await saveKeybind(element, "");
 }
 
-// Function to check if current key combination matches a configured keybind
 function isConfiguredKeybind(event) {
-  // Get current keybinds from settings
   const startKeybind = normalizeKeybindString(
     document.getElementById("start_keybind")?.dataset.keybind
   );
@@ -1391,7 +1333,6 @@ function isConfiguredKeybind(event) {
 
   const currentComboString = keybindFromEvent(event);
 
-  // Check if it matches either configured keybind
   return (
     currentComboString === startKeybind ||
     currentComboString === pauseKeybind ||
@@ -1406,7 +1347,6 @@ window.addEventListener("keydown", (event) => {
   const key = event.key;
   const disabledKeys = ["F5", "F12"];
 
-  // Block specific browser shortcuts that don't interfere with macro
   if (disabledKeys.includes(key)) {
     event.preventDefault();
     event.stopPropagation();
@@ -1441,11 +1381,6 @@ document.addEventListener("keydown", (event) => {
   target.blur();
 });
 
-/*
-=============================================
-Custom Select
-=============================================
-*/
 dropdownOpen = false;
 function isMultiSelectDropdown(ele) {
   return ele?.dataset?.multiple === "true";
@@ -1481,7 +1416,6 @@ function normalizeDropdownMultiValue(value) {
           return parsed.map(normalizeDropdownOptionValue).filter((item) => item !== "");
         }
       } catch (e) {
-        // fall through and treat as scalar
       }
     }
     if (trimmed.includes(",")) {
@@ -1516,7 +1450,7 @@ function updateMultiDropdownDisplay(parentEle, values) {
 
   selectEle.dataset.value = JSON.stringify(normalizedValues);
   selectEle.innerHTML = selectedLabels.length ? selectedLabels.join(", ") : "None";
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try { updateDependentFields(); } catch (e) {  }
 }
 
 //pass an optionEle to set the select-area
@@ -1537,16 +1471,12 @@ function updateDropDownDisplay(optionEle) {
     updateMultiDropdownDisplay(parentEle, nextValues);
     return;
   }
-  //set the data-value attribute of the select
   const selectEle = parentEle.children[0].children[0];
   selectEle.dataset.value = optionEle.dataset.value;
-  //set the display to match the option
   selectEle.innerHTML = optionEle.innerHTML;
   selectEle.title = "";
-  // Ensure dependent fields reflect this change
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try { updateDependentFields(); } catch (e) {  }
 }
-//document click event
 function dropdownClicked(event) {
   const target = event.target;
   if (!target) {
@@ -1563,7 +1493,7 @@ function dropdownClicked(event) {
   if (selectArea) {
     const parent = selectArea.parentElement;
     const optionsEle = parent.children[1].children[0];
-    closeAllDropdowns(optionsEle); //close all other dropdowns
+    closeAllDropdowns(optionsEle);
     if (dropdownOpen !== optionsEle) {
       dropdownOpen = optionsEle;
       optionsEle.style.display = "block";
@@ -1591,7 +1521,7 @@ function dropdownClicked(event) {
       const height = optionsEle.getBoundingClientRect().height;
       const y = optionsEle.getBoundingClientRect().top;
       if (height + y > window.innerHeight && y > height) {
-        parent.style.transform = "rotate(180deg)"; //render the dropdown menu above
+        parent.style.transform = "rotate(180deg)";
         optionsEle.style.transform = "rotate(180deg)";
         selectArea.style.transform = "rotate(180deg)";
       }
@@ -1656,9 +1586,8 @@ function setDropdownValue(ele, value) {
   selectEle.dataset.value = value;
   selectEle.textContent = options.length ? `${value} (not found)` : String(value);
   selectEle.title = options.length ? "This saved value isn't one of the options. Choose one to replace it." : "";
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try { updateDependentFields(); } catch (e) {  }
 }
-//close all other dropdown menus
 //if ele is undefined, close all menus
 function closeAllDropdowns(ele) {
   Array.from(document.getElementsByClassName("select-menu")).forEach((x) => {
@@ -1686,7 +1615,6 @@ document.addEventListener("click", dropdownClicked);
 document.addEventListener("mouseover", dropdownHover);
 document.addEventListener("mouseout", dropdownHoverLeave);
 
-// Keybind recording functionality
 let keybindRecording = false;
 // clear a flag left on if the page reloaded mid-recording
 if (window.eel) eel.setKeybindRecording(false);
@@ -1710,14 +1638,11 @@ function startKeybindRecording(elementId) {
   element.querySelector(".keybind-display").textContent =
     "Press key combination... (Backspace/Delete to clear)";
 
-  // Reset sequence
   keybindSequence = [];
 
-  // Add event listeners for key recording
   document.addEventListener("keydown", handleKeybindKeyDown);
   document.addEventListener("keyup", handleKeybindKeyUp);
 
-  // Add click listener to stop recording if user clicks elsewhere
   setTimeout(() => {
     document.addEventListener("click", handleKeybindClickOutside);
   }, 100);
@@ -1733,15 +1658,12 @@ function handleKeybindClickOutside(event) {
   }
 }
 
-// Function to update all keybind displays in real time
 async function updateKeybindDisplay() {
   try {
-    // Update start button text using the existing function from home.js
     if (typeof updateStartButtonText === "function") {
       await updateStartButtonText();
     }
 
-    // Also update the button text directly as fallback
     const settings = await loadAllSettings();
     const startKey = settings.start_keybind ?? "F1";
     const pauseKey = settings.pause_keybind ?? "F2";
@@ -1755,7 +1677,6 @@ async function updateKeybindDisplay() {
       startButton.textContent = `Start [${startKey || "Not set"}]`;
     }
 
-    // Update keybind input field displays
     const startKeybindElement = document.getElementById("start_keybind");
     const pauseKeybindElement = document.getElementById("pause_keybind");
     const stopKeybindElement = document.getElementById("stop_keybind");
@@ -1805,7 +1726,6 @@ async function updateKeybindDisplay() {
         autoGiftedBasicBeeStartKey ? keybindDisplayText(autoGiftedBasicBeeStartKey) : "Click to record";
     }
   } catch (error) {
-    // Silently handle errors
   }
 }
 
@@ -1823,7 +1743,6 @@ function stopKeybindRecording() {
   currentKeybindElement = null;
   keybindSequence = [];
 
-  // Remove event listeners
   document.removeEventListener("keydown", handleKeybindKeyDown);
   document.removeEventListener("keyup", handleKeybindKeyUp);
   document.removeEventListener("click", handleKeybindClickOutside);
@@ -1845,12 +1764,10 @@ function handleKeybindKeyDown(event) {
     return;
   }
 
-  // Add to sequence if not already present
   if (!keybindSequence.includes(keyName)) {
     keybindSequence.push(keyName);
   }
 
-  // Update display
   const displayText = sortKeybindKeys(keybindSequence).join(" + ");
   currentKeybindElement.querySelector(".keybind-display").textContent =
     displayText;
@@ -1881,15 +1798,9 @@ function handleKeybindKeyUp(event) {
   event.preventDefault();
   event.stopPropagation();
 
-  // Finalize the keybind when any key is released
   finalizeKeybind();
 }
 
-/*
-=============================================
-Image Zoom Functionality
-=============================================
-*/
 
 let zoomLevel = 1;
 let zoomModal = null;
@@ -1902,7 +1813,6 @@ let translateX = 0;
 let translateY = 0;
 
 function initializeImageZoom() {
-  // Create zoom modal if it doesn't exist
   if (!zoomModal) {
     zoomModal = document.createElement("div");
     zoomModal.id = "zoom-modal";
@@ -1993,14 +1903,12 @@ function initializeImageZoom() {
     zoomModal.appendChild(imageContainer);
     zoomModal.appendChild(controlsContainer);
 
-    // Track mouse position for scroll wheel zoom
     imageContainer.addEventListener("mousemove", (e) => {
       const rect = imageContainer.getBoundingClientRect();
       mouseX = e.clientX - rect.left;
       mouseY = e.clientY - rect.top;
     });
 
-    // Scroll wheel zoom (mouse position based)
     imageContainer.addEventListener("wheel", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -2008,14 +1916,12 @@ function initializeImageZoom() {
       zoomImageAtMouse(delta, e.clientX, e.clientY);
     });
 
-    // Close on background click
     zoomModal.onclick = (e) => {
       if (e.target === zoomModal) {
         closeZoomModal();
       }
     };
 
-    // Close on Escape key
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && zoomModal.style.display === "block") {
         closeZoomModal();
@@ -2025,7 +1931,6 @@ function initializeImageZoom() {
     document.body.appendChild(zoomModal);
   }
 
-  // Add click handlers to all zoomable images
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("zoomable-image")) {
       e.preventDefault();
@@ -2048,7 +1953,6 @@ function openZoomModal(imageSrc) {
   zoomModal.style.display = "block";
   document.body.style.overflow = "hidden";
 
-  // Reset transform origin to center
   zoomedImage.style.transformOrigin = "center center";
 }
 
@@ -2067,21 +1971,17 @@ function zoomImageAtMouse(factor, clientX, clientY) {
   const containerCenterX = rect.left + rect.width / 2;
   const containerCenterY = rect.top + rect.height / 2;
 
-  // Get mouse position relative to container center
   const mouseOffsetX = clientX - containerCenterX;
   const mouseOffsetY = clientY - containerCenterY;
 
-  // Calculate new zoom level
   const newZoomLevel = zoomLevel * factor;
   const clampedZoom = Math.max(0.5, Math.min(newZoomLevel, 5));
 
-  if (clampedZoom === zoomLevel) return; // No change if at limits
+  if (clampedZoom === zoomLevel) return;
 
-  // Calculate the zoom point relative to the image center
   // We need to adjust translate to keep the point under the mouse fixed
   const zoomRatio = clampedZoom / zoomLevel;
 
-  // Adjust translate to zoom towards mouse position
   translateX = translateX * zoomRatio - mouseOffsetX * (zoomRatio - 1);
   translateY = translateY * zoomRatio - mouseOffsetY * (zoomRatio - 1);
 
@@ -2093,7 +1993,6 @@ function zoomImageCentered(factor) {
   const newZoomLevel = zoomLevel * factor;
   zoomLevel = Math.max(0.5, Math.min(newZoomLevel, 5));
 
-  // For centered zoom, reset translate
   translateX = 0;
   translateY = 0;
   zoomedImage.style.transformOrigin = "center center";
@@ -2112,7 +2011,6 @@ function resetZoom() {
   updateImageTransform();
 }
 
-// Initialize zoom when DOM is ready
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", initializeImageZoom);
 } else {

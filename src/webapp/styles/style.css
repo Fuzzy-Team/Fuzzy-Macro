@@ -1,4 +1,3 @@
-/* Utility classes for layout and spacing */
 .flex-row {
   display: flex;
   flex-direction: row;
@@ -57,7 +56,6 @@
   display: none !important;
 }
 
-/* New Modern Dark Theme for Fuzzy Macro */
 @font-face {
   font-family: "Poppins";
   font-weight: 400;
@@ -175,7 +173,6 @@
   --primary-rgb: 207, 32, 19;
 }
 
-/* Beesmas: winter blue with a candy-cane accent and a light snowfall */
 [data-theme="beesmas"] {
   --background: #0d1f3c;
   --surface: #15305a;
@@ -242,7 +239,6 @@ select:focus {
   outline: none;
 }
 
-/* Layout - defined in index.html structure */
 .app-container {
   display: flex;
   width: 100%;
@@ -287,7 +283,6 @@ select:focus {
   box-sizing: border-box;
 }
 
-/* Sidebar bottom: version, update button and update progress */
 .update-slot {
   margin-top: auto;
   padding: 1rem;
@@ -322,7 +317,6 @@ select:focus {
   flex-direction: column;
 }
 
-/* Sidebar Styling */
 .sidebar-list {
   display: flex;
   flex-direction: column;
@@ -354,7 +348,6 @@ select:focus {
   font-weight: 600;
 }
 
-/* Sub-nav bar (tabs inside main content) */
 .sub-nav-bar {
   display: flex;
   flex-wrap: wrap;
@@ -439,7 +432,6 @@ select:focus {
   margin-left: auto;
 }
 
-/* Planters: the slider sits at the top right, the settings below, export and import under them */
 .planters-page > .sub-nav-bar {
   justify-content: flex-end;
 }
@@ -482,7 +474,6 @@ select:focus {
   font-size: 1.02rem;
 }
 
-/* Gather fields: the + button adds one, the x on a field tab removes it */
 .gather-add-field {
   display: flex;
   gap: 0.35rem;
@@ -746,7 +737,6 @@ select:focus {
   display: block;
 }
 
-/* Icon filters for active state handling via CSS class if needed */
 .sidebar-item img {
   width: 20px;
   height: 20px;
@@ -762,10 +752,8 @@ select:focus {
   opacity: 1;
 }
 
-/* Content Areas */
 .content {
   display: none;
-  /* Controlled by JS */
   flex-direction: column;
   width: 100%;
   animation: fadeIn 0.3s ease;
@@ -793,7 +781,6 @@ select:focus {
   }
 }
 
-/* Containers */
 .standard-container {
   background-color: var(--surface);
   border: 1px solid var(--border);
@@ -830,7 +817,6 @@ select:focus {
   margin-bottom: 0.5rem;
 }
 
-/* Components */
 .purple-button {
   background-color: var(--primary);
   color: var(--on-primary);
@@ -988,7 +974,6 @@ select:focus {
 
 .purple-button.active {
   background-color: #f04747;
-  /* Stop button color */
   color: white;
 }
 
@@ -1176,7 +1161,6 @@ select:focus {
 
 .textbox {
   background-color: var(--textbox-bg);
-  /* Slightly lighter than surface */
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem;
@@ -1194,7 +1178,6 @@ select:focus {
   border-color: #cf2013;
 }
 
-/* Custom theme colour picker, beside its hex textbox */
 .color-swatch {
   width: 2.2rem;
   height: 2.2rem;
@@ -1210,7 +1193,6 @@ select:focus {
   outline-offset: 2px;
 }
 
-/* Custom Select */
 .custom-select {
   cursor: pointer;
   position: relative;
@@ -1276,7 +1258,6 @@ select:focus {
   transition: transform 0.2s;
 }
 
-/* Modal (Import/Export) Styling */
 .modal-overlay {
   display: none;
   position: fixed;
@@ -1368,7 +1349,6 @@ select:focus {
 
 .btn-confirm:hover { background: var(--primary-hover); }
 
-/* Checkbox */
 .checkbox-container {
   display: flex;
   align-items: center;
@@ -1573,7 +1553,6 @@ select:focus {
   width: 100%;
 }
 
-/* Drag List */
 .drag-list {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1668,7 +1647,6 @@ select:focus {
   color: var(--text-dim);
 }
 
-/* Category badges */
 .category-badge {
   padding: 0.2rem 0.5rem;
   border-radius: 3px;
@@ -1708,7 +1686,6 @@ select:focus {
 }
 
 
-/* Specific Pages */
 #home-parent {
   display: flex;
   flex-direction: column;
@@ -1762,7 +1739,6 @@ select:focus {
   font-size: 0.85rem;
 }
 
-/* Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
 }
@@ -1780,7 +1756,6 @@ select:focus {
   background: #555;
 }
 
-/* Ensure images in standard-container align well (like in Boost page) */
 .standard-container img {
   vertical-align: middle;
 }
@@ -1793,7 +1768,6 @@ select:focus {
   margin-right: 0.3rem;
 }
 
-/* Specific sizing for icons in dropdowns and labels */
 .custom-select .option img,
 .standard-container label img {
   width: 18px;
@@ -1859,7 +1833,6 @@ select:focus {
   border-radius: 8px;
 }
 
-/* Planter timers */
 #planter-timers-container {
   display: none;
 }
@@ -2030,7 +2003,6 @@ select:focus {
   display: none;
 }
 
-/* Drag Action Buttons */
 .drag-actions {
   margin-left: auto;
   display: flex;
@@ -2058,7 +2030,6 @@ select:focus {
   transform: scale(0.98);
 }
 
-/* Profile Management Styles */
 .profile-card {
   background: var(--surface);
   border-radius: 8px;
@@ -2122,7 +2093,6 @@ select:focus {
   font-weight: 500;
 }
 
-/* Profile Inputs */
 .profile-input {
   background-color: var(--textbox-bg);
   border: 1px solid var(--border);
@@ -2139,7 +2109,6 @@ select:focus {
   border-color: var(--primary);
 }
 
-/* Profile Buttons */
 .profile-btn {
   border: none;
   border-radius: 4px;
@@ -2185,7 +2154,6 @@ select:focus {
   background-color: #72767d;
 }
 
-/* Modal styling overrides */
 #import-profile-modal>div {
   background-color: var(--surface) !important;
   border-color: var(--border) !important;
@@ -2243,7 +2211,6 @@ select:focus {
 }
 
 
-/* Blender craft queue */
 /* the layout changes with the room the queue has, which depends on the sidebar */
 .blender-queue-box {
   container-type: inline-size;

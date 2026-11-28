@@ -1,4 +1,3 @@
-# BambDupe
 # Width is the source's reps; size and inverted movement keys are not used.
 
 def move(distance, *keys):
@@ -39,7 +38,7 @@ def bamb_dupe_move(distance, *keys):
 
 
 def bamb_moves(reps):
-    D, M = "D", "M"   # DupeMove, MoveCharacter
+    D, M = "D", "M"
     return (
         (D, 3, "w"),
         (D, 4.57, "a"), (D, 4.14, "a", "s"), (D, 10.5 + reps, "s"), (D, 2.5, "w"),
@@ -78,7 +77,7 @@ if not globals().get("bamb_started"):
     for _ in range(4):
         if self.checkPauseAndWait():
             break
-        self.keyboard.press(rotup, 0.017)  # Camera tap hold: 17 ms.
+        self.keyboard.press(rotup, 0.017)
     bamb_started = True
 
 for kind, distance, *keys in bamb_moves(width):

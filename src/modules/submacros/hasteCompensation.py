@@ -15,7 +15,6 @@ class HasteCompensationRevamped():
         self.bearMorphs = []
         self.hasteBitmap = Image.new('RGBA', (10, 1), '#f0f0f0ff')
         self.melodyBitmap = Image.new('RGBA', (3, 2), '#2b2b2bff')
-        #Natro's oil and super smoothie buff icons (one-pixel colour strips)
         self.oilBitmap = self._loadNatroBuffBitmap("iVBORw0KGgoAAAANSUhEUgAAABQAAAABBAMAAAAsvJMWAAAALVBMVEVKRDlNRjlXTTpgVDtwXjhzXzV5ZDaDaziefjutiT3Gm0LWp0XsuEv8xE/+xlCsCySdAAAAFklEQVR4AQELAPT/AO7bl1MQACRorO4cdQTqnFFEXAAAAABJRU5ErkJggg==")
         self.smoothieBitmap = self._loadNatroBuffBitmap("iVBORw0KGgoAAAANSUhEUgAAABgAAAABBAMAAAA2gHOYAAAAMFBMVEVKRDlKRTlYTjpjVjtvXjh1YDV2YTV5YzeNcjmkgzywiz3PokTotUr0vk36w0/+xlDRVtQJAAAAGElEQVR4AQENAPL/AP7JcxAAAAACRWir3x4xBISoIvpcAAAAAElFTkSuQmCC")
 
@@ -25,8 +24,6 @@ class HasteCompensationRevamped():
 
             self.hastePlus = Image.open("./images/buffs/haste+-retina.png").convert('RGBA')
         else:
-            #base64 images taken directly from natro macro
-            #https://github.com/NatroTeam/NatroMacro/blob/main/lib/Walk.ahk
 
             self.bearMorphs.append(bitmap_matcher.create_bitmap_from_base64("iVBORw0KGgoAAAANSUhEUgAAAAwAAAABBAMAAAAYxVIKAAAAD1BMVEUwLi1STEihfVWzpZbQvKTt7OCuAAAAEklEQVR4AQEHAPj/ACJDEAE0IgLvAM1oKEJeAAAAAElFTkSuQmCC"))
             self.bearMorphs.append(bitmap_matcher.create_bitmap_from_base64("iVBORw0KGgoAAAANSUhEUgAAAA4AAAABBAMAAAAcMII3AAAAFVBMVEUwLi1TTD9lbHNmbXN5enW5oXHQuYJDhTsuAAAAE0lEQVR4AQEIAPf/ACNGUQAVZDIFbwFmjB55HwAAAABJRU5ErkJggg=="))
@@ -74,7 +71,6 @@ class HasteCompensationRevamped():
             self.robloxWindow.mw, 48,
         )
 
-    #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
         haste = 0
@@ -88,15 +84,12 @@ class HasteCompensationRevamped():
             if not res:
                 break
             x = res[0]
-            #can't find melody, so its haste
             if not bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2):
                 if hasteX is None:
                     hasteX = res[0]
                 hasteIcons += 1
-            #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
 
-        #haste found, get count
         if hasteIcons:
             for i, img in enumerate(self.countBitmaps):
                 res = bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=38*self.robloxWindow.multi, variance=0)
@@ -107,7 +100,6 @@ class HasteCompensationRevamped():
                 haste = 1
             
         
-        #search for bear morphs
         bearmorphSpeed = 0
         for img in self.bearMorphs:
             if bitmap_matcher.find_bitmap_cython(screen, img, variance=30):
@@ -117,7 +109,6 @@ class HasteCompensationRevamped():
         #a second haste icon is Coconut Haste, which adds 10 flat movespeed
         coconutHasteSpeed = 10 if hasteIcons >= 2 else 0
 
-        #search for haste+
         hastePlus = bool(bitmap_matcher.find_bitmap_cython(screen, self.hastePlus, variance=20 if self.robloxWindow.isRetina else 2))
         #haste+ doubles movespeed; it is not another 10 haste stacks
         speedMultiplier = 2 if hastePlus else 1
@@ -129,7 +120,5 @@ class HasteCompensationRevamped():
         if bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=buffVariance):
             speedMultiplier *= 1.25
             
-        #print(end_time-start_time)
-        #print(f"{(self.baseMoveSpeed + bearmorphSpeed) * (1 + (0.1 * haste))} --- {self.baseMoveSpeed}, {haste}")
         
         return (self.baseMoveSpeed + bearmorphSpeed + coconutHasteSpeed) * (1 + (0.1 * haste)) * speedMultiplier

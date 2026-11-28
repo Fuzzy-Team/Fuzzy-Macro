@@ -357,7 +357,6 @@ class QuestMixin:
         return completed
 
     def toggleQuest(self):
-        #click quest icon
         mouse.moveTo(self.robloxWindow.mx+(80), self.robloxWindow.my+(113))
         time.sleep(0.1)
         mouse.moveBy(0,3)
@@ -448,7 +447,6 @@ class QuestMixin:
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         self.questObservations[questGiver] = None
-        #map quest giver to a shorthand form for ocr searching
         questGiverShort = {
             "polar bear": "polar",
             "bucko bee": "bucko",
@@ -789,12 +787,10 @@ class QuestMixin:
             chunks.sort(key=lambda item: item["y"])
             return titleScreen, displayScreen, parseScreen, chunks, bool(sectionEnd)
 
-        #sanity check
         if not questGiver in questGiverShort:
             raise Exception(f"Unknown Quest Giver: {questGiver}")
         
         def screenshotQuest(screenshotHeight, mode = "gray"):
-            #Take a screenshot of the quest page
             mode = mode.lower()
             if mode == "rgba":
                 screenshotFunction = mssScreenshotPillowRGBA
@@ -858,7 +854,6 @@ class QuestMixin:
             mouse.moveTo(self.robloxWindow.mx+(312), self.robloxWindow.my+(200))
 
         def scrollToTop():
-            #stop scrolling when the quest page remains unchanged
             listEnd = ListEnd()
             for _ in range(200):
                 if is_stopped():
@@ -881,7 +876,6 @@ class QuestMixin:
             mouse.scroll(direction, True)
             time.sleep(0.06)
             self.questMenuStep -= direction
-        #scroll down, note the best match
         if manageQuestUi:
             sleep(0.4)
         questTitle = None
@@ -1054,8 +1048,6 @@ class QuestMixin:
             def cleanBrownObjectiveText(textChunk):
                 import re
 
-                # Brown Bear objectives are detected from title-like bitmaps in
-                # Natro. For OCR, remove status words before mapping the action.
                 return re.split(r'\bcomplete\b', textChunk, maxsplit=1, flags=re.IGNORECASE)[0].strip()
 
             def brownObjectivesNamedInText(textChunk):
@@ -1205,7 +1197,6 @@ class QuestMixin:
                     "light blue",
                     imagePath=questImgPath
                 )
-            # record the detected quest title for external callers
             try:
                 if not hasattr(self, '_last_quest_title'):
                     self._last_quest_title = {}
@@ -1223,8 +1214,6 @@ class QuestMixin:
             return self.recordQuestObjectives(questGiver, questTitle, titleObjectives,
                 [observedStatuses.get(objective, "unknown") for objective in titleObjectives])
 
-        #quest title found, now find the objectives
-        # record the detected quest title for external callers
         try:
             if not hasattr(self, '_last_quest_title'):
                 self._last_quest_title = {}
@@ -1235,11 +1224,9 @@ class QuestMixin:
         objectives = list(quest_data[questGiver][questTitle])
         maxObjectiveScanHeight = int(((len(objectives) * 110) + 60) * self.robloxWindow.multi)
 
-        #merge the texts into chunks. Using those chunks, compare it with the known objectives
         #assume that the merging is done properly, so 1st chunk = 1st objective
         titleScreenFull = screen
         screen = cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)
-        #crop it just above the quest title
         screen = screen[questTitleYPos: , : ]
         screenOriginal = np.copy(screen)
 
@@ -1250,13 +1237,11 @@ class QuestMixin:
         lower = np.array([c - cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
-        #create a mask for the target color
         cropMask = cv2.inRange(screen, lower, upper)
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
         endIndex = 0
 
-        #start searching for the start and end y points of the quest title
         #if it can't find the title bar in the first y pixels, stop the search
         #in some cases, the questTitleYPos already crops below the quest title
         maxHeight = 20*self.robloxWindow.multi
@@ -1264,14 +1249,11 @@ class QuestMixin:
             if i > maxHeight and startIndex is None:
                 break
             if hasColor and startIndex is None:
-                #found the starting point of the first quest title area
                 startIndex = i
             elif not hasColor and startIndex is not None:
-                #found the ending point of the quest title area
                 endIndex = i
                 break
         
-        #crop
         if endIndex:
             screen = screen[endIndex:, :]
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
@@ -1282,7 +1264,6 @@ class QuestMixin:
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
 
-        #convert to grayscale
         screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
         img = cv2.inRange(screenGray, 0, 50)
         img = cv2.GaussianBlur(img, (5, 5), 0)
@@ -1293,7 +1274,6 @@ class QuestMixin:
 
         contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-        #filter out the contour sizes
         minArea = 4000*self.robloxWindow.multi       #too small = noise
         maxArea = 40000*self.robloxWindow.multi     #too big = background or large UI elements
         maxHeight = 75*self.robloxWindow.multi       #cap height to filter out title bar
@@ -1471,10 +1451,9 @@ class QuestMixin:
             i = 0
             for _, contour in indexedContours:
                 x, y, w, h = cv2.boundingRect(contour)
-                #check if contour meets size requirements
                 area = w*h
                 if area < minArea or area > maxArea or h > maxHeight:
-                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1) #draw a yellow bounding box
+                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1)
                     continue
                 textImg =  Image.fromarray(screen[y:y+h, x:x+w])
                 textChunk = []
@@ -1485,7 +1464,6 @@ class QuestMixin:
                 if logDetection:
                     print(textChunk)
 
-                #detect amount of items to feed
                 # A missing row shifts the later contours up, so only read a feed
                 # quantity from the row this contour's text identifies (or from
                 # the position when every row was detected).
@@ -1513,16 +1491,15 @@ class QuestMixin:
                 if not objectiveTextShowsIncompleteProgress(textChunk) and re.search(r"\bcomplete(?:d)?\b", completionText, re.IGNORECASE):
                     observeRow(i, completionText, "complete", bottomIsQuestEnd or y + h < screen.shape[0])
                     completedObjectives.append(objectives[i])
-                    color = (0, 255, 0)  #green
+                    color = (0, 255, 0)
                 elif objectiveTextShowsIncompleteProgress(textChunk):
                     observeRow(i, completionText, "incomplete")
                     incompleteObjectives.append(objectives[i])
-                    color = (0, 0, 255)  #red
+                    color = (0, 0, 255)
                 else:
                     incompleteObjectives.append(objectives[i])
-                    color = (0, 0, 255)  #red
+                    color = (0, 0, 255)
                 
-                #draw bounding boxes and add the quest text
                 drawY = y+endIndex
                 if logDetection:
                     print(drawY)
@@ -1615,7 +1592,6 @@ class QuestMixin:
     def clickdialog(self, mustFindDialog=False):
         if is_stopped():
             return
-        # Find dialog image and compute a click/sample location
         dialogImgRef = self.adjustImage("./images/menu", "dialog")
         x = self.robloxWindow.mw // 2
         y = int(self.robloxWindow.mh * 2 / 3)
@@ -1632,7 +1608,6 @@ class QuestMixin:
             xr = 0
             yr = int(self.robloxWindow.mh * 0.83) - y - 12
 
-        # Adaptive sample size based on window size (try both small and larger samples)
         sample_w = max(40, min(160, int(self.robloxWindow.mw * 0.06)))
         sample_h = max(40, min(160, int(self.robloxWindow.mh * 0.06)))
 
@@ -1649,7 +1624,6 @@ class QuestMixin:
             try:
                 return average_hash(mssScreenshot(px, py, w, h))
             except Exception:
-                # fallback to a very small safe capture
                 try:
                     return average_hash(mssScreenshot(self.robloxWindow.mx + self.robloxWindow.mw // 2, self.robloxWindow.my + self.robloxWindow.mh // 2, 10, 10))
                 except Exception:
@@ -1660,7 +1634,6 @@ class QuestMixin:
         time.sleep(0.12)
         baseline = screenshotDialog()
 
-        # Move to dialog click point and click repeatedly until a stable visible change is detected
         mouse.moveTo(self.robloxWindow.mx + (self.robloxWindow.mw // 2), self.robloxWindow.my + (y + yr - 20))
         change_threshold = 30
         for _ in range(80):
@@ -1688,8 +1661,7 @@ class QuestMixin:
         # completed, so report failure.
         if is_stopped():
             return False
-        #player submitted a quest, then get a new one
-        if True: #submitQuest:
+        if True:
             sleep(1)
             if is_stopped(): return
             self.keyboard.press("e")

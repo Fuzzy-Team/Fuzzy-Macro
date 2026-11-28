@@ -98,7 +98,6 @@ class ReportMixin:
             currMin = datetime.now().minute
             currSec = datetime.now().second
 
-            #check if its time to send hourly report
             if currMin == 0 and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
                 self.lastHourlyReport = time.time()
@@ -121,7 +120,6 @@ class ReportMixin:
                         except Exception:
                             self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
 
-                    #add to history
                     try:
                         history = settingsManager.loadUserLiteral("hourly_report_history.txt")
                     except (SyntaxError, ValueError):
@@ -134,7 +132,6 @@ class ReportMixin:
                         "date": str(datetime.today().date()),
                         "honey": hourlyReportData["honey_per_min"][-1] - hourlyReportData["honey_per_min"][0]
                     }
-                    #max 5 objs
                     if len(history) > 4:
                         history.pop(-1)
                     history.insert(0,historyObj)
@@ -152,7 +149,6 @@ class ReportMixin:
                 except virtual_display.DisplayError:
                     return
 
-            #Hourly report
             if self.status.value != "rejoining":
                 #instead of using time.sleep, we want to run the code at the start of the min
                 if currMin != self.prevMin:
@@ -164,7 +160,6 @@ class ReportMixin:
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
 
-            # Item monitor: loot toast detection
             if (
                 self.setdat.get("item_monitor", True)
                 and self.status.value != "rejoining"
@@ -237,7 +232,6 @@ class ReportMixin:
                                 self.buffDetector.getBuffQuantityFromImgTight(buffImg)
                             )
                         x += 44*self.multi
-                #print(bd.detectBuffColorInImage(screen, 0xff242424, variation=12, minSize=(3*2,2*2), show=True))
 
                 if any(buff in monitoredBuffs for buff in ("blue_boost", "red_boost", "white_boost")):
                     x = screen.shape[1]

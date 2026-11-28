@@ -1,7 +1,3 @@
-#Ahk code converted by Fuzzy Macro
-
-
-#auryn gathering path
 auryndelay=175
 for i in range(width):
 	#infinity
@@ -47,7 +43,6 @@ for i in range(width):
 	self.keyboard.keyDown(tcfbkey, False)
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2*1.4)
 	self.keyboard.keyUp(afclrkey, False)
-	#flip!!
 	#move to other side (half circle)
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2)
 	self.keyboard.keyDown(tclrkey, False)
@@ -58,7 +53,6 @@ for i in range(width):
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2*1.4)
 	self.keyboard.keyUp(tclrkey, False)
 	self.keyboard.keyUp(afcfbkey, False)
-	#pause here
 	sleep(0.05)
 	#reverse infinity
 	self.keyboard.keyDown(afcfbkey, False)
@@ -103,7 +97,6 @@ for i in range(width):
 	self.keyboard.keyDown(afcfbkey, False)
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2*1.4)
 	self.keyboard.keyUp(tclrkey, False)
-	#flip!!
 	#move to other side (half circle)
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2)
 	self.keyboard.keyDown(afclrkey, False)

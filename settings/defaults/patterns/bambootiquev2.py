@@ -1,6 +1,3 @@
-# Ahk code converted by Fuzzy Macro
-
-# Scale movement for the configured field size and use the macro's keyboard API.
 if sizeword.lower() == "xs":
     size = 0.25
 elif sizeword.lower() == "s":
@@ -19,14 +16,12 @@ backkey = afcfbkey
 leftkey = tclrkey
 rightkey = afclrkey
 
-# lemme cook
 nm_walk(rightkey, 8 * size)
 nm_walk(fwdkey, 5 * size)
 nm_walk(backkey, 1 * size)
 nm_walk(leftkey, 3 * size)
 nm_walk(backkey, 4 * size)
 for i in range(width):
-	# going
 	nm_walk(fwdkey, 8 * size)
 	nm_walk(leftkey, 2 * size)
 	nm_walk(backkey, 8 * size)

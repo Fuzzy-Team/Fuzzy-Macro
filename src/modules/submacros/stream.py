@@ -242,11 +242,9 @@ class cloudflaredStream:
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
 
-        #enable garbage collection
         gc.enable()
         gc.set_threshold(700, 10, 5)
 
-        #get the cloudflared path
         paths = [
             shutil.which("cloudflared"),
             "/opt/homebrew/bin/cloudflared",
@@ -284,13 +282,11 @@ class cloudflaredStream:
 
         fps_history.append(now)
         
-        # Calculate FPS over recent history
         if len(fps_history) >= 10:
             time_diff = fps_history[-1] - fps_history[0]
-            if time_diff > 0:  # Avoid division by zero
+            if time_diff > 0:
                 self.current_fps = (len(fps_history) - 1) / time_diff
         
-        # Adjust quality if enabled and we have enough data
         if self.adaptive_quality and len(fps_history) >= 30:
             self._adjust_quality()
     
@@ -322,7 +318,7 @@ class cloudflaredStream:
                     yield from self.generateFrames()
                 except Exception as e:
                     print(f"Frame generation error: {e}. Restarting capture...")
-                    time.sleep(0.5)  # Brief pause before restart
+                    time.sleep(0.5)
                     restart_count += 1
                     self.restart_count += 1
         finally:
@@ -357,13 +353,11 @@ class cloudflaredStream:
                         monitor = {"left": x, "top": y, "width": 1920, "height": 1080}
                     screen = np.array(sct.grab(monitor), dtype=np.uint8)
                     
-                    #resolution scaling if needed
                     if self.resolution < 1.0:
                         h, w = screen.shape[:2]
                         new_h, new_w = int(h * self.resolution), int(w * self.resolution)
                         screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
                     
-                    #drop alpha channel
                     screen = screen[:, :, :3]
 
                     with self.frame_condition:
@@ -379,11 +373,9 @@ class cloudflaredStream:
     def generateFrames(self):
         self.start_capture_thread()
         
-        #timing variables
         frame_interval = 1.0 / self.target_fps
         frames_since_gc = 0
         
-        #JPEG encoding parameters
         encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality,
                        int(cv2.IMWRITE_JPEG_OPTIMIZE), 1]
         
@@ -403,7 +395,6 @@ class cloudflaredStream:
                     time.sleep(sleep_time - 0.001)  #slightly less to account for processing
                 continue
             
-            #get the latest frame if this viewer has not sent it yet
             with self.frame_condition:
                 frame = self.frame_buffer
                 if frame is None or frame is last_frame_obj:
@@ -417,7 +408,6 @@ class cloudflaredStream:
                 frame = frame.copy()
             
             try:
-                #update timing and counters
                 last_frame_time = time.time()
                 self.frame_count += 1
                 frames_since_gc += 1
@@ -425,16 +415,13 @@ class cloudflaredStream:
                 #update FPS for /stats from this viewer's own frame history
                 self.update_fps(fps_history)
                 
-                #apply quality changes to this frame
                 encode_param[1] = int(self.jpeg_quality)
                 
-                #encode frame
                 ret, buffer = cv2.imencode('.jpg', frame, encode_param)
                 
                 if not ret:
                     continue
                 
-                #yield frame
                 frame_data = buffer.tobytes()
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_data + b'\r\n')
@@ -443,14 +430,12 @@ class cloudflaredStream:
                 buffer = None
                 frame_data = None
                 
-                #garbage collection
                 if frames_since_gc >= 180:
                     gc.collect()
                     frames_since_gc = 0
                 
             except Exception as e:
                 print(f"Frame processing error: {e}")
-                # Force cleanup
                 gc.collect()
                 time.sleep(0.1)
             
@@ -530,7 +515,6 @@ class cloudflaredStream:
             text=True
         )
         
-        #extract the cloudflare link
         # keep reading after the URL is found so cloudflared never blocks on a full pipe
         for line in proc.stdout:
             if not self.publicURL:
@@ -539,7 +523,6 @@ class cloudflaredStream:
                     url = match.group()
                     print("Cloudflare URL:", url)
                     self.publicURL = url
-                    # Write stream URL to file for Discord bot
                     try:
                         import os
                         stream_url_file = os.path.join(os.path.dirname(__file__), '..', '..', 'stream_url.txt')
@@ -579,13 +562,11 @@ class cloudflaredStream:
         self.streaming = True
         self.restart_count = 0
 
-        #start the server thread if not already running
         if not self.serverThread or not self.serverThread.is_alive():
             self.serverThread = threading.Thread(target=self._run_server, daemon=True)
             self.serverThread.start()
             print(f"Stream started on http://localhost:8081 (Target: {self.target_fps} FPS)")
             
-        #start the Cloudflare tunnel, replacing any earlier one
         self._stopCloudflared()
         if not self.cloudflaredPath:
             print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works)")
@@ -602,7 +583,6 @@ class cloudflaredStream:
 
         self._clearStreamURLFile()
         
-        #stop the capture thread
         # read once: the thread clears capture_thread itself when the last viewer leaves
         thread = self.capture_thread
         if thread and thread.is_alive():
@@ -610,7 +590,6 @@ class cloudflaredStream:
         
         self._stopCloudflared()
         
-        #clear frame buffer
         with self.frame_condition:
             self.frame_buffer = None
             self.frame_condition.notify_all()

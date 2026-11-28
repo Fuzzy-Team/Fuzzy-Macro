@@ -69,7 +69,6 @@ class HourlyReportDrawer:
         else:
             self.hour -= 1
         self.assetPath = "hourly_report/assets"
-        #planter and nectar icons are the web app's copies
         self.iconPath = "webapp/assets/icons"
 
     def normalizeUptimeBuffList(self, buffList):
@@ -120,7 +119,6 @@ class HourlyReportDrawer:
         if overlay.mode != "RGBA":
             overlay = overlay.convert("RGBA")
         if self.canvas.mode == "RGBA":
-            # Composite onto the canvas region directly instead of copying it out and back.
             self.canvas.alpha_composite(overlay, (x0, y0))
             return
         region = self.canvas.crop((x0, y0, x1, y1))
@@ -547,9 +545,9 @@ class HourlyReportDrawer:
 
     def displayTime(self, seconds, units = ['w','d','h','m','s']):
         intervals = (
-            ('w', 604800),  # 60 * 60 * 24 * 7
-            ('d', 86400),    # 60 * 60 * 24
-            ('h', 3600),    # 60 * 60
+            ('w', 604800),
+            ('d', 86400),
+            ('h', 3600),
             ('m', 60),
             ('s', 1),
         )

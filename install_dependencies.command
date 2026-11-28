@@ -39,7 +39,6 @@ install_pip_package() {
 	if [ "$chip" = "arm64" ]; then
 		arch -arm64 "$VENV_PATH/bin/python" -m pip install --prefer-binary --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org --default-timeout=100 $extra_args $packages $constraint_arg
 	else
-		#fallback for other architectures
 		venv_pip install --prefer-binary --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org --default-timeout=100 $extra_args $packages $constraint_arg
 	fi
 	local status=$?
@@ -50,7 +49,6 @@ install_pip_package() {
 	return "$status"
 }
 
-# Stop instead of printing "Installation complete!" when pip failed.
 pip_failed() {
 	printf "\033[31;1mInstalling the libraries failed. Fix the error above, then run this installer again.\033[0m\n"
 	exit 1
@@ -64,7 +62,6 @@ upgrade_pip_tools() {
     fi
 }
 
-#get system information
 chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
@@ -74,8 +71,6 @@ os_ver=$(sw_vers -productVersion)
 version_at_least() {
 	[ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
 }
-
-#check mac compatibility
 
 if [ "$chip" = 'arm64' ]; then
 	if ! version_at_least "$os_ver" "13.0.0"; then
@@ -90,8 +85,6 @@ else
 fi
 
 printf "\033[32;1mYour mac is compatible \033[0m\n\n\n"
-
-#Check if python ver is installed
 
 python_ver="3.9"
 python_link="/www.python.org/ftp/python/3.9.8/python-3.9.8-macos11.pkg"
@@ -147,12 +140,9 @@ if "$PYTHON_CMD" --version; then
 else
 	printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
 	curl -O "https:/${python_link}" && open "${filename}"
-	# Wait until python installation has finished.
 	until "$PYTHON_CMD" --version &> /dev/null; do
 	  sleep 5;
 	done
-	#printf "\033[1;35mPress enter to continue when python is installed\033[0m"
-	#read
 fi
 
 if xcode-select --print-path &> /dev/null; then
@@ -160,14 +150,11 @@ if xcode-select --print-path &> /dev/null; then
 else
 	printf "\033[1;35mInstall Command Line Tools. There should be a pop-up; click the install button.\033[0m\n"
 	xcode-select --install
-	# Wait until XCode Command Line Tools installation has finished.
 	until xcode-select --print-path &> /dev/null; do
 	  sleep 5
 	done
 fi
 
-#echo "Enter your password (the password used to log into the admin user). Note: the password is not visible"
-#sudo xcode-select --switch /Library/Developer/CommandLineTools
 printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
 "$PYTHON_CMD" -m ensurepip
 "$PYTHON_CMD" -m pip cache purge
@@ -175,7 +162,6 @@ upgrade_pip_tools
 
 printf "\033[1;35mInstalling SSL certificates for Python\033[0m\n"
 
-#find and run the Install Certificates command for the specific Python version
 cert_command="/Applications/Python ${python_ver}/Install Certificates.command"
 if [ -f "$cert_command" ]; then
 	printf "\033[1;32mFound certificate installer for Python ${python_ver}\033[0m\n"
@@ -189,7 +175,6 @@ while [ "$attempt" -le 3 ]; do
 	create_virtual_env
 	activate_virtual_env
 	
-	# Validate Python and pip paths inside the venv
 	if [ -x "$VENV_PATH/bin/python" ] && [ -x "$VENV_PATH/bin/pip" ]; then
 		echo -e "\033[1;32mVirtual environment is valid\033[0m"
 		break
@@ -224,7 +209,6 @@ else
 fi
 
 if [ "$python_ver" = '3.9' ] || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
-	# This installs the latest opencv-headless below 4.11.
 	# Core ML models run through the system framework, so coremltools is not needed
 	packages="$packages opencv-python-headless<4.11 ocrmac pyobjc-framework-CoreML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
@@ -269,12 +253,6 @@ venv_pip uninstall -y matplotlib html2image httpx ImageHash
 
 "$VENV_PATH/bin/python" << "EOF" || exit 1
 
-# install_certifi.py
-#
-# sample script to install or update a set of default Root Certificates
-# for the ssl module.  Uses the certificates provided by the certifi package:
-#       https://pypi.org/project/certifi/
-
 import os
 import os.path
 import ssl
@@ -296,7 +274,6 @@ def main():
 
     import certifi
 
-    # change working directory to the default SSL directory
     os.chdir(openssl_dir)
     relpath_to_certifi_cafile = os.path.relpath(certifi.where())
     print(" -- removing any existing file or link")

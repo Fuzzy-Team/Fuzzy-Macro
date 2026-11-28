@@ -231,10 +231,8 @@ def ahkPatternToPython(ahk):
      
         return False
     
-    #set to lowercase
     ahk = ahk.lower()
     
-    #do replacements
     for k, v in generalReplace.items():
         ahk = ahk.replace(k,v)
 
@@ -244,13 +242,8 @@ def ahkPatternToPython(ahk):
     # Convert dir/Dir/Dir<digits> identifiers without touching words like direction.
     ahk = re.sub(r'\bdir(\d*)\b', r'direc\1', ahk)
 
-    #convert into lines
-    #comments and identations
     ahkCleaned = [x.split(";")[0].strip() for x in ahk.split("\n")]
-    #remove empty lines
     ahkCleaned = [x for x in ahkCleaned if x]
-    #auto indent
-    #remove single close brackets
     out = []
     level = 0
     for line in ahkCleaned:
@@ -263,7 +256,6 @@ def ahkPatternToPython(ahk):
         out.append("{}{}".format("\t"*level, line))
         if code.endswith("{"):
             level += 1
-    #extract out only the pattern code
     start = None
     end = None
     for i,e in enumerate(out):
@@ -274,7 +266,6 @@ def ahkPatternToPython(ahk):
     if not start is None and not end is None:
         out = out[start:end]
     
-    #convert ahk to python
     #a stack of control frames tracks braced and unbraced conditionals/loops, so an
     #else or else if can continue a chain that is still open at the same level
     #tabs: indentation this frame adds, mode: need_stmt -> child -> done, or block while a brace is open
@@ -291,7 +282,6 @@ def ahkPatternToPython(ahk):
             isHeader = isIfHeader or isElseHeader or isLoopHeader
             hasOpenBrace = code.endswith("{")
 
-            #close the frames this line has dedented out of
             while stack and baseLevel < stack[-1]["base"]:
                 stack.pop()
                 while stack and stack[-1]["mode"] == "child":
@@ -342,11 +332,9 @@ def ahkPatternToPython(ahk):
 
         noSpaces = code.replace(" ","")
         
-        #replace loop
         if noSpaces == 'loop"width"{' or noSpaces == 'loopwidth{':
             out[i] = indent + 'for i in range(width):' + comment
         elif code.startswith("loop"):
-            #loop number of times
             digits = ''.join([x for x in code if x.isdigit()])
             if digits:
                 out[i] = indent + f'for i in range({int(digits)}):' + comment
@@ -365,7 +353,6 @@ def ahkPatternToPython(ahk):
             sleepCall = convertSleep(code)
             if sleepCall:
                 out[i] = indent + sleepCall + comment
-        #convert send
         elif line.startswith("send"):
             cmds = []
             lineCopy = line
@@ -381,26 +368,17 @@ def ahkPatternToPython(ahk):
                 add = add[1:-1].strip()
                 if not add:
                     continue
-                #remove whitespace between quotations
                 add = re.sub(r'"\s*([^"]*?)\s*"', r'"\1"', add)
-                #split into parameters
                 args = add.split(" ")
-                #get key
                 key = args[0]
-                #check if variable 
                 if (key[0] == '"' and key[-1] == '"') or (key[0] == '%' and key[-1] == '%'):
                     key = key[1:-1]
-                    #check for weird variable string thing that ahk can do
                     if key.count("%") == 2:
-                        # Use regex to find text between %%
                         varNames = re.findall(r'%([^%]+)%', key)
-                        # Remove the varNames from the input string
                         nonVarString = re.sub(r'%[^%]+%', '', key)
-                        #use locals to access variables as a string
                         key = "locals[f'" + nonVarString + ''.join(["{" + x + "}" for x in varNames]) + "']"
                 else:
                     key = f'"{key}"'
-                #get command, a key with no count is pressed once
                 command = args[1] if len(args) > 1 else "1"
                 if command == "up":
                     cmds.append(f"self.keyboard.keyUp({key}, False)")
@@ -409,15 +387,13 @@ def ahkPatternToPython(ahk):
                 elif command.isdigit():
                     for _ in range(int(command)):
                         cmds.append(f"self.keyboard.press({key})")
-                else: #its probably a variable
+                else:
                     var = command.replace('"', "").replace("%", "")
                     cmds.append(f"for _ in range({var}):")
                     cmds.append(f"\tself.keyboard.press({key})")
                 
-        #deal with waits
         elif line.startswith("walk"):
             out[i] = e.replace("walk", "self.keyboard.tileWait").replace('"',"")
-        #if/else statements
         elif code.startswith("if"):
             #a braced if drops its brace, an unbraced one controls the next statement
             head = code[:-1].rstrip() if code.endswith("{") else code
@@ -440,14 +416,12 @@ def ahkPatternToPython(ahk):
             #`while := ...` is an assignment to a variable named while, not a loop
             if condition and not condition.startswith("𑑛"):
                 out[i] = indent + f"while {convertCondition(condition)}:" + comment
-        #one line if/else statements
         elif convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code) is not None:
             lhs, separator, _ = code.partition("𑑛")
             replacement = convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code)
             if separator:
                 replacement = f"{lhs}{separator} {replacement}"
             out[i] = indent + replacement + comment
-        #function definition
         elif checkOrder(line, "(){") and not checkOrder(line, "𑑛(){"):
             out[i] = "def " + out[i].replace("{", ":")
             
@@ -512,5 +486,3 @@ loop reps {
 	
 }
 '''
-#print(ahkPatternToPython(test))
-

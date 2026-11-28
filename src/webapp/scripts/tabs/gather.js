@@ -1,8 +1,3 @@
-/*
-=============================================
-Gather Tab
-=============================================
-*/
 var fieldNo = 1;
 const gatherFieldProperties = [
   "shift_lock",
@@ -496,7 +491,6 @@ async function persistGatherField(fieldData) {
 }
 
 function saveField() {
-  // Validate goo_interval minimum value
   const gooIntervalElement = document.getElementById("goo_interval");
   if (gooIntervalElement && gooIntervalElement.value) {
     const value = parseInt(gooIntervalElement.value);
@@ -543,22 +537,18 @@ function saveFieldPatternChange() {
   updateGatherPatternUI();
   persistGatherField(fieldData);
 }
-//save the fields_enabled
 async function updateFieldEnable(ele) {
-  //save
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
 }
 
-//load the field selected in the dropdown
 async function loadAndSaveField(ele) {
   const data = normalizeGatherFieldData((await eel.loadFields()())[getDropdownValue(ele)]);
   setActiveGatherFieldData(data);
   showGatherPatternOptions(data.shape);
   loadInputs(data);
   updateGatherPatternUI();
-  //save
   const fields = (await loadSettings()).fields;
   fields[fieldNo - 1] = getDropdownValue(ele);
   await saveSettingValue("profile", "fields", fields);
@@ -623,15 +613,12 @@ async function switchGatherTab(target) {
   );
   target.classList.add("active");
   document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-  //scroll back to top
   document.getElementById("gather").scrollTo(0, 0);
-  //load the fields
   const fieldDropdown = document.getElementById("field");
   setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
   document.getElementById("field_enable").checked =
     settings.fields_enabled[fieldNo - 1];
   await loadGatherPatterns();
-  //load the inputs
   loadAndSaveField(fieldDropdown);
 }
 
@@ -653,7 +640,7 @@ $("#gather-placeholder")
     await switchGatherTab(
       document.getElementById(getActiveSubtab("activeGatherSubtab", "field-1"))
     );
-  }) //load gather tab, restore active field once its done loading
+  })
   .on("click", "#add-field-button", () => runFieldOperation(addGatherField))
   .on("click", ".gather-remove-field", (event) => {
     event.stopPropagation();
@@ -662,11 +649,10 @@ $("#gather-placeholder")
   })
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
-  ) //navigate between fields
+  )
   .on("click", "#import-patterns-button", async (event) => {
     event.preventDefault();
 
-    // Create a file input to select pattern .py files
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.py,.ahk';
@@ -691,7 +677,6 @@ $("#gather-placeholder")
         if (result.errors && result.errors.length) msg += `Errors: ${result.errors.join(', ')}`;
         if (!msg) msg = 'No files were processed.';
         alert(msg);
-        // refresh pattern dropdown
         await loadGatherPatterns();
         showGatherPatternOptions(getSelectedGatherPattern());
         const hiddenDropdown = document.getElementById("hidden_patterns");
@@ -711,7 +696,6 @@ $("#gather-placeholder")
   .on("click", "#reset-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -720,7 +704,6 @@ $("#gather-placeholder")
       return;
     }
 
-    // Show confirmation dialog
     const confirmReset = confirm(
       `Are you sure you want to reset "${currentFieldName}" field settings to default values? This action cannot be undone.`
     );
@@ -730,11 +713,9 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the reset function
       const success = await eel.resetFieldToDefault(currentFieldName)();
 
       if (success) {
-        // Reload the field data and update the UI
         const data = normalizeGatherFieldData((await eel.loadFields()())[currentFieldName]);
         setActiveGatherFieldData(data);
         loadInputs(data);
@@ -755,7 +736,6 @@ $("#gather-placeholder")
   .on("click", "#export-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -765,23 +745,18 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the export function
       const jsonSettings = await eel.exportFieldSettings(currentFieldName)();
 
       if (jsonSettings) {
-        // Parse JSON to extract metadata
         let metadata = {};
         try {
           const parsedData = JSON.parse(jsonSettings);
           metadata = parsedData.metadata || {};
         } catch (e) {
-          // If parsing fails, that's okay - just use empty metadata
         }
 
-        // Copy to clipboard
         await navigator.clipboard.writeText(jsonSettings);
         
-        // Build success message with metadata
         let successMsg = `Settings for "${currentFieldName}" exported and copied to clipboard!`;
         if (metadata.macro_version) {
           successMsg += `\n\nExport details:\nMacro version: ${metadata.macro_version}`;
@@ -802,7 +777,6 @@ $("#gather-placeholder")
   .on("click", "#import-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -811,7 +785,6 @@ $("#gather-placeholder")
       return;
     }
 
-    // Show the import modal
     const modal = document.getElementById("import-modal");
     const textarea = document.getElementById("import-json-textarea");
     textarea.value = "";
@@ -819,7 +792,6 @@ $("#gather-placeholder")
   })
   .on("click", "#cancel-import-button", (event) => {
     event.preventDefault();
-    // Hide the import modal
     document.getElementById("import-modal").style.display = "none";
   })
   .on("click", "#confirm-import-button", async (event) => {
@@ -836,22 +808,17 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the import function
       const result = await eel.importFieldSettings(currentFieldName, jsonSettings)();
 
       if (result && result.success) {
-        // Reload the field data and update the UI
         const data = (await eel.loadFields()())[currentFieldName];
         setActiveGatherFieldData(data);
         loadInputs(data);
         updateGatherPatternUI();
-        // Hide the modal
         document.getElementById("import-modal").style.display = "none";
 
-        // Build success message with metadata
         let successMsg = `Successfully imported settings for "${currentFieldName}"!`;
         
-        // Add metadata information if available
         if (result.imported_from_field && result.imported_from_field !== "unknown") {
           successMsg += `\n\nImported from field: ${result.imported_from_field}`;
         }
@@ -859,7 +826,6 @@ $("#gather-placeholder")
           successMsg += `\nMacro version: ${result.macro_version}`;
         }
         
-        // Add pattern replacement information
         if (result.missing_patterns && result.missing_patterns.length > 0) {
           const patternMsg = result.missing_patterns.join(", ");
           successMsg += `\n\nNote: Some patterns were not found and were replaced:\n${patternMsg}`;
@@ -953,7 +919,6 @@ $("#gather-placeholder")
     }
   })
   .on("click", "#import-modal", function(event) {
-    // Close modal when clicking outside the modal content
     if (event.target === this) {
       $(this).hide();
     }
