@@ -1,3 +1,7 @@
+# Cup
+# Original Lua pattern by Souka/Seto, based on Kettle by Dully.
+# Converted for Fuzzy Macro's Python pattern runner.
+
 alignment = 0
 
 crFDC = 0.3 * 4 + alignment

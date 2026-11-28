@@ -36,7 +36,7 @@ def _loadOcrEngine():
         # Python 3.8 from python.org (used on Intel Macs) reports every macOS 11+ as 10.16.
         if len(mac_version) >= 2 and mac_version >= (10, 16):
             try:
-                from ocrmac import ocrmac as ocrmacModule
+                from ocrmac import ocrmac as ocrmacModule #see if ocr mac is installed
                 ocrmac = ocrmacModule
                 lib = "ocrmac"
             except:
@@ -84,6 +84,7 @@ def _loadOcrEngine():
 
 
 def paddleBounding(b):
+    #convert all values to int and unpack
     x1,y1,x2,y2 = [int(x) for x in b]
     return ([x1,y1],[x2,y1],[x2,y2],[x1,y2])
 
@@ -129,6 +130,7 @@ def ocrMac_(img):
             result = readVision(img)
     if result is None:
         return None
+    #convert it to the paddleocr format used across the macro
     #[ ([x1,y1],[x2,y1],[x2,y2],[x1,y2]), (text, confidence) ]
     return [ [paddleBounding(x[2]),(x[0],x[1]) ] for x in result]
 

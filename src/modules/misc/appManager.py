@@ -185,6 +185,7 @@ def enterRobloxFullscreen():
             return
 
 
+# Set the functions to use macOS implementations
 openApp = openAppMac
 isAppOpen = isAppOpenMac
 isAppFocused = isAppFocusedMac

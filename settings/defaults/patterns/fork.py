@@ -1,3 +1,6 @@
+#Ahk code converted by Fuzzy Macro
+
+
 cforkgap=0.75 #flowers between lines
 cforkdiagonal = cforkgap*math.sqrt(2)
 cforklength = (40-cforkgap*16-cforkdiagonal*4)/6

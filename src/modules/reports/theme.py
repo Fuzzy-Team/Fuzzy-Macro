@@ -70,18 +70,18 @@ TINT_SATURATION = 1.7
 # _REPORT_BASE sets that colour outright instead of tinting it, for themes that
 # change more than the accent (e.g. a coloured background).
 REPORT_THEMES = {
-    "brown":       {"accent": (171, 128, 98)},
-    "cream":       {"accent": (239, 218, 152)},
-    "red":         {"accent": (203, 65,  68)},
-    "blue":        {"accent": (63,  193, 195)},
-    "commander":   {"accent": (90,  209, 114)},
-    "purple":      {"accent": (157, 142, 195)},
-    "basic_black": {"accent": (255, 200, 0)},
-    "gummy":       {"accent": (255, 0,   255)},
-    "tadpole":     {"accent": (32,  189, 150)},
-    "gifted_tad":  {"accent": (144, 240, 224)},
-    "spicy_bee":   {"accent": (207, 32,  19)},
-    "beesmas": {
+    "brown":       {"accent": (171, 128, 98)},   # Fuzzy        #ab8062
+    "cream":       {"accent": (239, 218, 152)},  # Gifted Fuzzy #efda98
+    "red":         {"accent": (203, 65,  68)},   # Precise      #cb4144
+    "blue":        {"accent": (63,  193, 195)},  # Bouyant      #3fc1c3
+    "commander":   {"accent": (90,  209, 114)},  # Commander    #5ad172
+    "purple":      {"accent": (157, 142, 195)},  # Mythic       #9d8ec3
+    "basic_black": {"accent": (255, 200, 0)},    # Basic Bee    #ffc800
+    "gummy":       {"accent": (255, 0,   255)},  # Gummy        #ff00ff
+    "tadpole":     {"accent": (32,  189, 150)},  # Tadpole      #20bd96
+    "gifted_tad":  {"accent": (144, 240, 224)},  # Gifted Tad   #90f0e0
+    "spicy_bee":   {"accent": (207, 32,  19)},   # Spicy Bee    #cf2013
+    "beesmas": {                                 # Beesmas      #ff6b6b on winter blue
         "accent":         (255, 107, 107),
         "bg":             (13,  31,  60),
         "sidebar_bg":     (17,  38,  72),

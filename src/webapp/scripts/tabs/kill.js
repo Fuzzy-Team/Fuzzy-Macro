@@ -1,3 +1,5 @@
+
+
 function switchKillTab(target){
     switchSubtab("kill", target)
 }
@@ -8,5 +10,5 @@ async function loadKill(){
 }
 
 $("#kill-placeholder")
-.load("../htmlImports/tabs/kill.html", loadKill)
-.on("click", ".kill-tab-item", (event) => switchKillTab(event.currentTarget))
+.load("../htmlImports/tabs/kill.html", loadKill) //load kill tab
+.on("click", ".kill-tab-item", (event) => switchKillTab(event.currentTarget)) //navigate between tabs

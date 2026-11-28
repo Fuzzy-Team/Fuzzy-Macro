@@ -116,7 +116,7 @@ class keyboard:
                 if method == 'predictive':
                     self.predictiveTimeWait(t, until)
                 else:
-                    self.timeWait(t)
+                    self.timeWait(t)  # Original method
             else:
                 _holdFor(t * 28 / self.ws, until)
         finally:
@@ -139,6 +139,7 @@ class keyboard:
                 keyboard.keyUp(k, False)
 
     @staticmethod
+    #call the press function of the pag library
     def pagPress(k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         pag.press(k)
@@ -182,7 +183,7 @@ class keyboard:
     def timeWait(self, duration):
 
         baseSpeed = 28
-        target_distance = baseSpeed * duration
+        target_distance = baseSpeed * duration  # Total distance the player should travel
         traveledDistance = 0
         maxTime = baseSpeed/24*duration
 
@@ -199,8 +200,10 @@ class keyboard:
 
             delta_t = currentTime - prevTime
 
+            # Apply trapezoidal integration to calculate traveled distance
             traveledDistance += ((prevSpeed + speed) / 2) * delta_t
 
+            # Update previous values
             prevTime = currentTime
             prevSpeed = speed
 
@@ -236,6 +239,7 @@ class keyboard:
                 keyboard.keyUp(key, False)
         return True
 
+    #release all movement keys (wasd, space)
     @staticmethod
     def releaseMovement():
         keys = ["w","a","s","d","space"]

@@ -13,7 +13,7 @@ def get_cooldown_rows(settings: Optional[Dict] = None) -> List[Tuple[str, float]
     timings = settingsManager.readSettingsFile(settingsManager.getUserDataPath("timings.txt"))
 
     cooldowns = {name: data[2] for name, data in {**collectData, **fieldBoosterData}.items() if data[2]}
-    cooldowns["sticker_printer"] = 60 * 60
+    cooldowns["sticker_printer"] = 60 * 60  # same value as Macro._applySettingsState
     cooldowns["sticker_stack"] = int(settingsManager.loadUserText("sticker_stack.txt"))
     cooldowns["sticker_sprout"] = 3 * 60 * 60
 

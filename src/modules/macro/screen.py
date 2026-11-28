@@ -56,11 +56,14 @@ class ScreenMixin:
         return self.convertCyrillic(textRaw)
 
     def isBesideE(self, includeList = [], excludeList = [], log=False):
+        #get text
         text = self.getTextBesideE()
 
+        #check if text is to be rejected
         if log: print(f"output text: {text}")
         for i in excludeList:
             if i in text: return False
+        #check if its to be accepted
         for i in includeList:
             if i in text:  return text
         return False
@@ -89,6 +92,7 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
+    #click the yes popup
     #if detect is set to true, the macro will check if the yes button is there
     #if detectOnly is set to true, the macro will not click
     def _clickYesByColor(self, detectOnly=False, clickOnce=False):
@@ -189,8 +193,9 @@ class ScreenMixin:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
 
+    #returns the coordinates of the keep old text
     def keepOldCheck(self):
-        noImg = self.adjustImage("./images/menu", "keep")
+        noImg = self.adjustImage("./images/menu", "keep") #yes/no popup
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = self.robloxWindow.my
         res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
@@ -203,6 +208,7 @@ class ScreenMixin:
     def cdTextToSecs(self, rawText, brackets, defaultTime=0):
         if brackets:
             closePos = rawText.rfind(")")
+            #get cooldown if close bracket is present or not
             if closePos >= 0:
                 cooldownRaw = rawText[rawText.rfind("(")+1:closePos]
             elif "(" in rawText:
@@ -211,16 +217,19 @@ class ScreenMixin:
                 cooldownRaw = rawText
         else:
             cooldownRaw = rawText
+        #clean it up, extract only valid characters
         cooldownRaw = ''.join([x for x in cooldownRaw if x.isdigit() or x == ":" or x == "s"])
-        cooldownSeconds = None
+        cooldownSeconds = None #cooldown in seconds
 
         def extractNumFromText(text):
             return ''.join(filter(str.isdigit, text))
         
+        #convert time to seconds
         validTime = True
         if ":" in cooldownRaw:
             times = cooldownRaw.split(":")
             cooldownSeconds = 0
+            #convert
             for i,e in enumerate(times[::-1]):
                 num = extractNumFromText(e)
                 if not num:
@@ -228,7 +237,7 @@ class ScreenMixin:
                     break
                 cooldownSeconds += int(num) * 60**i
 
-        elif cooldownRaw.count("s") == 1:
+        elif cooldownRaw.count("s") == 1: #only seconds
             num = extractNumFromText(cooldownRaw)
             if not num:
                 validTime = False

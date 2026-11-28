@@ -33,42 +33,43 @@ STICKER_SPROUT_SPAWN_MINUTE_OF_DAY = (2 * 60) + 30
 STICKER_SPROUT_INTERVAL_SECONDS = 3 * 60 * 60
 STICKER_SPROUT_COLLECTION_WINDOW_SECONDS = 12 * 60
 
+#data for collectable objectives
 #[besideE text, movement key, max cooldowns]
 collectData = { 
-    "wealth_clock": [["use"], "w", 1*60*60],
-    "honey_dispenser": [["use", "honey"], "a", 1*60*60],
-    "blueberry_dispenser": [["use", "dispenser"], "a", 4*60*60],
-    "strawberry_dispenser": [["use", "dispenser"], None, 4*60*60],
-    "coconut_dispenser": [["use", "dispenser"], "s", 4*60*60],
-    "royal_jelly_dispenser": [["claim", "royal"], "a",22*60*60],
-    "treat_dispenser": [["use", "treat"], "w", 1*60*60],
-    "ant_pass_dispenser": [["use", "free"], "w", 2*60*60],
+    "wealth_clock": [["use"], "w", 1*60*60], #1hr
+    "honey_dispenser": [["use", "honey"], "a", 1*60*60], #1hr
+    "blueberry_dispenser": [["use", "dispenser"], "a", 4*60*60], #4hr
+    "strawberry_dispenser": [["use", "dispenser"], None, 4*60*60], #4hr
+    "coconut_dispenser": [["use", "dispenser"], "s", 4*60*60], #4hr
+    "royal_jelly_dispenser": [["claim", "royal"], "a",22*60*60], #22hr
+    "treat_dispenser": [["use", "treat"], "w", 1*60*60], #1hr
+    "ant_pass_dispenser": [["use", "free"], "w", 2*60*60], #2hr
     # "Spend 10 Tickets to Use the Ant Pass Dispenser" — same inventory cap as free
     "buy_ant_pass": [["spend", "ticket"], "w", 0],
-    "robo_pass_dispenser": [["use", "free", "robo", "pass", "passes"], None, 22*60*60],
-    "glue_dispenser": [["use", "glue"], None, 22*60*60],
-    "stockings": [["check", "inside", "stocking"], "a", 1*60*60],
-    "wreath": [["admire", "honey"], "a", 30*60],
-    "feast": [["dig", "beesmas"], "s", 1.5*60*60],
-    "gingerbread": [["gingerbread", "inside", "check"], None, 2*60*60],
-    "samovar": [["heat", "samovar", "strange"], "w", 6*60*60],
-    "snow_machine": [["activ", "machine"], None, 2*60*60],
-    "lid_art": [["gander", "onett", "art"], "s", 8*60*60],
-    "candles": [["admire", "candle", "honey"], "w", 4*60*60],
-    "gummy_beacon": [["gummy", "beacon", "siege", "satellite", "satelite", "vibes", "progress"], None, 8*60*60],
-    "memory_match": [["spend", "play"], "a", 2*60*60],
-    "mega_memory_match": [["spend", "play"], "w", 4*60*60],
-    "extreme_memory_match": [["spend", "play"], "w", 8*60*60],
-    "winter_memory_match": [["spend", "play"], "a", 4*60*60],
-    "honeystorm": [["sum", "honey", "mmon", "storm"], "s", 4*60*60],
-    "wind_shrine": [["inspect", "wind", "shrine"], None, 1*60*60],
+    "robo_pass_dispenser": [["use", "free", "robo", "pass", "passes"], None, 22*60*60], #22hr
+    "glue_dispenser": [["use", "glue"], None, 22*60*60], #22hr
+    "stockings": [["check", "inside", "stocking"], "a", 1*60*60], #1hr
+    "wreath": [["admire", "honey"], "a", 30*60], #30mins
+    "feast": [["dig", "beesmas"], "s", 1.5*60*60], #1.5hr
+    "gingerbread": [["gingerbread", "inside", "check"], None, 2*60*60], #2hr
+    "samovar": [["heat", "samovar", "strange"], "w", 6*60*60], #6hr
+    "snow_machine": [["activ", "machine"], None, 2*60*60], #2hr
+    "lid_art": [["gander", "onett", "art"], "s", 8*60*60], #8hr
+    "candles": [["admire", "candle", "honey"], "w", 4*60*60], #4hr
+    "gummy_beacon": [["gummy", "beacon", "siege", "satellite", "satelite", "vibes", "progress"], None, 8*60*60], #8hr
+    "memory_match": [["spend", "play"], "a", 2*60*60], #2hr
+    "mega_memory_match": [["spend", "play"], "w", 4*60*60], #4hr
+    "extreme_memory_match": [["spend", "play"], "w", 8*60*60], #8hr
+    "winter_memory_match": [["spend", "play"], "a", 4*60*60], #4hr
+    "honeystorm": [["sum", "honey", "mmon", "storm"], "s", 4*60*60], #4hr
+    "wind_shrine": [["inspect", "wind", "shrine"], None, 1*60*60], #1hr
 }
 
 #these collects are added seperately as they need to be handled seperately instead of being iterated through by the main loop
 fieldBoosterData = {
-    "blue_booster": [["use", "booster"], "w", 45*60],
-    "red_booster": [["use", "booster"], "s", 45*60],
-    "mountain_booster": [["use", "booster"], None, 45*60],
+    "blue_booster": [["use", "booster"], "w", 45*60], #45mins
+    "red_booster": [["use", "booster"], "s", 45*60], #45mins
+    "mountain_booster": [["use", "booster"], None, 45*60], #45mins
 }
 
 mergedCollectData = {**collectData, **fieldBoosterData}
@@ -173,41 +174,44 @@ regularMobQuantitiesInFields = {
 regularMobTypesInFields = {k: [x[0] for x in v] for k, v in {k:list(v.items()) for k,v in regularMobQuantitiesInFields.items()}.items()}
 
 mobRespawnTimes = {
-    "ladybug": 5*60,
-    "rhinobeetle": 5*60,
-    "spider": 30*60,
-    "mantis": 20*60,
-    "scorpion": 20*60,
-    "werewolf": 60*60
+    "ladybug": 5*60, #5mins
+    "rhinobeetle": 5*60, #5mins
+    "spider": 30*60, #30mins
+    "mantis": 20*60, #20mins
+    "scorpion": 20*60, #20mins
+    "werewolf": 60*60 #1hr
 }
 
+# Define the color range for reset detection (in HSL color space)
 #white color respawn pad
 resetLower1 = np.array([0, 102, 0])  # Lower bound of the color (H, L, S)
-resetUpper1 = np.array([40, 255, 30])
+resetUpper1 = np.array([40, 255, 30])  # Upper bound of the color (H, L, S)
 #balloon color
-resetLower2 = np.array([105, 140, 210])
-resetUpper2 = np.array([120, 220, 255])
+resetLower2 = np.array([105, 140, 210])  # Lower bound of the color (H, L, S)
+resetUpper2 = np.array([120, 220, 255])  # Upper bound of the color (H, L, S)
 resetKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(16,10))
 
 
+#store planter's growth data
 #[growth time in secs, (list of bonus fields), bonus growth from fields]
 planterGrowthData = {
-    "paper": [1*60*60, (), 0],
-    "ticket": [2*60*60, (), 0],
-    "festive": [4*60*60, (), 0],
-    "sticker": [3*60*60, (), 0],
-    "plastic": [2*60*60, (), 0],
-    "candy": [4*60*60, ("strawberry", "pineapple", "coconut"), 0.25],
-    "red clay": [6*60*60, ("sunflower", "dandelion", "mushroom", "clover", "strawberry", "pineapple", "stump", "cactus", "pumpkin", "rose", "mountain top", "pepper", "coconut"), 0.25],
-    "blue clay": [6*60*60, ("sunflower", "dandelion", "blue flower", "clover", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "mountain top", "coconut"), 0.25],
-    "tacky": [8*60*60, ("sunflower", "dandelion", "mushroom", "blue flower", "clover"), 0.25],
-    "pesticide": [10*60*60, ("bamboo", "spider", "strawberry"), 0.3],
-    "heat-treated": [12*60*60, ("sunflower", "dandelion", "mushroom", "clover", "strawberry", "pineapple", "stump", "cactus", "pumpkin", "rose", "mountain top", "pepper", "coconut"), 0.5],
-    "hydroponic": [12*60*60, ("sunflower", "dandelion", "blue flower", "clover", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "mountain top", "coconut"), 0.5],
-    "petal": [14*60*60, ("sunflower", "dandelion", "blue flower", "mushroom", "clover", "bamboo", "strawberry", "spider", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "rose", "coconut", "pepper"), 0.5],
-    "planter of plenty": [16*60*60, ("pepper", "stump", "coconut", "mountain top"), 0.5]
+    "paper": [1*60*60, (), 0], #1hr
+    "ticket": [2*60*60, (), 0], #2hr
+    "festive": [4*60*60, (), 0], #4hr
+    "sticker": [3*60*60, (), 0], #3hr
+    "plastic": [2*60*60, (), 0], #2hr
+    "candy": [4*60*60, ("strawberry", "pineapple", "coconut"), 0.25], #4hr
+    "red clay": [6*60*60, ("sunflower", "dandelion", "mushroom", "clover", "strawberry", "pineapple", "stump", "cactus", "pumpkin", "rose", "mountain top", "pepper", "coconut"), 0.25], #6hr
+    "blue clay": [6*60*60, ("sunflower", "dandelion", "blue flower", "clover", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "mountain top", "coconut"), 0.25], #6hr
+    "tacky": [8*60*60, ("sunflower", "dandelion", "mushroom", "blue flower", "clover"), 0.25], #8hr
+    "pesticide": [10*60*60, ("bamboo", "spider", "strawberry"), 0.3], #10hr
+    "heat-treated": [12*60*60, ("sunflower", "dandelion", "mushroom", "clover", "strawberry", "pineapple", "stump", "cactus", "pumpkin", "rose", "mountain top", "pepper", "coconut"), 0.5], #12hr
+    "hydroponic": [12*60*60, ("sunflower", "dandelion", "blue flower", "clover", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "mountain top", "coconut"), 0.5], #12hr
+    "petal": [14*60*60, ("sunflower", "dandelion", "blue flower", "mushroom", "clover", "bamboo", "strawberry", "spider", "pineapple", "stump", "cactus", "pumpkin", "pine tree", "rose", "coconut", "pepper"), 0.5], #14hrs
+    "planter of plenty": [16*60*60, ("pepper", "stump", "coconut", "mountain top"), 0.5] #16hr
 }
 
+#a list of all items that can be crafted by the blender in order
 blenderItems = ["red extract", "blue extract", "enzymes", "oil", "glue", "tropical drink", "gumdrops", "moon charm",
     "glitter",
     "star jelly",
@@ -288,6 +292,7 @@ fieldFaceNorthKeys = {
     "hive hub": None
 }
 
+#the field dimensions taken from natro
 #[length, width]
 startLocationDimensions = {
     "sunflower": [1250, 2000],
@@ -322,6 +327,7 @@ hiveHubStartLocationOffsets = {
     "lower left": [("a", 2), ("s", 2)],
 }
 
+#for the ocr
 #sometimes, it reads the bss font as crillic characters, so it'll need to be converted back to latin
 #This isn't an actual translation, the characters are mapped visually
 cyrillicToLatin = {
@@ -353,6 +359,7 @@ cyrillicToLatin = {
 
 quest_data = load_quest_catalog()
 
+#planter-related info
 nectarNames=["comforting", "refreshing", "satisfying", "motivating", "invigorating"]
 nectarFields = {
   "comforting": ["dandelion", "bamboo", "pine tree"],
@@ -366,7 +373,9 @@ with open("./data/bss/auto_planter_ranking.json", "r") as f:
     autoPlanterRankings = json.load(f)
 
 
+# Quest completer name mappings
 questCompleterFieldNames = {
+    # Common field name variations
     "strawberry": "strawberry",
     "strawberries": "strawberry",
     "blue_flower": "blue flower",
@@ -406,6 +415,7 @@ questCompleterFieldNames = {
 }
 
 questCompleterMobNames = {
+    # Common mob name variations
     "scorpion": "scorpion",
     "scorpions": "scorpion",
     "mantis": "mantis",
@@ -453,6 +463,7 @@ questCompleterMobNames = {
 }
 
 questCompleterCollectNames = {
+    # Common collectible name variations
     "blue_booster": "blue_booster",
     "blue booster": "blue_booster",
     "red_booster": "red_booster",

@@ -6,7 +6,9 @@ import CoreFoundation
 import urllib.parse
 
 class DisplayColorProfile:
+    #color profile manager for macos
     def __init__(self):
+        # ColorSync constants
         self.DEVICE_CLASS = ColorSync.kColorSyncDisplayDeviceClass
         self.DEFAULT_PROFILE = ColorSync.kColorSyncDeviceDefaultProfileID
         
@@ -45,10 +47,12 @@ class DisplayColorProfile:
         if not uuid:
             raise Exception("Failed to get display UUID")
         
+        #check if profile file exists
         import os
         if not os.path.exists(profile_path):
             raise FileNotFoundError(f"Could not get profile path: {profile_path}")
         
+        #create profile URL
         profile_url = CoreFoundation.CFURLCreateFromFileSystemRepresentation(
             None,
             profile_path.encode('utf-8'),
@@ -79,6 +83,7 @@ class DisplayColorProfile:
             if not "CustomProfiles" in device_info:
                 return "System Default"
             profile_path = device_info["CustomProfiles"]["1"]
+            #check if its a NSURL object
             if hasattr(profile_path, 'path'):
                 profile_path = profile_path.path()
             else:

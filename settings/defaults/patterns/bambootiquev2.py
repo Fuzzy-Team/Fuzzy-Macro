@@ -1,3 +1,6 @@
+# Ahk code converted by Fuzzy Macro
+
+# Scale movement for the configured field size and use the macro's keyboard API.
 if sizeword.lower() == "xs":
     size = 0.25
 elif sizeword.lower() == "s":

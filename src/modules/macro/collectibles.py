@@ -150,6 +150,7 @@ class CollectiblesMixin:
             quantity = min(self.questItemsLeft(questDonation), 500)
         time.sleep(2)
 
+        # Open the shrine item selector from the initial dialog.
         mouse.moveTo(self.robloxWindow.mx + self.robloxWindow.mw // 2, self.robloxWindow.my + math.floor(0.74 * self.robloxWindow.mh) - 5)
         mouse.click()
         time.sleep(0.5)
@@ -391,6 +392,7 @@ class CollectiblesMixin:
         if is_stopped():
             return
         self.keyboard.press("e")
+        #claim sticker
         eggPosData = {
             "basic": -95, 
             "silver": -40,
@@ -398,6 +400,7 @@ class CollectiblesMixin:
             "diamond": 70,
             "mythic": 125
         }
+        #click egg
         time.sleep(2)
         eggPos = eggPosData[self.setdat["sticker_printer_egg"]]
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw//2+eggPos), self.robloxWindow.my+(4*self.robloxWindow.mh//10-20))
@@ -410,6 +413,7 @@ class CollectiblesMixin:
             self.keyboard.press("e")
             self.saveTiming("sticker_printer")
             return
+        #confirm
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw//2+225), self.robloxWindow.my+(4*self.robloxWindow.mh//10+195))
         time.sleep(0.1)
         mouse.click()
@@ -418,6 +422,7 @@ class CollectiblesMixin:
         time.sleep(0.1)
         mouse.click()
         time.sleep(0.2)
+        #click yes
         if is_stopped():
             return
         if not self.clickYes(detect=True):
@@ -430,11 +435,13 @@ class CollectiblesMixin:
             settingsManager.saveProfileSetting(f"sticker_printer", False)
             self.keyboard.press("e")
             return
+        #wait for sticker to generate
         time.sleep(7)
         if is_stopped():
             return
         self.logger.webhook(f"", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
         self.saveTiming("sticker_printer")
+        #close the inventory
         time.sleep(1)
         self.toggleInventory("close")
 
@@ -446,6 +453,7 @@ class CollectiblesMixin:
         st = time.time()
         def updateHourlyTime():
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
+        #go to collect and check that player has reached
         for i in range(3):
             if is_stopped():
                 updateHourlyTime()
@@ -461,6 +469,8 @@ class CollectiblesMixin:
                 updateHourlyTime()
                 return
             self.location = "collect"
+            # Special-case: run a bespoke sequence for Honey Storm instead of the
+            # default path/walk system.
             if objective == "honeystorm":
                 self.runPath("collect/stockings")
                 if is_stopped():
@@ -491,6 +501,7 @@ class CollectiblesMixin:
                         self.saveTiming(objective)
                         self.collectCooldowns[objective] = cd
                         return
+                # Execute honey storm actions
                 if is_stopped():
                     updateHourlyTime()
                     return
@@ -558,7 +569,7 @@ class CollectiblesMixin:
         
         if not reached: 
             updateHourlyTime()
-            return
+            return #player failed to reach objective
         if objective == "robo_pass_dispenser":
             reachedText = str(reached).lower()
             if (
@@ -593,19 +604,22 @@ class CollectiblesMixin:
                     self.collectCooldowns[objective] = cd
                     updateHourlyTime()
                     return
+        #player has reached, get cooldown info
+        #check if on cooldown
         cooldownSeconds = objectiveData[2]
-        returnVal = None
+        returnVal = None #a return value
         if "(" in reached and ":" in reached:
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
             if cd: cooldownSeconds = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)
             self.logger.webhook("", f"{displayName} is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
-        else:
+        else: #not on cooldown
             if objective in fieldBoosterData:
                 #the buff bar scan would otherwise move the alts for this booster before the field is read below
                 self.buffBarBoostPausedUntil = time.time() + 120 #safety cap, cleared once the field is handled below
             for _ in range(1 if objective == "sticker_stack" else 2):
                 self.keyboard.press("e")
+            #run the claim path (if it exists)
             if is_stopped():
                 updateHourlyTime()
                 return
@@ -613,6 +627,7 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
+            #memory match
             if "memory_match" in objective:
                 if objective == "memory_match":
                     mmType = "normal"
@@ -634,6 +649,7 @@ class CollectiblesMixin:
                 #get the blue texts 4 times to avoid missing the field
                 for _ in range(4):
                     bluetexts += ocr.readBlueText().lower()
+                # Reuse AFB parsing logic to robustly detect boosted field names.
                 allCandidateFields = list(startLocationDimensions.keys())
                 detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
                 boostedField = detectedBoostedFields[-1] if detectedBoostedFields else ""
@@ -671,6 +687,7 @@ class CollectiblesMixin:
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
+        #update the internal cooldown
         if is_stopped():
             updateHourlyTime()
             return
@@ -698,6 +715,7 @@ class CollectiblesMixin:
             updateHourlyTime()
         
         def canCraftSlot(slot):
+            #item must be in the active queue, set, and have repeats
             return (
                 isinstance(slot, int) and not isinstance(slot, bool)
                 and 1 <= slot <= self.setdat["blender_slots"]
@@ -714,7 +732,7 @@ class CollectiblesMixin:
                     nextItem = 1
                 if canCraftSlot(nextItem):
                     return nextItem
-            return 0
+            return 0 #no items to craft
 
         def skipUnavailableCraft(reason):
             # Do not confirm a craft that the blender rejected or whose quantity
@@ -766,8 +784,8 @@ class CollectiblesMixin:
             # item already names the next slot; only advance when that saved
             # slot cannot be crafted (a fresh reset stores slot 1 here).
             if not canCraftSlot(itemNo):
-                itemNo = getNextItem()
-            if not itemNo and blenderData["collectTime"] <= 0:
+                itemNo = getNextItem() #get the first item
+            if not itemNo and blenderData["collectTime"] <= 0: #no items available and no craft to collect
                 blenderData["item"] = itemNo
                 blenderData["collectTime"] = -1
                 saveBlenderData()
@@ -818,6 +836,7 @@ class CollectiblesMixin:
             mouse.moveBy(2,2)
             time.sleep(0.1)
             mouse.click()
+            #close and reopen gui
             time.sleep(0.1)
             self.closeBlenderGUI()
             time.sleep(0.3)
@@ -831,6 +850,7 @@ class CollectiblesMixin:
         # These three checks inspect the same dialog at the same moment, so they share one
         # screenshot. A click changes the GUI, and the check after it takes a fresh one.
         screen = captureRegionBGR(x, y, 560, 480)
+        #check if blender is done and click on end crafting
         doneImg = self.adjustImage("images/menu", "blenderdone")
         res = locateImageInScreen(doneImg, screen, 0.75)
         collected = bool(res)
@@ -839,6 +859,7 @@ class CollectiblesMixin:
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
+        #check for cancel button
         cancelImg = self.adjustImage("images/menu", "blendercancel")
         res = locateImageInScreen(cancelImg, screen, 0.75)
         if res:
@@ -846,6 +867,7 @@ class CollectiblesMixin:
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
+        #check if still crafting and get cd
         notDoneImg = self.adjustImage("images/menu", "blenderend")
         res = locateImageInScreen(notDoneImg, screen, 0.75)
 
@@ -857,10 +879,11 @@ class CollectiblesMixin:
             cdImg = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-130),self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)-70), 400, 65)
             cdRaw = ocr.ocrRead(cdImg)
             cdRaw = ''.join([x[1][0] for x in cdRaw])
-            cd = self.cdTextToSecs(cdRaw, False, 3600)
+            cd = self.cdTextToSecs(cdRaw, False, 3600) #1 hour cd
             if cd:
                 cooldownFormat = timedelta(seconds=cd)
                 self.logger.webhook("", f"Blender is currently crafting an item ({cooldownFormat} remaining)", "dark brown", "screen")
+                #set the target time and quit
                 self.closeBlenderGUI()
                 if is_stopped():
                     updateHourlyTime()
@@ -868,9 +891,10 @@ class CollectiblesMixin:
                 blenderData["collectTime"] = time.time() + cd
                 saveBlenderData()
                 return
-            else:
+            else: #cant detect cd, just cancel craft
                 cancelCraft()
         
+        #time to craft
         if questCraft and collected:
             # Read the quest log again before crafting more, so a batch it already counts is not crafted twice.
             self.closeBlenderGUI()
@@ -883,10 +907,11 @@ class CollectiblesMixin:
                 updateHourlyTime()
                 return
             blenderData["item"] = 0
-            blenderData["collectTime"] = -1
+            blenderData["collectTime"] = -1 #set collectTime to -1 (disable blender)
             saveBlenderData()
             return
         item = questCraft[0] if questCraft else self.setdat[f"blender_item_{itemNo}"]
+        #click to the item
         itemDisplay = item.title()
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2+240), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+128)
         for _ in range(blenderItems.index(item)):
@@ -895,6 +920,7 @@ class CollectiblesMixin:
                 return
             mouse.click()
             sleep(0.06)
+        #check if the item can be crafted
         canMake = self.adjustImage("images/menu", "blendermake")
         if not locateImageOnScreen(canMake, x, y, 560, 480, 0.8):
             if questCraft:
@@ -904,14 +930,21 @@ class CollectiblesMixin:
                 return False
             skipUnavailableCraft(f"Unable to craft {itemDisplay}")
             return
+        #open the crafting menu
         if is_stopped():
             updateHourlyTime()
             return
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+130)
         time.sleep(0.1)
         mouse.click()
+        #set the quantity
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-60), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+140)
+        #check if max
         if not questCraft and self.setdat[f"blender_quantity_max_{itemNo}"]:
+            #get a screenshot of the quantity
+            #add more
+            #get another screenshot
+            #if both screenshots are the same, break
 
             def quantityScreenshot(save = False):
                 return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2, save))
@@ -920,15 +953,16 @@ class CollectiblesMixin:
                 if is_stopped():
                     updateHourlyTime()
                     return
-                for _ in range(5):
+                for _ in range(5): #add 5 quantity
                     if is_stopped():
                         updateHourlyTime()
                         return
                     mouse.click()
                     sleep(0.03)
                 quantity2Img = quantityScreenshot()
-                if quantity2Img == quantity1Img:
+                if quantity2Img == quantity1Img: #check if screenshots are similar
                     break
+                #update the quantity
                 quantity1Img = quantity2Img
             quantity = ''.join([x[1][0] for x in ocr.ocrRead(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 23*2))])
             quantity = ''.join([x for x in quantity if x.isdigit()])
@@ -938,6 +972,7 @@ class CollectiblesMixin:
                 self.logger.webhook("", "Failed to detect the quantity of items crafted. The macro will get the crafting time on the next visit", "orange")
                 quantity = 0
         else: 
+            #normal quantity
             quantity = questCraft[1] if questCraft else self.setdat[f"blender_quantity_{itemNo}"]
             for _ in range(quantity-1): #-1 because the quantity starts from 1
                 if is_stopped():
@@ -945,17 +980,21 @@ class CollectiblesMixin:
                     return
                 mouse.click()
                 sleep(0.03)
+        #confirm
         if is_stopped():
             updateHourlyTime()
             return
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2 + 70), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+130)
         time.sleep(0.1)
         mouse.click()
+        #go to next item
+        #decrement the repeat count
         if not questCraft:
             if not self.setdat[f"blender_repeat_inf_{itemNo}"]:
                 self.setdat = {**self.setdat, **settingsManager.incrementProfileSetting(f"blender_repeat_{itemNo}", -1)}
                 self.updateGUI.value = 1
             blenderData["item"] = getNextItem()
+        #calculate the time to collect the blender
         craftTime = quantity*5*60 #5mins per item
         blenderData["collectTime"] = time.time() + craftTime
         time.sleep(1) #add a delay here before taking a screenshot, since bss displays the crafting screen with default values for a bit
@@ -963,6 +1002,7 @@ class CollectiblesMixin:
             updateHourlyTime()
             return
         self.logger.webhook("", f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}", "bright green", "screen", ping_category="ping_conversion_events")
+        #store the data
         saveBlenderData()
         self.closeBlenderGUI()
         return True
@@ -974,20 +1014,21 @@ class CollectiblesMixin:
         x = self.robloxWindow.mw//2-275
         y = 4*self.robloxWindow.mh//10
 
+        #detect sticker stack boost time
         screen = mssScreenshot(self.robloxWindow.mx+(x+550/2),self.robloxWindow.my+y,550/2,40)
         ocrRes = ''.join([x[1][0] for x in ocr.ocrRead(screen)])
-        ocrRes = re.findall(r"\(.*?\)", ocrRes)
+        ocrRes = re.findall(r"\(.*?\)", ocrRes) #get text between brackets
         finalTime = None
         def cantDetectTime():
             self.logger.webhook("", "Failed to detect sticker stack buff duration", "red", "screen", ping_category="ping_critical_errors")
         if ocrRes:
             times = []
-            if "x" in ocrRes[0]:
+            if "x" in ocrRes[0]: #number of stickers
                 stickerDigits = ''.join([x for x in ocrRes[0] if x.isdigit()])
                 if stickerDigits:
                     times.append(15*60 + 10*int(stickerDigits))
                 ocrRes.pop(0)
-            if ocrRes and ":" in ocrRes[0]:
+            if ocrRes and ":" in ocrRes[0]: #direct
                 times.append(self.cdTextToSecs(ocrRes[0], True, 0))
             if times:
                 finalTime = max(times)
@@ -996,13 +1037,14 @@ class CollectiblesMixin:
         else:
             cantDetectTime()
         stickerUsed = False
+        #use sticker
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
             hiveSticker = self.adjustImage("images/sticker_stack", "hivesticker")
             stickerLoc = locateTransparentImageOnScreen(regularSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if self.setdat["hive_skin"] and stickerLoc is None:
+            if self.setdat["hive_skin"] and stickerLoc is None: #cant find regular sticker, use hive skin
                 stickerLoc = locateTransparentImageOnScreen(hiveSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if stickerLoc:
+            if stickerLoc: #found a available sticker
                 xr, yr = [j//self.robloxWindow.multi for j in stickerLoc[1]]
 
                 if is_stopped():
@@ -1040,7 +1082,7 @@ class CollectiblesMixin:
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
-        else:
+        else: #4 yes/no popups, either cub/hive skin
             if not self.setdat["hive_skin"] and not self.setdat["cub_skin"]: #do not use cub and hive stickers
                 if is_stopped():
                     return False
@@ -1062,13 +1104,13 @@ class CollectiblesMixin:
             finalTime = min(finalTime, 60*60)
             self.logger.webhook("", f"Activated Sticker Stack, Buff Duration: {timedelta(seconds=finalTime)}", "bright green")
         else:
-            with open(settingsManager.ensureUserFile("sticker_stack.txt"), "r") as f:
+            with open(settingsManager.ensureUserFile("sticker_stack.txt"), "r") as f: #get the cooldown from the prev detection
                 stickerStackCD = int(f.read())
             f.close()
-            if stickerStackCD > 15*60:
+            if stickerStackCD > 15*60: #make sure the time is valid
                 finalTime = min(stickerStackCD + 10, 60*60)
             else:
-                finalTime = 60*60
+                finalTime = 60*60 #default to 1hr
             self.logger.webhook("", f"Activated Sticker Stack, Buff Duration: {timedelta(seconds=finalTime)} (Defaulted to 1hr)", "bright green")
         if is_stopped():
             return False
@@ -1086,6 +1128,7 @@ class CollectiblesMixin:
             return
         
         x, y = res
+        #re-adjust camera
         for _ in range(10):
             self.keyboard.press("pageup")
         for _ in range(4):
@@ -1097,6 +1140,7 @@ class CollectiblesMixin:
             time.sleep(0.3)
             mouse.dragTo(self.robloxWindow.mx + self.robloxWindow.mw//2, self.robloxWindow.my + self.robloxWindow.mh//2-80, 0.6, button='left')
 
+        #interact with feed menu
         time.sleep(1)
         feedButtonImg = self.adjustImage("./images/menu", "feed")
         fx = self.robloxWindow.mx + (54*self.robloxWindow.mw)//100-300
@@ -1108,6 +1152,7 @@ class CollectiblesMixin:
 
         frx, fry = [x//self.robloxWindow.multi for x in fres[1]]
 
+        #change quantity
         mouse.moveTo(fx+frx+150, fy+fry+8)
         time.sleep(0.1)
         for _ in range(2):
@@ -1115,6 +1160,7 @@ class CollectiblesMixin:
             time.sleep(0.02)
         self.keyboard.write(str(quantity))
 
+        #click feed button
         mouse.moveTo(fx+frx, fy+fry)
         time.sleep(0.1)
         for _ in range(2):

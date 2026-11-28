@@ -204,10 +204,12 @@ class FinalReport:
 
     def generateFinalReport(self, setdat, stop_time=None):
         """Generate a comprehensive final report covering the entire macro session"""
+        # Load the saved data
         try:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
             print(f"Error loading hourly report data: {e}")
+            # Try to create a minimal report if data load fails
             try:
                 self.hourlyReport.hourlyReportStats = {
                     "honey_per_min": [0],
@@ -303,6 +305,7 @@ class FinalReport:
 
         planterData = loadReportPlanterData(setdat)
 
+        # Ensure we have valid honey data and keep one point per minute.
         rawHoneyPerMin = sourceStats.get("honey_per_min", [])
         if not rawHoneyPerMin:
             rawHoneyPerMin = [0]
@@ -312,10 +315,13 @@ class FinalReport:
         normalizedHoneyPerMin = self._normalizeCumulativeHoneySeries(rawHoneyPerMin, baseline=startHoney)
         sourceStats["honey_per_min"] = normalizedHoneyPerMin
 
+        # Build per-second gain from the normalized cumulative timeline.
         honeyPerSec = self._buildHoneyPerSec(normalizedHoneyPerMin)
         
+        # Calculate session statistics
         onlyValidHourlyHoney = [x for x in normalizedHoneyPerMin if x > 0] or normalizedHoneyPerMin.copy()
         
+        # Calculate total session honey and time
         sessionHoney = 0
         sessionTime = 0
         if onlyValidHourlyHoney and startHoney:
@@ -323,14 +329,18 @@ class FinalReport:
         
         sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, originalHoneySampleCount, stop_time)
         
+        # Calculate average honey per hour for the entire session
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
+        # Calculate peak honey rate (filter out zeros for more accurate peak)
         validHoneyPerSec = [x for x in honeyPerSec if x > 0]
         peakHoneyRate = max(validHoneyPerSec) if validHoneyPerSec else 0
         
+        # Use session-wide stats for final report cards and charts.
         hourlyReportStats = copy.deepcopy(sourceStats)
         timeBreakdown = self._buildSessionTimeBreakdown(sourceStats, sessionTime)
         
+        # Add session summary stats
         sessionStats = {
             "total_session_time": sessionTime,
             "total_honey": sessionHoney,
@@ -348,6 +358,7 @@ class FinalReport:
             "misc_time": timeBreakdown["misc_time"]
         }
 
+        # Prefer full-session buff history when available.
         if not hasattr(self.hourlyReport, 'sessionUptimeBuffsValues') or not self.hourlyReport.sessionUptimeBuffsValues:
             self.hourlyReport.sessionUptimeBuffsValues = copy.deepcopy(getattr(self.hourlyReport, "uptimeBuffsValues", {}))
         if not hasattr(self.hourlyReport, 'sessionBuffGatherIntervals') or not self.hourlyReport.sessionBuffGatherIntervals:
@@ -364,6 +375,7 @@ class FinalReport:
                 600
             )
 
+        # the report theme (colors and accent) follows the macro's GUI theme
         gui_theme = setdat.get("gui_theme", "Brown") if isinstance(setdat, dict) else "Brown"
         theme  = resolveReportTheme(gui_theme, setdat)
         send_embed_text = setdat.get("hourly_report_embed_text", True) if isinstance(setdat, dict) else True
@@ -372,6 +384,7 @@ class FinalReport:
 
         self.drawer = FinalReportDrawer(theme=theme)
 
+        # Draw the comprehensive final report
         try:
             canvas = self.drawer.drawFinalReport(
                 hourlyReportStats, sessionStats, honeyPerSec,
@@ -387,6 +400,7 @@ class FinalReport:
             saveReportCanvas(canvas, "finalReport.png")
             print("Final report saved successfully to finalReport.png")
 
+            # generate embed fields for session report
             if send_embed_text:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
                     hourlyReportStats, sessionTime, sessionHoney,
@@ -396,6 +410,7 @@ class FinalReport:
             else:
                 self.lastEmbedFields = None
 
+            # Standalone item monitor report (separate Discord message)
             self.lastItemReportPath = None
             self.lastItemEmbedFields = None
             if isinstance(setdat, dict) and setdat.get("item_monitor", True):

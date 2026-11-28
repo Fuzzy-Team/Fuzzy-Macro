@@ -1,3 +1,5 @@
+# Ahk code converted by Fuzzy Macro
+
 self.keyboard.keyDown(tcfbkey, False)
 self.keyboard.tileWait(30)
 self.keyboard.keyUp(tcfbkey, False)

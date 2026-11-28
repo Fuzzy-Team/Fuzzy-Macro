@@ -1,3 +1,7 @@
+//use javascript to add html elements
+//avoids repetition of building the same elements
+
+//commonly used
 const slotArray = [1, 2, 3, 4, 5, 6, 7];
 
 function toTitleCase(str) {
@@ -56,7 +60,11 @@ const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
     }
 */
 
+//create option elements in a already existing dropdown
+//id: id of dropdown element
+//data: array of values to set
 function setDropdownData(id, data) {
+  //create the html (normalize data-value to match buildInput processing)
   let html = "";
   data.forEach((x) => {
     let value = x;
@@ -78,6 +86,7 @@ function setDropdownData(id, data) {
     }
     html += `<div class = "option" data-value = "${value}">${display}</div>`;
   });
+  //add it to the element
   const container = document.getElementById(id);
   if (container && container.children[1] && container.children[1].children[0]) {
     container.children[1].children[0].innerHTML = html;
@@ -133,8 +142,8 @@ function buildInput(id, type) {
       }
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
-        value = value.trim().toLowerCase();
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, ""); //remove emojis
+        value = value.trim().toLowerCase(); //remove leading/trailing white space, also set to lowercase
       }
       html += `<div class = "option" data-value = "${value}">${display}</div>`;
     }
@@ -164,16 +173,20 @@ function buildInput(id, type) {
     const btnFunc = type.buttonFunction ? type.buttonFunction : "";
     const inputOnchange = type.inputOnchange ? type.inputOnchange : (type.triggerFunction ? type.triggerFunction : "");
 
+    // ensure button text doesn't wrap and has sensible padding
     const btnWidthStyle = type.buttonWidth ? `${type.buttonWidth}rem` : "auto";
+    // set a consistent height for input and button so they align
     const controlHeight = type.controlHeight ? type.controlHeight : '2.2rem';
     const inputPadding = type.inputPadding ? type.inputPadding : '0.35rem 0.5rem';
     const buttonPadding = type.buttonPadding ? type.buttonPadding : '0.35rem 0.6rem';
+    // remove extra top margin so the control lines up with the label text
     let html = `<div style="display:flex; align-items:center; gap:0.5rem; margin:0;">
             <input type="text" id="${inputId}" style="width: ${inputWidth}rem; height: ${controlHeight}; padding: ${inputPadding}; box-sizing: border-box; margin:0;" class="poppins-regular textbox" data-input-type="${type.inputType || 'string'}" data-input-limit="${type.inputLimit ? type.inputLimit : 0}" onkeypress="return textboxRestriction(this, event)" onchange="${inputOnchange}">
             <div id="${btnId}" class="purple-button" onclick="${btnFunc}" style="width: ${btnWidthStyle}; height: ${controlHeight}; display: inline-flex; white-space: nowrap; align-items: center; justify-content: center; padding: ${buttonPadding}; box-sizing: border-box; margin:0; cursor: pointer;">${btnText}</div>
           </div>`;
     return html;
   } else if (type.name == "button") {
+    // fixed control height for buttons to align with inputs
     const singleBtnHeight = type.buttonHeight ? type.buttonHeight : '2.2rem';
     const singleBtnPadding = type.buttonPadding ? type.buttonPadding : '0 0.6rem';
     let html = `<button type="button" id = "${id}" class="purple-button" onclick="${type.triggerFunction
@@ -282,6 +295,7 @@ function buildStandardContainer(parentElement, title, desc, settings) {
             <p style = "font-weight:500; font-size:1rem;">${desc}</p>
             <div class="seperator"></div>
     `;
+  //adjust padding right on the form based on the input type
   const inputPadding = {
     checkbox: "10%",
     dropdown: "5%",
@@ -292,6 +306,7 @@ function buildStandardContainer(parentElement, title, desc, settings) {
     multicheck: "5%",
   };
 
+  //add each setting
   settings.forEach((e, i) => {
     if (e.type && e.type.name === "separator") {
       out += `
@@ -302,6 +317,7 @@ function buildStandardContainer(parentElement, title, desc, settings) {
       return;
     }
 
+    //note: if i > 0, set a margin-top
     //if the control is a standalone button, vertically center the left text block
     const isSingleButton = e.type && e.type.name === 'button';
     const isMultiCheck = e.type && e.type.name === 'multicheck';

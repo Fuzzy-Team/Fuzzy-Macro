@@ -1,3 +1,4 @@
+# get into area
 self.keyboard.keyDown("a")
 sleep(1)
 self.keyboard.keyUp("a")
@@ -22,3 +23,4 @@ self.keyboard.walk("d", 0.3)
 self.keyboard.walk("s", 5.5)
 self.keyboard.walk("d", 6)
 self.keyboard.walk("s", 0.7)
+#credit to rubicorb.v2 & laganyt for the path

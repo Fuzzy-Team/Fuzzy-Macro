@@ -115,12 +115,15 @@ class EventDetectionMixin:
         except Exception as error:
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
 
+    #thread to detect night
+    #night detection is done by converting the screenshot to hsv and checking the average brightness
     #TODO:
     # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering
     def detectNight(self):
 
         def isNightSky(bgr):
             y = 30*self.robloxWindow.multi
+            #crop the image to only the area above buff
             bgr = bgr[0:y, 180*self.robloxWindow.multi:int(self.robloxWindow.mw * self.robloxWindow.multi)]
             rows, cols = bgr.shape[:2]
             if rows <= 15 or cols <= 15:
@@ -131,9 +134,10 @@ class EventDetectionMixin:
             return bool((windows == 225).any())
         
         #detect the color of the grass in fields
+        #useful when gathering
         def isGrassNight(bgr):       
             dayColors = [
-                [(47, 117, 57), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))],
+                [(47, 117, 57), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))], #ground
                 [(46, 117, 58), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))], #dande
                 [(60, 156, 74), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))], #stump
                 [(38, 114, 51), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))], #pa
@@ -148,9 +152,11 @@ class EventDetectionMixin:
 
             bgr = bgr[0:bgr.shape[0]- (100*self.robloxWindow.multi)]
             dayScreen = bgr[int(bgr.shape[0]*2/5):bgr.shape[0]]
+            #detect day
             for color, kernel in dayColors:
                 if colorObjectPresent(dayScreen, color, variance=6, kernel=kernel):
                     return False
+            #day not found, detect Night
             nightScreen = bgr[int(bgr.shape[0]/2):bgr.shape[0]]
             for color, kernel in nightColors:
                 if colorObjectPresent(nightScreen, color, variance=6, kernel=kernel):
@@ -167,11 +173,14 @@ class EventDetectionMixin:
             else:
                 nightDetected = isGrassNight(bgr)
 
+            #night detected
             if nightDetected:
                 self.nightDetectStreaks += 1
             else: 
+                #failed to detect night, reset streak counter
                 self.nightDetectStreaks = 0
 
+            #detected night consecutively for 5 times or more
             if self.nightDetectStreaks >= 5:
                 return True
             
@@ -195,6 +204,7 @@ class EventDetectionMixin:
         """Check the sky at spawn without resetting or claiming a hive."""
         win = self.robloxWindow
         self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        # Check the sky with one PageDown and five zoom-out taps.
         self.keyboard.press("pagedown")
         for _ in range(5):
             self.keyboard.press("o")

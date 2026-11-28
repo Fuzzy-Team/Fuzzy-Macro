@@ -110,6 +110,7 @@ def canClaimTimedBearQuest(name):
         timings = settingsManager.readSettingsFile(settingsManager.getUserDataPath("timings.txt")) or {}
     except Exception:
         timings = {}
+    # Ensure both bear quest state keys exist in the timings file with a default of 0
     try:
         for required_state in ("brown_bear_quest_state", "black_bear_quest_state"):
             if required_state not in timings:
@@ -122,20 +123,26 @@ def canClaimTimedBearQuest(name):
         pass
     state = timings.get(state_key, 0)
     timing = timings.get(timing_key)
+    # Debug info to help diagnose state issues
     try:
         print(f"canClaimTimedBearQuest: name={name}, state={state}, timing={timing}")
     except Exception:
         pass
+    # If state is 1, we should not check until timer expires
     if state == 1:
         if not isinstance(timing, (float, int)):
+            # Missing timestamp -> reset state to 0 to recover
             settingsManager.saveSettingFile(state_key, 0, settingsManager.getUserDataPath("timings.txt"))
             return True
+        # If timer expired, reset state and allow claiming
         if time.time() - timing >= 60 * 60:
             settingsManager.saveSettingFile(state_key, 0, settingsManager.getUserDataPath("timings.txt"))
             return True
         return False
+    # state == 0 -> allow claiming
     return True
     
+#controller for the macro
 def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
     from modules.screen.virtual_display import DisplayError
     try:
@@ -179,6 +186,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     if macro.setdat.get("macro_mode", "normal") == "alt" and altHostAuthorized:
         settingsManager.saveProfileSetting("alt_mode_field_pending", False)
         macro.setdat["alt_mode_field_pending"] = False
+    #invert the regularMobsInFields dict
     #instead of storing mobs in field, store the fields associated with each mob
     regularMobData = {}
     for k,v in macroModule.regularMobTypesInFields.items():
@@ -187,6 +195,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 regularMobData[x].append(k)
             else:
                 regularMobData[x] = [k]
+    #Limit werewolf to just pumpkin 
     regularMobData["werewolf"] = ["pumpkin"]
     # Selected planters a drop could not find in the inventory, left out of drops until the macro restarts
     missingDropPlanters = set()
@@ -325,6 +334,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     MAX_TASK_FAILURES = 3
     taskFailures = {}
 
+    #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
@@ -440,6 +450,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if questWatchContext and questWatchContext.get("skip_task"):
                     questWatchContext = None
                     return None
+            #execute the task
             if func:
                 returnVal = func(*args)
                 taskCompleted = True
@@ -457,9 +468,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)
                 questWatchContext = None
+            #task done
             if not is_stopped() and resetAfter:
                 macro.reset(convert=convertAfter)
             
+            #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks.
             if not is_stopped() and (
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic")
@@ -481,6 +494,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.closeQuestMenu()
                 macro.collectMondoBuff()
                 taskCompleted = True
+            #hopped to find mondos and none is left this hour: go back to the private server
             if not is_stopped() and macro.mondoHopped and not macro.hasMondoRespawned():
                 macro.mondoHopReturn()
                 taskCompleted = True
@@ -495,6 +509,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.saveTiming("rejoin_every")
                 taskCompleted = True
             
+            #auto field boost (can be disabled per-call via allowAFB)
             if not is_stopped() and allowAFB and modeRuns("auto_field_boost") and macro.setdat["Auto_Field_Boost"] and not macro.AFBLIMIT:
                 if macro.hasAFBRespawned("AFB_dice_cd", macro.setdat["AFB_rebuff"]*60) or (macro.setdat["AFB_glitter"] and macro.hasAFBRespawned("AFB_glitter_cd", macro.setdat["AFB_rebuff"]*60)):
                     macro.AFB(gatherInterrupt=False)
@@ -1054,8 +1069,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     while True:
         # Wait while paused; on resume this puts Roblox back in place before the next task.
         wait_while_paused()
+        # Check if stop was requested while paused
         if run.value == 0:
-            break
+            break  # Exit macro loop if stop requested
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
@@ -1072,6 +1088,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.completedQuestWatchObjectives.clear()
         macro.deferredQuestObjectives.clear()
 
+        # Migration from old boolean flags to macro_mode is now handled in settings loader
 
         if macro.setdat.get("macro_mode", "normal") == "vic":
             runTask(macro.viciousHop, resetAfter=False, allowAFB=False)
@@ -1105,18 +1122,25 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                          f"Needs {needed} bees, but Bees in Config is {bees}. Raise it if your hive has more.",
                                          "orange", route_category="quests")
 
+        #run empty task
+        #this is in case no other settings are selected
         runTask(resetAfter=False)
 
         updateGUI.value = 1
 
+        # Check if field-only mode is enabled
         if macro.setdat.get("macro_mode", "normal") == "field":
+            # Field-only mode: skip all tasks except field gathering
+            # Get priority order and filter to only include enabled field gathering tasks
             priorityOrder = get_task_list_order(macro.setdat)
             executedTasks = set()
 
+            # Filter priority order to only include gather tasks for enabled fields
             fieldOnlyTasks = []
             for taskId in priorityOrder:
                 if taskId.startswith("gather_"):
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
+                    # Check if this field is enabled
                     for i in range(len(macro.setdat["fields_enabled"])):
                         if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
                             fieldOnlyTasks.append(taskId)
@@ -1129,6 +1153,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         field = macro.setdat["fields"][i]
                         fieldOnlyTasks.append(f"gather_{field.replace(' ', '_')}")
 
+            # Execute field gathering tasks in priority order
             for taskId in fieldOnlyTasks:
                 if taskId.startswith("gather_"):
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
@@ -1136,6 +1161,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         runTask(macro.gather, args=(fieldName,), resetAfter=False)
                         executedTasks.add(taskId)
 
+            # Skip to next iteration
             continue
 
         if macro.setdat.get("macro_mode", "normal") == "quest":
@@ -1165,10 +1191,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             waitForReadyTask()
             continue
 
+        # Check if bug-run-only mode is enabled
         if macro.setdat.get("macro_mode", "normal") == "bug":
+            # Bug-only mode: skip all tasks except kill tasks (including bosses)
             priorityOrder = get_task_list_order(macro.setdat)
             executedTasks = set()
 
+            # Filter priority order to only include enabled kill tasks or ant challenge
             bugOnlyTasks = []
             for taskId in priorityOrder:
                 if taskId == "ant_challenge":
@@ -1183,6 +1212,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         bugOnlyTasks.append(taskId)
             # No fallback to auto-add mobs: only tasks present in priority order will run
 
+            # Execute bug run tasks in priority order
             for taskId in bugOnlyTasks:
                 if taskId in executedTasks:
                     continue
@@ -1235,6 +1265,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             waitForReadyTask()
+            # Skip to next iteration
             continue
 
         # Boost and Resources modes run only their own task types, so quests, planter gathers
@@ -1250,7 +1281,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         macro.setdat[task] = True
             runReadyQuestInterruptMobs()
 
+        # Helper function for manual planters
         def goToNextCycle(cycle, slot):
+            #go to the next cycle
             for _ in range(8):
                 cycle += 1
                 if cycle > 5:
@@ -1282,15 +1315,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             settingsManager.saveUserText("manualplanters.txt", planterDataRaw)
             return normalized
         
+        # Get priority order from settings, or use empty list if not set
         priorityOrder = get_task_list_order(macro.setdat)
         
+        # Track which tasks have been executed to avoid duplicates
         executedTasks = set()
         
+        # Track planter data for gather fields
         planterDataRaw = None
         
+        # Helper function to execute a task by its ID
         def executeTask(taskId):
             nonlocal planterDataRaw
             
+            # Skip if already executed
             if taskId in executedTasks:
                 return False
             
@@ -1322,9 +1360,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 executedTasks.add(taskId)
                 return True
 
+            # Handle collect tasks
             if taskId.startswith("collect_"):
                 collectName = taskId.replace("collect_", "")
 
+                # Special case: sprouts
                 if collectName == "sprouts":
                     if macro.setdat.get("sprouts_enable", False):
                         if runTask(macro.collectSprouts, resetAfter=False):
@@ -1332,6 +1372,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
                     return False
 
+                # Special case: sticker_sprout
                 if collectName == "sticker_sprout":
                     if macro.stickerSproutReady():
                         if runTask(macro.collectStickerSprout, resetAfter=False):
@@ -1339,6 +1380,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
                     return False
                 
+                # Special case: sticker_printer
                 if collectName == "sticker_printer":
                     if macro.setdat["sticker_printer"] and macro.hasRespawned("sticker_printer", macro.collectCooldowns["sticker_printer"]):
                         runTask(macro.collectStickerPrinter)
@@ -1346,6 +1388,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                     return False
                 
+                # Special case: sticker_stack
                 if collectName == "sticker_stack":
                     if macro.setdat["sticker_stack"] and macro.hasStickerStackRespawned():
                         runTask(macro.collect, args=("sticker_stack",))
@@ -1361,6 +1404,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if macro.setdat["gather_boosted"] and boostedField:
                                 if macro.pineTapDue(boostedField):
                                     runTask(macro.tapField, args=("pine tree",), convertAfter=False)
+                                # Gather in boosted field for 15 minutes
                                 st = time.time()
                                 pausedAtStart = paused_seconds()
                                 while run.value != 0 and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
@@ -1369,6 +1413,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
                     return False
                 
+                # Regular collect items
                 if collectName in macroModule.collectData:
                     if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
                         if collectName == "wreath" and not isBackpackReadyForWreath():
@@ -1379,9 +1424,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
                         return True
             
+            # Handle kill tasks
             if taskId.startswith("kill_"):
                 mob = taskId.replace("kill_", "")
                 
+                # Special cases: coconut_crab, king_beetle, tunnel_bear, and stump_snail
                 if mob == "coconut_crab":
                     if macro.setdat["coconut_crab"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.coconutCrab)
@@ -1413,8 +1460,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                     return False
                 
+                # Regular mobs
                 if mob in regularMobData:
                     if macro.setdat[mob]:
+                        # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
                             if macro.hasMobRespawned(mob, f):
@@ -1422,9 +1471,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields
                                 return True
+                        # If we checked all fields and none had respawned mobs, return False
+                        # This will allow the loop to move to the next task
                         return False
                 return False
             
+            # Handle gather tasks
             if taskId.startswith("gather_"):
                 fieldName = taskId.replace("gather_", "").replace("_", " ")
 
@@ -1436,6 +1488,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         or (selectedQuestGather and selectedQuestGather["field"] == fieldName)):
                     return False
                 
+                # Check if this field is enabled in gather tab
                 for i in range(len(macro.setdat["fields_enabled"])):
                     if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
                         runTask(macro.gather, args=(fieldName,), resetAfter=False)
@@ -1444,6 +1497,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 return False
 
+            # Handle special tasks
             if taskId == "blender":
                 if macro.setdat["blender_enable"]:
                     blenderData = loadBlenderData()
@@ -1457,6 +1511,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not macro.setdat["planters_mode"]:
                     return False
                 
+                # Manual planters
                 if macro.setdat["planters_mode"] == 1:
                     if planterDataRaw is None:
                         with open(settingsManager.ensureUserFile("manualplanters.txt"), "r") as f:
@@ -1535,6 +1590,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
                         return True
                 
+                # Auto planters
                 elif macro.setdat["planters_mode"] == 2:
                     try:
                         with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
@@ -2134,6 +2190,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return True
                 return False
             
+            # Handle feed bee actions (from quest completer)
             if taskId.startswith("feed_bee_"):
                 parts = taskId.split("_")
                 if len(parts) >= 3:
@@ -2146,6 +2203,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         quantity = 1
                         item = "_".join(parts[2:])
 
+                    # Convert item names
                     item_mapping = {
                         "treat": "treat",
                         "blueberry": "blueberry",
@@ -2159,27 +2217,37 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     executedTasks.add(taskId)
                     return True
 
+            # Special priority tasks (stinger_hunt, mondo_buff, auto_field_boost) are handled after each task
             if taskId in ["stinger_hunt", "mondo_buff", "auto_field_boost"]:
+                # These are handled in runTask's priority tasks section
                 executedTasks.add(taskId)
                 return False
 
             return False
         
+        # Execute tasks in priority order
         if priorityOrder and len(priorityOrder) > 0:
-            maxIterations = len(priorityOrder) * 10
+            # Keep executing tasks until no more tasks can be executed
+            # This ensures mobs check all fields before moving to next task
+            maxIterations = len(priorityOrder) * 10  # Safety limit to prevent infinite loops
             iteration = 0
             while iteration < maxIterations:
                 iteration += 1
                 anyTaskExecuted = False
+                # Track which regular mob tasks we've checked in this iteration to prevent infinite loops
                 regularMobTasksChecked = set()
                 for taskId in priorityOrder:
+                    # Skip if already executed (for non-mob tasks)
                     if taskId in executedTasks:
                         continue
+                    # For regular mob kill tasks, track if we've checked them this iteration
+                    # This prevents checking the same mob multiple times in one iteration
                     isRegularMobTask = taskId.startswith("kill_") and taskId.replace("kill_", "") not in ["coconut_crab", "stump_snail"]
                     if isRegularMobTask:
                         if taskId in regularMobTasksChecked:
-                            continue
+                            continue  # Already checked this mob in this iteration
                         regularMobTasksChecked.add(taskId)
+                    # Execute the task
                     taskExecuted = executeTask(taskId)
                     # Planters can leave the player in the last field when the next planter is a direct walk away
                     if taskId == "planters" and taskExecuted and not is_stopped() and macro.location != "spawn":
@@ -2191,12 +2259,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if not isRegularMobTask:
                             executedTasks.add(taskId)
                     elif isRegularMobTask:
+                        # Task couldn't be executed - mark as executed to avoid repeated attempts
                         executedTasks.add(taskId)
+                    # For regular mob tasks, if we killed in any field, break to start next iteration
+                    # This ensures we check all fields for the mob before moving to the next task
+                    # The break causes the while loop to continue, which will re-check this mob
                     if isRegularMobTask and anyTaskExecuted:
-                        break
+                        break  # Break inner loop to start next iteration and re-check this mob
+                # If no tasks were executed, break the loop
                 if not anyTaskExecuted:
                     break
         elif not taskTypeMode:
+            # Fallback to old order if no priority order is set
+            #collect
             for k, _ in macroModule.collectData.items():
                 if macro.setdat[k] and macro.hasRespawned(k, macro.collectCooldowns[k]):
                     if k == "wreath" and not isBackpackReadyForWreath():
@@ -2204,6 +2279,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         continue
                     runTask(macro.collect, args=(k,))
             
+            #blender
             if macro.setdat["blender_enable"]:
                 blenderData = loadBlenderData()
                 if blenderData["collectTime"] > -1 and time.time() > blenderData["collectTime"]:
@@ -2217,6 +2293,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         allGatheredFields = runQuestGathers()
 
+        # Handle planter gather fields (if not already gathered)
         if planterDataRaw:
             try:
                 planterGatherFields = [x for x in normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"] if x]
@@ -2228,6 +2305,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 pass
         # Auto-planters: if global gather flag enabled, gather each cycle for any planted fields
         try:
+            # Only auto-gather when planters mode is auto and auto-harvest is enabled
             if macro.setdat.get("planters_mode") == 2:
                 with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
                     auto_data = json.load(f)

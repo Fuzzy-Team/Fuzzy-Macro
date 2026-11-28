@@ -49,6 +49,7 @@ class PlanterMixin:
             return False
         if is_stopped():
             return False
+        #move from center of field to planter spot
         finalKey = None
         path = f"../paths/planters/{field}.py"
         if os.path.isfile(path): #not all fields have a planter path
@@ -73,6 +74,7 @@ class PlanterMixin:
                     return True
             if is_stopped():
                 return False
+            #can't find it, try detecting and moving to it
             self.moveToPlanter()
             if is_stopped():
                 return False
@@ -80,7 +82,7 @@ class PlanterMixin:
                 return True
             return False
                 
-        else:
+        else: #place, just walk there
             if finalKey is not None: self.keyboard.walk(finalKey[0], finalKey[1])
             if is_stopped():
                 return False
@@ -88,6 +90,7 @@ class PlanterMixin:
             return True
 
     def findPlanterInInventory(self, name, stop_event=None):
+        # Always invalidate cached planter coordinates before searching
         self.planterCoords = None
         for attempt in range(2):
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
@@ -157,13 +160,14 @@ class PlanterMixin:
                 return False
 
         max_attempts = 2
-        cooldown_seconds = 3
+        cooldown_seconds = 3  # Wait 3 seconds before retrying if planter is missing
         for attempt in range(max_attempts):
             if is_stopped():
                 updateHourlyTime()
                 return False
             findPlanterInventoryThread = None
             stopInventorySearch = threading.Event()
+            # Invalidate cached planter coordinates before each attempt
             self.planterCoords = None
 
             # Search the inventory while walking to the field, but only once the cannon is
@@ -207,18 +211,21 @@ class PlanterMixin:
                 # leave the inventory thread scrolling after the macro moves on.
                 joinInventorySearch(stop=True)
 
+            #Couldn't find planter
             if not hotbarSlot and self.planterCoords is None:
                 # A search that finds nothing leaves the inventory panel open, so close it
                 # before the retry, the field check and every return below: callers with
                 # resetAfter=False would otherwise keep walking and gathering underneath it.
                 if not is_stopped():
                     self.toggleInventory("close")
+                # If not found: retry only if we haven't exhausted attempts.
                 if attempt < max_attempts - 1:
                     self.logger.webhook("", f"Couldn't find {planter.title()} in inventory, retrying", "red", "screen", ping_category="ping_critical_errors")
                     updateHourlyTime()
                     time.sleep(cooldown_seconds)
                     continue
                 else:
+                    # Final attempt failed — give up immediately.
                     if recoverAlreadyPlacedPlanterState():
                         self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
                         updateHourlyTime()
@@ -230,6 +237,7 @@ class PlanterMixin:
                     self.lastPlanterPlacementFailure = "missing_inventory"
                     updateHourlyTime()
                     return False
+            #place planter
             if not hotbarSlot:
                 if is_stopped():
                     updateHourlyTime()
@@ -273,6 +281,7 @@ class PlanterMixin:
                 placedPlanter = recoverAlreadyPlacedPlanterState()
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
+                #use glitter
                 if glitter: 
                     if is_stopped():
                         updateHourlyTime()
@@ -302,6 +311,7 @@ class PlanterMixin:
             # The game's planter limit won't change on a retry
             if placementError == "maxplanters":
                 break
+            # If failed to place, wait before next attempt
             if attempt < max_attempts - 1:
                 time.sleep(cooldown_seconds)
         updateHourlyTime()
@@ -338,6 +348,7 @@ class PlanterMixin:
         
         x,y = location
 
+        #move towards saturator
         if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
             return
         try:
@@ -358,6 +369,7 @@ class PlanterMixin:
             while hmove or vmove:
                 if is_stopped():
                     return False
+                #check if reached saturator
                 if (hmove == "a" and x >= winLeft) or (hmove == "d" and x <= winRight):
                     keyboard.keyUp(hmove, False)
                     hmove = ""
@@ -367,29 +379,34 @@ class PlanterMixin:
                     vmove = ""
             
                 time.sleep(0.02)
+                #taking too long, just give up
                 if i >= 100:
                     print("give up")
                     keyboard.releaseMovement()
                     break
+                #update planter location
                 location = getPlanterLocation()
                 if location:
                     x,y = location
 
-                else:
+                else: #cant find planter, pause
                     keyboard.releaseMovement()
+                    #try to find planter
                     for _ in range(10):
                         time.sleep(0.02)
                         if is_stopped():
                             return False
                         location = getPlanterLocation()
+                        #planter found
                         if location:
+                            #move towards planter
                             if hmove:
                                 keyboard.keyDown(hmove)
                             if vmove:
                                 keyboard.keyDown(vmove)
                             x,y = location
                             break
-                    else:
+                    else: #still cant find it, give up
                         return
                 i += 1
         finally:
@@ -407,6 +424,7 @@ class PlanterMixin:
             if returnToHive and not is_stopped():
                 self.reset()
             return True
+        # Determine whether planter-check retry behavior is enabled for current mode
         try:
             mode = int(self.setdat.get("planters_mode", 0))
         except Exception:
@@ -422,6 +440,7 @@ class PlanterMixin:
         attempts = 3 if check_enabled else 1
         collect_loot_enabled = bool(self.setdat.get("planters_collect_loot", True))
 
+        # normalize planter name for inventory lookup
         name = planter.lower().replace(" ", "").replace("-", "")
 
         for attempt in range(attempts):
@@ -449,11 +468,13 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 self.reset()
+                # if this was the last attempt, update time and return False
                 if attempt == attempts - 1:
                     updateHourlyTime()
                     return False
                 continue
 
+            # Loot the planter
             if is_stopped():
                 updateHourlyTime()
                 return False
@@ -496,9 +517,11 @@ class PlanterMixin:
                 updateHourlyTime()
                 return False
 
+            # If planter-check not enabled, we're done
             if not check_enabled:
                 return finishCollected()
 
+            # Planter-check enabled: verify the planter is now in inventory
             # findPlanterInInventory will set self.planterCoords if found
             self.planterCoords = None
             self.findPlanterInInventory(name)
@@ -508,9 +531,11 @@ class PlanterMixin:
                 updateHourlyTime()
                 return False
             if self.planterCoords is not None:
+                # found the planter in inventory — success
                 self.logger.webhook("", f"Found {planter.title()} in inventory after collect", "bright green", "screen", ping_category="ping_conversion_events")
                 return finishCollected()
 
+            # Not found: log and retry (if attempts remain)
             self.logger.webhook("", f"Planter {planter.title()} not found in inventory after looting (attempt {attempt+1}/{attempts}), retrying.", "red", "screen")
             if is_stopped():
                 updateHourlyTime()
@@ -518,6 +543,7 @@ class PlanterMixin:
             self.reset()
             time.sleep(1)
 
+        # Exhausted attempts — move on but warn the user
         self.logger.webhook("", f"Planter {planter.title()} still not found in inventory after {attempts} attempts. Keeping planter state and retrying later.", "orange", "screen")
         updateHourlyTime()
         return False
@@ -552,7 +578,8 @@ class PlanterMixin:
         gather = self.setdat[f"cycle{cycle}_{slot+1}_gather"]
         field_key = field.replace(" ", "_")
         self.set_task_status(f"planter_{field_key}", task="planter", field=field)
-        if not self.placePlanter(planter,field, glitter):
+        #set the cooldown for planters and place them
+        if not self.placePlanter(planter,field, glitter): #make sure the planter was placed
             return
         if is_stopped():
             return

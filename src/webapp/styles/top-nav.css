@@ -124,6 +124,7 @@
   max-width: 56rem;
 }
 
+/* Sub-nav rail (sub-tabs inside a page) */
 .sub-nav-bar {
   position: sticky;
   top: 0;
@@ -176,6 +177,7 @@
   font-size: 0.8rem;
 }
 
+/* page-level actions under the sub-tabs */
 .sub-nav-bar > .import-export-button {
   text-align: center;
   margin-top: 0.5rem;

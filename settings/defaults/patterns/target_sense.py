@@ -3,6 +3,7 @@
 # for targets on every frame, and the walk turns toward the newest one as soon as it is seen.
 # With no target on screen a cycle is one pass of the token octagons, which every few octagons
 # give way to a goo-spreading diamond (or to standing at the sprinkler while its timer runs).
+# The decision table, timers, colours and X-Flame spin follow the original pattern.
 # Timer lengths come from Windows timing and are unverified on macOS.
 import math
 import threading
@@ -24,6 +25,7 @@ PRECISION_ICONS = ("./images/buffs/precision_8x", "./images/buffs/precision_9x",
                    "./images/buffs/precision_10x")
 X_FLAME_ICON = "./images/buffs/x_flame"
 
+# Timer names follow the original. A timer exists while now < its end time.
 PRECISION_SECONDS = {"rose": 54.842, "strawberry": 52.842, "mushroom": 46.842}
 PRECISION_DEFAULT_SECONDS = 56.842
 SCORCHING_STAR_SECONDS = 45
@@ -31,7 +33,7 @@ SCORCHING_STAR_COOLDOWN = 60
 X_FLAME_COOLDOWN = 20
 NEW_X_FLAME_SECONDS = 3     # The original used 5.2 with Flame Fuel; that icon is not in the reference, so never
 BAG_FULL_SECONDS = 10
-TARGETS_GRACE_SECONDS = 8 / 60
+TARGETS_GRACE_SECONDS = 8 / 60   # The original used 8 frames, and a timer of 8 / max framerate (default 60)
 
 # Lengths are in tiles, times in seconds. A token link restarts the octagon timer and makes the
 # 3rd and 7th octagons count; the goo diamond timer starts when the diamond does.
@@ -67,6 +69,7 @@ TARGET_COLOURS = {
 # Sprinkler colours by fog level, with the safety distances (fractions of the window height)
 # and the blob length each table is searched with. While Beesmas is on, honeystorm has its
 # own colour; otherwise it falls inside the white fog range, and the third colour is snowstorm.
+# source: the original also lists a fifth Beesmas colour for a weather it never handles, so it is left out.
 SPRINKLER_COLOURS = ((0x00D7FF, 0x02D9FF), (0x07D6FF, 0x37DAFF), (0x71DAFE, 0x9BE5FF))
 SPRINKLER_SAFETIES = (0.003, 0.003, 0.006)
 SPRINKLER_BLOB_SAFETIES = (0.001, 0.001, 0.003)
@@ -375,6 +378,7 @@ class TargetSense(SensePattern):
             thread.join(1)
         super().finish()
 
+    # --- the buff watcher ---
 
     def icon_in(self, path, x, y, width, height):
         """Look for an icon in a window-relative rectangle."""
@@ -435,10 +439,12 @@ class TargetSense(SensePattern):
                 restart_hit_cycle()
             boost["link_row"] = row
 
+        # The original restarts the Precision timer on every look that finds the icon.
         if any(self.icon_visible(path, ICON_THRESHOLD) for path in PRECISION_ICONS):
             seconds = PRECISION_SECONDS.get(str(field).replace("_", " ").lower(), PRECISION_DEFAULT_SECONDS)
             start_timer("precision", seconds - self.macro.setdat["target_sense_refresh_precision"])
 
+    # --- the target finder ---
 
     def screenshot(self):
         self.idle()
@@ -498,6 +504,7 @@ class TargetSense(SensePattern):
         finally:
             self.found = (self.found[0] + 1, None, [])
 
+    # --- moving ---
 
     def hold(self, *letters):
         """Hold exactly these screen-direction keys (W A S D), releasing the rest."""
@@ -560,6 +567,7 @@ class TargetSense(SensePattern):
                     return False
         return True
 
+    # --- no target: octagons for tokens, a diamond for goo ---
 
     def sweep(self):
         """One pass of the no-target route. Tokens are the default; once enough octagons are

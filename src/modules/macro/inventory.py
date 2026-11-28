@@ -105,7 +105,8 @@ class InventoryMixin:
 
         if self.checkPauseAndWait():
             return
-        if mode == "open":
+        if mode == "open": #already open
+            #click the system settings
             mouse.moveTo(self.robloxWindow.mx+245, self.robloxWindow.my+113)
             time.sleep(0.1)
             if self.checkPauseAndWait():
@@ -264,15 +265,18 @@ class InventoryMixin:
         itemW //= self.robloxWindow.multi
         itemH //= self.robloxWindow.multi
 
+        #open inventory
         self.toggleInventory("open")
         time.sleep(0.3)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
+        #scroll to top
         self._scrollInventoryToTop(stop_event=stop_event)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
+        #scroll down until the item is found
         bestY = None
 
         prevHash = None
@@ -283,6 +287,7 @@ class InventoryMixin:
             max_val, max_loc = locateImageOnScreen(itemImg, self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180) or (0, None)
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
+            #most likely the correct item, stop searching
             if max_val > 0.7:
                 itemScreenshot = mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+(max_loc[1]//self.robloxWindow.multi)+60, 220, 60)
                 itemOCRText = ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]).replace(" ","").replace("-","").lower()
@@ -381,6 +386,7 @@ class InventoryMixin:
             self.clickYes()
             if self.checkPauseAndWait():
                 return False
+            #close inventory
             if closeInventoryAfter:
                 self.toggleInventory("close")
             return True

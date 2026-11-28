@@ -1,3 +1,6 @@
+#Ahk code converted by Fuzzy Macro
+
+
 for i in range(width):
 	self.keyboard.keyDown(tcfbkey, False)
 	self.keyboard.keyDown(tclrkey, False)

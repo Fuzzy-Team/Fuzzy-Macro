@@ -165,14 +165,14 @@ def watch_for_hotkeys(run):
                         set_run_state(0, 0)
 
                 if keys_match_keybind(settings.get("start_keybind", "F1")):
-                    if run.value != 3:
+                    if run.value != 3:  # only start from fully stopped
                         return
                     if gui_call("isAnyToolRunning"):
                         show_message("Tool Running", "Stop the running tool before starting the macro.")
                         return
                     if debounced("start"):
                         return
-                    set_run_state(1, 2)
+                    set_run_state(1, 2)  # show running immediately
                     return
 
                 for setting, default, start_tool, title in TOOL_KEYBINDS:

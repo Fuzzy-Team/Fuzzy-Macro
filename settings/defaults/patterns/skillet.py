@@ -1,3 +1,5 @@
+#original from dully176, converted by sev3482
+
 # field drift compensation, recommened low
 dwfdc = 0.2 # diamond wall
 hwfdc = 0.3 # honey wall
@@ -17,8 +19,10 @@ elif sizeword.lower() == "xl":
 else:
     size = 1
 
+#credit to chillketchup
 sizemulti = 1/10*1.2
 size *= sizemulti
+#-----------------------
 
 self.keyboard.press(rotup)
 self.keyboard.press(rotup)

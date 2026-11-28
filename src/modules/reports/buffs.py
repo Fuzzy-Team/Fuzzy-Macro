@@ -25,6 +25,7 @@ NATRO_BUFF_CHARACTER_TEMPLATES = {
 }
 
 
+# Uptime buff rendering config
 # key → (chart_type, max_y, color_or_colors, asset_name)
 # chart_type: "stackable" | "binary" | "multi"
 # "multi": combined row — color_or_colors is list of (data_key, rgb)
@@ -194,15 +195,18 @@ class BuffDetector():
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
 
     def getBuffQuantityFromImg(self, bgrImg,transform, crop=True, buff=None, intOnly=False):
+        #buff size is 76x76
         lower = np.array([0, 102, 0])
         upper = np.array([100, 255, 31])
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
 
         mask = cv2.cvtColor(bgrImg, cv2.COLOR_BGR2HLS)
         if crop:
+            #crop the text area
             h, w, *_ = mask.shape
             mask = mask[int(h * 0.58):, :]
         if transform:
+            #extract only the text (white color)
             mask = cv2.inRange(mask, lower, upper)
             mask = cv2.erode(mask, kernel)
         mask = Image.fromarray(mask)
@@ -211,23 +215,34 @@ class BuffDetector():
         
         mask = mask.resize((mask.width * 3, mask.height * 3), Image.LANCZOS)
 
+        #read the text
         ocrText = ''.join([x[1][0] for x in ocrRead(mask)]).replace(":", ".")
         buffCount = ''.join([x for x in ocrText if x.isdigit() or (not intOnly and x == ".")])
 
+        # Clean up the buffCount to ensure it's a valid number format
+        # Remove leading/trailing dots and handle multiple dots
         if not intOnly:
+            # Remove leading dots
             buffCount = buffCount.lstrip('.')
+            # Remove trailing dots
             buffCount = buffCount.rstrip('.')
+            # Replace multiple consecutive dots with single dot
             import re
             buffCount = re.sub(r'\.\.+', '.', buffCount)
             
+            # Validate that the result is a valid number (handle cases like "5.3.7" or ".")
             if buffCount:
                 try:
                     float(buffCount)
                 except ValueError:
+                    # If not a valid float, try to extract just the first valid number
+                    # Split by '.' and take first two parts to make a valid decimal
                     parts = buffCount.split('.')
                     if len(parts) > 2:
+                        # Multiple dots: take first integer part and first decimal part
                         buffCount = f"{parts[0]}.{parts[1]}" if parts[1] else parts[0]
                     elif buffCount == '.':
+                        # Just a dot, default to 1
                         buffCount = ''
 
         if buff:
@@ -238,11 +253,15 @@ class BuffDetector():
         return buffCount if buffCount else '1'
     
     def getBuffQuantityFromImgTight(self, bgrImg, show=False):
+        #more aggressive thresholding and masking
+        #get only text (rgb [243, 243, 243])
         mask = cv2.inRange(bgrImg, np.array([242, 242, 242]), np.array([245, 245, 245]))
+        #dilate to make the text thicker
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
         mask = cv2.dilate(mask, kernel)
         img = Image.fromarray(mask)
         img = img.resize((img.width * 3, img.height * 3), Image.LANCZOS)
+        #convert to black text on white background for ocr
         if show:
             img.show()
         ocrText = ''.join([x[1][0] for x in ocrRead(img)])
@@ -384,6 +403,7 @@ class BuffDetector():
         for buff,v in buffs:
             templatePosition, transform, stackable = v
 
+            #find the buff
             try:
                 buffTemplate = adjustImage("./images/buffs", buff, self.robloxWindow.display_type)
             except FileNotFoundError:
@@ -404,6 +424,7 @@ class BuffDetector():
                     finalBuffValues.append(0)
                     break
 
+                #get a screenshot of the buff
                 rx, ry = res[1]
                 h,w = buffTemplate.shape[:-1]
                 if templatePosition == "bottom": 
@@ -444,6 +465,8 @@ class BuffDetector():
                 if save:
                     cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(screen)[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5])
 
+                # Match the hourly report detector from the provided reference file:
+                # crop the full buff tile and OCR the stack text from that tile.
                 buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
@@ -458,6 +481,7 @@ class BuffDetector():
                     if val_float > max_float:
                         maxFinalBuffValue = val
                 except (ValueError, TypeError) as e:
+                    # If we can't convert to float, skip this value or use a default
                     print(f"Warning: Could not convert buff value '{val}' to float: {e}")
                     continue
             buffQuantity.append(maxFinalBuffValue)
@@ -466,6 +490,7 @@ class BuffDetector():
 
     def detectBuffColorInImage(self, screen, hex, minSize, x1=0, y1=0, x2=None, y2=None, variation=0, show=False, searchDirection=1, instances=1):
         
+        #convert hex to bgr and setup the color range
         r = (hex >> 16) & 0xFF
         g = (hex >> 8) & 0xFF
         b = hex & 0xFF
@@ -473,6 +498,7 @@ class BuffDetector():
         lower = np.array([max(0, x-variation) for x in bgr])
         upper = np.array([min(255, x+variation) for x in bgr])
 
+        #crop screen
         if x2 is None:
             x2 = screen.shape[1]
         if y2 is None:
@@ -493,8 +519,9 @@ class BuffDetector():
             rect = cv2.boundingRect(cnt)
             x, y, w, h = rect
 
+            #filter area to avoid noise
             if w > minSize[0]*self.robloxWindow.multi and h > minSize[1]*self.robloxWindow.multi:
-                coords.append((x + x1, y + y1, w, h))
+                coords.append((x + x1, y + y1, w, h))  # Offset by crop origin
 
         def sort_key(rect):
             x, y, w, h = rect
@@ -517,9 +544,10 @@ class BuffDetector():
                 return (-center_x, -center_y)
             elif searchDirection == 8:  # right → top → bottom → left
                 return (-center_x, center_y)
-            else:
+            else:  # fallback to default (top → left)
                 return (center_y, center_x)
 
+        # Sort and return only the first match
         if coords:
             coords.sort(key=sort_key)
             out = []
@@ -548,12 +576,14 @@ class BuffDetector():
         col, offsetCoords = vals
         offsetX, offsetY = offsetCoords
 
+        #find the buff
         if screen is None:
             screen = self.screenshotBuffArea()
         buffTemplate = adjustImage("./images/buffs", nectar, self.robloxWindow.display_type)
         res = locateTransparentImage(buffTemplate, screen, 0.5) #get the best match first. At high nectar levels, it becomes hard to detect the nectar icon
         if not res: 
             return 0
+        #get a screenshot of the buff
         rx, ry = res[1]
         screenH, screenW, *_ = screen.shape
         cropX = max(0, int(rx+offsetX*self.robloxWindow.multi))
@@ -562,6 +592,7 @@ class BuffDetector():
         cropY2 = min(screenH, cropY+40*self.robloxWindow.multi)
         fullBuffImg = screen[cropY:cropY2, cropX:cropX2]
         h,w, *_ = fullBuffImg.shape
+        #get the buff level
         fullBuffImg = cv2.cvtColor(fullBuffImg, cv2.COLOR_RGBA2BGR)
         mask = cv2.cvtColor(fullBuffImg, cv2.COLOR_BGR2HLS)
         mask = cv2.inRange(mask, col[0], col[1])
@@ -570,6 +601,7 @@ class BuffDetector():
         if not contours:
             # Avoid treating a matched icon with no colored fill as low nectar.
             return 0
+        # return the bounding with the largest area
         _, _, _, buffH = cv2.boundingRect(max(contours, key=cv2.contourArea))
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity

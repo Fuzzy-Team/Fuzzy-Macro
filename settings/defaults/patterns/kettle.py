@@ -1,9 +1,12 @@
+#original code by dully176
+
 # drift comp settings.
 crfdc = 0.3    # corner fdc.
 dwalign = 0.3  # diamond wall align.
 dwdrift = 0.5  # diamond wall drift align.
 hwalign = 0.2  # honey wall align.
 hwdrift = 0.4  # honey wall drift aling.
+# advanced settings.
 digi = False   # digi stops.
 
 step = 0.5
@@ -19,10 +22,11 @@ elif sizeword.lower() == "xl":
 else:
     size = 1
 
-l = step*size
-s = l/4
+l = step*size     # long walk.
+s = l/4        # short walk.
 h = l/2        # half of long walk. (do not change)
 # digi stop setting overwrite.
+# do not change unless you know what you"re doing.
 
 self.keyboard.press(rotup)
 self.keyboard.press(rotup)
@@ -120,3 +124,8 @@ self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 sleep(0.05)
+
+#dy_walk(t, d, s=nm_walk(t,d,s) if 0) => (s else nm_walk(t,d),sleep(20),0)
+#(send("{o 5}"),sleep(ms)) if ds(ms) => (digi else 0,0)
+
+#converted by Electro3.14 (never doing this again :sob:)

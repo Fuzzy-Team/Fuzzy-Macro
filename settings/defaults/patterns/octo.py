@@ -1,3 +1,5 @@
+# Octo
+
 def key_down(*keys):
     for key in keys:
         self.keyboard.keyDown(key, False)
@@ -89,6 +91,7 @@ def go_to_xy(x, y, win_x, win_y):
                 key_up("w")
 
 def octo_moves():
+    # `width` is the field's width setting (the source's reps).
     second_leg = 4.14 + (width - 1) * 1.41
     return (
         (2.5, "s"),
@@ -106,6 +109,7 @@ def octo_moves():
         (2.49, "a", "s"), (2.49, "s"), (2.49, "s", "d"), (1.24, "d"),
     )
 
+# Setup runs once per gather: four PgUp rotations, then for width != 1 walk back 12 tiles and forward 4.
 if not globals().get("octo_started"):
     globals()["octo_started"] = True
     for _ in range(4):

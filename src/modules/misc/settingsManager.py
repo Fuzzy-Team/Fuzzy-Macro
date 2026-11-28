@@ -33,9 +33,11 @@ from .settings_defaults import (
     deepcopy_default,
 )
 
+#returns a dictionary containing the settings
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
 
+# File to store current profile persistence (defined after getProjectRoot)
 CURRENT_PROFILE_FILE = None
 
 def loadCurrentProfile():
@@ -57,14 +59,18 @@ def saveCurrentProfile():
     except Exception as e:
         print(f"Warning: Could not save current profile: {e}")
 
+# Load the current profile when the module is imported (called at the end of the file)
 
+# Get the project root directory (4 levels up from this file: src/modules/misc/settingsManager.py)
 def getProjectRoot():
     """Get the project root directory path"""
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+# File to store current profile persistence
 CURRENT_PROFILE_FILE = os.path.join(getProjectRoot(), "src", "data", "user", "current_profile.txt")
 FUZZY_AI_TOKEN_RANKINGS_FILE = os.path.join(getProjectRoot(), "src", "data", "user", "fuzzy_ai_token_rankings.json")
 
+# Helper functions for common paths
 def getProfilesDir():
     """Get the profiles directory path"""
     return os.path.join(getProjectRoot(), "settings", "profiles")
@@ -270,6 +276,7 @@ def migrateProfilesToGeneralSettings():
     profile's generalsettings.txt from defaults first and skip that profile.
     """
     global_generalsettings = os.path.join(getSettingsDir(), "generalsettings.txt")
+    # Check if global generalsettings exists - if not, migration is already complete
     if not os.path.exists(global_generalsettings) or not os.path.exists(getProfilesDir()):
         return
 
@@ -287,6 +294,7 @@ def migrateProfilesToGeneralSettings():
             migration_failed = True
             print(f"Warning: Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
 
+    # Every profile has its own copy now, so the global file is no longer needed
     if migrated and not migration_failed:
         try:
             os.remove(global_generalsettings)
@@ -318,10 +326,12 @@ def ensureRuntimeData():
 
     profiles = listProfiles()
     if not profiles:
+        # Fresh install: create the default profile only when none exist.
         ensureProfileFiles(DEFAULT_CURRENT_PROFILE)
         if not os.path.exists(CURRENT_PROFILE_FILE):
             _writeTextFile(CURRENT_PROFILE_FILE, DEFAULT_CURRENT_PROFILE)
     else:
+        # Repair the active/persisted profile if its trio is incomplete.
         # Never recreate a missing default profile while another profile exists.
         target = profileName if os.path.isdir(getProfilePath(profileName)) else None
         if target is None and os.path.exists(CURRENT_PROFILE_FILE):
@@ -333,6 +343,7 @@ def ensureRuntimeData():
             except Exception:
                 target = None
         if target is None:
+            # Prefer an existing "default" profile when present, else first profile.
             target = DEFAULT_CURRENT_PROFILE if DEFAULT_CURRENT_PROFILE in profiles else profiles[0]
         ensureProfileFiles(target)
         if not os.path.exists(CURRENT_PROFILE_FILE):
@@ -644,9 +655,11 @@ def switchProfile(name):
     if not os.path.exists(profile_path) or not os.path.isdir(profile_path):
         return False, f"Profile '{name}' not found"
 
+    # Seed any missing required profile files from hardcoded defaults
     ensureProfileFiles(name)
 
     profileName = name
+    # Save the profile selection persistently
     saveCurrentProfile()
     # Switching is the explicit repair/migration point for the selected profile.
     _getMacroProfileStore().initialize(name)
@@ -657,21 +670,25 @@ def createProfile(name):
     """Create a new profile using hardcoded default settings."""
     profiles_dir = getProfilesDir()
 
+    # Sanitize the profile name
     name = name.strip().replace(' ', '_').lower()
     if not name:
         return False, "Profile name cannot be empty"
     if not _isValidProfileName(name):
         return False, "Invalid profile name"
 
+    # Check if profile already exists
     new_profile_path = os.path.join(profiles_dir, name)
     if os.path.exists(new_profile_path):
         return False, f"Profile '{name}' already exists"
 
+    # Create the new profile directory
     try:
         os.makedirs(new_profile_path, exist_ok=True)
         ensureProfileFiles(name)
         return True, f"Created profile: {name}"
     except Exception as e:
+        # Clean up partial profile if creation failed
         if os.path.exists(new_profile_path):
             shutil.rmtree(new_profile_path)
         return False, f"Failed to create profile: {str(e)}"
@@ -682,9 +699,11 @@ def deleteProfile(name):
         return False, "Invalid profile name"
     profiles_dir = getProfilesDir()
 
+    # Cannot delete current profile
     if name == profileName:
         return False, "Cannot delete the currently active profile"
     
+    # Cannot delete if it's the only profile
     profiles = listProfiles()
     if len(profiles) <= 1:
         return False, "Cannot delete the only remaining profile"
@@ -704,6 +723,7 @@ def renameProfile(old_name, new_name):
     global profileName
     profiles_dir = getProfilesDir()
     
+    # Sanitize the new name
     new_name = new_name.strip().replace(' ', '_').lower()
     if not new_name:
         return False, "New profile name cannot be empty"
@@ -721,6 +741,7 @@ def renameProfile(old_name, new_name):
     
     try:
         os.rename(old_path, new_path)
+        # If we renamed the current profile, update the reference
         if old_name == profileName:
             profileName = new_name
             saveCurrentProfile()
@@ -732,6 +753,7 @@ def duplicateProfile(source_name, new_name):
     """Duplicate an existing profile with a new name"""
     profiles_dir = getProfilesDir()
     
+    # Sanitize the new name
     new_name = new_name.strip().replace(' ', '_').lower()
     if not new_name:
         return False, "New profile name cannot be empty"
@@ -769,6 +791,9 @@ def readSettingsFile(path, defaults=None):
             for name, value in cached[1].items()}
 
 def _readSettingsFileUncached(path, defaults=None):
+    #get each line
+    #read the file, format it to:
+    #[[key, value], [key, value]]
     if not os.path.exists(path):
         resolved = defaults if defaults is not None else _defaultsForSettingsPath(path)
         if resolved is not None:
@@ -793,6 +818,7 @@ def _readSettingsFileUncached(path, defaults=None):
         if not key.strip():
             continue
         data.append([key.strip(), value.strip()])
+    #convert to a dict
     resolved_defaults = defaults if defaults is not None else _defaultsForSettingsPath(path)
     out = {}
     for k, v in data:
@@ -837,13 +863,17 @@ def saveDict(path, data):
         out = out + "\n"
     _writeAtomic(path, out)
 
+#update one property of a setting
 def saveSettingFile(setting,value, path):
+    #get the dictionary, creating from defaults when possible
     if os.path.exists(path):
         data = readSettingsFile(path)
     else:
         defaults = _defaultsForSettingsPath(path)
         data = deepcopy_default(defaults) if defaults is not None else {}
+    #update the dictionary
     data[setting] = value
+    #write it
     saveDict(path, data)
 
 def loadFields():
@@ -862,6 +892,7 @@ def exportFieldSettings(field_name):
     fields_data = loadFields()
     if field_name in fields_data:
         field_settings = _fieldSettingsWithCurrentPatternPreset(fields_data[field_name])
+        # Create export data with metadata
         export_data = {
             "metadata": {
                 "field_name": field_name,
@@ -879,16 +910,19 @@ def importFieldSettings(field_name, json_settings):
     try:
         data = json.loads(json_settings)
         
+        # Handle new format with metadata
         if isinstance(data, dict) and "metadata" in data and "settings" in data:
             settings = data["settings"]
             metadata = data.get("metadata", {})
             exported_field = metadata.get("field_name", "unknown")
             macro_version = metadata.get("macro_version", "unknown")
+        # Handle old format (direct settings object)
         else:
             settings = data
             exported_field = "unknown"
             macro_version = "unknown"
         
+        # Validate that settings is a dictionary
         if not isinstance(settings, dict):
             raise ValueError("Invalid JSON format: expected object")
 
@@ -901,6 +935,7 @@ def importFieldSettings(field_name, json_settings):
 
         settings = normalizeFieldSettings(field_name, settings)
 
+        # Check for missing patterns and replace with defaults
         missing_patterns = []
         warnings = []
         available_patterns = getAvailablePatterns()
@@ -911,6 +946,7 @@ def importFieldSettings(field_name, json_settings):
                 requested_pattern = MacroProfileStore.PATTERN_RENAMES.get(requested_pattern, requested_pattern)
             settings["shape"] = requested_pattern
             if requested_pattern not in available_patterns:
+                # Replace with first available pattern (default)
                 default_pattern = available_patterns[0] if available_patterns else "cornerxe_lol"
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
@@ -950,10 +986,12 @@ def importFieldSettings(field_name, json_settings):
             if not os.path.exists(sprinkler_model) and not os.path.exists(sprinkler_model_onnx):
                 warnings.append("Missing sprinkler model: src/data/models/sprinkler_detection_standard.mlmodelc or src/data/models/sprinkler_detection_standard.onnx")
 
+        # Save the imported settings
         saveField(field_name, settings)
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 
+        # Return success with information about any pattern replacements and metadata
         result = {
             "success": True,
             "missing_patterns": missing_patterns,
@@ -1149,6 +1187,7 @@ def exportProfile(profile_name):
     if not os.path.exists(profile_path):
         return False, f"Profile '{profile_name}' not found"
 
+    # Read profile data
     try:
         settings_file = os.path.join(profile_path, "settings.txt")
         fields_file = os.path.join(profile_path, "fields.txt")
@@ -1170,6 +1209,7 @@ def exportProfile(profile_name):
                 if isSensitiveSetting(k, v):
                     data[k] = ""
 
+        # Create export data structure
         export_data = {
             "profile_name": profile_name,
             "export_date": datetime.now().isoformat(),
@@ -1179,9 +1219,11 @@ def exportProfile(profile_name):
             "generalsettings": generalsettings_data
         }
 
+        # Generate filename
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"profile_{profile_name}_{timestamp}.json"
 
+        # Return JSON content and filename
         json_content = json.dumps(export_data, indent=2, ensure_ascii=False)
         return True, json_content, filename
 
@@ -1194,6 +1236,7 @@ def importProfile(import_path, new_profile_name=None):
         return False, f"Import file '{import_path}' not found"
 
     try:
+        # Read and validate import data
         with open(import_path, 'r', encoding='utf-8') as f:
             import_data = json.load(f)
 
@@ -1214,11 +1257,13 @@ def importProfileContent(json_content, new_profile_name=None):
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""
     try:
+        # Validate structure
         required_keys = ["profile_name", "settings", "fields", "generalsettings"]
         for key in required_keys:
             if key not in import_data:
                 return False, f"Invalid import file: missing '{key}' key"
 
+        # Determine new profile name
         if new_profile_name is None:
             original_name = import_data["profile_name"]
             new_profile_name = original_name
@@ -1227,12 +1272,14 @@ def _importProfileData(import_data, new_profile_name=None):
                 new_profile_name = f"{original_name}_imported_{counter}"
                 counter += 1
 
+        # Sanitize profile name
         new_profile_name = new_profile_name.strip().replace(' ', '_').lower()
         if not new_profile_name:
             return False, "Profile name cannot be empty"
         if not _isValidProfileName(new_profile_name):
             return False, "Invalid profile name"
 
+        # Check if profile already exists
         new_profile_path = os.path.join(getProfilesDir(), new_profile_name)
         if os.path.exists(new_profile_path):
             return False, f"Profile '{new_profile_name}' already exists"
@@ -1263,13 +1310,16 @@ def _importProfileData(import_data, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import profile: {str(e)}"
 
+# Seed runtime/profile files, then load the current profile when the module is imported
 ensureRuntimeData()
 loadCurrentProfile()
+# Create missing files and run pending migrations (once per profile after an update).
 try:
     initializeMacroProfile()
 except Exception as exc:
     print(f"Warning: Could not initialize Macro Profile '{profileName}': {exc}")
 
+#clear a file
 def clearFile(filePath):
     directory = os.path.dirname(os.path.abspath(filePath))
     if directory:

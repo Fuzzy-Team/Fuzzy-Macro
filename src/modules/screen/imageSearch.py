@@ -14,12 +14,13 @@ class TemplateTooLargeError(Exception):
 def templateMatch(smallImg, bigImg):
     if smallImg.shape[0] > bigImg.shape[0] or smallImg.shape[1] > bigImg.shape[1]:
         raise TemplateTooLargeError(
-            template_size=(smallImg.shape[1], smallImg.shape[0]),
-            image_size=(bigImg.shape[1], bigImg.shape[0])
+            template_size=(smallImg.shape[1], smallImg.shape[0]),  # (width, height)
+            image_size=(bigImg.shape[1], bigImg.shape[0])          # (width, height)
         )
     res = cv2.matchTemplate(bigImg, smallImg, cv2.TM_CCOEFF_NORMED)
     return cv2.minMaxLoc(res)
 
+# helpers for safe matching / conversions
 def _to_uint8(img):
     if img is None:
         return None
@@ -38,13 +39,16 @@ def _ensure_channel_compat(template, image):
     if template is None or image is None:
         return template, image
 
+    # if template grayscale and image BGR -> convert template to BGR
     if template.ndim == 2 and image.ndim == 3:
         template = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
+    # if template BGR and image grayscale -> convert image to BGR
     if template.ndim == 3 and image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
     return template, image
 
+# helper cache for resized templates loaded from disk
 
 @lru_cache(maxsize=128)
 def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
@@ -57,13 +61,14 @@ def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
     """
     try:
         scale = scale_key / 1000.0
-        img = load_template_for_display(path_base, display_type)
+        img = load_template_for_display(path_base, display_type)  # ensures display-specific asset selection
     except Exception:
         return None
 
     if img is None:
         return None
 
+    # if alpha present but not needed, convert to BGR
     if not need_alpha and img.ndim == 3 and img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
 
@@ -163,9 +168,11 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
 
     display_type = getScreenData().get("display_type", "")
 
+    # If target is a string path, use the loader which prefers display-specific assets and caches results.
     is_path = isinstance(target, str)
     base = None
     if is_path:
+        # allow target with extension or without
         base = target
         if base.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.webp')):
             base = base.rsplit('.', 1)[0]
@@ -175,16 +182,19 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             return None
         if img_target is None:
             return None
+        # For non-masked matching we can drop alpha channel now so template and screen match (3 channels)
         if img_target.ndim == 3 and img_target.shape[2] == 4:
             img_target = cv2.cvtColor(img_target, cv2.COLOR_BGRA2BGR)
     else:
         img_target = target
 
+    # Validate template shape
     try:
         t_h, t_w = img_target.shape[:2]
     except Exception:
         return None
 
+    # Build default scales if not provided
     if scales is None:
         multi = 2 if display_type == "retina" else 1
         # include 1.0, multi, and reciprocal scales (handles retina asset on non-retina screen)
@@ -204,6 +214,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
     # clears the threshold and the other scales are only tried on a miss.
     if 1.0 in scales:
         try:
+            # prepare types
             tt, ss = _ensure_channel_compat(_to_uint8(img_target), screen)
             if tt is None or ss is None:
                 raise Exception("Invalid images for direct match")
@@ -214,10 +225,13 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
                 if best_val >= threshold and (threshold > 0 or best_val >= early_exit_thresh):
                     return (best_val, best_loc) if not return_scale else (best_val, best_loc, best_scale)
         except TemplateTooLargeError:
+            # if template is larger than screen, we'll try scaled-down variants below
             pass
         except Exception:
+            # ignore other direct-match errors, proceed to scaled attempts
             pass
 
+    # Try the list of scales (resizing the template as needed)
     for scale in scales:
         # the direct match above already scored the unscaled template
         if direct_matched and scale == 1.0:
@@ -225,6 +239,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
         new_w = max(1, int(round(t_w * scale)))
         new_h = max(1, int(round(t_h * scale)))
 
+        # Skip if resized template is larger than search area
         if new_h > screen.shape[0] or new_w > screen.shape[1]:
             continue
 
@@ -239,6 +254,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             except Exception:
                 continue
 
+        # ensure types and channels
         resized = _to_uint8(resized)
         if resized is None:
             continue
@@ -268,6 +284,8 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
         return (best_val, best_loc, best_scale)
     return (best_val, best_loc)
 
+# used for locating templates with transparency
+# this is done by template matching with the gray color space
 def _to_gray(img):
     if img is None:
         return None
@@ -336,11 +354,14 @@ def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", be
         tuple or list: Coordinates of the center or bounding boxes.
     """
     
+    # Convert image from BGR to RGB
     imgRGB = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     
+    # Compute lower and upper bounds
     lower_bound = np.clip(np.array(rgbTarget) - variance, 0, 255).astype(np.uint8)
     upper_bound = np.clip(np.array(rgbTarget) + variance, 0, 255).astype(np.uint8)
     
+    # Thresholding to create a binary mask
     binary_mask = cv2.inRange(imgRGB, lower_bound, upper_bound)
     
     if kernel is not None:

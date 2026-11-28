@@ -1,4 +1,5 @@
 <div id="home-parent" class="flex-col gap-md">
+  <!-- Top Row: Control and Mode (with the top bar they are in the bar instead) -->
   <div id="home-run-row" class="flex-row gap-md">
     <div class="poppins-semibold standard-container flex-1 home-control-bar">
       <h2>Macro Control
@@ -25,6 +26,7 @@
   <script>if (topNav) document.getElementById("home-run-row").remove();</script>
 
   <div class="flex-row gap-md flex-grow-1" style="min-height: 0;">
+    <!-- Left Column: Tasks -->
     <div class="flex-col flex-1 gap-md">
       <div class="poppins-medium standard-container flex-grow-1 overflow-y-auto" style="min-height: 15rem;">
         <h2>Tasks</h2>
@@ -32,6 +34,7 @@
       </div>
     </div>
 
+    <!-- Right Column: Logs and Planters -->
     <div class="flex-col flex-1 gap-md">
       <div class="poppins-regular standard-container flex-grow-1 overflow-y-auto flex-col gap-xs" style="min-height: 10rem;">
         <div class="flex-row space-between align-items-center mb-05 border-bottom">
@@ -50,6 +53,7 @@
           <span id="log-search-status" class="log-search-status" aria-live="polite"></span>
         </div>
         <div id="logs" class="flex-col gap-xs overflow-y-auto flex-grow-1">
+          <!-- Logs will be appended here -->
         </div>
       </div>
       <div id="vic-hop-stats" class="standard-container d-none">

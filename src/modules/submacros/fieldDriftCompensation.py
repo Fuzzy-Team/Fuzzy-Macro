@@ -62,6 +62,7 @@ class fieldDriftCompensation():
         hLow = 170/2
         hHi = 220/2
 
+        # Apply thresholds to each channel (H, L, S)
         binary_mask = cv2.inRange(
             imgHLS,
             np.array([hLow, lLow, sLow], dtype=np.uint8),
@@ -72,7 +73,9 @@ class fieldDriftCompensation():
         contours, _ = cv2.findContours(binary_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         if not contours: return None
+        # return the bounding with the largest area
         x, y, w, h = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        #display results
         '''
         cv2.rectangle(imgSRC, (x, y), (x+w, y+h), (0, 255, 0), 2)
         imgRST = cv2.bitwise_and(imgHLS, imgMSK)
@@ -82,6 +85,7 @@ class fieldDriftCompensation():
         cv2.waitKey(0)
         cv2.destroyAllWindows()
         '''
+        #get the center and return its coordinates
         return (x+w//2, y+h//2)
 
     def getSaturatorLocation(self):
@@ -338,7 +342,7 @@ class fieldDriftCompensation():
         locator = locator or self.getSaturatorLocation
         _, correction_steps = self.correctionBudget(fieldDimensions)
         for _ in range(correction_steps):
-            if saturatorLocation is None: break
+            if saturatorLocation is None: break #cant find saturator
             x,y = saturatorLocation
             if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
                 break
@@ -353,6 +357,7 @@ class fieldDriftCompensation():
 
             saturatorLocation = locator()
 
+    #natro's field drift compensation
     #works well with fast detection times (<0.2s)
     def fastFieldDriftCompensation(self, initialSaturatorLocation, locator=None, fieldDimensions=None):
         
@@ -364,6 +369,7 @@ class fieldDriftCompensation():
         if initialSaturatorLocation:
             x,y = initialSaturatorLocation
 
+            #move towards saturator
             if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
                 return
             try:
@@ -384,6 +390,7 @@ class fieldDriftCompensation():
                 while hmove or vmove:
                     if is_stopped():
                         return
+                    #check if reached saturator
                     if (hmove == "a" and x >= winLeft) or (hmove == "d" and x <= winRight):
                         keyboard.keyUp(hmove, False)
                         hmove = ""
@@ -393,29 +400,34 @@ class fieldDriftCompensation():
                         vmove = ""
                 
                     time.sleep(0.02)
+                    #taking too long, just give up
                     if time.monotonic() >= deadline:
                         print("give up")
                         keyboard.releaseMovement()
                         break
+                    #update saturator location
                     saturatorLocation = locator()
                     if saturatorLocation is not None:
                         x,y = saturatorLocation
 
-                    else:
+                    else: #cant find saturator, pause
                         keyboard.releaseMovement()
+                        #try to find saturator
                         for _ in range(10):
                             time.sleep(0.02)
                             if is_stopped():
                                 return
                             saturatorLocation = locator()
+                            #saturator found
                             if saturatorLocation:
+                                #move towards saturator
                                 if hmove:
                                     keyboard.keyDown(hmove)
                                 if vmove:
                                     keyboard.keyDown(vmove)
                                 x,y = saturatorLocation
                                 break
-                        else:
+                        else: #still cant find it, give up
                             return
             finally:
                 keyboard.releaseMovement()

@@ -1,3 +1,11 @@
+/*
+=============================================
+Emoji list
+=============================================
+*/
+
+
+//utility function to convert them to an array
 function toEmojiArray(emojiObj){
     out = []
     for (const [k,v] of Object.entries(emojiObj)) {
@@ -19,6 +27,7 @@ function toImgArray(emojiObj, right = false){
     return out
 }
 
+//https://emojidb.org/
 const fieldEmojis = {
     sunflower: "🌻",
     dandelion: "🌼",

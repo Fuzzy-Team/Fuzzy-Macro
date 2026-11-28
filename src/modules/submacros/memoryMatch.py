@@ -20,6 +20,7 @@ REWARD_TEMPLATE_DIR = "./images/memorymatch"
 class MemoryMatch:
     """Memory Match game solver with lag compensation."""
     
+    # Constants
     TILE_SIZE = (50, 30)
     TILE_OFFSET = (-30, -20)
     GRID_OFFSETS = {
@@ -50,6 +51,7 @@ class MemoryMatch:
         # Buckets of seen tile hashes for the current memory match game.
         # Each entry is a tuple: (ImageHash, [indices_where_seen])
         self.seen_buckets = []
+        # Optional templates for identifying selected reward types.
         self.reward_templates_by_type = self._load_reward_templates()
         self.reward_templates = {}
         # Whether the last attempt count came from OCR or the DEFAULT_ATTEMPTS fallback.
@@ -196,10 +198,13 @@ class MemoryMatch:
         """Get grid coordinates, size, and offsets based on memory match type."""
         mm_type_lower = mm_type.lower()
         
+        # Get grid size
         grid_size = self.GRID_SIZES.get(mm_type_lower, self.GRID_SIZES["default"])
         
+        # Get offsets
         offset_x, offset_y = self.GRID_OFFSETS.get(mm_type_lower, self.GRID_OFFSETS["default"])
         
+        # Calculate grid coordinates
         middle_x = self.robloxWindow.mx + self.robloxWindow.mw // 2
         middle_y = self.robloxWindow.my + self.robloxWindow.mh // 2
         
@@ -210,6 +215,7 @@ class MemoryMatch:
                 y = middle_y - 200 + 80 * j
                 grid_coords.append((x, y))
         
+        # Randomize the grid positions
         random.shuffle(grid_coords)
         
         return grid_coords, grid_size, (offset_x, offset_y)
@@ -239,17 +245,21 @@ class MemoryMatch:
 
     def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None) -> None:
         """Solve the memory match game."""
+        # Get grid configuration
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
         self.reward_templates = self.reward_templates_by_type.get(self._normalize_mm_type(mm_type), {})
+        # Reset seen buckets for this memory match game
         self.seen_buckets = []
         preferred_rewards = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
         preferred_rewards = preferred_rewards.intersection(self.reward_templates.keys())
         
+        # Initialize game state
         checked_coords: Set[Tuple[int, int]] = set()
         claimed_coords: Set[int] = set()
         mm_data: List[Optional[ImageHash]] = [None] * (grid_size[0] * grid_size[1])
         tile_rewards: List[Optional[str]] = [None] * (grid_size[0] * grid_size[1])
         
+        # Get attempts count
         middle_x = self.robloxWindow.mx + self.robloxWindow.mw // 2
         middle_y = self.robloxWindow.my + self.robloxWindow.mh // 2
         if wait_while_paused() or is_stopped():
@@ -265,6 +275,7 @@ class MemoryMatch:
         # includes badge bonuses, so it can be trusted without the board check.
         min_attempts = 5 if self._normalize_mm_type(mm_type) in ("extreme", "winter") else 3
         
+        # Game loop
         current_attempt = 0
         while current_attempt < attempts and not is_stopped():
             print(f"Attempt {current_attempt}")
@@ -309,6 +320,7 @@ class MemoryMatch:
                     break
                 continue
 
+            # First tile
             first_tile_index, first_tile_hash = self._click_first_tile(
                 grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards, offset_x, offset_y, middle_x, middle_y
             )
@@ -320,6 +332,7 @@ class MemoryMatch:
             if is_stopped():
                 break
             
+            # Second tile
             consumed_attempts = self._click_second_tile(
                 grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards,
                 first_tile_index, first_tile_hash, offset_x, offset_y, 
@@ -331,6 +344,7 @@ class MemoryMatch:
             time.sleep(self.TURN_DELAY)
             if is_stopped():
                 break
+            # After each match attempt, do a quick check for winnings/payout UI
             try:
                 won = self._check_for_winnings()
             except Exception:
@@ -442,7 +456,7 @@ class MemoryMatch:
             time.sleep(0.1)
             if wait_while_paused() or is_stopped():
                 return None, None
-            mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)
+            mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
             
             tile_image = self._capture_tile(x, y)
             tile_hash = average_hash(tile_image)
@@ -454,6 +468,7 @@ class MemoryMatch:
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
             
+            # Check for matches with existing tiles (hash-bucket based)
             match_found = self._lookup_seen(tile_hash, claimed_coords, exclude_index=None)
             if match_found is not None:
                 if self.debug:
@@ -463,6 +478,7 @@ class MemoryMatch:
             
             mm_data[i] = tile_hash
             tile_rewards[i] = tile_reward
+            # Record this tile in seen buckets so future tiles can find it
             self._record_seen(tile_hash, i)
             return i, tile_hash
         
@@ -483,6 +499,7 @@ class MemoryMatch:
         if is_stopped():
             return 0
         consumed_attempts = 1
+        # If we found a match on first tile, click the matching tile
         match_found = self._lookup_seen(first_tile_hash, claimed_coords, exclude_index=first_tile_index)
         if match_found is not None:
             if wait_while_paused() or is_stopped():
@@ -507,6 +524,7 @@ class MemoryMatch:
                 claimed_coords.add(match_found)
                 return 1
 
+        # Otherwise, click a new tile
         for i, (x_raw, y_raw) in enumerate(grid_coords):
             if is_stopped():
                 return 0
@@ -522,7 +540,7 @@ class MemoryMatch:
             time.sleep(0.1)
             if wait_while_paused() or is_stopped():
                 return 0
-            mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)
+            mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
 
             tile_image = self._capture_tile(x, y)
             tile_hash = average_hash(tile_image)
@@ -576,7 +594,8 @@ class MemoryMatch:
                             if is_stopped():
                                 return 0
                         if can_claim_extra_turn:
-                            self._click_tile(x, y)
+                            # Handle the match on the next turn
+                            self._click_tile(x, y)  # Click the second tile again
                             if is_stopped():
                                 return 0
                             consumed_attempts = 2
@@ -584,13 +603,14 @@ class MemoryMatch:
                             if is_stopped():
                                 return 0
                             x2, y2 = grid_coords[match_found]
-                            self._click_tile(x2 - offset_x, y2 - offset_y)
+                            self._click_tile(x2 - offset_x, y2 - offset_y)  # Click the matching tile
                             if is_stopped():
                                 return 0
                             claimed_coords.add(i)
                             claimed_coords.add(match_found)
             mm_data[i] = tile_hash
             tile_rewards[i] = tile_reward
+            # Record seen tile for future matches (hash-bucket)
             self._record_seen(tile_hash, i)
             return consumed_attempts
 
@@ -604,10 +624,12 @@ class MemoryMatch:
                 if self.debug:
                     print(f"[MM] Recorded hash-bucket index {index} (bucket {k})")
                 return
+        # No similar bucket found; add a new one
         self.seen_buckets.append((tile_hash, [index]))
         if self.debug:
             print(f"[MM] Created new hash-bucket for index {index}")
 
+    # Reference-image support removed: operating in hash-only mode
 
     def _normalize_reward_name(self, reward: str) -> str:
         return str(reward).strip().lower().replace("_", " ")

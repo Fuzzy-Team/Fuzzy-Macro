@@ -1,3 +1,4 @@
+#update the screen user data
 import pyautogui as pag
 import os
 import mss
@@ -52,26 +53,30 @@ def setScreenData():
         "x_length_multiplier": 1
     }
 
+    #for macs: check if its reina, set the screen width and height, set multipliers
     #get a screenshot. The size of the screenshot is the true screen size
     region={'top':0,'left':0,'width':150,'height':150}
     with mss.mss() as sct:
         shot=sct.grab(region)
     sw, sh = shot.width, shot.height
-    if sw == 300:
+    if sw == 300: #check if retina (screenshot size is twice)
         screenData["screen_width"] *= 2
         screenData["screen_height"] *= 2
         screenData["display_type"] = "retina"
     ndisplay = "{}x{}".format(sw,sh)
+    # Determine the true (physical) screen resolution using mss monitors
     with mss.mss() as sct:
         try:
             mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
             physical_w, physical_h = mon['width'], mon['height']
         except Exception:
+            # fallback: grab a full-screen shot
             shot = sct.grab({'top': 0, 'left': 0, 'width': wwd, 'height': whd})
             physical_w, physical_h = shot.width, shot.height
 
     detected_resolution = f"{physical_w}x{physical_h}"
 
+    # Normal retina detection for everything else
     if physical_w != wwd or physical_h != whd:
         screenData["screen_width"] = physical_w
         screenData["screen_height"] = physical_h
@@ -86,6 +91,7 @@ def setScreenData():
     screenData["x_length_multiplier"] = screenData["x_multiplier"]
     screenData["y_length_multiplier"] = screenData["y_multiplier"]
 
+    #save the data
     os.makedirs(os.path.dirname(screenPath), exist_ok=True)
     settingsManager.saveDict(screenPath, screenData)
 

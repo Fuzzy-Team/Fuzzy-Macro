@@ -61,6 +61,7 @@ STAT_RANGES = {
 }
 
 
+# ------------------------------ OCR parsing --------------------------------
 
 def _distance(a, b):
     """Levenshtein distance."""
@@ -220,6 +221,7 @@ def normalize_config(raw):
     }
 
 
+# -------------------------------- Runner -----------------------------------
 
 class SsaRollerRunner:
     def __init__(self, event_callback=None):
@@ -452,7 +454,7 @@ class SsaRollerRunner:
         self._emit("waiting", message=seen)
         while self.command.value == "waiting":
             self._wait(0.25)
-        self._raise_if_stopped()
+        self._raise_if_stopped()  # /ssa end
         self._set_command("rolling")
         self._update_status(state="rolling", message="Starting rolls.")
 
@@ -462,7 +464,7 @@ class SsaRollerRunner:
         self._update_status(state="reviewing", message="Match found. Waiting for approve or deny in Discord.")
         while self.command.value == "reviewing":
             self._wait(0.25)
-        self._raise_if_stopped()
+        self._raise_if_stopped()  # /ssa end
         approved = self.command.value == "approve"
         self._set_command("rolling")
         self._update_status(state="rolling", message="Approved." if approved else "Denied. Rolling again.")

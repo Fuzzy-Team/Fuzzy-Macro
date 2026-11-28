@@ -53,8 +53,10 @@ def runApp(macroTarget):
     nextRestartAt = 0.0
     crashRestartCount = 0
     displaySession = virtual_display.DisplaySession()
+    #set screen data
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
+    #value to control if macro main loop is running
     #0: stop (terminate process)
     #1: start (start process)
     #2: already running (do nothing)
@@ -62,7 +64,7 @@ def runApp(macroTarget):
     #4: disconnected (rejoin)
     manager = multiprocessing.Manager()
     run = manager.Value('i', 3)
-    gui.setRunState(3)
+    gui.setRunState(3)  # Initialize the global run state
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
@@ -79,7 +81,7 @@ def runApp(macroTarget):
     standbyState = manager.Namespace()
     standbyState.active = False
     standbyState.deadline = 0.0
-    pin_requests = manager.Queue()
+    pin_requests = manager.Queue()  # Shared queue for pin requests
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
@@ -91,6 +93,7 @@ def runApp(macroTarget):
     settingsManager.ensureRuntimeData()
     settingsManager.initializeMacroProfile()
 
+    #convert ahk pattern
     patterns_dir = settingsManager.getPatternsDir()
     if os.path.exists(patterns_dir):
         ahkPatterns = [x for x in os.listdir(patterns_dir) if x.endswith(".ahk")]
@@ -113,6 +116,7 @@ def runApp(macroTarget):
             except:
                 messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
     
+    #setup stream class
     stream = cloudflaredStream()
     standbyCaffeinateProc = None
 
@@ -241,8 +245,10 @@ def runApp(macroTarget):
     # Exit through SystemExit so onExit still stops the macro and releases keys.
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
 
+    #setup and launch gui
     gui.run = run
     gui.launch()
+    # Ensure GUI loads current settings immediately on open (adds Brown Bear if missing)
     try:
         gui.updateGUI()
     except Exception:
@@ -257,7 +263,9 @@ def runApp(macroTarget):
         except Exception as e:
             print(f"Failed to start keyboard listener after GUI launch: {e}")
     
+    #use run.value to control the macro loop
 
+    #check color profile
     try:
         colorProfileManager = DisplayColorProfile()
         currentProfileColor = colorProfileManager.getCurrentColorProfile()
@@ -273,6 +281,7 @@ def runApp(macroTarget):
     except Exception:
         pass
     
+    #check full keyboard access
     try:
         result = subprocess.run(
             ["defaults", "read", "com.apple.universalaccess", "KeyboardAccessEnabled"],
@@ -289,17 +298,18 @@ def runApp(macroTarget):
     discordBotProc = None
     prevDiscordBotToken = None
     discordBotStartedAt = 0.0
-    prevRunState = run.value
+    prevRunState = run.value  # Track previous run state for GUI updates
     autoStopStartTime = None
     autoStopDeadline = None
     autoStopHours = 0.0
     
+    # Initialize Rich Presence Manager
     richPresenceManager = None
     
     # Cache settings for main GUI loop to avoid reloading every 0.5 seconds
     gui_settings_cache = {}
     last_gui_settings_load = 0
-    gui_settings_cache_duration = 1.0
+    gui_settings_cache_duration = 1.0  # Reload settings every 1 second max
 
     def parseAutoStopHours(settings):
         try:
@@ -313,11 +323,13 @@ def runApp(macroTarget):
             return True
 
         def waitForStreamURL():
+            #wait for up to 15 seconds for the public link
             for _ in range(150):
                 time.sleep(0.1)
                 if stream.publicURL:
                     logger.webhook("Stream Started", f'Stream URL: {stream.publicURL}', "purple", route_category="stream")
 
+                    # If bot is enabled, request pinning of the stream message
                     if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
                         import modules.logging.webhook as webhookModule
                         if webhookModule.last_channel_id:
@@ -469,6 +481,7 @@ def runApp(macroTarget):
         if standbyState.active:
             continue
 
+        # Get cached settings
         if current_time - last_gui_settings_load > gui_settings_cache_duration:
             gui_settings_cache = settingsManager.loadAllSettings()
             last_gui_settings_load = current_time
@@ -532,19 +545,24 @@ def runApp(macroTarget):
             discordBotProc = None
             prevDiscordBotToken = None
 
+        # Discord Rich Presence - Initialize and always show status
         discord_rp_enabled = setdat.get("discord_rich_presence", False)
         
         if richPresenceManager is None and discord_rp_enabled:
+            # Initialize Rich Presence Manager
             richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence)
             richPresenceManager.start()
             print("Discord Rich Presence started")
         elif richPresenceManager is not None:
+            # Update settings if they changed
             richPresenceManager.set_enabled(discord_rp_enabled)
             
+            # Update status based on macro run state
             if standbyState.active:
                 if status.value != "standby":
                     status.value = "standby"
-            elif run.value == 0 or run.value == 3:
+            elif run.value == 0 or run.value == 3:  # Stopped
+                # Clear any presence override and show "On main menu" when not running
                 try:
                     if presence is not None:
                         presence.value = ""
@@ -552,11 +570,14 @@ def runApp(macroTarget):
                     pass
                 if status.value != "idle_main_menu":
                     status.value = "idle_main_menu"
-            elif run.value == 6:
+            elif run.value == 6:  # Paused
+                # Show "Paused" status
                 if status.value != "paused":
                     status.value = "paused"
 
+        # Check if run state changed
         if run.value != prevRunState:
+            # Check for resume (transition from paused to running)
             if prevRunState == 6 and run.value == 2:
                 try:
                     appManager.openApp("Roblox")
@@ -572,11 +593,13 @@ def runApp(macroTarget):
                         run.value = 0
                         continue
                 logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
+            # Check for pause (transition from running to paused)
             elif prevRunState == 2 and run.value == 6:
                 keyboardModule.releaseMovement()
                 mouse.mouseUp()
                 if virtual_display.active():
                     try:
+                        # Moves Roblox back to the user's screen while paused.
                         virtual_display.command("release")
                     except virtual_display.DisplayError as error:
                         logger.webhook("1080p Display Error", str(error), "red")
@@ -636,7 +659,8 @@ def runApp(macroTarget):
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
-            validBlender = not setdat["blender_enable"]
+            #check if blender is enabled but there are no items to craft
+            validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
                 if setdat[f"blender_item_{i}"] != "none" and (setdat[f"blender_repeat_{i}"] or setdat[f"blender_repeat_inf_{i}"]):
                     validBlender = True
@@ -644,6 +668,7 @@ def runApp(macroTarget):
                 messageBox.msgBox(title="Blender", text="You have blender enabled, \
                                     but there are no more items left to craft.\n\
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
+            #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
             nextRestartAt = 0.0
@@ -686,6 +711,7 @@ def runApp(macroTarget):
             autoStopDeadline = None
             autoStopHours = 0.0
 
+            # Stop macro/tools and release all inputs first.
             showRunState(0)
 
             if had_macro_proc:
@@ -712,11 +738,13 @@ def runApp(macroTarget):
             if not had_macro_proc or standbyState.active:
                 continue
 
+            # Generate and send final report AFTER stopping inputs
             try:
                 print("Generating final report...")
                 from modules.reports.final import FinalReport
                 import os
                 
+                # Create final report object
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
                 try:
@@ -725,7 +753,9 @@ def runApp(macroTarget):
                 except Exception as exc:
                     print(f"Error sending Vic Hop session report: {exc}")
                 
+                # Check if report was generated successfully
                 if sessionStats and os.path.exists("finalReport.png"):
+                    # Format session summary for webhook
                     sessionTime = sessionStats.get("total_session_time", 0)
                     hours = int(sessionTime / 3600)
                     minutes = int((sessionTime % 3600) / 60)
@@ -740,9 +770,11 @@ def runApp(macroTarget):
                     totalHoney = sessionStats.get("total_honey", 0)
                     avgHoneyPerHour = sessionStats.get("avg_honey_per_hour", 0)
                     
+                    # Add "Estimated" label if session was less than 1 hour
                     avgLabel = "Est. Avg/Hour" if sessionTime < 3600 else "Avg/Hour"
                     description = f"Runtime: {timeStr}\nTotal Honey: {millify(totalHoney)}\n{avgLabel}: {millify(avgHoneyPerHour)}"
                     
+                    # Send final report webhook
                     logger.finalReport("Session Complete", description, "purple", fields=getattr(finalReportObj, "lastEmbedFields", None))
                     print("Final report sent successfully")
 
@@ -763,7 +795,7 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        elif run.value == 4:
+        elif run.value == 4: #disconnected
             if macroProc and macroProc.is_alive():
                 macroProc.kill()
                 macroProc.join()
@@ -871,19 +903,23 @@ def runApp(macroTarget):
             elif time.time() >= nextRestartAt:
                 nextRestartAt = 0.0
                 appManager.openApp("Roblox")
+                # restart macro process
                 macroProc = startMacroProcess()
                 macroProcStartedAt = time.time()
 
+        #show every log message queued since the last tick
         while not logQueue.empty():
             logData = logQueue.get()
             recentLogs.append({key: logData[key] for key in ("time", "title", "desc", "color")})
             gui.log(logData["time"], f"{logData['title']}<br>{logData['desc']}", logData["color"])
+        # keep only the last 100 entries for the discord bot
         if len(recentLogs) > 100:
             try:
                 recentLogs[:] = recentLogs[-100:]
             except Exception:
                 pass  # the manager process may be shutting down
         
+        #detect if the gui needs to be updated
         if updateGUI.value:
             gui.updateGUI()
             updateGUI.value = 0
@@ -905,4 +941,4 @@ def runApp(macroTarget):
                 print("disconnected")
                 disconnectDetected = True
                 run.value = 4
-                disconnectCooldownUntil = time.time() + 300
+                disconnectCooldownUntil = time.time() + 300  # 5 min cooldown

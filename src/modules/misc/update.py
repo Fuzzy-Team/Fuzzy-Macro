@@ -28,6 +28,7 @@ USER_EXTENSIBLE_FOLDERS = {"paths"}
 if "_UPDATER_HANDOFF_ACTIVE" not in globals():
     _UPDATER_HANDOFF_ACTIVE = False
 
+# Helper: parse version strings like 1.2.3 or 1.2.3a
 def _parse_version(v):
     if not v:
         return (0, 0, 0, "")
@@ -39,6 +40,7 @@ def _parse_version(v):
     return (int(major), int(minor), int(patch), letter or "")
 
 
+# return True if remote > local
 def _is_remote_newer(local_v, remote_v):
     lv = _parse_version(local_v)
     rv = _parse_version(remote_v)
@@ -52,10 +54,13 @@ def _is_remote_newer(local_v, remote_v):
     #   1.1.0b > 1.1.0a
     if lv[3] == rv[3]:
         return False
+    # local has a letter and remote does not -> remote is newer
     if lv[3] != "" and rv[3] == "":
         return True
+    # local has no letter and remote does -> remote is older
     if lv[3] == "" and rv[3] != "":
         return False
+    # both have letters: compare lexicographically
     return rv[3] > lv[3]
 
 
@@ -673,6 +678,7 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
                 except Exception:
                     pass
             else:
+                # create a non-destructive alternative name
                 base, ext = os.path.splitext(f)
                 suffix = 1
                 while True:
@@ -720,11 +726,13 @@ def _raise_walk_error(error):
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root, dirs, files in os.walk(destination, onerror=_raise_walk_error):
+            # skip the backup file itself and src extraction folders
             rel_root = os.path.relpath(root, destination)
             if rel_root == ".":
                 rl = ""
             else:
                 rl = rel_root
+            # Prune excluded trees before os.walk descends into them.
             dirs[:] = [
                 d for d in dirs
                 if not any(
@@ -759,9 +767,11 @@ def _mark_backup_pending(destination):
         pass
 
 
+# Public helper: delete backup if pending (call from macro run)
 def delete_backup_if_pending(destination=None):
     import sys
     from modules.misc.messageBox import msgBoxOkCancel
+    # Try both root and /src for marker and backup
     paths_to_check = []
     if destination is not None:
         paths_to_check.append(destination)
@@ -840,9 +850,12 @@ def update(t="main", update_channel="stable", progress_callback=None):
     if refreshed_result is not None:
         return refreshed_result[1]
 
+    # remote version URL and zip link
+    # Use GitHub releases API with channel filtering
     github_releases_api = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
     backup_path = os.path.join(destination, "backup_macro.zip")
 
+    # read local version
     local_version = "0.0.0"
     local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
     if not os.path.exists(local_version_path):
@@ -854,6 +867,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
     except Exception:
         local_version = "0.0.0"
 
+    # Discover remote version using GitHub releases API with channel filtering
     headers = {
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "Pragma": "no-cache",
@@ -869,10 +883,14 @@ def update(t="main", update_channel="stable", progress_callback=None):
         releases = r.json()
         
         if releases:
+            # Filter releases based on channel preference
             if update_channel == "beta":
+                # Beta channel: accept any release (prerelease or stable)
+                # Get the first one (most recent)
                 if releases[0].get("tag_name"):
                     remote_version = releases[0].get("tag_name").lstrip("v")
             else:
+                # Stable channel: only non-prerelease versions
                 for rel in releases:
                     if not rel.get("prerelease") and rel.get("tag_name"):
                         remote_version = rel.get("tag_name").lstrip("v")
@@ -885,6 +903,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         msgBox("Update failed", "Could not fetch remote version. Update aborted.")
         return False
 
+    # Construct zip link using the fetched remote_version
     zip_link = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/refs/tags/{remote_version}.zip"
 
     if not _is_remote_newer(local_version, remote_version):
@@ -909,6 +928,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
+    # download zip
     try:
         _report_update_progress(progress_callback, 35, f"Downloading v{remote_version}")
         zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
@@ -920,6 +940,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         return False
 
     try:
+        # merge files, overwriting existing, but skip protected folders
         try:
             _report_update_progress(progress_callback, 78, "Applying update files")
             _apply_update_files(
@@ -946,6 +967,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
             dst_patterns = os.path.join(destination, "settings", "patterns")
             _merge_patterns(src_patterns, dst_patterns, pattern_overwrite_exceptions)
         except Exception:
+            # non-fatal: don't interrupt whole update for pattern merge issues
             pass
 
         try:
@@ -953,6 +975,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         except Exception:
             pass
 
+        # ensure run_macro.command is executable if present
         run_macroPath = os.path.join(destination, "run_macro.command")
         if os.path.exists(run_macroPath):
             try:
@@ -960,12 +983,14 @@ def update(t="main", update_channel="stable", progress_callback=None):
                 os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
             except Exception:
                 pass
+        # Remove any leftover commit marker since this was a normal update
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             if os.path.exists(webapp_commit):
                 os.remove(webapp_commit)
         except Exception:
             pass
+        # Attempt to run install dependencies script (non-blocking). Fail silently.
         try:
             _report_update_progress(progress_callback, 96, "Finishing update")
             install_script = os.path.join(destination, "install_dependencies.command")
@@ -1039,6 +1064,7 @@ def update_from_commit(commit_hash, progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
+    # download zip for the commit
     try:
         _report_update_progress(progress_callback, 35, f"Downloading {commit_hash}")
         zipf = _download_update_zip(remote_zip, progress_callback, 35, 65)
@@ -1066,6 +1092,7 @@ def update_from_commit(commit_hash, progress_callback=None):
         except Exception as e:
             print(f"[models] Could not check/download AI models: {e}")
 
+        # merge patterns similar to update()
         try:
             _report_update_progress(progress_callback, 86, "Merging patterns")
             src_patterns = _resolve_update_pattern_source(extracted)
@@ -1079,6 +1106,7 @@ def update_from_commit(commit_hash, progress_callback=None):
         except Exception:
             pass
 
+        # ensure run_macro.command is executable if present
         run_macroPath = os.path.join(destination, "run_macro.command")
         if os.path.exists(run_macroPath):
             try:
@@ -1087,12 +1115,14 @@ def update_from_commit(commit_hash, progress_callback=None):
             except Exception:
                 pass
 
+        # Write a marker file in webapp so the UI can show the commit hash next to version
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             with open(webapp_commit, "w") as fh:
                 fh.write(commit_hash[:7])
         except Exception:
             pass
+        # Attempt to run install dependencies script (non-blocking). Fail silently.
         try:
             _report_update_progress(progress_callback, 96, "Finishing update")
             install_script = os.path.join(destination, "install_dependencies.command")
@@ -1137,6 +1167,7 @@ def check_for_updates_silent(update_channel="stable"):
     try:
         destination = _installation_root()
         
+        # Read local version
         local_version = "0.0.0"
         local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
         if not os.path.exists(local_version_path):
@@ -1148,6 +1179,7 @@ def check_for_updates_silent(update_channel="stable"):
         except Exception:
             local_version = "0.0.0"
         
+        # Query GitHub releases API
         github_releases_api = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
         headers = {
             "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -1163,11 +1195,15 @@ def check_for_updates_silent(update_channel="stable"):
         if not releases:
             return None
         
+        # Filter releases based on channel preference
         remote_version = None
         if update_channel == "beta":
+            # Beta channel: accept any release (prerelease or stable)
+            # Just get the first one (most recent)
             if releases[0].get("tag_name"):
                 remote_version = releases[0].get("tag_name").lstrip("v")
         else:
+            # Stable channel: only non-prerelease versions
             for rel in releases:
                 if not rel.get("prerelease") and rel.get("tag_name"):
                     remote_version = rel.get("tag_name").lstrip("v")
@@ -1176,6 +1212,7 @@ def check_for_updates_silent(update_channel="stable"):
         if not remote_version:
             return None
         
+        # Check if remote is newer
         is_newer = _is_remote_newer(local_version, remote_version)
         
         return {

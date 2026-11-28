@@ -64,6 +64,7 @@ class SensePattern:
         self.started = False
         self.frame = None
 
+    # --- running ---
 
     def run(self):
         """One cycle: the first call also does the setup. The source keeps keys held from one
@@ -97,9 +98,9 @@ class SensePattern:
         self.w, self.h = window.mw, window.mh
         for _ in range(4):
             self.idle()
-            self.macro.keyboard.press(self.rot_up, 0.017)
+            self.macro.keyboard.press(self.rot_up, 0.017)  # Camera tap hold: 17 ms.
         self.circle_line = 1
-        self.missed_sprinkler = 0
+        self.missed_sprinkler = 0   # source: foundSprinklerLastTime
         self.last_found = (round_half_up(self.w * 0.5), round_half_up(self.h * 0.5))
         self.started = True
 
@@ -172,6 +173,7 @@ class SensePattern:
         return locateImageOnScreen(path, window.mx, window.my, self.w, ICON_BAND_HEIGHT,
                                    threshold, scales=[1.0]) is not None
 
+    # --- walking toward a point ---
 
     def _aim(self, x, y):
         """Release the literal keys, then return the key and length of each screen axis
@@ -215,6 +217,7 @@ class SensePattern:
         x, y = self.last_found
         self.go_to(-1 * (x - self.w / 2) + self.w / 2, -1 * (y - self.h / 2) + self.h / 2)
 
+    # --- finding targets ---
 
     def find_target(self):
         """The 0xFFCD6B target: search up from the middle row, then down. A hit only counts
@@ -261,6 +264,7 @@ class SensePattern:
             return y + self.h * 0.044
         return y
 
+    # --- one step of the pattern ---
 
     def looped_part(self):
         if self.circle_line <= 0:
@@ -306,12 +310,13 @@ class SensePattern:
         else:
             self.targets_missing()
 
+    # --- walking the circle when no target is on screen ---
 
     CIRCLE_INNER = {   # circle_line: keys, tiles
         2: ("a- s+ d+", 0.5), 3: ("d-", 0.5), 4: ("a+", 0.5), 5: ("s-", 0.5), 6: ("w+", 0.5),
         7: ("a-", 0.5), 8: ("d+", 0.5), 9: ("w-", 0.5), 10: ("w+", 0.7),
     }
-    CIRCLE_OUTER = ("w- s+", "d-", "a+", "s-", "w+", "a-", "d+", "w-")
+    CIRCLE_OUTER = ("w- s+", "d-", "a+", "s-", "w+", "a-", "d+", "w-")   # 2 lines each, 1 tile
 
     def circle_step(self):
         """One leg of the small octagon (lines 2-10), then the big one (11-26)."""

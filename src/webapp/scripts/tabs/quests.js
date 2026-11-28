@@ -1,3 +1,5 @@
+
+
 function switchQuestsTab(target){
     switchSubtab("quests", target)
 }
@@ -163,5 +165,5 @@ async function loadQuests(){
 }
 
 $("#quests-placeholder")
-.load("../htmlImports/tabs/quests.html", loadQuests)
-.on("click", ".quests-tab-item", (event) => switchQuestsTab(event.currentTarget))
+.load("../htmlImports/tabs/quests.html", loadQuests) //load kill tab
+.on("click", ".quests-tab-item", (event) => switchQuestsTab(event.currentTarget)) //navigate between tabs

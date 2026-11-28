@@ -21,6 +21,7 @@ INTERACTIVE_UNAVAILABLE = (
 )
 
 
+# --- app_commands stand-ins ---------------------------------------------------------
 
 class Choice:
     def __init__(self, *, name, value):
@@ -64,6 +65,7 @@ app_commands = types.SimpleNamespace(
 )
 
 
+# --- discord.ui stand-ins -----------------------------------------------------------
 # The settings panel classes subclass these at startup; they are never shown.
 
 class _Component:
@@ -96,6 +98,7 @@ ui = types.SimpleNamespace(
 )
 
 
+# --- Interaction adapter ------------------------------------------------------------
 
 async def _send(ctx, content=None, *, embed=None, embeds=None, file=None, files=None, view=None, ephemeral=False, **_ignored):
     """Send like InteractionResponse.send_message, using DMs for ephemeral replies."""
@@ -172,6 +175,7 @@ def install():
     discord.ButtonStyle = _AnyAttribute()
 
 
+# --- Command tree -------------------------------------------------------------------
 
 def _resolveChoice(value, options):
     """Match typed text to a choice by value or name; returns None when nothing matches."""
@@ -208,7 +212,7 @@ class LegacyCommandTree:
         return decorator
 
     def _prefixCommand(self, func, name, description):
-        params = list(inspect.signature(func).parameters.values())[1:]
+        params = list(inspect.signature(func).parameters.values())[1:]  # drop interaction
         # the last text parameter takes the rest of the message, so values can contain spaces
         if params and params[-1].annotation in (str, Optional[str]) and params[-1].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD:
             params[-1] = params[-1].replace(kind=inspect.Parameter.KEYWORD_ONLY)

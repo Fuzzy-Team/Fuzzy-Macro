@@ -1277,6 +1277,7 @@
       </p>
       <div class="seperator"></div>
 
+      <!-- Current Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Current Profile</span>
@@ -1287,6 +1288,7 @@
         </div>
       </div>
 
+      <!-- Switch Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Switch Profile</span>
@@ -1296,9 +1298,11 @@
           automatically.
         </p>
         <div class="profile-list" id="profile-list" style="max-height: 400px;">
+          <!-- Profile items will be loaded dynamically -->
         </div>
       </div>
 
+      <!-- Create Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Create New Profile</span>
@@ -1315,6 +1319,7 @@
         <div id="create-profile-status"></div>
       </div>
 
+      <!-- Duplicate Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Duplicate Profile</span>
@@ -1329,6 +1334,7 @@
                 flex-wrap: wrap;
               ">
           <select id="duplicate-source-profile" class="profile-input" style="width: 150px">
+            <!-- Options will be loaded dynamically -->
           </select>
           <span style="color: #b9bbbe">→</span>
           <input type="text" id="duplicate-new-name" class="profile-input" placeholder="New profile name..." />
@@ -1339,6 +1345,7 @@
         <div id="duplicate-profile-status"></div>
       </div>
 
+      <!-- Export Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Export Profile</span>
@@ -1353,6 +1360,7 @@
                 flex-wrap: wrap;
               ">
           <select id="export-profile-select" class="profile-input" style="width: 200px">
+            <!-- Options will be loaded dynamically -->
           </select>
           <button class="purple-button" onclick="exportProfile()">
             Export Profile
@@ -1361,6 +1369,7 @@
         <div id="export-profile-status"></div>
       </div>
 
+      <!-- Import Profile Section -->
       <div class="profile-card">
         <div class="profile-card-header">
           <span class="profile-card-title">Import Profile</span>
@@ -1385,6 +1394,7 @@
         <div id="import-profile-status"></div>
       </div>
 
+      <!-- Import Profile Modal -->
       <div id="import-profile-modal" style="
               display: none;
               position: fixed;

@@ -24,7 +24,7 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 HAYSTACK_W = 349
 HAYSTACK_H = 49
 QUICK_DETECTION_WINDOW_MS = 6000
-BANNER_RGB = (34, 87, 168)
+BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
 
 # Detection key → display name / category / report icon slug
 ITEM_META = {
@@ -384,6 +384,7 @@ class ItemReportDrawer:
 
     def __init__(self, time_format=24, theme="brown"):
         from modules.reports.drawer import HourlyReportDrawer
+        # Reuse theme/palette construction from the hourly drawer
         base = HourlyReportDrawer(time_format=time_format, theme=theme)
         self.backgroundColor = base.baseBackgroundColor
         self.panelColor = base.panelColor
@@ -458,6 +459,7 @@ class ItemReportDrawer:
         self._drawTimeline(items_region, timeline, report_type, timeline_is_session, session_duration)
         self._drawTopThree(this_hour_region, top)
 
+        # Info panel
         ix, iy, iw, ih = info_region
         if session_duration is not None:
             try:
@@ -485,6 +487,7 @@ class ItemReportDrawer:
             self.draw.text((ix + (iw - (bbox[2] - bbox[0])) / 2, y), line, font=font, fill=color)
             y += 52
 
+        # Footer branding
         footer_font = self.getFont("semibold", 32)
         version_text = f"Fuzzy Macro v{getMacroVersion()}"
         bbox = self.draw.textbbox((0, 0), version_text, font=footer_font)
@@ -604,6 +607,7 @@ class ItemReportDrawer:
             )
 
         max_val = max(values) if values else 0
+        # Y labels
         y_font = self.getFont("bold", 22)
         for label, ratio in ((str(max_val or 0), 0), (str((max_val or 0) // 2), 0.5), ("0", 1)):
             bbox = self.draw.textbbox((0, 0), label, font=y_font)
