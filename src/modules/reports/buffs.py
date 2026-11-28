@@ -1,5 +1,6 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
+import sys
 import cv2
 import numpy as np
 import time
@@ -394,6 +395,41 @@ class BuffDetector():
         """Detect Tide Blessing by color, then OCR the visible stack text."""
         return self.getBuffQuantityFromColorOcr(screen, 0x91c2fd, (8, 1), variation=8, buff="tide_blessing")
 
+    def findBlessingIconWindows(self, screen):
+        """Left edge of the Blessing icon in the buff strip, or None.
+
+        The unfilled part of the icon is see-through, so the scenery behind it changed the image match so
+        much that plain icons were missed, while scenery and the Blue Boost icon passed. What stays put
+        is a bright blue balloon with no blue around it, the gold plus over its lower right and a white
+        stack count."""
+        mask = cv2.imread("./images/buffs/blessingmask-windows.png")
+        balloon, surround, notch = (mask[:, :, channel] > 127 for channel in range(3))
+        # the icons sit on the bottom row of the strip
+        tiles = cv2.cvtColor(self._ensureBgrBuffScreen(screen)[-41:-3], cv2.COLOR_BGR2HSV)
+        hue, saturation, value = tiles[:, :, 0], tiles[:, :, 1], tiles[:, :, 2]
+        blue = (hue >= 100) & (hue <= 135) & (saturation >= 110) & (value >= 120)
+        yellow = (hue >= 18) & (hue <= 40) & (saturation >= 60)
+        white = (saturation <= 40) & (value >= 215)
+        onBalloon, aroundIt = (
+            cv2.matchTemplate(blue.astype(np.float32), part.astype(np.float32), cv2.TM_CCORR)[0] / part.sum()
+            for part in (balloon, surround)
+        )
+        # saved frames: Blessing covers at least 0.94 of the balloon, with at most 0.07 blue around it
+        fit = np.where((onBalloon >= 0.94) & (aroundIt <= 0.12), onBalloon - aroundIt, 0)
+        for x in np.argsort(-fit):
+            if not fit[x]:
+                return None
+            columns = slice(x, x + 38)
+            if blue[:, columns][notch].mean() > 0.9:  # the Blue Boost balloon has no plus there
+                continue
+            if white[24:36, x + 4:x + 36].mean() < 0.14:  # no stack count
+                continue
+            yellowValues = value[:, columns][surround & yellow[:, columns]]
+            if yellowValues.size > 5 and np.percentile(yellowValues, 90) > 240:  # Blue Boost is much brighter
+                continue
+            return int(x)
+        return None
+
     def getBuffsWithImage(self, buffs, save=False, screen = None, threshold=0.7):
         buffQuantity = []
         buffs = buffs.items()
@@ -420,7 +456,11 @@ class BuffDetector():
             for attempt in range(3):
                 if ownScreen and attempt > 0:
                     screen = self.screenshotBuffArea()
-                res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
+                if buff == "blessing" and colourMatch and sys.platform == "win32":
+                    iconX = self.findBlessingIconWindows(screen)
+                    res = None if iconX is None else (1.0, (iconX, 0))
+                else:
+                    res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
 
                 if not res: 
                     finalBuffValues.append(0)
