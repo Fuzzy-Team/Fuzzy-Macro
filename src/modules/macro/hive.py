@@ -614,8 +614,12 @@ class HiveMixin:
         # On Windows a text read takes about a second, long enough to walk past an open pad. While
         # walking, only read when the E key is up and the images haven't shown that the hive is taken.
         # A standing check always reads, since a Roblox pop-up can cover the E key and part of the prompt.
-        if walking and sys.platform == "win32" and (self.occupiedHiveImageVisible() or not self.isBesideEImage("ebutton")):
-            return False
+        if walking and sys.platform == "win32":
+            if self.occupiedHiveImageVisible() or not self.isBesideEImage("ebutton"):
+                return False
+            # Stand still for the read. Walking on, the player reaches the next pad, and the next step
+            # takes that pad's prompt for the one it is leaving, so every pad after it is counted wrong.
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["claim"], ["send", "trad", "trade"], log=True))
 
     def occupiedHiveImageVisible(self):
@@ -630,8 +634,10 @@ class HiveMixin:
     def occupiedHivePromptVisible(self, walking=False):
         if self.occupiedHiveImageVisible():
             return True
-        if walking and sys.platform == "win32" and not self.isBesideEImage("ebutton"):
-            return False
+        if walking and sys.platform == "win32":
+            if not self.isBesideEImage("ebutton"):
+                return False
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["send", "trad", "trade"], ["claim"], log=True))
 
     def anyHivePromptVisible(self, walking=False):
@@ -696,6 +702,8 @@ class HiveMixin:
                     return 0
                 if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
                     break
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)  # a text read stops the walk
                 time.sleep(0.01)
             # Walk until the next pad's claim/occupied prompt appears.
             while True:
@@ -704,6 +712,8 @@ class HiveMixin:
                 if time.monotonic() >= deadline:
                     self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
                     break
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)
                 if self.claimHivePromptVisible(walking=True):
                     self.keyboard.keyUp("a", False)
                     self.keyboard.keyUp("d", False)
