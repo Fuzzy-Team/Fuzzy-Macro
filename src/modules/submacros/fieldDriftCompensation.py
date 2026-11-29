@@ -342,6 +342,7 @@ class fieldDriftCompensation():
         locator = locator or self.getSaturatorLocation
         _, correction_steps = self.correctionBudget(fieldDimensions)
         for _ in range(correction_steps):
+            if is_stopped(): break #a stop must not keep pressing movement keys
             if saturatorLocation is None: break #cant find saturator
             x,y = saturatorLocation
             if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
