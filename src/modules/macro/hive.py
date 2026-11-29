@@ -107,6 +107,10 @@ class HiveMixin:
         self.converting = True
         liveGatherReport = None
         try:
+            # Honey only rises while converting, so the balance here is a floor for every later
+            # read: a balloon start that lost digits sits below it and cannot report more than the
+            # whole conversion earned.
+            honeyAtConvertStart = self.getHoney()
             self.useQuestItems("convert")
             if self.liveGatherReportEnabled():
                 liveGatherReport = self.createLiveGatherReport("conversion_events")
@@ -222,7 +226,26 @@ class HiveMixin:
                         convertedBackpack = True
                         if not convertBalloon: break
                         # Backpack honey is already counted, so the rise from here is the balloon's.
+                        # getBackpack reads 0 for colours outside its narrow windows as well as for an
+                        # empty backpack, and the honey counter can still be rolling up the backpack's
+                        # honey, so check the bar for a moment and keep the highest reading. A single
+                        # reading taken on a bad frame hands the rest of the backpack's honey to the
+                        # balloon and reports far more than it made.
                         balloonStartHoney = self.getHoney()
+                        for _ in range(3):
+                            time.sleep(0.25)
+                            if self.getBackpack():
+                                convertedBackpack = False
+                                break
+                            balloonStartHoney = max(balloonStartHoney, self.getHoney())
+                        if not convertedBackpack:
+                            continue
+                        # Those readings can all lose the same leading digits, so hold the start at
+                        # the balance from before the conversion: the balloon cannot have begun
+                        # below the level the conversion started from. A start of 0 means every
+                        # read failed, and the line stays out rather than report a guessed number.
+                        if balloonStartHoney:
+                            balloonStartHoney = max(balloonStartHoney, honeyAtConvertStart)
                         balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                         self.logger.webhook("", "Converting Balloon", "light blue")
 
@@ -295,7 +318,19 @@ class HiveMixin:
             #deal with the extra delay
             balloonLines = []
             if convertBalloon and convertedBackpack:
-                endHoney = self.getHoney()
+                # One read can gain a digit (a spike) or lose one, and either lands in the balloon
+                # total. Read a few times and keep the middle of the readings that are at least the
+                # start: honey only rises while converting, so a lower read failed, and the middle
+                # drops a lone spike.
+                endReadings = []
+                if balloonStartHoney:
+                    for i in range(3):
+                        if i:
+                            time.sleep(0.15)
+                        honey = self.getHoney()
+                        if honey >= balloonStartHoney:
+                            endReadings.append(honey)
+                endHoney = sorted(endReadings)[(len(endReadings) - 1) // 2] if endReadings else 0
                 # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
                 if balloonStartHoney and endHoney >= balloonStartHoney:
                     balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
