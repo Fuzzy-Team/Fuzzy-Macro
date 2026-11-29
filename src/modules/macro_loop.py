@@ -234,6 +234,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         }
 
     def clearCollectedPlanterState(command):
+        nonlocal planterDataRaw
         mode = int(command.get("mode", 0) or 0)
         index = command.get("index")
         index = -1 if index is None or index == "" else int(index)
@@ -280,6 +281,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 planterData[key][slot] = ""
             planterData["harvestTimes"][slot] = 0
             settingsManager.saveUserLiteral("manualplanters.txt", planterData)
+            # Keep the loop's copy of the file in step with the clear: the planter gather
+            # fields are read from it later in this same pass.
+            planterDataRaw = str(planterData)
         elif mode == 2:
             try:
                 with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
@@ -1528,10 +1532,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Manual planters
                 if macro.setdat["planters_mode"] == 1:
-                    if planterDataRaw is None:
-                        with open(settingsManager.ensureUserFile("manualplanters.txt"), "r") as f:
-                            planterDataRaw = f.read()
-                        f.close()
+                    # Re-read every pass: the GUI and Discord bot rewrite this file from
+                    # their own processes (and the collect command from this one), so a
+                    # cached copy would resurrect a slot that was just cleared.
+                    with open(settingsManager.ensureUserFile("manualplanters.txt"), "r") as f:
+                        planterDataRaw = f.read()
                     
                     if not planterDataRaw.strip():
                         planterData = emptyManualPlanterData()
