@@ -143,7 +143,8 @@ def runApp(macroTarget):
             return True
         try:
             standbyCaffeinateProc = subprocess.Popen(
-                ["/usr/bin/caffeinate", "-di"],
+                # -w ends caffeinate when the macro exits, even if it is killed
+                ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -243,9 +244,11 @@ def runApp(macroTarget):
             pass  # eel may not be ready yet
 
     atexit.register(onExit)
-    # run_macro.command and the Discord /close command stop the app with SIGTERM.
-    # Exit through SystemExit so onExit still stops the macro and releases keys.
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+    # run_macro.command and the Discord /close command stop the app with SIGTERM, and closing
+    # the Terminal window sends SIGHUP. Exit through SystemExit so onExit still stops the
+    # macro and releases keys.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda signum, frame: sys.exit(0))
 
     #setup and launch gui
     gui.run = run
