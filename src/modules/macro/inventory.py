@@ -281,6 +281,7 @@ class InventoryMixin:
         bestY = None
 
         prevHash = None
+        unchanged = 0
         time.sleep(0.3)
         for _ in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
@@ -306,7 +307,10 @@ class InventoryMixin:
 
             screen = cv2.cvtColor(mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+100, 100, 200), cv2.COLOR_BGRA2RGB)
             hash = average_hash(Image.fromarray(screen))
-            if not prevHash is None and prevHash == hash:
+            #stop only once the list has held still for 3 screens in a row, so a frame
+            #that lags behind a scroll can't end the scan above the item's row
+            unchanged = unchanged + 1 if hash == prevHash else 0
+            if unchanged >= 3:
                 break
             prevHash = hash
 
@@ -332,6 +336,7 @@ class InventoryMixin:
         self._scrollInventoryToTop()
         time.sleep(0.3)
         prevHash = None
+        unchanged = 0
         for _ in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
@@ -349,12 +354,18 @@ class InventoryMixin:
                 partial = partial or position
             if partial:
                 return partial
+            if self.checkPauseAndWait(stop_event=stop_event):
+                return None
             hash = average_hash(page)
-            if prevHash is not None and hash == prevHash:
+            #same 3-screen rule as findItemByName: one lagged or colliding hash must not end the scan
+            unchanged = unchanged + 1 if hash == prevHash else 0
+            if unchanged >= 3:
                 break
             prevHash = hash
             mouse.scroll(-2, True)
             time.sleep(0.15)
+            if self.checkPauseAndWait(stop_event=stop_event):
+                return None
         self.logger.webhook("", f"Could not find {itemName} in inventory", "dark brown")
 
     #click at the specified coordinates to use an item in the inventory
