@@ -92,10 +92,16 @@ class PlanterMixin:
     def findPlanterInInventory(self, name, stop_event=None):
         # Always invalidate cached planter coordinates before searching
         self.planterCoords = None
+        itemName = f"{name}planter"
         for attempt in range(2):
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
                 return
-            res = self.findItemInInventory(f"{name}planter", stop_event=stop_event)
+            if attempt == 0:
+                res = self.findItemInInventory(itemName, stop_event=stop_event)
+            else:
+                # The icon template can stop matching after a game update, so the retry
+                # reads the row labels instead of repeating the same failed image scan.
+                res = self._findItemInInventoryByText(itemName, stop_event=stop_event)
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
                 return
             if res:
@@ -169,6 +175,10 @@ class PlanterMixin:
             stopInventorySearch = threading.Event()
             # Invalidate cached planter coordinates before each attempt
             self.planterCoords = None
+            # The blue text log keeps a message up for several seconds, so remember what was
+            # already there: only a max-planters message that appears after this point is
+            # about this placement.
+            blueTextBeforePlacement = self.blueTextScreen()
 
             # Search the inventory while walking to the field, but only once the cannon is
             # done: the reset and cannon walk can't share the screen with an open inventory.
@@ -260,7 +270,8 @@ class PlanterMixin:
                     break
                 # The max-planters message appears for hotbar and inventory placement,
                 # so neither path may assume the planter was placed when it shows.
-                if self.blueTextImageSearch("maxplanters", screen=blueText):
+                if (self.blueTextImageSearch("maxplanters", screen=blueText)
+                        and not self.blueTextImageSearch("maxplanters", screen=blueTextBeforePlacement)):
                     placementError = "maxplanters"
                     break
                 # Once the bar has been seen the next pass confirms it, so skip the slower text read.
