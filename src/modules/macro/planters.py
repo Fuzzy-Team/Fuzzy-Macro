@@ -284,7 +284,7 @@ class PlanterMixin:
                         placedPlanter = True
                         break
                 time.sleep(0.3)
-            if is_stopped():
+            if is_stopped() and not placedPlanter:
                 updateHourlyTime()
                 return False
             #no message or bar: the planter's own harvest prompt here also proves it was placed
@@ -293,10 +293,7 @@ class PlanterMixin:
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
                 #use glitter
-                if glitter: 
-                    if is_stopped():
-                        updateHourlyTime()
-                        return False
+                if glitter and not is_stopped():
                     self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
                 updateHourlyTime()
                 return True
@@ -594,8 +591,6 @@ class PlanterMixin:
         #set the cooldown for planters and place them
         if not self.placePlanter(planter,field, glitter): #make sure the planter was placed
             return
-        if is_stopped():
-            return
         
         if self.setdat["manual_planters_collect_full"]:
             baseGrowthTime, bonusFields, fieldGrowthBonus = planterGrowthData[planter]
@@ -612,9 +607,7 @@ class PlanterMixin:
 
         planterCompleteTime = time.time() + planterGrowthTime
 
-        if is_stopped():
-            return
-        if not (nextField and self.directPath(nextField)):
+        if not is_stopped() and not (nextField and self.directPath(nextField)):
             self.reset()
 
         return (planter, field, planterCompleteTime, gather)
