@@ -706,13 +706,10 @@ def runApp(macroTarget):
                 showMessageBox(title="Blender", text="You have blender enabled, \
                                     but there are no more items left to craft.\n\
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
-            if run.value != 1:
-                continue  # Stop or Standby may have arrived while a warning was open.
-            if standbyState.active:  # Standby arrived during a warning, and /start followed before it was dismissed.
-                stopStandbyKeepAwake()
-                standbyState.active = False
-                standbyState.deadline = 0.0
-                logger.webhook("Macro Standby Disabled", "Starting the macro.", "orange", route_category="macro_status")
+            if run.value != 1 or standbyState.active:
+                # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
+                # so a /start that followed starts over at the top of the loop, which wakes standby first.
+                continue
             #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()

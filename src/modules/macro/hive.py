@@ -93,7 +93,7 @@ class HiveMixin:
             # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
             if bypass and sys.platform == "win32":
                 for step in range(5):
-                    if any(word in self.getTextBesideE() for word in ("mak", "stop")):
+                    if any(word in self.getTextBesideE() for word in ("mak", "stop", "pollen", "flower", "field")):
                         break
                     if step < 4:
                         self.walkStuds("w", 4)
