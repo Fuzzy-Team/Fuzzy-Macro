@@ -1389,6 +1389,7 @@ class QuestMixin:
             seen = set()
             rowsTop = questTitleYPos + endIndex  # where the quest's rows start on the title's screen
             notch = None
+            screensWithoutNewRows = 0
             for nextScreen in screensBelowTitle():
                 if notch is None:
                     notch = notchHeight(titleScreenFull, nextScreen)
@@ -1399,6 +1400,7 @@ class QuestMixin:
                 logTop = max(rowsTop, 0)
                 logEnd = findLogEnd(below[logTop:])
                 below = below[:logTop + logEnd, :] if logEnd else below
+                addedRow = False
                 for panel in detectObjectivePanels(below):
                     x, y, w, h = panel["bbox"]
                     # Rows cut off by the screen's edge are read whole on a neighbouring screen.
@@ -1419,8 +1421,17 @@ class QuestMixin:
                         status = "incomplete"
                     row = observeRow(None, text, status)
                     if row is not None:
+                        if row not in rowsRead:
+                            addedRow = True
                         rowsRead[row] = (panelPixels, status)
                 if end is not None or "unknown" not in observedStatuses:
+                    return
+                # A quest's rows are contiguous and its card ends right after them. Two
+                # screens past the title that add no row mean the card has ended even when
+                # the divider was not read; without this the scan scrolls every following
+                # quest in the list looking for rows that belong to this one.
+                screensWithoutNewRows = 0 if addedRow else screensWithoutNewRows + 1
+                if screensWithoutNewRows >= 2:
                     return
 
         if objectivePanels:
