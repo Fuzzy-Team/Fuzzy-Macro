@@ -531,7 +531,10 @@ class log:
             "desc": desc,
             "color": colors.get(color, colors["light blue"])
         }
-        self.logQueue.put(logData)
+        try:
+            self.logQueue.put(logData)
+        except (EOFError, OSError):
+            pass  # the app's manager is gone; stdout and Discord delivery still work
 
         print(f"[{time}] {title} {desc}")
 
