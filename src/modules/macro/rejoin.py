@@ -402,56 +402,65 @@ class RejoinMixin:
                                 return self._finish_rejoin(False)
                         rejoinSuccess = False
                         break
-                if robloxOpenTime:
-                    # The check reads the screen, so Roblox has to be on top.
-                    # Fuzzy Display captures its own screen, so it needs no focus.
-                    if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
-                        appManager.openApp("Roblox")
-                    loadingScreen = self._loadingScreenShowing()
-                    if loadingScreen is None:
-                        # A failed capture is not evidence the loading screen is gone.
-                        loadingGoneChecks = 0
-                    elif loadingScreen:
-                        sawLoadingScreen = True
-                        loadingGoneChecks = 0
-                    elif sawLoadingScreen:
-                        # Two checks in a row so a flicker does not count.
-                        loadingGoneChecks += 1
-                        if loadingGoneChecks >= 2:
+                try:
+                    if robloxOpenTime:
+                        # The check reads the screen, so Roblox has to be on top.
+                        # Fuzzy Display captures its own screen, so it needs no focus.
+                        if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                            appManager.openApp("Roblox")
+                        loadingScreen = self._loadingScreenShowing()
+                        if loadingScreen is None:
+                            # A failed capture is not evidence the loading screen is gone.
+                            loadingGoneChecks = 0
+                        elif loadingScreen:
+                            sawLoadingScreen = True
+                            loadingGoneChecks = 0
+                        elif sawLoadingScreen:
+                            # Two checks in a row so a flicker does not count.
+                            loadingGoneChecks += 1
+                            if loadingGoneChecks >= 2:
+                                gameLoaded = True
+                                break
+                        sprinklerVisible = bool(locateImageOnScreen(
+                            sprinklerImg,
+                            self.robloxWindow.mx,
+                            self.robloxWindow.my + (self.robloxWindow.mh * 3 / 4),
+                            self.robloxWindow.mw,
+                            self.robloxWindow.mh / 4,
+                            0.75,
+                        ))
+                        if not sprinklerVisible:
+                            sawSprinklerGap = True
+                        elif sawSprinklerGap:
                             gameLoaded = True
                             break
-                    sprinklerVisible = bool(locateImageOnScreen(
-                        sprinklerImg,
-                        self.robloxWindow.mx,
-                        self.robloxWindow.my + (self.robloxWindow.mh * 3 / 4),
-                        self.robloxWindow.mw,
-                        self.robloxWindow.mh / 4,
-                        0.75,
-                    ))
-                    if not sprinklerVisible:
-                        sawSprinklerGap = True
-                    elif sawSprinklerGap:
-                        gameLoaded = True
-                        break
-                # Check if the user is stuck on the sign-up screen. Rejoining
-                # always uses the Roblox app deeplink, so prompt them to sign in.
-                if robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7):
-                    self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
-                    rejoinSuccess = False
-                    break
-                if robloxOpenTime and time.time() - robloxOpenTime > 5:
-                    robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
-                    robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
-                    if re.search(r"\bconnect", robloxScreenText):
-                        print(robloxScreenText)
-                        self.logger.webhook("","Roblox Home Page is open","brown","screen")
+                    # Check if the user is stuck on the sign-up screen. Rejoining
+                    # always uses the Roblox app deeplink, so prompt them to sign in.
+                    if robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7):
+                        self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
                         rejoinSuccess = False
                         break
+                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
+                        robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
+                        robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
+                        if re.search(r"\bconnect", robloxScreenText):
+                            print(robloxScreenText)
+                            self.logger.webhook("","Roblox Home Page is open","brown","screen")
+                            rejoinSuccess = False
+                            break
 
-                if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
-                    self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
-                    rejoinSuccess = False
-                    break
+                    if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                        self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
+                        rejoinSuccess = False
+                        break
+                except virtual_display.DisplayError:
+                    # Fuzzy Display drops window_ready for a moment while Roblox
+                    # recreates its window during a deeplink. state() without
+                    # allow_error still raises real helper errors.
+                    if virtual_display.active() and not virtual_display.state().get("window_ready"):
+                        time.sleep(0.25)
+                        continue
+                    raise
 
                 pausedBefore = paused_seconds()
                 time.sleep(1)
