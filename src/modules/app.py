@@ -759,24 +759,37 @@ def runApp(macroTarget):
             # Stop macro/tools and release all inputs first.
             showRunState(0)
 
-            if had_macro_proc:
-                logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
-                if setdat.get("macro_mode", "normal") != "alt":
-                    TadAltSync(setdat, logger).initialize_alts()
             try:
-                gui.stopAllTools()
+                if had_macro_proc:
+                    try:
+                        logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
+                        if setdat.get("macro_mode", "normal") != "alt":
+                            TadAltSync(setdat, logger).initialize_alts()
+                    except Exception:
+                        pass  # logging or alt sync must not keep the macro running
+                try:
+                    gui.stopAllTools()
+                except Exception:
+                    pass
+
+                stopApp()
+                macroProcStartedAt = 0.0
+                nextRestartAt = 0.0
+                crashRestartCount = 0
+                # Closing the helper moves Roblox back to the user's screen and removes the virtual display.
+                displaySession.close()
             except Exception:
-                pass
-
-            stopApp()
-            macroProcStartedAt = 0.0
-            nextRestartAt = 0.0
-            crashRestartCount = 0
-            # Closing the helper moves Roblox back to the user's screen and removes the virtual display.
-            displaySession.close()
-
-            run.value = 3
-            showRunState(3)
+                # A cleanup step failing must not leave the GUI on "Stopping..." forever.
+                import traceback
+                print(f"Error stopping the macro:\n{traceback.format_exc()}")
+                try:
+                    if macroProc and macroProc.is_alive():
+                        killProcess(macroProc)
+                except Exception:
+                    pass
+            finally:
+                run.value = 3
+                showRunState(3)
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
