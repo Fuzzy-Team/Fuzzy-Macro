@@ -214,12 +214,15 @@ class HourlyReportDrawer:
             else:
                 self.draw.line(pts, fill=line_color, width=width)
 
-    def _drawYAxisLabels(self, graph, values, fontSize=40):
+    def _drawYAxisLabels(self, graph, values, fontSize=40, rightGap=120, maxWidth=None):
         x, y, _, h = graph
-        font = self.getFont("bold", fontSize)
         for i, text in enumerate(values):
+            if maxWidth:
+                font = self._fitText(text, maxWidth, "bold", fontSize, 22)
+            else:
+                font = self.getFont("bold", fontSize)
             bbox = self.draw.textbbox((0, 0), text, font=font)
-            self.draw.text((x - 120 - (bbox[2] - bbox[0]), y + h * i / max(len(values) - 1, 1) - 28), text, font=font, fill=self.bodyColor)
+            self.draw.text((x - rightGap - (bbox[2] - bbox[0]), y + h * i / max(len(values) - 1, 1) - 28), text, font=font, fill=self.bodyColor)
 
     def _drawActivityCard(self, region, title, rows, honeyGraphData=None, honeyGraphLabels=None):
         self._drawPanel(region, title)
@@ -254,7 +257,9 @@ class HourlyReportDrawer:
             maxY = max(max(honeyGraphData), minY + 1)
             span = maxY - minY
             labels = [millify(maxY - span * i / 4, "report") for i in range(5)]
-            self._drawYAxisLabels(graph, labels, 28)
+            # The card leaves only 200px of gutter, so the default 120px inset let wide
+            # labels ("850.00 M" is 134px) spill left across the card's border.
+            self._drawYAxisLabels(graph, labels, 28, rightGap=40, maxWidth=140)
             self._drawAreaSeries(graph, honeyGraphData, self.gatherColor, maxY=maxY, minY=minY, alpha=120)
             if honeyGraphLabels:
                 small = self.getFont("bold", 30)
@@ -499,7 +504,11 @@ class HourlyReportDrawer:
         x, y, w, _ = statRegions["lasthour"]
         topFont = self.getFont("bold", 60)
         self.draw.text((x + 200, y + 96), "Honey Earned", font=topFont, fill=self.bodyColor)
-        self.draw.text((x + 720, y + 96), millify(honeyThisHour, "report"), font=topFont, fill=self.bodyColor)
+        # The trend arrow starts at x+995, so a wide amount ("850.00 B" is 268px at size 60)
+        # ran straight through it. Shrink only when the value actually needs the room.
+        hourHoney = millify(honeyThisHour, "report")
+        hourFont = self._fitText(hourHoney, 255, "bold", 60, 36)
+        self.draw.text((x + 720, y + 96), hourHoney, font=hourFont, fill=self.bodyColor)
         # Compare with the hour before; history is newest first and this hour is saved after the report.
         honeyUp = True
         if reportTitle != "Session Report":
@@ -508,9 +517,9 @@ class HourlyReportDrawer:
             except (SyntaxError, ValueError, IndexError, KeyError, TypeError):
                 pass  # no usable previous hour (first report of a run): keep the up arrow
         if honeyUp:
-            self.draw.polygon([(x + 980, y + 119), (x + 955, y + 161), (x + 1005, y + 161)], fill=(0, 255, 0))
+            self.draw.polygon([(x + 1020, y + 119), (x + 995, y + 161), (x + 1045, y + 161)], fill=(0, 255, 0))
         else:
-            self.draw.polygon([(x + 955, y + 119), (x + 1005, y + 119), (x + 980, y + 161)], fill=(255, 60, 60))
+            self.draw.polygon([(x + 995, y + 119), (x + 1045, y + 119), (x + 1020, y + 161)], fill=(255, 60, 60))
         avg = max(0, sessionHoney / (totalBreakdown / 3600)) if totalBreakdown else 0
         self.draw.text((x + 170, y + 180), "Hourly Average", font=topFont, fill=self.bodyColor)
         self.draw.text((x + 720, y + 180), millify(avg, "report"), font=topFont, fill=self.bodyColor)
