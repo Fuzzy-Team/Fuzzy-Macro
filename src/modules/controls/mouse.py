@@ -11,6 +11,7 @@ if IS_WINDOWS:
     from modules.misc.appManager import robloxWindowGone
     MOUSEEVENTF_MOVE = 0x0001
     MOUSEEVENTF_WHEEL = 0x0800
+    WHEEL_DELTA = 120
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 else:
     import Quartz
@@ -101,9 +102,14 @@ def scroll(clicks, pause = False):
     if IS_WINDOWS:
         if robloxWindowGone():
             return
-        #pyautogui passes the click count as the raw wheel delta, and one notch is 120. 200 per click is what
-        #worked on the old windows branch; tune on real hardware
-        ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(clicks * 200), 0)
+        #One notch is WHEEL_DELTA (120). Sending clicks * 200 as a single event is not a whole number
+        #of notches, and the inventory's 100-click scroll becomes one oversized 20000 delta that the
+        #game can flatten, leaving the list short of the top. Send one whole notch per click, as the
+        #macOS path does.
+        clicks = int(clicks)
+        step = WHEEL_DELTA if clicks > 0 else -WHEEL_DELTA
+        for _ in range(abs(clicks)):
+            ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, step, 0)
         if pause:
             time.sleep(pag.PAUSE)
         return
