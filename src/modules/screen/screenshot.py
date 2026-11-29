@@ -1,6 +1,8 @@
 import mss
-import mss.darwin
-mss.darwin.IMAGE_OPTIONS = 0
+import sys
+if sys.platform == "darwin":
+    import mss.darwin
+    mss.darwin.IMAGE_OPTIONS = 0
 from PIL import Image
 import mss.tools
 import time
@@ -71,7 +73,8 @@ def mssScreenshotNP(x,y,w,h, save = False):
             if virtual_display.active() and sct_img.size != (int(w), int(h)):
                 raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
             if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=f"screen-{time.time()}.png")
-            return np.array(sct_img)
+            # Keep the captured bytearray as the view base instead of copying every frame.
+            return np.asarray(sct_img)
 
 
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
@@ -115,6 +118,8 @@ def screenshotRobloxWindow(filename = None, regionMultipliers = None):
 
 def benchmarkMSS():
     global usePillow
+    if sys.platform != "darwin":  # the slow capture and the screencapture fallback are macOS-only
+        return True
     try:
         with mss.mss() as sct:
             x, y = virtual_display.to_global(0, 0)

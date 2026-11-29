@@ -189,33 +189,111 @@ def convertSleep(statement):
         return None
     return f"sleep(({argument}) / 1000)"
 
+# Operators that bind tighter than Python's `not`. AHK's `!` binds tighter
+# than all of them, so a negated operand beside one must keep its grouping.
+_TIGHT_AFTER_NEGATION = (
+    "<<", ">>", "**", "//", "<=", ">=", "==", "!=", "<>",
+    "<", ">", "+", "-", "*", "/", "%", "&", "|", "^",
+)
+
+
+def _readBalanced(text, index):
+    """End index just past the bracket group at index, ignoring brackets in quotes."""
+    opening = text[index]
+    closing = {"(": ")", "[": "]", "{": "}"}[opening]
+    depth = 0
+    quoted = False
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char == opening:
+                depth += 1
+            elif char == closing:
+                depth -= 1
+                if depth == 0:
+                    return index + 1
+        index += 1
+    return index
+
+
+def _readConditionOperand(text, index):
+    """End index just past the operand the `!` at index applies to."""
+    while index < len(text) and text[index].isspace():
+        index += 1
+    if index >= len(text):
+        return index
+    if text[index] == "!":
+        return _readConditionOperand(text, index + 1)
+    if text[index] == '"':
+        index += 1
+        while index < len(text):
+            if text[index] == '"':
+                return index + 1
+            index += 1
+        return index
+    if text[index] in "([{":
+        return _readBalanced(text, index)
+    while index < len(text):
+        char = text[index]
+        if char.isalnum() or char in "_$.":
+            index += 1
+        elif char in "([{":
+            index = _readBalanced(text, index)
+        else:
+            break
+    return index
+
+
+def _negationNeedsParens(text, start, end):
+    """True when the operand's neighbours bind tighter than Python's `not`."""
+    before = text[:start].rstrip()
+    after = text[end:].lstrip()
+    return (any(before.endswith(operator) for operator in _TIGHT_AFTER_NEGATION)
+            or any(after.startswith(operator) for operator in _TIGHT_AFTER_NEGATION))
+
+
 def convertCondition(text):
     """Rewrite the AHK-only operators left in a condition into Python.
 
     `=`, `&&` and `||` are already handled by the global replacements; `!`,
     `!=` and `<>` need lookahead, and quoted text must keep its contents.
+    AHK's `!` binds tighter than comparisons while Python's `not` binds
+    looser, so a negated operand beside a tighter operator is parenthesised.
     """
     out = []
-    quoted = False
     index = 0
     while index < len(text):
         char = text[index]
         if char == '"':
-            quoted = not quoted
-        elif quoted:
-            pass
+            end = index + 1
+            while end < len(text) and text[end] != '"':
+                end += 1
+            out.append(text[index:min(end + 1, len(text))])
+            index = min(end + 1, len(text))
         elif text.startswith("<>", index):
             out.append("!=")
             index += 2
-            continue
         elif char == "!" and not text.startswith("=", index + 1):
-            out.append("not ")
+            operandStart = index + 1
+            while operandStart < len(text) and text[operandStart].isspace():
+                operandStart += 1
+            operandSliceStart = operandStart
+            if operandStart < len(text) and text[operandStart] in "+-~":
+                operandStart += 1
+                while operandStart < len(text) and text[operandStart].isspace():
+                    operandStart += 1
+            operandEnd = _readConditionOperand(text, operandStart)
+            operand = convertCondition(text[operandSliceStart:operandEnd]) if operandEnd > operandStart else ""
+            negated = f"not {operand}" if operand else "not"
+            if _negationNeedsParens(text, index, operandEnd):
+                negated = f"({negated})"
+            out.append(negated)
+            index = operandEnd
+        else:
+            out.append(char)
             index += 1
-            while index < len(text) and text[index].isspace():
-                index += 1
-            continue
-        out.append(char)
-        index += 1
     return "".join(out)
 
 def ahkPatternToPython(ahk):
@@ -421,13 +499,15 @@ def ahkPatternToPython(ahk):
         elif code.startswith("if"):
             #a braced if drops its brace, an unbraced one controls the next statement
             head = code[:-1].rstrip() if code.endswith("{") else code
-            out[i] = indent + head + ":" + comment
+            condition = re.sub(r"^if\b", "", head, count=1).strip()
+            out[i] = indent + "if " + convertCondition(condition) + ":" + comment
 
         elif re.match(r"^\}?\s*(?:else\s+if|elseif)\b", code):
             elifLine = re.sub(r"^\}?\s*(?:else\s+if|elseif)\b", "elif", code, count=1)
             if elifLine.endswith("{"):
                 elifLine = elifLine[:-1].rstrip()
-            out[i] = indent + elifLine + ":" + comment
+            condition = re.sub(r"^elif\b", "", elifLine, count=1).strip()
+            out[i] = indent + "elif " + convertCondition(condition) + ":" + comment
 
         elif "else" in code and not "if" in code:
             out[i] = indent + "else:" + comment
