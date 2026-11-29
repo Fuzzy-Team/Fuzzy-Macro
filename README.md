@@ -15,7 +15,7 @@
 ![Repo Stars](https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=Stars&color=fff240&logo=github&logocolor=white&link=https://github.com/Fuzzy-Team/Fuzzy-Macro/stargazers)
 ![Version](https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro)
 <br>
-Roblox Bee Swarm Simulator macro for macOS. Free, open source, and actively maintained!<br>
+Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon) & Windows 10+. Free, open source, and actively maintained!<br>
 <br>
 [Discord](https://discord.gg/rGRVG8Rpsb) - [Existance vs. Fuzzy Macro Comparison](https://fuzzy-team.gitbook.io/fuzzy-macro/getting-started/fuzzy-macro-vs-existance-macro) - [Gitbook](https://fuzzy-team.gitbook.io/fuzzy-macro) - [Our Website](https://fuzzymacro.com)
 </div>
@@ -111,5 +111,4 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 
 ## Notes
 
-- This release supports macOS. Windows support is in development.
-- Fuzzy Macro is built on top of Existance Macro, meaning you can easily transitition to Fuzzy Macro. The settings and config works the same, think of Fuzzy Macro as a continuation project of Existance Macro.
+- Fuzzy Macro is built on top of Existance Macro (macOS), meaning you can easily transitition to Fuzzy Macro. The settings and config works the same, think of Fuzzy Macro as a continuation project of Existance Macro.

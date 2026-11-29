@@ -1,3 +1,4 @@
+import sys
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
@@ -22,6 +23,35 @@ def formatHoney(n):
 def hiveRedMask(hsv):
     """Bright pure red, the claim arrows' heads. Hive faces are more orange (hue 4-7) and avatar parts are dimmer."""
     return cv2.inRange(hsv, np.array([0, 130, 200]), np.array([3, 255, 255]))
+
+
+# Windows: points on the claim arrow that runs from spawn to hive 6, in window heights (x from the centre, y from the top).
+# Measured at 1024x768; the same line at 1366x768.
+PAD6_ARROW_POINTS = ((-0.651, 0.235), (-0.5625, 0.2734), (-0.4974, 0.3014), (-0.4063, 0.3411))
+
+
+def pad6ArrowHeadHidden(bgr, windowWidth, windowHeight, bandX, bandY):
+    """True when hive 6's arrowhead can't be seen but its arrow's thin red line is on three of those points
+    (another player's balloon can cover one).
+    The head is off the left edge at 4:3, and behind the menu icons in the top left (which keep their pixel
+    size, ending about 330 across and 150 down) in short windows. At 1080 high it is below them."""
+    headX, headY = windowWidth / 2 - 0.8026 * windowHeight, 0.168 * windowHeight
+    if headX >= 330 or (headX >= 0 and headY >= 160):  # in view, so it is found the usual way
+        return False
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, np.array([0, 150, 170]), np.array([9, 255, 255])) > 0
+    thickness = max(3, round(0.0117 * windowHeight))  # 9 px at 768
+    seen = 0
+    for x, y in PAD6_ARROW_POINTS:
+        column = round(windowWidth / 2 + x * windowHeight) - bandX
+        row = round(y * windowHeight) - bandY
+        if not (0 <= column < red.shape[1] and 2 * thickness <= row < red.shape[0] - 2 * thickness):
+            continue
+        onLine = red[row - thickness // 2:row + thickness // 2 + 1, column]
+        above = red[row - 2 * thickness, column]
+        below = red[row + 2 * thickness, column]
+        seen += bool(onLine.mean() >= 0.7 and not above and not below)
+    return seen >= 3
 
 
 def _restore_reset_state_on_interrupt(func):
@@ -57,6 +87,18 @@ class HiveMixin:
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
                 break
+        else:
+            # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
+            # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
+            # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
+            if bypass and sys.platform == "win32":
+                for step in range(5):
+                    prompt = self.getTextBesideE()
+                    if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):
+                        break
+                    if step < 4:
+                        self.walkStuds("w", 4)
+                        time.sleep(0.5)
 
         self.set_task_status("converting", activity="converting")
         st = time.time()
@@ -351,7 +393,8 @@ class HiveMixin:
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
-            res = locateImageOnScreen(stickerBookImg, x, y, 100, 80, 0.8)
+            # on Windows the close button reaches 90 pixels below the top of this area
+            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100 if sys.platform == "win32" else 80, 0.8)
             if res:
                 if is_stopped():
                     return _finish_reset(False)
@@ -518,6 +561,12 @@ class HiveMixin:
             return
         self.keyboard.tileWalk(key, studs / self._STUDS_PER_TILE)
 
+    def stepBackAfterClaim(self):
+        # On Windows the walk ends no more than about 4 studs inside the front of the pad, so this step
+        # often took the player off it, where the convert that follows can't start.
+        if sys.platform != "win32":
+            self.walkStuds("s", 4)
+
     def walkStudsAsyncThen(self, async_key, async_studs, sync_key, sync_studs):
         """Walk two keys at once for the shorter leg, then finish the longer leg alone."""
         async_studs = max(0.0, float(async_studs or 0))
@@ -571,31 +620,49 @@ class HiveMixin:
         self.walkStuds(nudge_key, nudge_studs)
         time.sleep(0.25)
 
-    def claimHivePromptVisible(self):
+    def claimHivePromptVisible(self, walking=False):
         try:
             if self.isBesideEImage("claimhive"):
                 return True
         except Exception:
             pass
+        # On Windows a text read takes about a second, long enough to walk past an open pad. While
+        # walking, only read when the E key is up and the images haven't shown that the hive is taken.
+        # A standing check always reads, since a Roblox pop-up can cover the E key and part of the prompt.
+        if walking and sys.platform == "win32":
+            if self.occupiedHiveImageVisible() or not self.isBesideEImage("ebutton"):
+                return False
+            # Stand still for the read. Walking on, the player reaches the next pad, and the next step
+            # takes that pad's prompt for the one it is leaving, so every pad after it is counted wrong.
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["claim"], ["send", "trad", "trade"], log=True))
 
-    def occupiedHivePromptVisible(self):
+    def occupiedHiveImageVisible(self):
         for name in ("sendtrade", "tradedisabled", "tradelocked"):
             try:
                 if self.isBesideEImage(name):
                     return True
             except Exception:
                 pass
+        return False
+
+    def occupiedHivePromptVisible(self, walking=False):
+        if self.occupiedHiveImageVisible():
+            return True
+        if walking and sys.platform == "win32":
+            if not self.isBesideEImage("ebutton"):
+                return False
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["send", "trad", "trade"], ["claim"], log=True))
 
-    def anyHivePromptVisible(self):
-        return bool(self.hivePromptKind())
+    def anyHivePromptVisible(self, walking=False):
+        return bool(self.hivePromptKind(walking))
 
-    def hivePromptKind(self):
+    def hivePromptKind(self, walking=False):
         """Return the currently observed hive-prompt type, if any."""
-        if self.claimHivePromptVisible():
+        if self.claimHivePromptVisible(walking):
             return "claim"
-        if self.occupiedHivePromptVisible():
+        if self.occupiedHivePromptVisible(walking):
             return "occupied"
         return None
 
@@ -648,8 +715,10 @@ class HiveMixin:
             for _ in range(40):
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     return 0
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible():
+                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
                     break
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)  # a text read stops the walk
                 time.sleep(0.01)
             # Walk until the next pad's claim/occupied prompt appears.
             while True:
@@ -658,7 +727,9 @@ class HiveMixin:
                 if time.monotonic() >= deadline:
                     self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
                     break
-                if self.claimHivePromptVisible():
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)
+                if self.claimHivePromptVisible(walking=True):
                     self.keyboard.keyUp("a", False)
                     self.keyboard.keyUp("d", False)
                     self.logger.webhook("", f"Hive {slot} detected as available", "light green")
@@ -666,7 +737,7 @@ class HiveMixin:
                         slot, excluded_slots, prompt_confirmed=True
                     )
                     break
-                if self.occupiedHivePromptVisible():
+                if self.occupiedHivePromptVisible(walking=True):
                     self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
                     break
                 time.sleep(0.01)
@@ -742,7 +813,7 @@ class HiveMixin:
         )
         if claimed:
             self.logger.webhook("", f"Hive {claimed} detected as available", "light green")
-            self.walkStuds("s", 4)
+            self.stepBackAfterClaim()
             return claimed
 
         if self.occupiedHivePromptVisible():
@@ -781,8 +852,14 @@ class HiveMixin:
 
         # Pad centers as a fraction of the band width (measured at 1920x1080).
         first_pad, pad_pitch = 0.0393, 0.1526
-        min_area = 0.00004 * band_w ** 2  # small enough for a head half-covered by another player
-        max_stroke = 0.013 * band_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
+        # On Windows the 3D view scales with the window height around its centre, so use the band a 16:9 window
+        # of this height would have. At 4:3, pad 1 was rejected, pad 5 read as 6, and pad 6 is out of view.
+        view_w, view_left = band_w, 0.0
+        if sys.platform == "win32":
+            view_w = band_w * (16 * self.robloxWindow.mh) / (9 * self.robloxWindow.mw)
+            view_left = (band_w - view_w) / 2
+        min_area = 0.00004 * view_w ** 2  # small enough for a head half-covered by another player
+        max_stroke = 0.013 * view_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
 
         num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         slots = set()
@@ -796,9 +873,13 @@ class HiveMixin:
             # the head sits on the disk row, which skips red hive faces at the top edge and stray red lower down
             if not 0.08 * band_h <= ys[top] <= 0.28 * band_h:
                 continue
-            pad = (xs[top] / band_w - first_pad) / pad_pitch
+            pad = ((xs[top] - view_left) / view_w - first_pad) / pad_pitch
             if 0 <= round(pad) <= 5 and abs(pad - round(pad)) < 0.4:
                 slots.add(6 - round(pad))
+        if sys.platform == "win32" and pad6ArrowHeadHidden(
+                bgr, self.robloxWindow.mw, self.robloxWindow.mh,
+                int(self.robloxWindow.mw * 0.01), int(self.robloxWindow.mh * 0.12)):
+            slots.add(6)
         return sorted(slots)
 
     def chooseDetectedHiveSlot(self, available_slots, preferred_slot, excluded_slots=None):
@@ -853,6 +934,19 @@ class HiveMixin:
             time.sleep(0.35)
 
             available = self.detectOpenHiveSlotsFromSpawn()
+            # Some Windows joins start with the camera facing straight away from the hives, and the spin check
+            # above never matches at spawn. A pad is always open here, so seeing none means look behind.
+            if not available and sys.platform == "win32":
+                for turn in range(2): # turn round, and back again if that shows nothing either
+                    for _ in range(4):
+                        self.keyboard.press(".")
+                    if turn:
+                        break
+                    time.sleep(0.35)
+                    available = self.detectOpenHiveSlotsFromSpawn()
+                    if available:
+                        self.logger.webhook("", "The camera faced away from the hives; turned it round", "dark brown")
+                        break
             if available:
                 self.logger.webhook(
                     "",
@@ -892,7 +986,7 @@ class HiveMixin:
                     target, excluded_slots, prompt_confirmed=(prompt == "claim")
                 )
                 if claimed:
-                    self.walkStuds("s", 4)
+                    self.stepBackAfterClaim()
                     return claimed
 
                 # First pick was wrong/occupied — try other spawn-detected pads before a full scan.
@@ -916,7 +1010,7 @@ class HiveMixin:
                     )
                     claimed = self.walkBetweenHiveSlotsForClaim(current, nxt, excluded_slots | failed)
                     if claimed:
-                        self.walkStuds("s", 4)
+                        self.stepBackAfterClaim()
                         return claimed
                     failed.add(nxt)
                     current = nxt
