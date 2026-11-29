@@ -436,7 +436,7 @@ def runApp(macroTarget):
                 continue
 
             standbyState.active = True
-            standbyState.deadline = current_time + duration_seconds if duration_seconds else 0.0
+            standbyState.deadline = time.time() + duration_seconds if duration_seconds else 0.0
             status.value = "standby"
             try:
                 if richPresenceManager is not None:
@@ -677,11 +677,6 @@ def runApp(macroTarget):
                 run.value = 3
                 showRunState(3)
                 continue
-            if standbyState.active:
-                stopStandbyKeepAwake()
-                standbyState.active = False
-                standbyState.deadline = 0.0
-                logger.webhook("Macro Standby Disabled", "Starting the macro.", "orange", route_category="macro_status")
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
             if setdat.get("enable_stream", False):
@@ -713,6 +708,11 @@ def runApp(macroTarget):
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
             if run.value != 1:
                 continue  # Stop or Standby may have arrived while a warning was open.
+            if standbyState.active:  # Standby arrived during a warning, and /start followed before it was dismissed.
+                stopStandbyKeepAwake()
+                standbyState.active = False
+                standbyState.deadline = 0.0
+                logger.webhook("Macro Standby Disabled", "Starting the macro.", "orange", route_category="macro_status")
             #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
