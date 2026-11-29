@@ -61,7 +61,12 @@ chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
 version_at_least() {
-    [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+    # sw_vers reports ".0" releases without the patch number (10.15), which sort -V
+    # ranks below 10.15.0, so pad both versions to major.minor.patch first.
+    local have="$1" need="$2"
+    case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
+    case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
+    [ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
 }
 
 python_ver="3.9"
