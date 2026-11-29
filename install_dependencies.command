@@ -72,7 +72,12 @@ os_ver=$(sw_vers -productVersion)
 # result to an exact version (for example, 10.15.0), which misclassified every
 # later patch release such as Catalina 10.15.7 and Monterey 12.3.3.
 version_at_least() {
-	[ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+	# sw_vers reports ".0" releases without the patch number (13.0), which sort -V
+	# ranks below 13.0.0, so pad both versions to major.minor.patch first.
+	local have="$1" need="$2"
+	case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
+	case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
+	[ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
 }
 
 #check mac compatibility
