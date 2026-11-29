@@ -2998,19 +2998,25 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     ])
     async def close(interaction: discord.Interaction, action: str = "both"):
         """Close macro and/or Roblox depending on chosen action."""
-        from modules.misc.appManager import closeApp
+        # Acknowledge before the cold import: pyautogui and AppKit can take longer
+        # than Discord's 3 second response window on a machine busy with the macro.
         await interaction.response.defer()
         loop = asyncio.get_running_loop()
+
+        def _closeAppOnWorkerThread():
+            from modules.misc.appManager import closeApp
+            closeApp("Roblox")
+
         try:
             if action == "both":
                 run.value = 0
-                await loop.run_in_executor(None, closeApp, "Roblox")
+                await loop.run_in_executor(None, _closeAppOnWorkerThread)
                 try:
                     await interaction.followup.send("Closing macro and Roblox...")
                 finally:
                     standby_command_queue.put({"action": "quit"})  # quit even if the reply fails
             elif action == "roblox":
-                await loop.run_in_executor(None, closeApp, "Roblox")
+                await loop.run_in_executor(None, _closeAppOnWorkerThread)
                 await interaction.followup.send("Closing Roblox...")
             elif action == "macro":
                 # onExit stops the macro; setting run.value = 0 first would start a normal Stop and delay the exit.
