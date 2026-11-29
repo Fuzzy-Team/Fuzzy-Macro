@@ -338,6 +338,15 @@ def ahkPatternToPython(ahk):
             continue
         if code.startswith("}"):
             level -= 1
+        if code == "{" and out:
+            #AHK allows the opening brace on its own line: attach it to the header above
+            prev = out[-1]
+            prevCode, _ = splitComment(prev.strip())
+            if prevCode:
+                cut = len(prev) - len(prev.lstrip("\t")) + len(prevCode)
+                out[-1] = prev[:cut] + " {" + prev[cut:]
+                level += 1
+                continue
         out.append("{}{}".format("\t"*level, line))
         if code.endswith("{"):
             level += 1
@@ -419,9 +428,13 @@ def ahkPatternToPython(ahk):
                 })
 
         noSpaces = code.replace(" ","")
-        
+        #AHK v1 writes a variable count as `Loop, %reps%`: drop the comma and the
+        #dereference marks so the width loop below recognises it too
+        loopSpaces = re.sub(r"^loop,%", "loop%", noSpaces)
+        loopSpaces = re.sub(r"^loop%\s*(\w+)\s*%?", r"loop\1", loopSpaces)
+
         #replace loop
-        if noSpaces == 'loop"width"{' or noSpaces == 'loopwidth{':
+        if loopSpaces == 'loop"width"{' or loopSpaces == 'loopwidth{':
             out[i] = indent + 'for i in range(width):' + comment
         elif code.startswith("loop"):
             #loop number of times
