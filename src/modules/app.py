@@ -645,8 +645,10 @@ def runApp(macroTarget):
                 mouse.mouseUp()
                 if virtual_display.active():
                     try:
-                        # Moves Roblox back to the user's screen while paused.
-                        virtual_display.command("release")
+                        # The bundled helper only implements prepare/hide/show/quit.
+                        # Sending release is answered with "Unknown helper command.",
+                        # which stops the macro, so hide the preview instead.
+                        virtual_display.command("hide")
                     except virtual_display.DisplayError as error:
                         logger.webhook("1080p Display Error", str(error), "red")
                         run.value = 0
