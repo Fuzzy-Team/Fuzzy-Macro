@@ -268,12 +268,17 @@ class RejoinMixin:
             privateAttempts = max(1, int(self.setdat.get("rejoin_attempts", 5)))
         except (TypeError, ValueError):
             privateAttempts = 5
+        # The setting budgets attempts per private server. Public fallback
+        # attempts are a separate phase, so they no longer inflate the private
+        # progress count (which made N read as N + 5).
+        privateAttemptBudget = len(privateServerLinks) * privateAttempts
         attempts = [server for server in privateServerLinks for _ in range(privateAttempts)]
         if allowPublicFallback or not privateServerLinks:
             attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
-        firstPublicAttempt = len(privateServerLinks) * privateAttempts
+        firstPublicAttempt = privateAttemptBudget
         invalidServerLinks = set()
         launchedAttempts = 0
+        privateLaunchedAttempts = 0
         for i, (serverKey, psLink) in enumerate(attempts):
             if is_stopped():
                 return self._finish_rejoin(False)
@@ -286,8 +291,9 @@ class RejoinMixin:
                 self.skipServer.value = -1 if joinPS else 0
             launchedAttempts += 1
             if serverKey != "public":
+                privateLaunchedAttempts += 1
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
-                self.logger.webhook("", f"Rejoin attempt {launchedAttempts}/{len(attempts)}: {serverName}", "dark brown")
+                self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
             elif privateServerLinks and i == firstPublicAttempt:
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
             
