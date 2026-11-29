@@ -6,17 +6,17 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
-set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 8) <= sys.version_info[:2] <= (3, 9) and struct.calcsize('P') == 8 else 1)"
+set "VERSION_CHECK=import struct, sys; sys.exit(0 if sys.version_info[:2] == (3, 9) and struct.calcsize('P') == 8 else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
 
-:: The bundled bitmap matcher is built for 64-bit Python 3.8 and 3.9.
+:: The bundled bitmap matcher is built for 64-bit Python 3.9, so install it if it is missing.
 set "PYTHON_CMD="
 call :try_python py -3.9
-if not defined PYTHON_CMD call :try_python py -3.8
 if not defined PYTHON_CMD call :try_python python
+if not defined PYTHON_CMD call :install_python
 if not defined PYTHON_CMD (
-    echo Install 64-bit Python 3.9 or 3.8 from python.org, then run this again.
+    echo Install 64-bit Python 3.9 from python.org, then run this again.
     goto :failed
 )
 echo Creating virtual environment at "%VENV_PATH%"
@@ -26,7 +26,7 @@ if errorlevel 1 goto :failed
 :venv_ready
 "%PYTHON_EXE%" -c "%VERSION_CHECK%"
 if errorlevel 1 (
-    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.8 or 3.9.
+    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.9.
     echo Rename or delete that folder and run this again.
     goto :failed
 )
@@ -42,6 +42,17 @@ echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 call "%PROJECT_ROOT%run_macro.bat"
 exit /b %errorlevel%
+
+:install_python
+set "PY_INSTALLER=%TEMP%\python-3.9.8-amd64.exe"
+echo Python 3.9 not found. Downloading Python 3.9.8...
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.9.8/python-3.9.8-amd64.exe' -OutFile $env:PY_INSTALLER"
+if errorlevel 1 exit /b 0
+echo Installing Python 3.9.8...
+start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
+del "%PY_INSTALLER%" >nul 2>&1
+call :try_python "%LOCALAPPDATA%\Programs\Python\Python39\python.exe"
+exit /b 0
 
 :try_python
 if defined PYTHON_CMD exit /b 0
