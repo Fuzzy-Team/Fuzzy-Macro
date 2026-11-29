@@ -602,7 +602,12 @@ def runApp(macroTarget):
                 if virtual_display.active():
                     try:
                         # Moves Roblox back to the user's screen while paused.
-                        virtual_display.command("release")
+                        try:
+                            virtual_display.command("release")
+                        except virtual_display.DisplayError as error:
+                            if str(error) != "Unknown helper command.":
+                                raise
+                            virtual_display.command("hide")
                     except virtual_display.DisplayError as error:
                         logger.webhook("1080p Display Error", str(error), "red")
                         run.value = 0
@@ -630,6 +635,7 @@ def runApp(macroTarget):
                 screenData.setScreenData()
                 screenInfo = screenData.getScreenData()
             except Exception as error:
+                displaySession.close()
                 releaseInputsSafely()
                 logger.webhook("1080p Display Error", str(error), "red", route_category="system")
                 messageBox.msgBox(title="1080p Display Error", text=str(error))
