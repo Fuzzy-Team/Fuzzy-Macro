@@ -105,207 +105,217 @@ class HiveMixin:
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
         self.converting = True
-        self.useQuestItems("convert")
         liveGatherReport = None
-        if self.liveGatherReportEnabled():
-            liveGatherReport = self.createLiveGatherReport("conversion_events")
-            liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
+        try:
+            self.useQuestItems("convert")
+            if self.liveGatherReportEnabled():
+                liveGatherReport = self.createLiveGatherReport("conversion_events")
+                liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
 
-        #check if convert balloon
-        conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
-        convertBalloon = (conv_setting == "always") or \
-                self.isBalloonEveryDue() or \
-                (conv_setting == "every_gather" and forced_convert_balloon is True)
+            #check if convert balloon
+            conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+            convertBalloon = (conv_setting == "always") or \
+                    self.isBalloonEveryDue() or \
+                    (conv_setting == "every_gather" and forced_convert_balloon is True)
         
-        if conv_setting == "balloon_blessing":
-            convertBalloon = self.hasRespawned(
-                "convert_balloon", int(self.setdat.get("convert_balloon_always_after", 50)) * 60
-            )
-            if not convertBalloon:
-                blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                try:
-                    convertBalloon = float(blessing) >= float(self.setdat.get("convert_balloon_min_blessing", 0))
-                except (TypeError, ValueError):
-                    # An unreadable stack leaves conversion to the timer.
-                    convertBalloon = False
+            if conv_setting == "balloon_blessing":
+                convertBalloon = self.hasRespawned(
+                    "convert_balloon", int(self.setdat.get("convert_balloon_always_after", 50)) * 60
+                )
+                if not convertBalloon:
+                    blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                    try:
+                        convertBalloon = float(blessing) >= float(self.setdat.get("convert_balloon_min_blessing", 0))
+                    except (TypeError, ValueError):
+                        # An unreadable stack leaves conversion to the timer.
+                        convertBalloon = False
 
-        convertedBackpack = False
-        timedOut = False
-        balloonStartHoney = 0
-        balloonBlessing = "0"
-        inactiveHoneyChecks = 0
+            convertedBackpack = False
+            timedOut = False
+            balloonStartHoney = 0
+            balloonBlessing = "0"
+            inactiveHoneyChecks = 0
 
-        if self.enableNightDetection:
-            self.keyboard.press(",")
+            if self.enableNightDetection:
+                self.keyboard.press(",")
         
-        while True:
-            # Check if paused and wait
-            if self.checkPauseAndWait():
-                # Stop was requested while paused
-                self.clear_task_status()
-                if liveGatherReport:
-                    liveGatherReport.stop()
-                self.converting = False
-                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                return False
+            while True:
+                # Check if paused and wait
+                if self.checkPauseAndWait():
+                    # Stop was requested while paused
+                    self.clear_task_status()
+                    if liveGatherReport:
+                        liveGatherReport.stop()
+                        liveGatherReport = None
+                    self.converting = False
+                    self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                    return False
             
-            #check if the macro is done converting/not converting
-            text = self.getTextBesideE()
-            #done converting
-            doneConverting = False
-            if not "stop" in text and not "making" in text:
-                for i in ["pollen", "flower", "field"]:
-                    if i in text:
-                        doneConverting = True
-                        break
-            if doneConverting: 
-                break
-            #not converting
-            if "make" in text and not "stop" in text:
-                self.keyboard.press("e")
-                time.sleep(2)
+                #check if the macro is done converting/not converting
+                text = self.getTextBesideE()
+                #done converting
+                doneConverting = False
+                if not "stop" in text and not "making" in text:
+                    for i in ["pollen", "flower", "field"]:
+                        if i in text:
+                            doneConverting = True
+                            break
+                if doneConverting:
+                    break
+                #not converting
+                if "make" in text and not "stop" in text:
+                    self.keyboard.press("e")
+                    time.sleep(2)
 
-            if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
-                if self.isInactiveHoneyResetPaused():
-                    inactiveHoneyChecks = 0
-                else:
-                    inactiveHoneyChecks = 0 if self.isActiveHoney() else inactiveHoneyChecks + 1
-                    if inactiveHoneyChecks > 30:
-                        self.logger.webhook("Converting: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
-                        self.clear_task_status()
-                        if liveGatherReport:
-                            liveGatherReport.stop()
-                        if self.enableNightDetection:
-                            self.keyboard.press(".")
-                        self.converting = False
+                if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
+                    if self.isInactiveHoneyResetPaused():
+                        inactiveHoneyChecks = 0
+                    else:
+                        inactiveHoneyChecks = 0 if self.isActiveHoney() else inactiveHoneyChecks + 1
+                        if inactiveHoneyChecks > 30:
+                            self.logger.webhook("Converting: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
+                            self.clear_task_status()
+                            if liveGatherReport:
+                                liveGatherReport.stop()
+                                liveGatherReport = None
+                            if self.enableNightDetection:
+                                self.keyboard.press(".")
+                            self.converting = False
+                            try:
+                                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            finally:
+                                # A failed report save must not skip the reset that recovers the stalled convert.
+                                self.reset(convert=False)
+                            return False
+
+                # Clicking during conversion keeps the equipped tool active. Allow users
+                # to leave it idle while they are at their hive instead.
+                if not self.setdat.get("disable_tool_at_hive", False):
+                    mouse.click()
+
+                if (
+                    self.vicFields
+                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
+                    and self.night
+                    and self.setdat["stinger_hunt"]
+                ):
+                    self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                    if liveGatherReport:
+                        liveGatherReport.stop()
+                        liveGatherReport = None
+                    self.keyboard.press(".")
+                    self.converting = False
+                    if self.confirmNight():
+                        if self.stingerHunt(forced_convert_balloon=forced_convert_balloon):
+                            return True
+                    if self.cannonFromHive:
+                        return self.convert(forced_convert_balloon=forced_convert_balloon)
+                    return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
+
+                #check if backpack is done
+                if not convertedBackpack:
+                    for _ in range(4):
+                        backpack = self.getBackpack()
+                        if backpack: break #continue converting
+                    else:
+                        #backpack is done converting, now convert balloon
+                        convertedBackpack = True
+                        if not convertBalloon: break
+                        # Backpack honey is already counted, so the rise from here is the balloon's.
+                        balloonStartHoney = self.getHoney()
+                        balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                        self.logger.webhook("", "Converting Balloon", "light blue")
+
+                # Check for conversion timeout
+                max_convert_time = self.setdat.get("max_convert_time", 5)
+                if time.time()-st > max_convert_time*60:
+                    timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
+                    self.logger.webhook("", timeout_msg, "orange", "screen")
+
+                    behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
+                    if behavior == "rejoin":
+                        rejoined = False
                         try:
-                            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            rejoined = self.rejoin(rejoinMsg=timeout_msg)
                         finally:
-                            # A failed report save must not skip the reset that recovers the stalled convert.
-                            self.reset(convert=False)
+                            # the rejoin left the hive and reset the camera, so skip the finish steps.
+                            self.clear_task_status()
+                            if liveGatherReport:
+                                liveGatherReport.stop()
+                                liveGatherReport = None
+                            self.converting = False
+                            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            if not rejoined or is_stopped():
+                                self.alreadyConverted = False
+                        # True stops callers from retrying the convert after a successful rejoin.
+                        if rejoined and not is_stopped():
+                            self.alreadyConverted = True
+                            if hasattr(self, "convertFailCount"):
+                                self.convertFailCount = 0
+                            return True
                         return False
 
-            # Clicking during conversion keeps the equipped tool active. Allow users
-            # to leave it idle while they are at their hive instead.
-            if not self.setdat.get("disable_tool_at_hive", False):
-                mouse.click()
+                    # Default behavior is "move on"
+                    timedOut = True
+                    break
 
-            if (
-                self.vicFields
-                and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                and self.night
-                and self.setdat["stinger_hunt"]
-            ):
-                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                if liveGatherReport:
-                    liveGatherReport.stop()
-                self.keyboard.press(".")
-                self.converting = False
-                if self.confirmNight():
-                    if self.stingerHunt(forced_convert_balloon=forced_convert_balloon):
-                        return True
-                if self.cannonFromHive:
-                    return self.convert(forced_convert_balloon=forced_convert_balloon)
-                return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
-            
-            #check if backpack is done
-            if not convertedBackpack:
-                for _ in range(4):
-                    backpack = self.getBackpack()
-                    if backpack: break #continue converting
-                else:
-                    #backpack is done converting, now convert balloon
-                    convertedBackpack = True
-                    if not convertBalloon: break
-                    # Backpack honey is already counted, so the rise from here is the balloon's.
-                    balloonStartHoney = self.getHoney()
-                    balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                    self.logger.webhook("", "Converting Balloon", "light blue")
-
-            # Check for conversion timeout
-            max_convert_time = self.setdat.get("max_convert_time", 5)
-            if time.time()-st > max_convert_time*60:
-                timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
-                self.logger.webhook("", timeout_msg, "orange", "screen")
-                
-                behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
-                if behavior == "rejoin":
-                    rejoined = False
-                    try:
-                        rejoined = self.rejoin(rejoinMsg=timeout_msg)
-                    finally:
-                        # the rejoin left the hive and reset the camera, so skip the finish steps.
+                #check for afb
+                if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
+                    #glitter is not up, but dice is
+                    if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed:
+                        self.stop = True
+                        self.cAFBDice = True
+                        self.logger.webhook("Rebuffing","AFB", "brown")
+                        time.sleep(1)
+                        self.AFB()
+                        self.cAFBDice = False
+                        self.logger.webhook("", "Still converting", "brown")
+                    #glitter is up, g
+                    elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
                         self.clear_task_status()
-                        if liveGatherReport:
-                            liveGatherReport.stop()
-                        self.converting = False
-                        self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                        if not rejoined or is_stopped():
-                            self.alreadyConverted = False
-                    # True stops callers from retrying the convert after a successful rejoin.
-                    if rejoined and not is_stopped():
-                        self.alreadyConverted = True
-                        if hasattr(self, "convertFailCount"):
-                            self.convertFailCount = 0
-                        return True
-                    return False
+                        self.stop = True
+                        self.cAFBglitter = True
+                        self.logger.webhook("Converting: interrupted","AFB", "orange")
+                        time.sleep(1)
+                        self.AFB()
+                        self.AFBglitter = False
+                        self.cAFBglitter = False
+                        self.logger.webhook("", "Continuing conversion", "brown")
+                        self.set_task_status("converting", activity="converting")
+                    if not self.converting: break
 
-                # Default behavior is "move on"
-                timedOut = True
-                break
+            if convertBalloon:
+                self.saveTiming("convert_balloon")
+                # A timed-out conversion leaves the balloon unfinished, so it doesn't reset the emergency ping.
+                if not timedOut: self.balloonConvertedAt = time.time()
+            self.clear_task_status()
+            if liveGatherReport:
+                liveGatherReport.stop()
+                liveGatherReport = None
+            #deal with the extra delay
+            balloonLines = []
+            if convertBalloon and convertedBackpack:
+                endHoney = self.getHoney()
+                # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
+                if balloonStartHoney and endHoney >= balloonStartHoney:
+                    balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
+                if balloonBlessing not in (None, "", "0"):
+                    balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
+            self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
+            wait = self.setdat["convert_wait"]
+            if (wait):
+                self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
+            time.sleep(wait)
 
-            #check for afb
-            if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
-                #glitter is not up, but dice is
-                if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed: 
-                    self.stop = True
-                    self.cAFBDice = True
-                    self.logger.webhook("Rebuffing","AFB", "brown")
-                    time.sleep(1)
-                    self.AFB()
-                    self.cAFBDice = False
-                    self.logger.webhook("", "Still converting", "brown")
-                #glitter is up, g
-                elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
-                    self.clear_task_status()
-                    self.stop = True
-                    self.cAFBglitter = True
-                    self.logger.webhook("Converting: interrupted","AFB", "orange")
-                    time.sleep(1)
-                    self.AFB()
-                    self.AFBglitter = False
-                    self.cAFBglitter = False
-                    self.logger.webhook("", "Continuing conversion", "brown")
-                    self.set_task_status("converting", activity="converting")
-                if not self.converting: break
-
-        if convertBalloon:
-            self.saveTiming("convert_balloon")
-            # A timed-out conversion leaves the balloon unfinished, so it doesn't reset the emergency ping.
-            if not timedOut: self.balloonConvertedAt = time.time()
-        self.clear_task_status()
-        if liveGatherReport:
-            liveGatherReport.stop()
-        #deal with the extra delay
-        balloonLines = []
-        if convertBalloon and convertedBackpack:
-            endHoney = self.getHoney()
-            # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
-            if balloonStartHoney and endHoney >= balloonStartHoney:
-                balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
-            if balloonBlessing not in (None, "", "0"):
-                balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
-        self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
-        wait = self.setdat["convert_wait"]
-        if (wait):
-            self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
-        time.sleep(wait)
-
-        if self.enableNightDetection:
-            self.keyboard.press(".")
-        self.converting = False
-        self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-        return True
+            if self.enableNightDetection:
+                self.keyboard.press(".")
+            self.converting = False
+            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+            return True
+        finally:
+            if liveGatherReport:
+                liveGatherReport.stop()
+            self.converting = False
 
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):

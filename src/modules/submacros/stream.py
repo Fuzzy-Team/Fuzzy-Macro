@@ -346,6 +346,10 @@ class cloudflaredStream:
                 print("Capture thread started")
     
     def _capture_screen(self):
+        # imported once so the loop can tell a window that is not ready yet
+        # (DisplayError) from a real capture failure
+        from modules.screen import virtual_display
+        last_error = None
         with mss.mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             
@@ -356,7 +360,6 @@ class cloudflaredStream:
                         self.capture_thread = None
                         break
                 try:
-                    from modules.screen import virtual_display
                     if virtual_display.active():
                         x, y = virtual_display.origin()
                         monitor = {"left": x, "top": y, "width": 1920, "height": 1080}
@@ -374,7 +377,17 @@ class cloudflaredStream:
                     with self.frame_condition:
                         self.frame_buffer = screen
                         self.frame_condition.notify_all()
+                    last_error = None
                         
+                except virtual_display.DisplayError as e:
+                    msg = str(e)
+                    # "no verified game area" is normal while rejoining; a real helper
+                    # error is printed once, not once per frame.
+                    if msg != "Roblox has no verified game area on Fuzzy Display." and msg != last_error:
+                        print(f"Capture error: {msg}")
+                        last_error = msg
+                    time.sleep(0.5)
+                    continue
                 except Exception as e:
                     print(f"Capture error: {e}")
                 
@@ -599,11 +612,17 @@ class cloudflaredStream:
         threading.Thread(target=self._run_cloudflared, args=(self.cfToken,), daemon=True).start()
 
     def stop(self):
-
-        if self.streaming:
-            print("Stream stopped.")
+        was_streaming = self.streaming
+        # Flip the flag and wake parked /video_feed generators before announcing the
+        # stop, so they exit at once instead of printing their ending line in a
+        # delayed burst after "Stream stopped."
         self.streaming = False
+        with self.frame_condition:
+            self.frame_condition.notify_all()
         self.publicURL = None
+
+        if was_streaming:
+            print("Stream stopped.")
 
         self._clearStreamURLFile()
         

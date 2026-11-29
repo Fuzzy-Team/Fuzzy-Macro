@@ -162,7 +162,8 @@ def runApp(macroTarget):
             return True
         try:
             standbyCaffeinateProc = subprocess.Popen(
-                ["/usr/bin/caffeinate", "-di"],
+                # -w ends caffeinate when the macro exits, even if it is killed
+                ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -262,9 +263,11 @@ def runApp(macroTarget):
             pass  # eel may not be ready yet
 
     atexit.register(onExit)
-    # run_macro.command stops the app with SIGTERM.
-    # Exit through SystemExit so onExit still stops the macro and releases keys.
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+    # run_macro.command stops the app with SIGTERM, and closing the Terminal window sends SIGHUP
+    # (Windows has no SIGHUP). Exit through SystemExit so onExit still stops the macro and releases keys.
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, lambda signum, frame: sys.exit(0))
     quitRequested = []
     if sys.platform == "win32":
         # gevent's Windows loop can swallow a KeyboardInterrupt raised inside its callbacks,

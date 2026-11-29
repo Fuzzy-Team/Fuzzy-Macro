@@ -115,9 +115,12 @@ class DisplaySession:
 
     def start(self):
         if self.process is not None and self.process.poll() is None:
-            result = prepare_window()
-            command("show")
-            return result
+            try:
+                result = prepare_window()
+                command("show")
+                return result
+            except (DisplayError, OSError):
+                self.close()
         if self.directory is not None:
             self.close()
         version = platform.mac_ver()[0].split(".")[0]
@@ -162,11 +165,12 @@ class DisplaySession:
     def close(self):
         # Only this Popen's process is ours. The helper restores saved placement.
         if self.process is not None and self.process.poll() is None:
-            try:
-                command("quit")
-            except DisplayError:
-                # Still wait for or terminate our process if its command channel failed.
-                pass
+            if active():
+                try:
+                    command("quit")
+                except (DisplayError, OSError):
+                    # Still wait for or terminate our process if its command channel failed.
+                    pass
             try:
                 self.process.wait(timeout=4)
             except subprocess.TimeoutExpired:
