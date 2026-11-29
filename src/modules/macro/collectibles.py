@@ -2,6 +2,7 @@ from modules.misc.imageManipulation import average_hash
 import math
 import pyautogui as pag
 import re
+import sys
 import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
@@ -64,11 +65,12 @@ class CollectiblesMixin:
                     continue
             return normalizeShrineItemName(" ".join(textParts))
 
+        # Windows draws the item picker at the same pixel size at every resolution; only its centre moves.
         def shrineScaleX(value):
-            return math.floor(value * (self.robloxWindow.mw / 1920))
+            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mw / 1920))
 
         def shrineScaleY(value):
-            return math.floor(value * (self.robloxWindow.mh / 1080))
+            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mh / 1080))
 
         def clickWindShrineDialogsUntilGone():
             dialogImg = self.adjustImage("./images/menu", "dialog")
@@ -196,7 +198,14 @@ class CollectiblesMixin:
 
         if not foundItem:
             self.logger.webhook("", f"Wind Shrine offering failed: could not find {item.title()} in shrine selector", "red", "screen")
-            self.keyboard.press("e")
+            if sys.platform == "win32":
+                # E leaves the picker open on Windows. Click Cancel, then the message that follows it.
+                mouse.moveTo(selectorCenterX + 78, selectorCenterY + 127)
+                mouse.click()
+                time.sleep(0.5)
+                clickWindShrineDialogsUntilGone()
+            else:
+                self.keyboard.press("e")
             if questDonation:
                 self.questItemShort[questDonation["id"]] = time.time()
             return None
@@ -1133,6 +1142,10 @@ class CollectiblesMixin:
     def feedBee(self, item, quantity):
         res = self.findItemInInventory(item)
         if not res: 
+            # The search leaves the inventory open when the item is missing, and every
+            # caller runs feedBee with resetAfter=False, so close it before returning.
+            if not is_stopped():
+                self.toggleInventory("close")
             return
         
         x, y = res

@@ -14,7 +14,6 @@ import sys
 import os
 import re
 import asyncio
-import signal
 import json
 import ast
 import math
@@ -1382,8 +1381,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             _add_enabled_disabled(enabled, disabled)
 
         elif category_key == "hive_slot":
-            embed.add_field(name="Preferred", value=str(settings.get("preferred_hive_slot", "Unknown")), inline=True)
-            embed.add_field(name="Claimed", value=str(settings.get("hive_number", "Unknown")), inline=True)
+            if settings.get("always_rejoin", True):
+                embed.add_field(name="Preferred", value=str(settings.get("preferred_hive_slot", "Unknown")), inline=True)
+                embed.add_field(name="Claimed", value=str(settings.get("hive_number", "Unknown")), inline=True)
+            else:
+                embed.add_field(name="Hive Slot", value=str(settings.get("hive_number", "Unknown")), inline=True)
 
         if status_message:
             embed.set_footer(text=status_message)
@@ -2416,7 +2418,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             options = []
             for slot in range(1, 7):
                 options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
-            super().__init__(placeholder="Select hive slot", min_values=1, max_values=1, options=options)
+            super().__init__(placeholder="Select preferred hive slot", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
             slot = int(self.values[0])
@@ -2425,6 +2427,23 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if success and updateGUI is not None:
                 updateGUI.value = 1
             status_message = message if success else "Failed to update hive slot."
+            await _update_category_message(interaction, "hive_slot", status_message=status_message)
+
+    class HiveNumberSelect(discord.ui.Select):
+        def __init__(self, settings: Dict):
+            current = settings.get("hive_number", 1)
+            options = []
+            for slot in range(1, 7):
+                options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
+            super().__init__(placeholder="Select the hive slot you own", min_values=1, max_values=1, options=options)
+
+        async def callback(self, interaction: discord.Interaction):
+            slot = int(self.values[0])
+            # With Always Rejoin off the macro never claims a hive, so this is the slot it walks from
+            success, message = update_setting("hive_number", slot)
+            if success and updateGUI is not None:
+                updateGUI.value = 1
+            status_message = message if success else "Failed to update the hive slot."
             await _update_category_message(interaction, "hive_slot", status_message=status_message)
 
     class SettingsHomeView(SettingsBaseView):
@@ -2454,7 +2473,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             elif category_key == "utility":
                 self.add_item(UtilityToggleSelect(settings))
             elif category_key == "hive_slot":
-                self.add_item(HiveSlotSelect(settings))
+                # With Always Rejoin off the macro never claims a hive at startup, so set the owned slot instead of a preferred one
+                if settings.get("always_rejoin", True):
+                    self.add_item(HiveSlotSelect(settings))
+                else:
+                    self.add_item(HiveNumberSelect(settings))
 
             self.add_item(RefreshButton(category_key))
             self.add_item(BackButton())
@@ -2808,7 +2831,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 try:
                     draw = ImageDraw.Draw(img)
                     try:
-                        font = ImageFont.truetype("/Library/Fonts/Arial.ttf", 20)
+                        font = ImageFont.truetype("Arial.ttf", 20)
                     except Exception:
                         font = ImageFont.load_default()
                     lines = [f"{n.title()}: {v}%" for n, v in values.items()]
@@ -2917,6 +2940,28 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("observation")
     async def battery(interaction: discord.Interaction):
         try:
+            if sys.platform == "win32":
+                import ctypes.wintypes
+                class SystemPowerStatus(ctypes.Structure):
+                    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                                ("BatteryLifeTime", ctypes.wintypes.DWORD), ("BatteryFullLifeTime", ctypes.wintypes.DWORD)]
+                status = SystemPowerStatus()
+                available = ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status))
+                #BatteryFlag 128 means no battery, BatteryLifePercent 255 means unknown
+                if not available or status.BatteryFlag == 128 or status.BatteryLifePercent == 255:
+                    await interaction.response.send_message("Battery information not found.")
+                else:
+                    if status.BatteryFlag == 255 or status.ACLineStatus == 255:
+                        state = "in an unknown state"
+                    elif status.BatteryFlag & 8:
+                        state = "charging"
+                    elif status.ACLineStatus == 1:
+                        state = "plugged in, not charging"
+                    else:
+                        state = "discharging"
+                    await interaction.response.send_message(f"Battery is at {status.BatteryLifePercent}% and is currently {state}.")
+                return
             output = subprocess.check_output(["pmset", "-g", "batt"], text=True)
             for line in output.split("\n"):
                 if "InternalBattery" in line:
@@ -2960,16 +3005,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if action == "both":
                 run.value = 0
                 await loop.run_in_executor(None, closeApp, "Roblox")
-                await interaction.followup.send("Closing macro and Roblox...")
-                os.kill(os.getppid(), signal.SIGTERM)
+                try:
+                    await interaction.followup.send("Closing macro and Roblox...")
+                finally:
+                    standby_command_queue.put({"action": "quit"})  # quit even if the reply fails
             elif action == "roblox":
                 await loop.run_in_executor(None, closeApp, "Roblox")
                 await interaction.followup.send("Closing Roblox...")
             elif action == "macro":
-                # stop the macro loop but keep the bot running
-                run.value = 0
-                await interaction.followup.send("Stopping macro (Roblox will remain open).")
-                os.kill(os.getppid(), signal.SIGTERM)
+                # onExit stops the macro; setting run.value = 0 first would start a normal Stop and delay the exit.
+                try:
+                    await interaction.followup.send("Stopping macro (Roblox will remain open).")
+                finally:
+                    standby_command_queue.put({"action": "quit"})
             else:
                 await interaction.followup.send("❌ Unknown action. Use: both, roblox, or macro")
         except Exception as e:

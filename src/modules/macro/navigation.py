@@ -1,4 +1,5 @@
 import os
+import sys
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
@@ -21,7 +22,7 @@ class NavigationMixin:
         #try running a automator workflow
         #if it doesnt exist, run the .py file instead
 
-        if os.path.exists(path+".workflow"):
+        if sys.platform == "darwin" and os.path.exists(path+".workflow"):
             os.system(f"/usr/bin/automator {path}.workflow")
         else:
             pyPath = f"{path}.py"
@@ -114,7 +115,7 @@ class NavigationMixin:
     #paths/field_to_field/<from>/<to>.py starts at the center of <from> facing north and ends like cannon_to_field/<to>.py
     #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
     def directPath(self, field, start=None):
-        if not self.setdat.get("planters_fast_paths", True):
+        if not self.setdat.get("planters_fast_paths", False):
             return None
         if start is None:
             if not self.location.startswith("planter "):

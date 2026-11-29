@@ -28,6 +28,15 @@ function renderRunButtons(runState, settings) {
       stopBtn.disabled = true;
       stopBtn.textContent = "Stopping...";
     }
+  } else if (runState === 1) {
+    // Start requested: the backend is still opening Roblox and setting up, so
+    // keep Start hidden and Stop available instead of reverting to Start.
+    if (startBtn) startBtn.classList.add("d-none");
+    if (stopBtn) {
+      stopBtn.classList.remove("d-none");
+      stopBtn.disabled = false;
+      stopBtn.textContent = `Starting... Stop [${stopKey}]`;
+    }
   } else if (runState === 4) {
     // Reconnecting: the supervisor still owns the session, so Start must stay
     // hidden and Stop must remain available until the macro is running again.

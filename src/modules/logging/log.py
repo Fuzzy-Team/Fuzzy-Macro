@@ -1,4 +1,5 @@
 import os
+import signal
 import sys
 import time as timeModule
 import threading
@@ -11,8 +12,10 @@ import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
 import mss
-import mss.darwin
-mss.darwin.IMAGE_OPTIONS = 0
+if sys.platform == "darwin":
+    import mss.darwin
+    mss.darwin.IMAGE_OPTIONS = 0
+from modules.screen import virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 
 colors = {
@@ -280,7 +283,8 @@ def logHang(trace):
 def installCrashLog():
     """Log uncaught exceptions in this process's main thread and in its threads."""
     def onException(excType, exc, tb):
-        logException(excType, exc, tb)
+        if excType is not KeyboardInterrupt:  # Ctrl+C is a normal way to quit
+            logException(excType, exc, tb)
         sys.__excepthook__(excType, exc, tb)
 
     sys.excepthook = onException
@@ -300,6 +304,9 @@ def installCrashLog():
 def runLogged(target, *args):
     """Process target wrapper. multiprocessing prints a child's crash without calling sys.excepthook."""
     installCrashLog()
+    if sys.platform == "win32":
+        # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         target(*args)
     except Exception:
@@ -379,7 +386,10 @@ class log:
         else:
             print("new window bounds")
             robloxWindow = RobloxWindowBounds()
-            robloxWindow.setRobloxWindowBounds()
+            try:
+                robloxWindow.setRobloxWindowBounds()
+            except virtual_display.DisplayError:
+                return None
 
         screenshotRegions = {
             "screen": (robloxWindow.mx, robloxWindow.my, robloxWindow.mw, robloxWindow.mh),
@@ -527,7 +537,10 @@ class log:
             "desc": desc,
             "color": colors.get(color, colors["light blue"])
         }
-        self.logQueue.put(logData)
+        try:
+            self.logQueue.put(logData)
+        except (EOFError, OSError):
+            pass  # the app's manager is gone; stdout and Discord delivery still work
 
         print(f"[{time}] {title} {desc}")
 

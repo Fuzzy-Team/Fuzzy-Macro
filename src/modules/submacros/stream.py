@@ -1,7 +1,6 @@
 import cv2
 import numpy as np
 import mss
-import mss.darwin
 import json
 import threading
 import subprocess
@@ -10,6 +9,7 @@ import re
 import os
 import gc
 import shutil
+import sys
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from modules.misc.cooldowns import get_cooldown_rows
@@ -253,6 +253,11 @@ class cloudflaredStream:
             "/usr/local/Homebrew/bin/cloudflared",
             "/usr/local/bin/cloudflared"
         ]
+        if sys.platform == "win32":
+            paths = [shutil.which("cloudflared")] + [
+                os.path.join(os.environ.get(var, ""), folder, "cloudflared.exe")
+                for var, folder in (("LOCALAPPDATA", "cloudflared"), ("ProgramFiles", "cloudflared"), ("ProgramFiles(x86)", "cloudflared"))
+            ]
         for path in paths:
             if path and os.path.isfile(path) and os.access(path, os.X_OK):
                 self.cloudflaredPath = path
@@ -341,6 +346,10 @@ class cloudflaredStream:
                 print("Capture thread started")
     
     def _capture_screen(self):
+        # imported once so the loop can tell a window that is not ready yet
+        # (DisplayError) from a real capture failure
+        from modules.screen import virtual_display
+        last_error = None
         with mss.mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             
@@ -351,7 +360,6 @@ class cloudflaredStream:
                         self.capture_thread = None
                         break
                 try:
-                    from modules.screen import virtual_display
                     if virtual_display.active():
                         x, y = virtual_display.origin()
                         monitor = {"left": x, "top": y, "width": 1920, "height": 1080}
@@ -369,7 +377,17 @@ class cloudflaredStream:
                     with self.frame_condition:
                         self.frame_buffer = screen
                         self.frame_condition.notify_all()
+                    last_error = None
                         
+                except virtual_display.DisplayError as e:
+                    msg = str(e)
+                    # "no verified game area" is normal while rejoining; a real helper
+                    # error is printed once, not once per frame.
+                    if msg != "Roblox has no verified game area on Fuzzy Display." and msg != last_error:
+                        print(f"Capture error: {msg}")
+                        last_error = msg
+                    time.sleep(0.5)
+                    continue
                 except Exception as e:
                     print(f"Capture error: {e}")
                 
@@ -497,15 +515,27 @@ class cloudflaredStream:
             def log_message(self, *args):
                 pass
 
-        ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+        try:
+            ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+        except OSError as error:
+            # A server that cannot bind (another instance or app already owns 8081)
+            # must not leave the stream advertised as running. The tunnel would
+            # publish a URL with nothing behind it, and every later start would
+            # short-circuit on the stale streaming flag instead of retrying.
+            if self.serverThread is threading.current_thread():
+                print(f"Stream server could not start: {error}")
+                self.streaming = False
+                self.publicURL = None
+                self._clearStreamURLFile()
     
     def isCloudflaredInstalled(self):
         return self.cloudflaredPath
 
     def _run_cloudflared(self, token):
         time.sleep(2)
-        # stop() or a newer start() during the wait cancels this launch
-        if self.cfToken is not token:
+        # stop(), a newer start(), or a server thread that reset the stream after
+        # failing to bind cancels this launch
+        if self.cfToken is not token or not self.streaming:
             return
         if not self.cloudflaredPath:
             print("Cloudflare tunnel unavailable: cloudflared binary not found, skipping")
@@ -582,11 +612,17 @@ class cloudflaredStream:
         threading.Thread(target=self._run_cloudflared, args=(self.cfToken,), daemon=True).start()
 
     def stop(self):
-
-        if self.streaming:
-            print("Stream stopped.")
+        was_streaming = self.streaming
+        # Flip the flag and wake parked /video_feed generators before announcing the
+        # stop, so they exit at once instead of printing their ending line in a
+        # delayed burst after "Stream stopped."
         self.streaming = False
+        with self.frame_condition:
+            self.frame_condition.notify_all()
         self.publicURL = None
+
+        if was_streaming:
+            print("Stream stopped.")
 
         self._clearStreamURLFile()
         
