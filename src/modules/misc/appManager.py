@@ -250,8 +250,10 @@ def _robloxWindows():
             return True
         if _windowPid(hwnd) in pids:
             found.append(hwnd)
-        elif content := _storeRobloxContent(hwnd):
-            found.append(content)
+        else:
+            content = _storeRobloxContent(hwnd)
+            if content:
+                found.append(content)
         return True
     user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)(visit), 0)
     return found
