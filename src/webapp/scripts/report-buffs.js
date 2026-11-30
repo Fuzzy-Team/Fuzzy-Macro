@@ -38,3 +38,23 @@ window.hourlyReportSideBuffOptions = [
   { label: "Tide Blessing", value: "tide_blessing", image: `${reportBuffAssetPath}tide_blessing_buff.png` },
   { label: "Mondo Chick", value: "mondo", image: `${reportBuffAssetPath}mondo_buff.png` },
 ];
+
+// The buffs a hotbar slot can wait for. The macro and the Hotbar Buff tool read these three off the buff bar.
+window.hotbarBuffConditionOptions = ["scorching_star", "gummy_star", "popstar"].map((value) =>
+  hourlyReportUptimeBuffOptions.find((option) => option.value === value)
+);
+
+window.buildHotbarBuffConditionsRow = (id) => `
+  <div class="boost-hotbar-form-row boost-hotbar-buffs-row">
+    <div class="boost-hotbar-form-copy">
+      <label>Only When Buffs Are Active</label>
+      <p>Wait until every picked buff is on the buff bar before using this slot. Leave all unpicked to ignore buffs. Roblox must be in front.</p>
+    </div>
+    ${buildInput(id, {
+      name: "multicheck",
+      variant: "report-buffs hotbar-buffs",
+      data: hotbarBuffConditionOptions,
+      triggerFunction: saveProfileTriggerFunction,
+    })}
+  </div>
+`;

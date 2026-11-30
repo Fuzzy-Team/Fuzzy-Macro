@@ -1649,6 +1649,28 @@ body.boost-tracker-popout .boost-tracker-state {
   width: 100%;
 }
 
+/* Hotbar slot buff conditions: a short row of tiles under the setting's text */
+.boost-hotbar-buffs-row {
+  flex-direction: column;
+  gap: 0;
+}
+
+.boost-hotbar-buffs-row .boost-hotbar-form-copy {
+  width: 100%;
+}
+
+.multi-checklist-hotbar-buffs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  max-height: none;
+  padding: 0.6rem;
+  overflow: visible;
+}
+
+.multi-checklist-hotbar-buffs .multi-check-option {
+  flex: 1 1 10rem;
+}
+
 /* Drag List */
 .drag-list {
   background: var(--surface);
