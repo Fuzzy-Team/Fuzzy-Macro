@@ -239,6 +239,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'main_boosted_field_time': 0,
  'field_alt_move': '',
  'field_alt_move_time': 0,
+ 'tad_alt_buff_state_sync': False,
  'sticker_stack': False,
  'sticker_stack_item': 'sticker',
  'sticker_stack_interrupt_gathering': False,

@@ -17,7 +17,7 @@
         { slot: 6 },
         { slot: 7 },
       ];
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
       const useEveryOptions = ["Secs", "Mins"];
 
       hotbarParent.innerHTML = `
@@ -481,6 +481,12 @@
           title: "Follow Buff Bar Boosts",
           desc: "Move the alts to a field boost shown on the host's buff bar, including boosts the macro did not use itself. Pick the boost colour to follow. Alts return after the Boost Duration, counted from when the boost is first seen. Spider and Pineapple boosts are not detected.",
           type: { name: "dropdown", data: ["Off", "Blue", "White", "Red"], triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_buff_state_sync",
+          title: "Send Buff States",
+          desc: "Tell Fuzzy alts in Alt Mode when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other TAD receivers ignore this, so leave it off for them.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
         {
           id: "tad_alt_restart_delay",

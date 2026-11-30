@@ -297,7 +297,7 @@ class EventDetectionMixin:
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
         ping = self.setdat.get("ping_gummyball", False)
         sound = self.soundAlerts.enabled(self.setdat, "gummyball")
-        if not (ping or sound) or self.status.value == "rejoining":
+        if self.status.value == "rejoining" or not (ping or sound or self.tadAltSync.buff_states_enabled()):
             return
         screen = self.captureBuffBand()
         level = self.detectGummyballLevel(screen)
@@ -321,6 +321,14 @@ class EventDetectionMixin:
         screen = self.captureBuffBand()
         seen = None if screen is None or not screen.size else locateImageInScreen(PRECISION_10X, screen, PRECISION_THRESHOLD, scales=[1.0]) is not None
         self.soundAlerts.update(self.setdat, "precision", seen)
+
+    def syncAltBuffStates(self):
+        """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
+        if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
+            return
+        states = {"gummyball": self.gummyballLevel is not None, "boost": self.tadAltSync.current_field is not None}
+        #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
+        threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
     def detectGummyballLevel(self, screen):
         """Returns "9x", "8x" or None. 9x is checked first."""
