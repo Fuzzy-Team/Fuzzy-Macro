@@ -203,37 +203,70 @@ class AFBMixin:
             "honey",
             "from",
         }
+        # "hive hub" is a travel point, never a boosted gathering field, so only
+        # candidates with an explicit field pattern are considered below.
+        # readBlueText() joins OCR boxes with '', so names can be glued to the next
+        # word ("TheBambooFieldisnowboosted"). Accept a boundary or the words that can
+        # follow a field name in a boost/guiding-star message.
+        prefix = r"(?:^|(?<=the)|(?<=in)|(?<=at)|(?<![a-z]))"
+        tail = r"(?=\b|is|was|has|are|by|boost|guiding|falling)"
+
+        def findFieldPosition(line, pattern, requireSuffix=False):
+            words = r"\s*".join(re.escape(word) for word in pattern)
+            if requireSuffix:
+                suffix = r"\s*(?:field|forest)s?"
+            else:
+                suffix = r"(?:\s*(?:field|forest)s?)?"
+            match = re.search(prefix + words + suffix + tail, line)
+            return match.start() if match else None
+
+        knownCandidates = [candidate for candidate in candidateFields if candidate in fields]
+
+        def findFields(line, candidates, requireSuffixForSingleWord=False):
+            matches = []
+            for candidate in candidates:
+                for pattern in fields[candidate]:
+                    requireSuffix = requireSuffixForSingleWord and len(pattern) == 1
+                    position = findFieldPosition(line, pattern, requireSuffix)
+                    if position is not None:
+                        matches.append((position, candidate))
+                        break
+            matches.sort()
+            return [candidate for _, candidate in matches]
 
         boostCandidateText = self._removeAFBNonBoostText(rawBlueTexts)
-        normalized = self._normalizeAFBText(boostCandidateText)
-        boostedLines = [line for line in boostCandidateText.split("\n") if "boosted" in line.lower()]
-        latestBoostText = boostedLines[-1] if boostedLines else rawBlueTexts
-        tokens = set(normalized.split()) if not boostedLines else set()
-        if boostedLines:
-            lineNormalized = self._normalizeAFBText(latestBoostText)
-            orderedMatches = []
-            for candidate in candidateFields:
-                fieldPatterns = fields.get(candidate, [[x for x in candidate.split() if x]])
-                for pattern in fieldPatterns:
-                    phrasePattern = r"\b" + r"\s+".join(re.escape(word) for word in pattern) + r"\b"
-                    match = re.search(phrasePattern, lineNormalized)
-                    if match:
-                        orderedMatches.append((match.start(), candidate))
-                        break
-            orderedMatches.sort(key=lambda x: x[0])
-            return [candidate for _, candidate in orderedMatches]
+        boostedLines = []
+        for line in boostCandidateText.split("\n"):
+            line = self._normalizeAFBText(line)
+            if "boost" in line or "guiding" in line or "falling" in line:
+                boostedLines.append(line)
 
-        boostedFields = []
-        for candidate in candidateFields:
-            fieldPatterns = fields.get(candidate, [[x for x in candidate.split() if x]])
-            candidateCompact = candidate.replace(" ", "")
-            if any((word in tokens and word not in candidateCompact) for word in ignore):
+        if boostedLines:
+            # A later read can be a truncated "...is now boosted", so try the newest
+            # line first and use the first one that names a field. If every boost
+            # line is fieldless, do not fall through to item/quest text.
+            for line in reversed(boostedLines):
+                found = findFields(line, knownCandidates)
+                if found:
+                    return found
+            return []
+
+        # A cut-off or misread "boosted" leaves no boost line. Keep the origin/main
+        # fallback, but only on lines that are not quests or loot pickups, and require
+        # "Field"/"Forest" for single-word names so "+1 Cactus" cannot match.
+        fallbackLines = []
+        for line in boostCandidateText.split("\n"):
+            lowerLine = line.lower()
+            if "quest" in lowerLine or "+" in line or "harvest" in lowerLine:
                 continue
-            for pattern in fieldPatterns:
-                if set(pattern).issubset(tokens):
-                    boostedFields.append(candidate)
-                    break
-        return boostedFields
+            fallbackLines.append(line)
+        fallbackText = self._normalizeAFBText("\n".join(fallbackLines))
+        tokens = set(fallbackText.split())
+        allowedCandidates = [
+            candidate for candidate in knownCandidates
+            if not any((word in tokens and word not in candidate.replace(" ", "")) for word in ignore)
+        ]
+        return findFields(fallbackText, allowedCandidates, requireSuffixForSingleWord=True)
 
     def _AFBTimeLimitReached(self):
         if self.AFBLIMIT:
