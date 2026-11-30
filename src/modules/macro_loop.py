@@ -331,7 +331,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not planter or not field:
                 continue
             macro.logger.webhook("", f"Collect planter command received: {planter.title()} in {field.title()}", "orange")
-            if runTask(macro.collectPlanter, args=(planter, field), resetAfter=True, allowAFB=False):
+            if runTask(macro.collectPlanter, args=(planter, field), resetAfter=False, allowAFB=False):
                 clearCollectedPlanterState(command)
                 macro.logger.webhook("", f"Collected {planter.title()} planter from {field.title()} and cleared its timer.", "bright green")
             handled = True
@@ -461,6 +461,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if func:
                 returnVal = func(*args)
                 taskCompleted = True
+                # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
+                # tasks add delay. Gate on the function so a later runTask (for example
+                # the gather after a placement) cannot overwrite the stamp.
+                if func == macro.placePlanter and returnVal:
+                    macro.lastTaskCompletedAt = time.time()
                 if func == macro.gather:
                     taskFailures.clear()
                 elif failureKey and returnVal:
@@ -1571,7 +1576,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         for i in range(3):
                             cycle = planterData["cycles"][i]
                             if planterData["planters"][i] and time.time() > planterData["harvestTimes"][i]:
-                                if runTask(macro.collectPlanter, args=(planterData["planters"][i], planterData["fields"][i]), capFailures=True):
+                                if runTask(macro.collectPlanter, args=(planterData["planters"][i], planterData["fields"][i]), capFailures=True, resetAfter=False):
                                     planterData["harvestTimes"][i] = 0
                                     planterData["planters"][i] = ""
                                     planterData["fields"][i] = ""
@@ -1624,6 +1629,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             fieldToNectar[fieldName] = nectarName
 
                     planterData = data.get("planters", [])
+                    if not isinstance(planterData, list):
+                        planterData = [emptyAutoPlanterSlot() for _ in range(3)]
                     nectarLastFields = data.get("nectar_last_field", {})
                     gatherFlag = data.get("gather", False)
                     fieldDegradation = data.get("field_degradation", {})
@@ -1768,9 +1775,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     def getTotalNectarPercent(nectar):
                         return getCurrentNectarPercent(nectar) + getEstimateNectarPercent(nectar)
 
-                    def calculatePlacementPlan(fieldName, planterObj, nectar, projectedNectarPercent):
-                        now = time.time()
+                    def calculatePlacementPlan(fieldName, planterObj, nectar, projectedNectarPercent, now=None, alignedHarvestTime=None):
+                        if now is None:
+                            now = time.time()
                         projectedNectarPercent = max(0.0, projectedNectarPercent)
+                        alignedTime = None
                         minPercent = max(getPriorityInfo(nectar)["min"], projectedNectarPercent)
                         naturalGrowTimeSeconds = getEffectiveNaturalGrowTimeSeconds(fieldName, planterObj)
                         naturalGrowTimeHours = naturalGrowTimeSeconds / 3600.0
@@ -1804,12 +1813,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             finalGrowTime = naturalGrowTimeSeconds
                             planterHarvestTime = now + finalGrowTime
                         else:
-                            finalGrowTime = min(naturalGrowTimeHours, macro.setdat["auto_planters_collect_every"]) * 60 * 60
-                            planterHarvestTime = now + finalGrowTime
-                            for activePlanter in planterData:
-                                harvestTime = activePlanter["harvest_time"]
-                                if harvestTime > now and planterHarvestTime > harvestTime:
-                                    planterHarvestTime = harvestTime
+                            if alignedHarvestTime is not None:
+                                # Keep the batch deadline chosen before placement, even when the
+                                # placement finished after it, so the planter stays in the batch.
+                                alignedTime = alignedHarvestTime
+                                planterHarvestTime = alignedTime
+                            else:
+                                finalGrowTime = min(naturalGrowTimeHours, macro.setdat["auto_planters_collect_every"]) * 60 * 60
+                                planterHarvestTime = now + finalGrowTime
+                                for activePlanter in planterData:
+                                    harvestTime = activePlanter["harvest_time"]
+                                    if harvestTime > now and planterHarvestTime > harvestTime:
+                                        planterHarvestTime = harvestTime
+                                        alignedTime = harvestTime
                             finalGrowTime = max(0, planterHarvestTime - now)
 
                         return {
@@ -1817,7 +1833,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "harvest_time": planterHarvestTime,
                             "placed_time": now,
                             "nectar_est_percent": estimateNectarGain(planterObj, finalGrowTime),
-                            "natural_grow_duration": naturalGrowTimeSeconds
+                            "natural_grow_duration": naturalGrowTimeSeconds,
+                            "aligned_harvest_time": alignedTime
                         }
 
                     def sendNectarPercentageWebhook():
@@ -1968,7 +1985,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         planter = planterData[slot]
                         if not planter["planter"]:
                             continue
-                        if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True):
+                        if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True, resetAfter=False):
                             bonusLoot.trackHarvest(planter["planter"], planter["field"], bonusLoot.fullyGrown(
                                 planter["planter"], planter["field"], planter["placed_time"], planter["natural_grow_duration"] or None))
                             recordFieldDegradation(planter)
@@ -2013,7 +2030,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if runTask(macro.placePlanter, args=(rankedName, field, False), resetAfter=True, convertAfter=False, allowAFB=False):
                                 growHours = bonusLoot.growHours(planterName, field, getFieldDegradationHours(field))
                                 multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
-                                now = time.time()
+                                # runTask stamps completion before its reset and priority tasks.
+                                now = getattr(macro, "lastTaskCompletedAt", None) or time.time()
                                 savePlacedPlanter(slot, field, {"name": rankedName}, fieldToNectar[field], {
                                     "grow_duration": growHours * 3600,
                                     "harvest_time": now + growHours * 3600,
@@ -2190,6 +2208,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # With a direct path to the next planter's field, stay here instead of resetting
                         stayInField = len(plannedPlacements) > 1 and not gatherFlag and bool(
                             macro.directPath(plannedPlacements[1][0]["field"], candidate["field"]))
+                        # runTask can return without entering placePlanter (interrupt or skip),
+                        # and then the failure below would be a stale one from an earlier
+                        # placement. Clear it, as the bonus drop loop already does.
+                        macro.lastPlanterPlacementFailure = None
                         if runTask(
                             macro.placePlanter,
                             args=(candidate["planter"], candidate["field"], False),
@@ -2197,6 +2219,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             convertAfter=False,
                             allowAFB=False
                         ):
+                            # Re-plan at the confirmed placement time. Auto/full modes grow for
+                            # their full duration from here, while collect-every keeps its
+                            # absolute batch harvest time and only shortens this planter's
+                            # remaining grow time and nectar estimate.
+                            placedAt = getattr(macro, "lastTaskCompletedAt", None) or time.time()
+                            placementPlan = calculatePlacementPlan(
+                                candidate["field"],
+                                candidate["planter_obj"],
+                                candidate["nectar"],
+                                projectedNectarPercentages[candidate["nectar"]],
+                                now=placedAt,
+                                alignedHarvestTime=placementPlan.get("aligned_harvest_time")
+                            )
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)
                             if gatherFlag:
                                 runTask(macro.gather, args=(candidate["field"],), resetAfter=False)
