@@ -813,17 +813,46 @@ class QuestMixin:
         def ocrQuestTitleFromScreen(screen):
             bestMatch = None
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
+            observations = []
             for bbox, (text, _conf) in ocr.ocrRead(screen):
                 line = self.convertCyrillic(text.lower().strip())
                 if not line:
                     continue
+                observations.append((bbox, line))
                 titleSearch["lines"] += 1
+            # A short title can come back as two boxes on one row, e.g. "QR" and "Quest", so the
+            # row is read as a title too, without counting it as a line the search read.
+            rows = []
+            for bbox, line in sorted(observations, key=lambda item: min(point[1] for point in item[0])):
+                top = min(point[1] for point in bbox)
+                bottom = max(point[1] for point in bbox)
+                center = (top + bottom) / 2
+                for row in rows:
+                    if abs(center - row["center"]) <= 0.5 * min(bottom - top, row["height"]):
+                        row["boxes"].append((min(point[0] for point in bbox), bbox, line))
+                        break
+                else:
+                    rows.append({"center": center, "height": bottom - top, "boxes": [(min(point[0] for point in bbox), bbox, line)]})
+            lines = list(observations)
+            for row in rows:
+                if len(row["boxes"]) < 2:
+                    continue
+                row["boxes"].sort(key=lambda item: item[0])
+                mergedBbox = [point for _x, bbox, _line in row["boxes"] for point in bbox]
+                lines.append((mergedBbox, " ".join(line for _x, _bbox, line in row["boxes"])))
+            for bbox, line in lines:
                 if (questGiver in FIXED_LINE_GIVERS or questGiver == "black bear") and questGiver not in line:
-                    # Their quest titles can have no giver name on them, so a line is a title when it reads as one of this giver's.
-                    score = max(SequenceMatcher(None, line, title).ratio() for title in quest_data[questGiver])
+                    # A short title loses too much to one misread character, so it may have one.
+                    score = 0.0
+                    accepted = False
+                    for title in quest_data[questGiver]:
+                        ratio = SequenceMatcher(None, line, title).ratio()
+                        score = max(score, ratio)
+                        if ratio >= min(0.9, (len(title) - 1) / len(title)):
+                            accepted = True
                     if score > titleSearch["score"]:
                         titleSearch.update(score=score, text=line)
-                    if score >= 0.9:
+                    if accepted:
                         yPos = int(min(point[1] for point in bbox))
                         if bestMatch is None or score > bestMatch[0]:
                             bestMatch = (score, line, yPos)

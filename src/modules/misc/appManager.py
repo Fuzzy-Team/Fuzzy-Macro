@@ -186,7 +186,16 @@ def getWindowSize(windowName):
 def enterRobloxFullscreen():
     """Make a windowed Roblox fullscreen so its title bar is gone and screen coordinates start at the top of the game."""
     import Quartz
-    import ApplicationServices as AX
+    try:
+        # HIServices exposes the same AX API without pulling in CoreText, which Mojave venvs
+        # created before install_dependencies.command added pyobjc-framework-CoreText lack.
+        import HIServices as AX
+    except ImportError:
+        try:
+            import ApplicationServices as AX
+        except ImportError:
+            print("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
+            return
     # The pid comes from the live window list. NSWorkspace's list goes stale in the macro's child process.
     for win in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
         if f'{win.get(Quartz.kCGWindowOwnerName, "")} {win.get(Quartz.kCGWindowName, "")}'.strip() == "Roblox Roblox":
