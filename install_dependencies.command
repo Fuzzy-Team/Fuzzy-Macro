@@ -98,10 +98,42 @@ printf "\033[32;1mYour mac is compatible \033[0m\n\n\n"
 
 #Check if python ver is installed
 
-python_ver="3.9"
-python_link="/www.python.org/ftp/python/3.9.8/python-3.9.8-macos11.pkg"
+# Only use a framework build of Python (python.org's, which the .pkg below installs, or
+# Homebrew's). A python3.x found on PATH can be a pyenv shim, which is not a framework build,
+# and a venv built from that is slow and has no Python Dock icon.
+brew_prefix="$(brew --prefix 2>/dev/null)"
+framework_python() {
+	local framework="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
+	local brew="$brew_prefix/opt/python@$1/bin/python$1"
+	if [ ! -x "$framework" ] && [ -n "$brew_prefix" ] && [ -x "$brew" ]; then
+		echo "$brew"
+	else
+		echo "$framework"
+	fi
+}
+
 constraints=$'numpy<2'
-if [ "$chip" = 'i386' ]; then
+if [ "$chip" = 'arm64' ]; then
+	# Apple Silicon runs Python 3.9 to 3.12 (numpy<2 has no wheels for 3.13). Keep the version
+	# an existing virtual environment was built with, so updates never switch Python. Otherwise
+	# use the newest one installed, and install 3.12 when there is none.
+	python_ver=""
+	venv_ver=$("$VENV_PATH/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+	for ver in $venv_ver 3.12 3.11 3.10 3.9; do
+		case "$ver" in
+			3.9|3.10|3.11|3.12) ;;
+			*) continue ;;
+		esac
+		if [ -x "$(framework_python "$ver")" ]; then
+			python_ver="$ver"
+			break
+		fi
+	done
+	if [ -z "$python_ver" ]; then
+		python_ver="3.12"
+		python_link="/www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg"
+	fi
+elif [ "$chip" = 'i386' ]; then
 	if version_at_least "$os_ver" "12.0.0"; then
 		python_ver="3.8"
 		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
@@ -117,14 +149,7 @@ if [ "$chip" = 'i386' ]; then
 	fi
 fi
 
-# Only use a framework build of Python (python.org's, which the .pkg above installs, or
-# Homebrew's). A python3.9 found on PATH can be a pyenv shim, which is not a framework build,
-# and a venv built from that is slow and has no Python Dock icon.
-PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/${python_ver}/bin/python${python_ver}"
-brew_python="$(brew --prefix 2>/dev/null)/opt/python@${python_ver}/bin/python${python_ver}"
-if [ ! -x "$PYTHON_CMD" ] && [ -x "$brew_python" ]; then
-	PYTHON_CMD="$brew_python"
-fi
+PYTHON_CMD="$(framework_python "$python_ver")"
 
 filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
 
@@ -146,7 +171,7 @@ if "$PYTHON_CMD" --version; then
 				echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
 			else
 				echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
-				echo -e "\033[1;33mFix: reinstall Python 3.9 with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
+				echo -e "\033[1;33mFix: reinstall Python $python_ver with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
 			fi
 		fi
 else
@@ -228,7 +253,7 @@ else
 	packages="$packages discord.py aiohttp==3.10.5 mss==9.0.1"
 fi
 
-if [ "$python_ver" = '3.9' ] || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
+if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
 	# This installs the latest opencv-headless below 4.11.
 	# Core ML models run through the system framework, so coremltools is not needed
 	packages="$packages opencv-python-headless<4.11 ocrmac pyobjc-framework-CoreML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"

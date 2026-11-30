@@ -48,8 +48,7 @@ stop_fuzzy_macro() {
 stop_fuzzy_macro
 
 # force Python to use certifi for SSL (fixes Discord/aiohttp on macOS)
-for py_dir in python3.9 python3.8 python3.7 python3 python; do
-    cert_path="$VENV_PATH/lib/$py_dir/site-packages/certifi/cacert.pem"
+for cert_path in "$VENV_PATH"/lib/python3.*/site-packages/certifi/cacert.pem; do
     if [ -f "$cert_path" ]; then
         export SSL_CERT_FILE="$cert_path"
         break
