@@ -155,7 +155,8 @@ def closeApp(app):
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
 
-def getWindowSize(windowName):
+#required: return None instead of the whole screen when the window is not on screen
+def getWindowSize(windowName, required=False):
     if virtual_display.active() and "roblox" in windowName.lower():
         virtual_display.state(require_window=True)
         return 0, 0, virtual_display.WIDTH, virtual_display.HEIGHT
@@ -180,6 +181,8 @@ def getWindowSize(windowName):
                 h = int(bounds.get('Height', mh))
                 return x, y, w, h
     
+    if required:
+        return None
     # Window not found, most likely fullscreen (but unfocused)
     return 0, 0, mw, mh
 
@@ -336,12 +339,14 @@ def closeAppWin(app):
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
-def getWindowSizeWin(windowName):
+def getWindowSizeWin(windowName, required=False):
     best = None
     for hwnd in _robloxWindows():
         x, y, w, h = _clientBounds(hwnd)
         if w >= 200 and h >= 200 and (best is None or w * h > best[2] * best[3]):
             best = (x, y, w, h)
+    if required:
+        return best
     # Window not found or minimised, assume fullscreen
     return best or (0, 0, mw, mh)
 

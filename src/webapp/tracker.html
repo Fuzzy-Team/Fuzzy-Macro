@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Boost Tracker</title>
+  <link rel="stylesheet" href="styles/style.css" />
+  <link rel="shortcut icon" type="image/x-icon" href="assets/general/icon.png" />
+  <script type="text/javascript" src="./scripts/boost-tracker.js"></script>
+  <script type="text/javascript" src="/eel.js"></script>
+</head>
+
+<body class="boost-tracker-popout">
+  <p id="boost-tracker-state" class="boost-tracker-state" role="status"></p>
+  <ul id="boost-tracker-list" class="boost-tracker-rows"></ul>
+
+  <script>
+    // The pop-out is opened from the main window, so it takes that window's theme and goes away with it.
+    const root = document.documentElement;
+    try {
+      const mainRoot = window.opener.document.documentElement;
+      root.dataset.theme = mainRoot.dataset.theme || "";
+      root.style.cssText = mainRoot.style.cssText;
+    } catch (error) {
+      /* opened on its own: the default theme */
+    }
+
+    async function refresh() {
+      if (!window.opener || window.opener.closed) return window.close();
+      try {
+        const status = await eel.getBoostTrackerStatus()();
+        document.getElementById("boost-tracker-state").textContent = status.running
+          ? status.state === "running" ? "" : status.message
+          : "Off. Turn it on in Tools > Boost Tracker.";
+        renderBoostTrackerRows(document.getElementById("boost-tracker-list"), status);
+      } catch (error) {
+        console.error("Failed to refresh the boost tracker:", error);
+      }
+    }
+
+    // Remember where the window was left, so the next pop-out opens in the same place.
+    function saveWindowBox() {
+      try {
+        localStorage.setItem(
+          "boost_tracker_window",
+          JSON.stringify({ left: window.screenX, top: window.screenY, width: window.outerWidth, height: window.outerHeight })
+        );
+      } catch (error) {
+        /* storage unavailable: it opens at the default place */
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 1000);
+    setInterval(saveWindowBox, 2000);
+    window.addEventListener("pagehide", saveWindowBox);
+  </script>
+</body>
+
+</html>
