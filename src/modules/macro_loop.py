@@ -1506,23 +1506,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # in quest order instead of the global gather priority queue.
                 questObjectives = gatherObjectives()
                 selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
-                questFields = {obj["field"] for obj in questObjectives}
-                if selectedQuestGather:
-                    questFields.add(selectedQuestGather["field"])
-                if fieldName in questFields:
+                if (any(obj["field"] == fieldName for obj in questObjectives)
+                        or (selectedQuestGather and selectedQuestGather["field"] == fieldName)):
                     return False
                 
                 # Check if this field is enabled in gather tab
                 for i in range(len(macro.setdat["fields_enabled"])):
                     if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                        # A field alt gathers in the main's field while the main has one. Otherwise a
-                        # field boosted by the Wind Shrine takes the place of the planned field,
-                        # unless a quest has it reserved.
+                        # A field alt gathers in the main's field while the main has one.
                         mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        windField = macro.windGatherField()
-                        if windField in questFields:
-                            windField = None
-                        runTask(macro.gather, args=(mainField or windField or fieldName,), resetAfter=False)
+                        runTask(macro.gather, args=(mainField or fieldName,), resetAfter=False)
                         executedTasks.add(taskId)
                         return True
                 
