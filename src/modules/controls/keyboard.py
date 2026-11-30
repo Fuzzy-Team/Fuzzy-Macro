@@ -35,6 +35,8 @@ if sys.platform == "win32":
     keys.keyDown = _pageKeys(keys.keyDown, False)
     keys.keyUp = _pageKeys(keys.keyUp, True)
 else:
+    from modules.misc.appManager import useSessionEventTap
+    useSessionEventTap()
     keys = pag
 
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again

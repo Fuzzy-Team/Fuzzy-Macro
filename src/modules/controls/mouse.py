@@ -14,6 +14,8 @@ if IS_WINDOWS:
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 else:
     import Quartz
+    from modules.misc.appManager import useSessionEventTap
+    useSessionEventTap()
 
 pynputMouse = Controller()
 

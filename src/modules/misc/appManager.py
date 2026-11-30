@@ -47,6 +47,19 @@ def _promptAccessibility(ax):
         if options:
             cf.CFRelease(options)
 
+def useSessionEventTap():
+    """macOS 27.3 refuses input posted at the HID event tap unless Terminal has the old Accessibility
+    grant, which can no longer be given. The session tap works once Terminal may control Roblox under
+    System & App Protection Override. pyautogui, pynput and the macro's own events all read this name
+    when they post, so when posting is denied, point it at the session tap."""
+    import Quartz
+    preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
+    if preflight is None or preflight():
+        return
+    Quartz.kCGHIDEventTap = Quartz.kCGSessionEventTap
+    from pynput.keyboard import _darwin  # binds the name when imported, so it needs its own switch
+    _darwin.kCGHIDEventTap = Quartz.kCGSessionEventTap
+
 def missingPermissions():
     """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
     missing = []
