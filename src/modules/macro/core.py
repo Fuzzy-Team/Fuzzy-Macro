@@ -496,7 +496,7 @@ class macro(
         time.sleep(0.15)
         newX = mouse.getPos()[0]
         if sys.platform == "darwin" and originalX == newX:
-            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27, this is under System & App Protection Override instead. Add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nVisit https://fuzzy-team.gitbook.io/fuzzy-macro/common-fixes/terminal-permissions for detailed instructions\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
+            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27, this is under System & App Protection Override instead (Device Control and Data Access before macOS 27.3). Add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nVisit https://fuzzy-team.gitbook.io/fuzzy-macro/common-fixes/terminal-permissions for detailed instructions\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
         time.sleep(1)
 
     def start(self):

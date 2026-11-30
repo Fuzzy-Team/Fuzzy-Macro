@@ -664,7 +664,7 @@ def runApp(macroTarget):
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
                 if "Accessibility" in missingPerms:
-                    text += "\n\nOn macOS 27, Accessibility is under System & App Protection Override. Add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
+                    text += "\n\nOn macOS 27, Accessibility is under System & App Protection Override (Device Control and Data Access before macOS 27.3). Add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
                 run.value = 3
