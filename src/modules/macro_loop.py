@@ -1741,11 +1741,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         nectarLastFields.setdefault(nectarName, "")
 
                     currentNectarCache = {}
+                    nectarBatchScreen = None
 
                     def getCurrentNectarPercent(nectar):
+                        nonlocal nectarBatchScreen
                         if nectar not in currentNectarCache:
                             try:
-                                currentNectarCache[nectar] = macro.buffDetector.getNectar(nectar)
+                                if nectarBatchScreen is None:
+                                    nectarBatchScreen = macro.buffDetector.screenshotBuffArea()
+                                currentNectarCache[nectar] = macro.buffDetector.getNectar(nectar, nectarBatchScreen)
                             except Exception:
                                 currentNectarCache[nectar] = 0.0
                             print(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
@@ -1819,9 +1823,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     def sendNectarPercentageWebhook():
                         try:
                             nectarPercentages = []
+                            webhookNectarScreen = None
                             for nectarName in macroModule.nectarNames:
                                 try:
-                                    totalPercent = macro.buffDetector.getNectar(nectarName)
+                                    if webhookNectarScreen is None:
+                                        webhookNectarScreen = macro.buffDetector.screenshotBuffArea()
+                                    totalPercent = macro.buffDetector.getNectar(nectarName, webhookNectarScreen)
                                 except Exception:
                                     totalPercent = 0.0
                                 nectarPercentages.append((nectarName, totalPercent))
@@ -1967,6 +1974,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             recordFieldDegradation(planter)
                             planterData[slot] = emptyAutoPlanterSlot()
                             currentNectarCache.clear()
+                            nectarBatchScreen = None
                             saveAutoPlanterData()
 
                     maxAllowedPlanters = 0
@@ -1992,7 +2000,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                            and name not in missingDropPlanters]
                         disallowedFields = occupiedFields | {field for field in fieldToNectar
                                                              if not bonusLoot.fieldEnabled(macro.setdat, field)}
-                        nectarHours = {nectar: getCurrentNectarPercent(nectar) * 0.24 for nectar in macroModule.nectarNames}
+                        nectarHours = {nectar: min(100.0, getTotalNectarPercent(nectar)) * 0.24 for nectar in macroModule.nectarNames}
                         bonusPicks, lockedPlanters = bonusLoot.choosePicks(
                             macro.setdat, allowedPlanters, disallowedFields, numberToPlant, nectarHours, getFieldDegradationHours)
                         # the rest of the auto path names planters as the rankings do: "red clay"
@@ -2015,6 +2023,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 }, bonus=True)
                                 if gatherFlag:
                                     runTask(macro.gather, args=(field,), resetAfter=False)
+                                    # The gather changes the buff bar, so the next placement
+                                    # must not plan from the pre-gather nectar read.
+                                    currentNectarCache.clear()
+                                    nectarBatchScreen = None
                                 continue
                             failure = getattr(macro, "lastPlanterPlacementFailure", None)
                             if failure == "maxplanters":
@@ -2082,7 +2094,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         score = candidate["planter_obj"]["nectar_bonus"] * candidate["planter_obj"]["grow_bonus"]
                         score *= priorityInfo["weight"] * needWeight
 
-                        if availableFieldCounts.get(nectar, 0) > 1 and nectarLastFields.get(nectar) == candidate["field"]:
+                        if len(availableFieldCounts.get(nectar, ())) > 1 and nectarLastFields.get(nectar) == candidate["field"]:
                             score *= 0.97
 
                         degradationHours = getFieldDegradationHours(candidate["field"]) * degradationWeight
@@ -2107,7 +2119,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         availableFieldCounts = {}
                         for candidate in candidates:
                             nectar = candidate["nectar"]
-                            availableFieldCounts[nectar] = availableFieldCounts.get(nectar, 0) + 1
+                            availableFieldCounts.setdefault(nectar, set()).add(candidate["field"])
 
                         scoredCandidates = []
                         for candidate in candidates:
@@ -2188,6 +2200,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)
                             if gatherFlag:
                                 runTask(macro.gather, args=(candidate["field"],), resetAfter=False)
+                                # The gather changes the buff bar, so drop the cached read and
+                                # the frozen frame before the next placement.
+                                currentNectarCache.clear()
+                                nectarBatchScreen = None
                         else:
                             if stayInField and macro.location != "spawn":
                                 macro.reset(convert=False)
