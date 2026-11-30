@@ -23,6 +23,7 @@ import platform
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
+from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
 
@@ -192,6 +193,28 @@ def _handle_ssa_roller_event(event_name, payload=None):
 
 
 _ssa_roller_runner = SsaRollerRunner(event_callback=_handle_ssa_roller_event)
+
+
+def _handle_mutation_roller_event(event_name, payload=None):
+    payload = payload or {}
+    if event_name == "started":
+        _send_tool_webhook("Tool Started", "Mutation Rolling started.", "purple")
+        return
+
+    if event_name != "finished":
+        return
+
+    result = payload.get("result", "")
+    message = payload.get("message", "Mutation Rolling finished.")
+    if result == "success":
+        _send_tool_webhook("Tool Completed", f"Mutation Rolling: {message}", "bright green", "screen")
+    elif result == "stopped":
+        _send_tool_webhook("Tool Stopped", f"Mutation Rolling: {message}", "orange")
+    else:
+        _send_tool_webhook("Tool Error", f"Mutation Rolling: {message}", "red")
+
+
+_mutation_roller_runner = MutationRollerRunner(event_callback=_handle_mutation_roller_event)
 
 
 class AutoClickerRunner:
@@ -1282,6 +1305,21 @@ def getSsaRollerStatus():
     return _ssa_roller_runner.get_status()
 
 @eel.expose
+def startMutationRollingTool(config=None):
+    # a hotkey start has no form, so it uses the settings saved with the profile
+    if config is None:
+        config = settingsManager.loadAllSettings().get("mutation_rolling_settings")
+    return _mutation_roller_runner.start(config, getRunState())
+
+@eel.expose
+def stopMutationRollingTool():
+    return _mutation_roller_runner.stop()
+
+@eel.expose
+def getMutationRollingStatus():
+    return _mutation_roller_runner.get_status()
+
+@eel.expose
 def startHotbarBuffTool():
     result = _hotbar_buff_runner.start(getRunState())
     if result.get("ok"):
@@ -1314,7 +1352,7 @@ def isKeybindRecording():
 
 @eel.expose
 def isAnyToolRunning():
-    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _hotbar_buff_runner.is_active()
+    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active()
 
 @eel.expose
 def stopAllTools():
@@ -1322,6 +1360,7 @@ def stopAllTools():
         "auto_clicker": stopAutoClickerTool(),
         "auto_gifted_basic_bee": stopAutoGiftedBasicBeeTool(),
         "ssa_roller": stopSsaRollerTool(),
+        "mutation_rolling": stopMutationRollingTool(),
         "hotbar_buff": stopHotbarBuffTool(),
     }
     return {"ok": True, "results": results}
@@ -1340,6 +1379,7 @@ def syncToolSession(session_id):
                 "auto_clicker": getAutoClickerStatus(),
                 "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
                 "ssa_roller": getSsaRollerStatus(),
+                "mutation_rolling": getMutationRollingStatus(),
                 "hotbar_buff": getHotbarBuffStatus(),
             },
         }
@@ -1360,6 +1400,7 @@ def syncToolSession(session_id):
             "auto_clicker": getAutoClickerStatus(),
             "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
             "ssa_roller": getSsaRollerStatus(),
+            "mutation_rolling": getMutationRollingStatus(),
             "hotbar_buff": getHotbarBuffStatus(),
         },
     }

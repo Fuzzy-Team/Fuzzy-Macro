@@ -17,6 +17,7 @@ TOOL_KEYBINDS = (
     ("hotbar_buff_start_keybind", "F4", "startHotbarBuffTool", "Hotbar Buff"),
     ("autoclicker_keybind", "", "startAutoClickerTool", "Auto Clicker"),
     ("auto_gifted_basic_bee_start_keybind", "", "startAutoGiftedBasicBeeTool", "Auto Gifted Basic Bee"),
+    ("mutation_rolling_start_keybind", "", "startMutationRollingTool", "Mutation Rolling"),
 )
 
 MODIFIER_KEYS = ["Ctrl", "Alt", "Shift", "Cmd"]
