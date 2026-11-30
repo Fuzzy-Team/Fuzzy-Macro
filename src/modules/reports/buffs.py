@@ -252,8 +252,12 @@ class BuffDetector():
         }
         self.nectarKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
 
+    def buffAreaRegion(self):
+        """The buff bar strip as (x, y, w, h) in screen points."""
+        return self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45
+
     def screenshotBuffArea(self):
-        return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
+        return mssScreenshotNP(*self.buffAreaRegion())
 
     def getBuffQuantityFromImg(self, bgrImg,transform, crop=True, buff=None, intOnly=False):
         #buff size is 76x76

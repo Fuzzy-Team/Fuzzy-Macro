@@ -24,6 +24,7 @@ from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
+from modules.submacros.buffMagnifier import BuffMagnifierRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
 
@@ -577,6 +578,7 @@ class HotbarBuffRunner:
 
 
 _hotbar_buff_runner = HotbarBuffRunner()
+_buff_magnifier_runner = BuffMagnifierRunner()
 
 
 def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
@@ -1340,6 +1342,18 @@ def stopHotbarBuffTool():
 def getHotbarBuffStatus():
     return _hotbar_buff_runner.get_status()
 
+@eel.expose
+def startBuffMagnifierTool():
+    return _buff_magnifier_runner.start(getRunState())
+
+@eel.expose
+def stopBuffMagnifierTool():
+    return _buff_magnifier_runner.stop()
+
+@eel.expose
+def getBuffMagnifierStatus():
+    return _buff_magnifier_runner.get_status()
+
 _keybind_recording = False
 
 # The boost tracker is not a tool: it never blocks the macro and the macro's stop leaves it on,
@@ -1370,7 +1384,7 @@ def isKeybindRecording():
 
 @eel.expose
 def isAnyToolRunning():
-    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active()
+    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active() or _buff_magnifier_runner.is_active()
 
 @eel.expose
 def stopAllTools():
@@ -1380,6 +1394,7 @@ def stopAllTools():
         "ssa_roller": stopSsaRollerTool(),
         "mutation_rolling": stopMutationRollingTool(),
         "hotbar_buff": stopHotbarBuffTool(),
+        "buff_magnifier": stopBuffMagnifierTool(),
     }
     return {"ok": True, "results": results}
 
@@ -1399,6 +1414,7 @@ def syncToolSession(session_id):
                 "ssa_roller": getSsaRollerStatus(),
                 "mutation_rolling": getMutationRollingStatus(),
                 "hotbar_buff": getHotbarBuffStatus(),
+                "buff_magnifier": getBuffMagnifierStatus(),
             },
         }
 
@@ -1420,6 +1436,7 @@ def syncToolSession(session_id):
             "ssa_roller": getSsaRollerStatus(),
             "mutation_rolling": getMutationRollingStatus(),
             "hotbar_buff": getHotbarBuffStatus(),
+            "buff_magnifier": getBuffMagnifierStatus(),
         },
     }
 
