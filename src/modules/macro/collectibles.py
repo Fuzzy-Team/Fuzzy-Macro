@@ -22,6 +22,14 @@ from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, lo
 from modules.screen.screenshot import mssScreenshot
 
 
+#the fields each booster can boost, mirroring the `fields` global in its collect path
+fieldBoosterCandidateFields = {
+    "blue_booster": ["pine tree", "blue flower", "bamboo", "stump"],
+    "red_booster": ["rose", "strawberry", "mushroom", "pepper"],
+    "mountain_booster": ["sunflower", "dandelion", "spider", "clover", "pineapple", "pumpkin", "cactus"],
+}
+
+
 class CollectiblesMixin:
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
@@ -661,10 +669,11 @@ class CollectiblesMixin:
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
                 for _ in range(4):
-                    bluetexts += ocr.readBlueText().lower()
-                # Reuse AFB parsing logic to robustly detect boosted field names.
-                allCandidateFields = list(startLocationDimensions.keys())
-                detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+                    bluetexts += ocr.readBlueText().lower() + "\n"
+                # Reuse AFB parsing logic to robustly detect boosted field names, but only let it
+                # match fields this booster can boost so another field name in the feed can't win.
+                candidateFields = fieldBoosterCandidateFields.get(objective, list(startLocationDimensions.keys()))
+                detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, candidateFields)
                 boostedField = detectedBoostedFields[-1] if detectedBoostedFields else ""
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
