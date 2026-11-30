@@ -32,7 +32,7 @@ from modules.submacros.fieldDriftCompensation import (
     fieldDriftCompensation as fieldDriftCompensationClass,
 )
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
-from modules.reports.buffs import BuffDetector
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
@@ -498,6 +498,10 @@ class macro(
             if not isinstance(slotTiming, (int, float)):
                 slotTiming = 0
             if time.time() - slotTiming < cdSecs: continue
+            # Optional buffs this slot waits for. Read last because it takes a screenshot.
+            buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
+            if buffConditions and not self.buffDetector.buffConditionsMet(buffConditions):
+                continue
             if not self.canUseSproutBeanSlot(i):
                 continue
             sproutHotbarSlot = False
