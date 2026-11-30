@@ -634,6 +634,8 @@ class BuffDetector():
         cropY2 = min(screenH, cropY+40*self.robloxWindow.multi)
         fullBuffImg = screen[cropY:cropY2, cropX:cropX2]
         h,w, *_ = fullBuffImg.shape
+        if h <= 0 or w <= 0:
+            return 0
         #get the buff level
         fullBuffImg = cv2.cvtColor(fullBuffImg, cv2.COLOR_RGBA2BGR)
         mask = cv2.cvtColor(fullBuffImg, cv2.COLOR_BGR2HLS)
@@ -646,8 +648,39 @@ class BuffDetector():
         if not contours:
             # Avoid treating a matched icon with no colored fill as low nectar.
             return 0
-        # return the bounding with the largest area
-        _, _, _, buffH = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        # text can cut the fill into pieces, so start from the largest piece and
+        # grow the span only across fragments that overlap it horizontally
+        mainContour = max(contours, key=cv2.contourArea)
+        mainX, top, mainW, mainH = cv2.boundingRect(mainContour)
+        bottom = top + mainH
+        left = mainX
+        right = mainX + mainW
+        minWidth = max(4, w // 5)
+        minHeight = max(2, h // 20)
+        minArea = max(6, (w * h) // 120)
+        maxGap = max(8, (h * 3) // 10)
+        fragments = []
+        for contour in contours:
+            rx, ry, rw, rh = cv2.boundingRect(contour)
+            if rw < minWidth or rh < minHeight:
+                continue
+            if cv2.contourArea(contour) < minArea:
+                continue
+            fragments.append((rx, ry, rw, rh))
+        expanded = True
+        while expanded:
+            expanded = False
+            for rx, ry, rw, rh in fragments:
+                if ry >= top and ry + rh <= bottom:
+                    continue
+                overlap = min(right, rx + rw) - max(left, rx)
+                if overlap < minWidth:
+                    continue
+                if ry <= bottom + maxGap and ry + rh >= top - maxGap:
+                    top = min(top, ry)
+                    bottom = max(bottom, ry + rh)
+                    expanded = True
+        buffH = bottom - top
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity
 
