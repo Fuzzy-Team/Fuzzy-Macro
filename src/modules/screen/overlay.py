@@ -96,13 +96,13 @@ def canvas_class():
             return True
 
         def drawRect_(self, rect):
-            font = NSFont.boldSystemFontOfSize_(10)
+            font = NSFont.boldSystemFontOfSize_(14)
             for left, top, right, bottom, text, kind in self.boxes:
                 red, green, blue = COLORS.get(kind, COLORS["token"])
                 color = NSColor.colorWithSRGBRed_green_blue_alpha_(red / 255.0, green / 255.0, blue / 255.0, 1.0)
                 color.set()
                 outline = NSBezierPath.bezierPathWithRect_(((left, top), (max(right - left, 1), max(bottom - top, 1))))
-                outline.setLineWidth_(3 if kind == "sprinkler" else 2 if kind == "target" else 1)
+                outline.setLineWidth_(5 if kind in ("sprinkler", "target") else 2 if kind == "ignored" else 3)
                 outline.stroke()
                 attributes = {NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.blackColor()}
                 text = NSString.stringWithString_(text)
