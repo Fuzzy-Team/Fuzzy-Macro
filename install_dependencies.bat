@@ -6,17 +6,21 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
-set "VERSION_CHECK=import struct, sys; sys.exit(0 if sys.version_info[:2] == (3, 9) and struct.calcsize('P') == 8 else 1)"
+set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
 
-:: The bundled bitmap matcher is built for 64-bit Python 3.9, so install it if it is missing.
+:: The bundled bitmap matcher is built for 64-bit Python 3.9 to 3.12. Use the newest one installed,
+:: and install 3.12 if there is none.
 set "PYTHON_CMD="
+call :try_python py -3.12
+call :try_python py -3.11
+call :try_python py -3.10
 call :try_python py -3.9
 if not defined PYTHON_CMD call :try_python python
 if not defined PYTHON_CMD call :install_python
 if not defined PYTHON_CMD (
-    echo Install 64-bit Python 3.9 from python.org, then run this again.
+    echo Install 64-bit Python 3.12 from python.org, then run this again.
     goto :failed
 )
 echo Creating virtual environment at "%VENV_PATH%"
@@ -26,7 +30,7 @@ if errorlevel 1 goto :failed
 :venv_ready
 "%PYTHON_EXE%" -c "%VERSION_CHECK%"
 if errorlevel 1 (
-    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.9.
+    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.9 to 3.12.
     echo Rename or delete that folder and run this again.
     goto :failed
 )
@@ -44,14 +48,14 @@ call "%PROJECT_ROOT%run_macro.bat"
 exit /b %errorlevel%
 
 :install_python
-set "PY_INSTALLER=%TEMP%\python-3.9.8-amd64.exe"
-echo Python 3.9 not found. Downloading Python 3.9.8...
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.9.8/python-3.9.8-amd64.exe' -OutFile $env:PY_INSTALLER"
+set "PY_INSTALLER=%TEMP%\python-3.12.10-amd64.exe"
+echo Python 3.9 to 3.12 not found. Downloading Python 3.12.10...
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
 if errorlevel 1 exit /b 0
-echo Installing Python 3.9.8...
+echo Installing Python 3.12.10...
 start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
 del "%PY_INSTALLER%" >nul 2>&1
-call :try_python "%LOCALAPPDATA%\Programs\Python\Python39\python.exe"
+call :try_python "%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
 exit /b 0
 
 :try_python
