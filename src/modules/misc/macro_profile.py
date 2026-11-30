@@ -548,6 +548,14 @@ class MacroProfileStore:
             if property_name == "backpack" and number > 100:
                 raise MacroProfileValidationError(setting, "must be between 1 and 100, or Auto")
 
+        if setting == "sound_alerts_volume":
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise MacroProfileValidationError(setting, "enter a number")
+            if not 0 <= number <= 100:
+                raise MacroProfileValidationError(setting, "must be between 0 and 100")
+
         if setting in ("max_cannon_attempts", "cannon_hive_resync_attempts"):
             if not isinstance(value, int) or isinstance(value, bool):
                 raise MacroProfileValidationError(setting, "expected int")

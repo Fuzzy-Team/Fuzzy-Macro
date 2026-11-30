@@ -24,6 +24,7 @@ from modules.controls.sleep import (
 )
 from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
 from modules.misc import messageBox
+from modules.misc.sound_alerts import SoundAlerts
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen import virtual_display
 from modules.screen.screenshot import benchmarkMSS, mssScreenshot
@@ -180,6 +181,7 @@ class macro(
         self.windBoostedAt = 0
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
+        self.soundAlerts = SoundAlerts()
         self.buffBarBoostPausedUntil = 0
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
@@ -409,6 +411,7 @@ class macro(
         self.scanBlueTextAnnouncements()
         self.buffBandScreen = None #captured on first use by captureBuffBand
         self.scanGummyballBuff()
+        self.scanPrecisionBuff()
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
         self.useHotbar()
