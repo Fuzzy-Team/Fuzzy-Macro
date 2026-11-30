@@ -66,6 +66,17 @@ def _usable(line):
         return False
 
 
+def _is_mutation_value(label):
+    """True for a line like "+5% Ability Rate" whose name is a known mutation, however the heading read."""
+    value = label[1:] if label.startswith("+") else label
+    match = _AMOUNT_FIRST.match(value)
+    name = match.group(3) if match else None
+    if not match:
+        match = _NAME_FIRST.match(value)
+        name = match.group(1) if match else None
+    return name is not None and _LABEL_ALIASES.get(name, name) in _TYPES_BY_LABEL
+
+
 def parse_mutation(entries):
     """Read the Mutation block of a bee result.
     Returns ("present", (name, value, percent)), ("absent", None) when the bee result
@@ -80,7 +91,7 @@ def parse_mutation(entries):
             if heading or not _usable(line):
                 return unknown
             heading = line
-        elif "mutation" in label or label.startswith("mutat"):
+        elif "mutation" in label or label.startswith("mutat") or _is_mutation_value(label):
             uncertain = True
         if "bee" in label and _usable(line):
             bee_visible = True
@@ -228,6 +239,7 @@ class MutationRollerRunner(AutoGiftedBasicBeeRunner):
         position = self._find_item_in_inventory(item)
         if not position:
             raise RuntimeError("You ran out of {}.".format(label))
+        self._check_window()  # the search can scroll for a while; don't drag onto a moved window
         self._drag_item_to_bee_slot(position, self._bee_slot)
 
     def _roll(self):
@@ -304,12 +316,12 @@ class MutationRollerRunner(AutoGiftedBasicBeeRunner):
     def _run(self, config):
         try:
             self._activate_roblox()
+            self._window_bounds = appManager.getWindowSize("roblox roblox")
             for remaining in range(CAPTURE_DELAY, 0, -1):
                 self._raise_if_stopped()
                 self._update_status(state="positioning", message="Hover over the bee. Capturing in {}s.".format(remaining))
                 time.sleep(1)
             self._bee_slot = mouse.getPos()
-            self._window_bounds = appManager.getWindowSize("roblox roblox")
             self._update_status(
                 state="rolling", message="Bee captured. Starting rolls.",
                 bee_slot_x=int(self._bee_slot[0]), bee_slot_y=int(self._bee_slot[1]),
@@ -345,7 +357,7 @@ class MutationRollerRunner(AutoGiftedBasicBeeRunner):
             try:
                 mouse.mouseUp()
             except Exception:
-                pass
+                pass  # releasing is best effort; the run is already over
             self._update_status(running=False)
             with self._lock:
                 self._thread = None

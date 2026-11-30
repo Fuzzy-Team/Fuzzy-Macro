@@ -892,10 +892,16 @@ function getMutationRollingConfig() {
         min: parseFloat(row.querySelector("input[type=number]").value) || 0,
         percent: row.querySelector("select").value === "percent",
       })),
-    rolls: parseInt(document.getElementById("mutation-rolling-rolls").value, 10) || 0,
+    rolls: mutationRollingInteger("mutation-rolling-rolls"),
     neon: document.getElementById("mutation-rolling-neon").checked,
-    neon_limit: parseInt(document.getElementById("mutation-rolling-neon-limit").value, 10) || 0,
+    neon_limit: mutationRollingInteger("mutation-rolling-neon-limit"),
   };
+}
+
+// Number, not parseInt, so "1e3" is 1000 and not 1. Anything that isn't a whole number is 0, which the backend rejects.
+function mutationRollingInteger(id) {
+  const value = Number(document.getElementById(id).value);
+  return Number.isInteger(value) ? value : 0;
 }
 
 // The tool page runs in an incognito browser, so the form is saved in the profile settings.
@@ -907,9 +913,12 @@ function saveMutationRollingSettings() {
   });
 }
 
+let mutationRollingEdited = false;
+
 async function restoreMutationRollingSettings() {
   if (!document.querySelector("#mutation-rolling-rows > div")) return;
 
+  mutationRollingEdited = false;
   let saved = {};
   try {
     saved = (await loadAllSettings()).mutation_rolling_settings || {};
@@ -918,6 +927,8 @@ async function restoreMutationRollingSettings() {
     console.error("Failed to load Mutation Rolling settings:", error);
     return;
   }
+  // An edit made while the settings were loading is newer than what was loaded.
+  if (mutationRollingEdited) return;
 
   // Reset first: the next profile may have no saved config, and stale values would be saved into it.
   document.querySelectorAll("#mutation-rolling-rows > div").forEach((row) => {
@@ -997,14 +1008,17 @@ function initializeMutationRollingTool() {
       return `
         <div data-name="${name}" style="display:flex; gap:0.5rem; align-items:center;">
           <label style="flex:1; display:flex; align-items:center; gap:0.5rem;"><input type="checkbox" />${name}</label>
-          <input class="textbox" type="number" min="0" step="any" placeholder="Min" style="width:6rem;" />
-          <select class="textbox bond-calc-select" style="width:5.5rem;">${options}</select>
+          <input class="textbox" type="number" min="0" step="any" placeholder="Min" aria-label="${name} minimum" style="width:6rem;" />
+          <select class="textbox bond-calc-select" aria-label="${name} unit" style="width:5.5rem;">${options}</select>
         </div>`;
     })
     .join("");
 
   restoreMutationRollingSettings();
-  document.getElementById("tools-mutation-rolling-tab").addEventListener("change", saveMutationRollingSettings);
+  document.getElementById("tools-mutation-rolling-tab").addEventListener("change", () => {
+    mutationRollingEdited = true;
+    saveMutationRollingSettings();
+  });
 
   refreshMutationRollingStatus();
 }

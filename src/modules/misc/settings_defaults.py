@@ -294,7 +294,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'hotbar_buff_tool_slot7_use_every_value': 30,
  'hotbar_buff_tool_slot7_use_every_format': 'secs',
  'ssa_roller_settings': {},
- 'mutation_rolling_settings': {},
+ 'mutation_rolling_settings': {'mutations': [], 'rolls': 100, 'neon': False, 'neon_limit': 1},
  'convert_balloon_every': 30,
  'convert_balloon_min_blessing': 0,
  'convert_balloon_always_after': 50,
