@@ -67,7 +67,7 @@ def vicious_ground_is_night(bgr):
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
 from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
-from modules.misc.sense_patterns import PRECISION_10X, PRECISION_THRESHOLD
+from modules.misc.sense_patterns import precision_in
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -319,7 +319,7 @@ class EventDetectionMixin:
         if not self.soundAlerts.enabled(self.setdat, "precision") or self.status.value == "rejoining":
             return
         screen = self.captureBuffBand()
-        seen = None if screen is None or not screen.size else locateImageInScreen(PRECISION_10X, screen, PRECISION_THRESHOLD, scales=[1.0]) is not None
+        seen = None if screen is None or not screen.size else precision_in(screen)
         self.soundAlerts.update(self.setdat, "precision", seen)
 
     def syncAltBuffStates(self):

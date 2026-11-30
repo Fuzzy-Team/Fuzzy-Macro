@@ -15,7 +15,7 @@ import time
 import cv2
 
 from modules.misc.appManager import getWindowSize
-from modules.misc.sense_patterns import SCORCHING_ACTIVE
+from modules.misc.sense_patterns import SCORCHING_ACTIVE, precision_in
 from modules.reports.buffs import BuffDetector, UPTIME_BUFF_COLORS, UPTIME_BUFF_COLOR_VARIATIONS
 from modules.screen import virtual_display
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen
@@ -25,6 +25,7 @@ from modules.submacros.hasteCompensation import HasteCompensationRevamped
 BUFF_BAND_HEIGHT = 100
 ICON_THRESHOLD = 0.8
 SCORCHING_THRESHOLD = 0.5
+CONFIRM_READS = 2
 # The Precision stack icons, highest stack first. The level is the stack the icon shows.
 PRECISION_ICONS = ((10, "./images/buffs/precision_10x"), (9, "./images/buffs/precision_9x"),
                    (8, "./images/buffs/precision_8x"))
@@ -71,6 +72,7 @@ class BoostTracker:
         self.since = {}     # key -> when the buff was seen appearing (or its stack changing)
         self.level = {}
         self.left = {}      # key -> when the buff was seen going away
+        self.pending = {}   # key -> (reads in a row that saw the buff, first of them)
 
     def update(self, reading, now):
         for key in ITEMS:
@@ -79,10 +81,20 @@ class BoostTracker:
                 self.forget(key)
                 continue
             was = self.present.get(key)
+            started = now
+            if value and not was:
+                # A buff only counts once it is seen on two reads in a row, so one stray match cannot start a timer.
+                # The start is the first of the two reads.
+                seen, started = self.pending.get(key, (0, now))
+                self.pending[key] = (seen + 1, started)
+                if seen + 1 < CONFIRM_READS:
+                    continue
+            else:
+                self.pending.pop(key, None)
             if value:
                 # a buff that was already up when watching began has no known start
                 if was is False or (was and self.level.get(key) != value and key == "precision"):
-                    self.since[key] = now
+                    self.since[key] = started
                 self.left.pop(key, None)
             else:
                 if was:
@@ -93,7 +105,7 @@ class BoostTracker:
             self.level[key] = value
 
     def forget(self, key):
-        for state in (self.present, self.since, self.level, self.left):
+        for state in (self.present, self.since, self.level, self.left, self.pending):
             state.pop(key, None)
         self.present[key] = None
 
@@ -155,8 +167,7 @@ class LiveBuffReader:
         window.mx, window.my, window.mw, window.mh = bounds
 
         band = captureRegionBGR(window.mx, window.my, window.mw, BUFF_BAND_HEIGHT)
-        reading = {"precision": next((level for level, icon in PRECISION_ICONS
-                                      if locateImageInScreen(icon, band, ICON_THRESHOLD, scales=[1.0])), 0)}
+        reading = {"precision": next((level for level, icon in PRECISION_ICONS if precision_in(band, icon)), 0)}
         reading["super_smoothie"] = self.haste.hasSuperSmoothie(self.haste.screenshotBuff())
 
         # same capture and search rows as the hourly report's uptime colours
