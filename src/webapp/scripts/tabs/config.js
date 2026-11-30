@@ -685,6 +685,9 @@ async function refreshAllSettings() {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
+    if (typeof restoreMutationRollingSettings === "function") {
+      await restoreMutationRollingSettings();
+    }
 
     console.log("All settings refreshed for new profile");
   } catch (error) {

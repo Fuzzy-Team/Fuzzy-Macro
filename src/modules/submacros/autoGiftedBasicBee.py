@@ -327,7 +327,7 @@ class AutoGiftedBasicBeeRunner:
     def _find_item_in_visible_inventory(self, item_name):
         import modules.screen.ocr as ocr
 
-        target_text = "basicegg" if item_name == "basicegg" else "royaljelly"
+        target_text = item_name
         crop_x, crop_y, crop_w, crop_h = self._get_inventory_search_region()
         inventory_image = mssScreenshot(crop_x, crop_y, crop_w, crop_h)
         for entry in ocr.ocrRead(inventory_image):
@@ -434,7 +434,7 @@ class AutoGiftedBasicBeeRunner:
         _, collapsed = self._normalize_text(raw_text)
         tokens = self._word_tokens(raw_text)
         confirmation_words = {"sure", "confirm", "replace", "transform", "feed", "use", "using"}
-        item_words = {"royal", "jelly", "basic", "egg"}
+        item_words = {"royal", "jelly", "basic", "egg", "neonberry"}
         has_confirmation_word = any(
             self._contains_fuzzy_token(tokens, word, 0.75) for word in confirmation_words
         )

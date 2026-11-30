@@ -399,6 +399,16 @@ async function refreshToolStopHotkey() {
       ssaRollerStopHotkey.textContent = stopKey;
     }
 
+    const mutationRollingStopHotkey = document.getElementById("mutation-rolling-stop-hotkey");
+    if (mutationRollingStopHotkey) {
+      mutationRollingStopHotkey.textContent = stopKey;
+    }
+
+    const mutationRollingStartHotkey = document.getElementById("mutation-rolling-start-hotkey");
+    if (mutationRollingStartHotkey) {
+      mutationRollingStartHotkey.textContent = settings.mutation_rolling_start_keybind || "Not set";
+    }
+
     const autoGiftedBasicBeeStartHotkey = document.getElementById("auto-gifted-basic-bee-start-hotkey");
     if (autoGiftedBasicBeeStartHotkey) {
       autoGiftedBasicBeeStartHotkey.textContent = autoGiftedBasicBeeStartKey;
@@ -479,6 +489,10 @@ async function syncToolSessionState() {
 
     if (result?.status?.ssa_roller) {
       renderSsaRollerStatus(result.status.ssa_roller);
+    }
+
+    if (result?.status?.mutation_rolling) {
+      renderMutationRollingStatus(result.status.mutation_rolling);
     }
 
     if (result?.status?.hotbar_buff) {
@@ -856,6 +870,145 @@ function initializeSsaRollerTool() {
   refreshSsaRollerStatus();
 }
 
+// name: [can be flat, can be percent]
+const MUTATION_ROLLING_TYPES = {
+  "Ability Rate": [false, true],
+  "Gather Amount": [true, true],
+  "Convert Amount": [true, true],
+  "Instant Conversion": [false, true],
+  "Critical Chance": [false, true],
+  Attack: [true, true],
+  Energy: [false, true],
+  Movespeed: [true, false],
+};
+const MUTATION_ROLLING_DEFAULT_ROLLS = 100;
+
+function getMutationRollingConfig() {
+  return {
+    mutations: Array.from(document.querySelectorAll("#mutation-rolling-rows > div"))
+      .filter((row) => row.querySelector("input[type=checkbox]").checked)
+      .map((row) => ({
+        name: row.dataset.name,
+        min: parseFloat(row.querySelector("input[type=number]").value) || 0,
+        percent: row.querySelector("select").value === "percent",
+      })),
+    rolls: parseInt(document.getElementById("mutation-rolling-rolls").value, 10) || 0,
+    neon: document.getElementById("mutation-rolling-neon").checked,
+    neon_limit: parseInt(document.getElementById("mutation-rolling-neon-limit").value, 10) || 0,
+  };
+}
+
+// The tool page runs in an incognito browser, so the form is saved in the profile settings.
+// A hotkey start has no form and uses the saved copy.
+function saveMutationRollingSettings() {
+  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
+  eel.saveProfileSetting("mutation_rolling_settings", getMutationRollingConfig())().catch((error) => {
+    console.error("Failed to save Mutation Rolling settings:", error);
+  });
+}
+
+async function restoreMutationRollingSettings() {
+  if (!document.querySelector("#mutation-rolling-rows > div")) return;
+
+  let saved = {};
+  try {
+    saved = (await loadAllSettings()).mutation_rolling_settings || {};
+  } catch (error) {
+    // Keep the current form; clearing it would turn a temporary failure into data loss.
+    console.error("Failed to load Mutation Rolling settings:", error);
+    return;
+  }
+
+  // Reset first: the next profile may have no saved config, and stale values would be saved into it.
+  document.querySelectorAll("#mutation-rolling-rows > div").forEach((row) => {
+    const rule = (saved.mutations || []).find((entry) => entry.name === row.dataset.name);
+    const [flat, percent] = MUTATION_ROLLING_TYPES[row.dataset.name];
+    row.querySelector("input[type=checkbox]").checked = !!rule;
+    row.querySelector("input[type=number]").value = rule && rule.min > 0 ? rule.min : "";
+    row.querySelector("select").value = (rule && !rule.percent && flat) || !percent ? "flat" : "percent";
+  });
+  document.getElementById("mutation-rolling-rolls").value = saved.rolls || MUTATION_ROLLING_DEFAULT_ROLLS;
+  document.getElementById("mutation-rolling-neon").checked = !!saved.neon;
+  document.getElementById("mutation-rolling-neon-limit").value = saved.neon_limit || 1;
+}
+
+function renderMutationRollingStatus(status) {
+  if (!status) return;
+  const set = (id, text) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = text;
+  };
+  set("mutation-rolling-state", status.state || "idle");
+  set(
+    "mutation-rolling-slot",
+    status.bee_slot_x != null && status.bee_slot_y != null ? `${status.bee_slot_x}, ${status.bee_slot_y}` : "Not captured"
+  );
+  set("mutation-rolling-count", status.rolls ?? 0);
+  set("mutation-rolling-neonberries", status.neonberries ?? 0);
+  set("mutation-rolling-mutation", status.mutation || "None");
+  set("mutation-rolling-message", status.message || "Ready");
+  set("mutation-rolling-last-text", status.last_detected_text || "None");
+
+  const startButton = document.getElementById("mutation-rolling-start");
+  const stopButton = document.getElementById("mutation-rolling-stop");
+  if (startButton) startButton.style.display = status.running ? "none" : "";
+  if (stopButton) stopButton.style.display = status.running ? "" : "none";
+}
+
+async function refreshMutationRollingStatus() {
+  if (!window.eel || typeof eel.getMutationRollingStatus !== "function") return;
+  try {
+    renderMutationRollingStatus(await eel.getMutationRollingStatus()());
+  } catch (error) {
+    console.error("Failed to refresh Mutation Rolling status:", error);
+  }
+}
+
+async function startMutationRollingTool() {
+  if (!window.eel || typeof eel.startMutationRollingTool !== "function") return;
+  try {
+    const result = await eel.startMutationRollingTool(getMutationRollingConfig())();
+    const message = document.getElementById("mutation-rolling-message");
+    if (message && result && result.message) message.textContent = result.message;
+    if (result?.ok) await refreshMutationRollingStatus();
+  } catch (error) {
+    console.error("Failed to start Mutation Rolling tool:", error);
+  }
+}
+
+async function stopMutationRollingTool() {
+  if (!window.eel || typeof eel.stopMutationRollingTool !== "function") return;
+  try {
+    await eel.stopMutationRollingTool()();
+    await refreshMutationRollingStatus();
+  } catch (error) {
+    console.error("Failed to stop Mutation Rolling tool:", error);
+  }
+}
+
+function initializeMutationRollingTool() {
+  const rows = document.getElementById("mutation-rolling-rows");
+  if (!rows || rows.children.length) return;
+
+  // Each mutation only offers the forms it can have, so an impossible minimum can't be entered.
+  rows.innerHTML = Object.entries(MUTATION_ROLLING_TYPES)
+    .map(([name, [flat, percent]]) => {
+      const options = (flat ? `<option value="flat">Flat</option>` : "") + (percent ? `<option value="percent">%</option>` : "");
+      return `
+        <div data-name="${name}" style="display:flex; gap:0.5rem; align-items:center;">
+          <label style="flex:1; display:flex; align-items:center; gap:0.5rem;"><input type="checkbox" />${name}</label>
+          <input class="textbox" type="number" min="0" step="any" placeholder="Min" style="width:6rem;" />
+          <select class="textbox bond-calc-select" style="width:5.5rem;">${options}</select>
+        </div>`;
+    })
+    .join("");
+
+  restoreMutationRollingSettings();
+  document.getElementById("tools-mutation-rolling-tab").addEventListener("change", saveMutationRollingSettings);
+
+  refreshMutationRollingStatus();
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
@@ -953,6 +1106,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
+  ["tools-mutation-rolling-tab", refreshMutationRollingStatus],
 ];
 const toolStatusTimers = {};
 
@@ -978,6 +1132,7 @@ async function loadTools() {
   initializeTicketPriceCalculator();
   initializeAutoGiftedBasicBeeTool();
   initializeSsaRollerTool();
+  initializeMutationRollingTool();
   initializeHotbarBuffTool();
 
   switchToolsTab(
