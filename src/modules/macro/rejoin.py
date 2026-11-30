@@ -256,9 +256,10 @@ class RejoinMixin:
             if is_stopped():
                 return self._finish_rejoin(False)
 
-        # On Windows loading the text engine can take most of a minute. Left to the join loop's first read,
-        # it uses up the load time limit and the loading screen passes unseen.
-        if sys.platform == "win32":
+        # On Windows and on macOS below 11 (where ocr.py uses EasyOCR) loading the text engine can take
+        # most of a minute. Left to the join loop's first read, it uses up the load time limit and the
+        # loading screen passes unseen.
+        if sys.platform == "win32" or ocr.mac_version < (10, 16):
             ocr.loadOcrEngine()
 
         # Retry each configured private server in failover order, then use a
