@@ -23,6 +23,7 @@ from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import settingsManager
+from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 
@@ -211,6 +212,8 @@ TAD_ALT_SYNC_HELP_TEXT = (
     "`?set FieldName1 <field>` - Set the alt's first configured field slot.\n"
     "`?set AltGatherSettings <json>` - Apply the host's Default Alt Field gather preset.\n"
     "`?start` - Start the alt macro after its field is updated.\n"
+    "`?buff <gummyball|boost> <on|off>` - Fuzzy hosts only: the host's buff state, used by hotbar slots set to Use When Main: Gummyball or Main: Field Boost. "
+    "Repeated while active and dropped by the alt after 90 seconds of silence.\n"
     "`?help` - Show this TAD compatibility help.\n\n"
     "These compatibility commands are accepted only from Discord webhook messages. "
     "TAD Alt Sync sends them in the order `?stop`, `?set`, then `?start`; Fuzzy must receive the field authorization before starting. "
@@ -231,6 +234,10 @@ def parse_tad_alt_sync_command(content: str):
         return "start", None
     if lowered == "?stop":
         return "stop", None
+
+    buff_parts = lowered.split()
+    if len(buff_parts) == 3 and buff_parts[0] == "?buff" and buff_parts[2] in ("on", "off"):
+        return "set_buff_state", (buff_parts[1], buff_parts[2] == "on")
 
     prefix = "?set fieldname1 "
     if lowered.startswith(prefix):
@@ -854,6 +861,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if action == "start":
                 if run.value == 3:
                     run.value = 1
+                return
+            if action == "set_buff_state":
+                record_alt_buff_state(*value)
                 return
             if action == "set_field_1":
                 valid_fields = settingsManager.loadFields()

@@ -233,6 +233,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'tad_alt_glitter_extend_enabled': False,
  'tad_alt_glitter_slot': 1,
  'tad_alt_buff_bar_boost': 'off',
+ 'tad_alt_buff_state_sync': False,
  'account_role': 'solo',
  'field_alt_webhook': '',
  'main_boosted_field': '',

@@ -294,7 +294,8 @@ class EventDetectionMixin:
 
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
-        if not self.setdat.get("ping_gummyball", False) or self.status.value == "rejoining":
+        ping = self.setdat.get("ping_gummyball", False)
+        if self.status.value == "rejoining" or not (ping or self.tadAltSync.buff_states_enabled()):
             return
         level = self.detectGummyballLevel(self.captureBuffBand())
         now = time.time()
@@ -302,9 +303,18 @@ class EventDetectionMixin:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
-                self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+                if ping:
+                    self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
+
+    def syncAltBuffStates(self):
+        """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
+        if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
+            return
+        states = {"gummyball": self.gummyballLevel is not None, "boost": self.tadAltSync.current_field is not None}
+        #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
+        threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
     def detectGummyballLevel(self, screen):
         """Returns "9x", "8x" or None. 9x is checked first."""
