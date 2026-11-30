@@ -47,26 +47,13 @@ def _promptAccessibility(ax):
         if options:
             cf.CFRelease(options)
 
-def grantsAreSettingsOnly():
-    """macOS 27.3+ no longer shows permission prompts or adds apps to the Accessibility and Screen Recording
-    lists on request. Screen Recording must be added by hand with + and Accessibility is no longer a list
-    apps can be added to. Uses sysctl because Python 3.9 builds can report macOS 27 as 10.16."""
-    try:
-        out = subprocess.run(["sysctl", "-n", "kern.osproductversion"], capture_output=True, text=True, timeout=5).stdout
-        return tuple(int(part) for part in out.strip().split(".")[:2]) >= (27, 3)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
-
 def missingPermissions():
-    """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped.
-    On macOS 27.3+ Accessibility is not gated here, since it can't be requested; the mouse-move check
-    when the macro starts reports it if Terminal really can't send input."""
+    """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
     missing = []
-    settingsOnly = grantsAreSettingsOnly()
     try:
         ax = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
         ax.AXIsProcessTrusted.restype = ctypes.c_bool
-        if not settingsOnly and not ax.AXIsProcessTrusted():
+        if not ax.AXIsProcessTrusted():
             missing.append("Accessibility")
             try:
                 _promptAccessibility(ax)
@@ -84,7 +71,7 @@ def missingPermissions():
         if preflight is not None:
             preflight.restype = ctypes.c_bool
             granted = bool(preflight())
-        if not granted and request is not None and not settingsOnly:
+        if not granted and request is not None:
             # Preflight never prompts. Requesting also adds Terminal to the Screen Recording list.
             request.restype = ctypes.c_bool
             granted = bool(request())
@@ -186,7 +173,16 @@ def getWindowSize(windowName):
 def enterRobloxFullscreen():
     """Make a windowed Roblox fullscreen so its title bar is gone and screen coordinates start at the top of the game."""
     import Quartz
-    import ApplicationServices as AX
+    try:
+        # HIServices exposes the same AX API without pulling in CoreText, which Mojave venvs
+        # created before install_dependencies.command added pyobjc-framework-CoreText lack.
+        import HIServices as AX
+    except ImportError:
+        try:
+            import ApplicationServices as AX
+        except ImportError:
+            print("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
+            return
     # The pid comes from the live window list. NSWorkspace's list goes stale in the macro's child process.
     for win in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
         if f'{win.get(Quartz.kCGWindowOwnerName, "")} {win.get(Quartz.kCGWindowName, "")}'.strip() == "Roblox Roblox":
