@@ -47,13 +47,26 @@ def _promptAccessibility(ax):
         if options:
             cf.CFRelease(options)
 
+def grantsAreSettingsOnly():
+    """macOS 27.3+ no longer shows permission prompts or adds apps to the Accessibility and Screen Recording
+    lists on request. Screen Recording must be added by hand with + and Accessibility is no longer a list
+    apps can be added to. Uses sysctl because Python 3.9 builds can report macOS 27 as 10.16."""
+    try:
+        out = subprocess.run(["sysctl", "-n", "kern.osproductversion"], capture_output=True, text=True, timeout=5).stdout
+        return tuple(int(part) for part in out.strip().split(".")[:2]) >= (27, 3)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
 def missingPermissions():
-    """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
+    """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped.
+    On macOS 27.3+ Accessibility is not gated here, since it can't be requested; the mouse-move check
+    when the macro starts reports it if Terminal really can't send input."""
     missing = []
+    settingsOnly = grantsAreSettingsOnly()
     try:
         ax = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
         ax.AXIsProcessTrusted.restype = ctypes.c_bool
-        if not ax.AXIsProcessTrusted():
+        if not settingsOnly and not ax.AXIsProcessTrusted():
             missing.append("Accessibility")
             try:
                 _promptAccessibility(ax)
@@ -71,7 +84,7 @@ def missingPermissions():
         if preflight is not None:
             preflight.restype = ctypes.c_bool
             granted = bool(preflight())
-        if not granted and request is not None:
+        if not granted and request is not None and not settingsOnly:
             # Preflight never prompts. Requesting also adds Terminal to the Screen Recording list.
             request.restype = ctypes.c_bool
             granted = bool(request())
