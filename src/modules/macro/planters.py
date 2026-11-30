@@ -3,6 +3,7 @@ import numpy as np
 import os
 import re
 import threading
+from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
@@ -23,8 +24,18 @@ def hasPlanterCountMessage(text, planter, signs):
     target = compactText(planter)
     if "planter" not in target:
         target += "planter"
-    for match in re.finditer(rf"[{re.escape(signs)}]\s*1", text):
-        if compactText(text[match.end():]).startswith(target):
+    # EasyOCR at 1x can read the sign as ~/= and the 1 as l/I, and can get one
+    # letter of the planter name wrong. Accept those without loosening the name.
+    minRatio = (len(target) - 1) / len(target)
+    for match in re.finditer(rf"[{re.escape(signs)}~=]\s*[1lI]", text):
+        after = compactText(text[match.end():])
+        #a multi-digit count ("-10") would otherwise let its last digit pose as the one allowed typo
+        if after[:1].isdigit():
+            continue
+        if after.startswith(target):
+            return True
+        candidate = after[:len(target)]
+        if candidate and SequenceMatcher(None, candidate, target).ratio() >= minRatio:
             return True
     return False
 
