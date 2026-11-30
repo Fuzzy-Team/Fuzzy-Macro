@@ -67,6 +67,7 @@ def vicious_ground_is_night(bgr):
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
 from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
+from modules.misc.sense_patterns import PRECISION_10X, PRECISION_THRESHOLD
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -294,17 +295,32 @@ class EventDetectionMixin:
 
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
-        if not self.setdat.get("ping_gummyball", False) or self.status.value == "rejoining":
+        ping = self.setdat.get("ping_gummyball", False)
+        sound = self.soundAlerts.enabled(self.setdat, "gummyball")
+        if not (ping or sound) or self.status.value == "rejoining":
             return
-        level = self.detectGummyballLevel(self.captureBuffBand())
+        screen = self.captureBuffBand()
+        level = self.detectGummyballLevel(screen)
         now = time.time()
+        if sound:
+            minLevel = int(str(self.setdat.get("sound_alert_gummyball_level", "8x"))[0])
+            self.soundAlerts.update(self.setdat, "gummyball", None if screen is None or not screen.size else bool(level and int(level[0]) >= minLevel))
         if level:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
-                self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+                if ping:
+                    self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
+
+    def scanPrecisionBuff(self):
+        """Play the Precision sound while the 10x stack is up."""
+        if not self.soundAlerts.enabled(self.setdat, "precision") or self.status.value == "rejoining":
+            return
+        screen = self.captureBuffBand()
+        seen = None if screen is None or not screen.size else locateImageInScreen(PRECISION_10X, screen, PRECISION_THRESHOLD, scales=[1.0]) is not None
+        self.soundAlerts.update(self.setdat, "precision", seen)
 
     def detectGummyballLevel(self, screen):
         """Returns "9x", "8x" or None. 9x is checked first."""

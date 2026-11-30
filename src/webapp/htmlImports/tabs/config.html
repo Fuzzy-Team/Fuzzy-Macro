@@ -647,6 +647,45 @@
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
       ]);
+      const soundAlertSounds = ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink"];
+      const soundAlertSettings = (id, name, buff, extra = []) => [
+        {
+          id: `sound_alert_${id}`,
+          title: `${name} Alert`,
+          desc: `Play a sound on this Mac when ${buff}. Only plays while the macro is running`,
+          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+        },
+        ...extra,
+        {
+          id: `sound_alert_${id}_repeat`,
+          title: `${name} Repeat`,
+          desc: "Repeat the sound every 5 seconds while the buff is up. Off plays it once until the buff has been gone for 16 seconds",
+          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+        },
+        {
+          id: `sound_alert_${id}_sound`,
+          title: `${name} Sound`,
+          desc: "The macOS system sound to play",
+          type: { name: "dropdown", data: soundAlertSounds, triggerFunction: saveGeneralTriggerFunction },
+        },
+      ];
+      buildStandardContainer(parentOther, "Sound Alerts", "", [
+        ...soundAlertSettings("gummyball", "Gummyball Buff", "the Gummyball buff appears", [
+          {
+            id: "sound_alert_gummyball_level",
+            title: "Gummyball Alert Level",
+            desc: "Play the sound at this Gummyball level or higher",
+            type: { name: "dropdown", data: ["8x", "9x"], triggerFunction: saveGeneralTriggerFunction },
+          },
+        ]),
+        ...soundAlertSettings("precision", "Precision 10x", "the Precision buff reaches 10x"),
+        {
+          id: "sound_alerts_volume",
+          title: "Sound Alert Volume (%)",
+          desc: "How loud the alert sounds are, from 0 to 100",
+          type: { name: "textbox", inputType: "int", triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
       buildStandardContainer(parentOther, "Appearance", "", [
         {
           id: "top_nav",
