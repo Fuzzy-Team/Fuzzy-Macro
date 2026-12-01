@@ -251,7 +251,10 @@ class RejoinMixin:
         keepOpen = keepOpen or nightOnly
         if not keepOpen and appManager.isAppOpen("roblox"):
             self.logger.webhook("", "Closing Roblox before rejoining", "dark brown")
-            appManager.closeApp("Roblox")
+            try:
+                appManager.closeApp("Roblox")
+            except RuntimeError as exc:
+                print(f"Could not close Roblox: {exc}")
             time.sleep(3)
             if is_stopped():
                 return self._finish_rejoin(False)
