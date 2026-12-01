@@ -145,7 +145,8 @@ elif [ "$chip" = 'i386' ]; then
 	else 
 		python_ver="3.7"
 		python_link="/www.python.org/ftp/python/3.7.9/python-3.7.9-macosx10.9.pkg"
-		constraints=$'numpy<2\npyobjc-core<10.0\npyobjc<10.0'
+		# urllib3 2.x needs OpenSSL 1.1.1+, and python.org's Python 3.7.0 to 3.7.3 ship 1.1.0.
+		constraints=$'numpy<2\npyobjc-core<10.0\npyobjc<10.0\nurllib3<2'
 	fi
 fi
 
@@ -329,15 +330,20 @@ def main():
     # change working directory to the default SSL directory
     os.chdir(openssl_dir)
     relpath_to_certifi_cafile = os.path.relpath(certifi.where())
-    print(" -- removing any existing file or link")
     try:
-        os.remove(openssl_cafile)
-    except FileNotFoundError:
-        pass
-    print(" -- creating symlink to certifi certificate bundle")
-    os.symlink(relpath_to_certifi_cafile, openssl_cafile)
-    print(" -- setting permissions")
-    os.chmod(openssl_cafile, STAT_0o775)
+        print(" -- removing any existing file or link")
+        try:
+            os.remove(openssl_cafile)
+        except FileNotFoundError:
+            pass
+        print(" -- creating symlink to certifi certificate bundle")
+        os.symlink(relpath_to_certifi_cafile, openssl_cafile)
+        print(" -- setting permissions")
+        os.chmod(openssl_cafile, STAT_0o775)
+    except PermissionError:
+        # Python's OpenSSL folder can be owned by root. run_macro.command points
+        # SSL_CERT_FILE at certifi, so the macro does not need this link.
+        print(" -- no permission to write there, skipping (run_macro.command uses certifi directly)")
     print(" -- update complete")
 
 if __name__ == '__main__':
