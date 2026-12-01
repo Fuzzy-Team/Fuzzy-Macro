@@ -736,11 +736,18 @@ class CollectiblesMixin:
                     else:
                         broadcast_to_field_alts(self.setdat, REVERT_DISLIKED)
                     extendFieldBooster = self.setdat.get("field_booster_glitter_extend_enabled", False)
-                    self.tadAltSync.sync_to_boost(
-                        boostedField,
-                        extend_with_glitter=False if extendFieldBooster else None,
-                        extension_duration=15 * 60 if extendFieldBooster else 0,
-                    )
+                    #on a thread because moving the alts waits over 10s, which would waste the start of the
+                    #main's booster and stall the walk into the boosted field.
+                    threading.Thread(
+                        target=self.tadAltSync.sync_to_boost,
+                        args=(boostedField,),
+                        kwargs={
+                            "extend_with_glitter": False if extendFieldBooster else None,
+                            "extension_duration": 15 * 60 if extendFieldBooster else 0,
+                        },
+                        name="tad-alt-sync-boost",
+                        daemon=True,
+                    ).start()
                     if extendFieldBooster:
                         self.scheduleFieldBoosterGlitterExtension()
                 else:
