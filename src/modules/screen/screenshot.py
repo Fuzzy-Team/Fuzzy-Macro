@@ -141,7 +141,8 @@ def benchmarkMSS():
 
 #returns a rgba pillow screenshot
 def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
-    if virtual_display.active():
+    heartbeat()
+    if virtual_display.active() or usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
     with mss.mss() as sct:
         monitor = {"left": int(x), "top": int(y), "width": int(mw if w is None else w), "height": int(mh if h is None else h)}
