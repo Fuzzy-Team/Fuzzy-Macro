@@ -317,17 +317,22 @@ def runLogged(target, *args):
 class webhookQueue:
     def __init__(self):
         self.queue = queue.Queue()
-        self.worker_thread = threading.Thread(target=self._process_queue, daemon=True)
-        self.worker_thread.start()
+        self._lock = threading.Lock()
+        self.worker_thread = None
 
     def _process_queue(self):
         while True:
-            # Wait for a message from the queue
-            data = self.queue.get()
-            if data is None:
-                self.queue.task_done()
-                print("Webhook queue stopped.")
-                break
+            with self._lock:
+                try:
+                    data = self.queue.get_nowait()
+                except queue.Empty:
+                    self.worker_thread = None
+                    break
+                if data is None:
+                    self.queue.task_done()
+                    self.worker_thread = None
+                    print("Webhook queue stopped.")
+                    break
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
@@ -344,7 +349,11 @@ class webhookQueue:
                 self.queue.task_done()
 
     def add_to_queue(self, data):
-        self.queue.put(data)
+        with self._lock:
+            self.queue.put(data)
+            if self.worker_thread is None or not self.worker_thread.is_alive():
+                self.worker_thread = threading.Thread(target=self._process_queue, daemon=True)
+                self.worker_thread.start()
 
 class log:
     # The bot process is the only reader of discordMessageQueue. With bot delivery
