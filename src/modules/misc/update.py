@@ -776,8 +776,15 @@ def delete_backup_if_pending(destination=None):
     if destination is not None:
         paths_to_check.append(destination)
     cwd = os.getcwd()
-    root = cwd.replace("/src", "")
+    # Windows starts the macro from <root>\src, where a "/src" suffix never matches,
+    # so drop a trailing "src" component by name on every platform.
+    root = os.path.dirname(cwd) if os.path.basename(cwd).lower() == "src" else cwd
     paths_to_check.extend([cwd, root])
+    # The launch directory is not always the install root (run_macro.bat cds into src).
+    try:
+        paths_to_check.append(_installation_root())
+    except OSError:
+        pass
     checked = set()
     for base in paths_to_check:
         if not base or base in checked:
