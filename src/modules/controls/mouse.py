@@ -115,5 +115,32 @@ def getPos():
     return virtual_display.to_local(*pag.position())
 
 def dragTo(x, y, duration=0.6, button="left"):
-    x, y = virtual_display.to_global(x, y)
-    pag.dragTo(x, y, duration, button=button)
+    # Post the press and release through the shared helpers so they carry the macOS 27
+    # click state and the Windows move report, and still release the button if the move
+    # raises (a corner fail-safe, for example).
+    if button != "left":
+        gx, gy = virtual_display.to_global(x, y)
+        pag.dragTo(gx, gy, duration, button=button)
+        return
+
+    if IS_WINDOWS:
+        # a press while Roblox has no window would land on whatever is in front
+        if robloxWindowGone():
+            return
+        mouseDown()
+        try:
+            moveTo(x, y, duration)
+        finally:
+            mouseUp()
+        return
+
+    # Resolve the target before pressing: a display error must not click the source item.
+    gx, gy = virtual_display.to_global(x, y)
+    mouseDown()
+    try:
+        # pyautogui posts kCGEventLeftMouseDragged on macOS; skip its own down/up so the
+        # helpers stay the only press/release. It also moves the cursor itself, so no
+        # pynputMouse.position write is needed (pynput reads NSEvent's live position).
+        pag.dragTo(gx, gy, duration, button="left", mouseDownUp=False)
+    finally:
+        mouseUp()
