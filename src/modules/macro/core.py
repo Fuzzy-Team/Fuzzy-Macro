@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import sys
 import threading
 import traceback
@@ -9,6 +10,7 @@ import modules.controls.mouse as mouse
 import modules.logging.log as logModule
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import (
     raise_if_interrupted,
@@ -54,6 +56,24 @@ from modules.macro.badges import BadgeMixin
 from modules.macro.afb import AFBMixin
 
 
+DEFAULT_MOVESPEED = DEFAULT_GENERAL_SETTINGS["movespeed"]
+
+
+def _normalizeMovespeed(value):
+    """Use the default when a blank, zero, or non-numeric movespeed would break walking."""
+    if isinstance(value, bool):
+        return DEFAULT_MOVESPEED
+    try:
+        # A huge int raises OverflowError on conversion; a guard must not leak it.
+        magnitude = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_MOVESPEED
+    if not math.isfinite(magnitude) or magnitude <= 0:
+        return DEFAULT_MOVESPEED
+    # Keep a valid int/float as saved; only legacy string values need converting.
+    return value if isinstance(value, (int, float)) else magnitude
+
+
 class macro(
     ShiftLockMixin,
     EventDetectionMixin,
@@ -94,6 +114,7 @@ class macro(
         # tasks can change setdat for one pass, so keep the loaded copy apart
         self._loadedProfile = profile
         self.setdat = copy.deepcopy(profile["settings"])
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
         self.fieldSettings = copy.deepcopy(profile["fields"])
         self._reportedProfileProblems = []
 
@@ -209,6 +230,7 @@ class macro(
         profile = settingsManager.loadMacroProfile()
         # Start every pass from the saved settings so quest overrides do not carry over.
         self.setdat = copy.deepcopy(profile["settings"])
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
