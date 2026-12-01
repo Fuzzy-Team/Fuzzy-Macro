@@ -1697,16 +1697,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             normalized[fieldName] = getDecayedDegradationEntry(fieldName, defaultNow=now)
                         fieldDegradation = normalized
 
-                    def saveAutoPlanterData():
-                        data = {
-                            "planters": planterData,
-                            "nectar_last_field": nectarLastFields,
-                            "gather": gatherFlag,
-                            "field_degradation": fieldDegradation
-                        }
-                        settingsManager.saveUserJson("auto_planters.json", data)
-                        updateGUI.value = 1
-
                     def getPlanterRanking(field, planterName):
                         for planterObj in macroModule.autoPlanterRankings.get(field, []):
                             if planterObj["name"] == planterName:
@@ -1751,6 +1741,47 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     planterData = [normalizeAutoPlanterSlot(slot) for slot in planterData[:3]]
                     while len(planterData) < 3:
                         planterData.append(emptyAutoPlanterSlot())
+                    diskPlantersSnapshot = [dict(slot) for slot in planterData]
+
+                    def syncAutoPlanterStateFromDisk():
+                        """Adopt concurrent GUI/Discord gather toggles and clears of slots the macro has not touched."""
+                        nonlocal gatherFlag
+                        try:
+                            with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
+                                latestData = json.load(f)
+                        except (OSError, ValueError, TypeError):
+                            return
+                        if not isinstance(latestData, dict):
+                            return
+                        # Only adopt a real bool; a missing or stringified flag must not clobber it
+                        if isinstance(latestData.get("gather"), bool):
+                            gatherFlag = latestData["gather"]
+                        latestPlanters = latestData.get("planters")
+                        if not isinstance(latestPlanters, list):
+                            return
+                        for idx in range(len(planterData)):
+                            if idx >= len(latestPlanters) or idx >= len(diskPlantersSnapshot):
+                                continue
+                            if not isinstance(latestPlanters[idx], dict):
+                                continue
+                            if planterData[idx] == diskPlantersSnapshot[idx]:
+                                # Normalize so a partial or underscore-form slot written by the
+                                # GUI still has every key the harvest/placement loops index.
+                                planterData[idx] = normalizeAutoPlanterSlot(latestPlanters[idx])
+                                diskPlantersSnapshot[idx] = dict(planterData[idx])
+
+                    def saveAutoPlanterData():
+                        syncAutoPlanterStateFromDisk()
+                        data = {
+                            "planters": planterData,
+                            "nectar_last_field": nectarLastFields,
+                            "gather": gatherFlag,
+                            "field_degradation": fieldDegradation
+                        }
+                        settingsManager.saveUserJson("auto_planters.json", data)
+                        diskPlantersSnapshot[:] = [dict(slot) for slot in planterData]
+                        updateGUI.value = 1
+
                     for nectarName in macroModule.nectarNames:
                         nectarLastFields.setdefault(nectarName, "")
 
@@ -1950,6 +1981,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "updated_at": time.time()
                         }
 
+                    syncAutoPlanterStateFromDisk()
                     planterSlotsToHarvest = []
                     if macro.setdat["auto_planters_collect_auto"]:
                         for nectarName in macroModule.nectarNames:
@@ -1989,8 +2021,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                     planterSlotsToHarvest = sorted(set(planterSlotsToHarvest))
                     for slot in planterSlotsToHarvest:
+                        syncAutoPlanterStateFromDisk()
                         planter = planterData[slot]
-                        if not planter["planter"]:
+                        if not planter.get("planter") or not planter.get("field"):
                             continue
                         if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True, resetAfter=False):
                             bonusLoot.trackHarvest(planter["planter"], planter["field"], bonusLoot.fullyGrown(
@@ -2012,6 +2045,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     blockedPlanters = set()
                     gameFull = False
 
+                    syncAutoPlanterStateFromDisk()
                     # Planter drops claim open slots first and grow fully
                     openSlots = [idx for idx, planter in enumerate(planterData) if not planter["planter"]]
                     plantersPlaced = sum(bool(planter["planter"]) for planter in planterData)
@@ -2030,7 +2064,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # the rest of the auto path names planters as the rankings do: "red clay"
                         blockedPlanters.update(name.replace("_", " ") for name in lockedPlanters)
                         for planterName, field in bonusPicks:
-                            slot = next(idx for idx, planter in enumerate(planterData) if not planter["planter"])
+                            syncAutoPlanterStateFromDisk()
+                            plantersPlaced = sum(bool(planter["planter"]) for planter in planterData)
+                            if plantersPlaced >= maxAllowedPlanters:
+                                break
+                            # A concurrent clear can free slots, but a concurrent placement can also
+                            # take the last one, so never let next() raise StopIteration here.
+                            slot = next((idx for idx, planter in enumerate(planterData) if not planter["planter"]), None)
+                            if slot is None:
+                                break
                             macro.logger.webhook("", f"Planting {planterName.replace('_', ' ').title()} in {field.title()} for a planter drop", "dark brown")
                             rankedName = planterName.replace("_", " ")
                             macro.lastPlanterPlacementFailure = None
@@ -2180,6 +2222,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return bestScore, bestPlacements
 
                     while not gameFull:
+                        syncAutoPlanterStateFromDisk()
                         plantersPlaced = sum(bool(planter["planter"]) for planter in planterData)
                         if plantersPlaced >= maxAllowedPlanters:
                             break
