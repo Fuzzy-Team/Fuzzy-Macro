@@ -160,7 +160,26 @@ def convertCall(statement):
     if name == "sleep":
         return [f"sleep(({args[0]}) / 1000)"]
     if name == "nm_camerarotation":
-        return [f"for _ in range({args[1]}):", f"\tself.keyboard.press({rotationKeys[args[0].strip(chr(34))]})"]
+        direction = args[0].strip() if args else ""
+        if not direction:
+            raise ValueError(f"Invalid nm_cameraRotation call: {statement}")
+        # Natro's nm_cameraRotation(dir, times := 1) presses once when times is omitted, and a
+        # trailing comma (nm_cameraRotation("left",)) leaves an empty second argument.
+        times = args[1].strip() if len(args) > 1 and args[1].strip() else None
+        quoted = len(direction) >= 2 and direction[0] == direction[-1] and direction[0] in ('"', "'")
+        if quoted:
+            key = rotationKeys.get(direction[1:-1].lower())
+            if key is None:
+                raise ValueError(f"Invalid nm_cameraRotation direction: {statement}")
+        else:
+            # A variable can hold a direction ("left") or an already-resolved key (rotleft, which is
+            # ","), so resolve it at runtime and fall back to the value itself.
+            key = (f'{{"left": rotleft, "right": rotright, "up": rotup, "down": rotdown}}'
+                   f".get(str({direction}).lower(), {direction})")
+        press = f"self.keyboard.press({key})"
+        if times is None:
+            return [press]
+        return [f"for _ in range({times}):", f"\t{press}"]
     #keys are split on spaces too, so a missing comma between two keys still holds both
     keys = " ".join(args[1:]).split()
     return ([f"self.keyboard.keyDown({key}, False)" for key in keys]
