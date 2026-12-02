@@ -1738,11 +1738,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if current_task in queue_order:
             return current_task
 
+        current_task_slug = current_task.lower().replace(" ", "_")
+        if current_task_slug in queue_order:
+            return current_task_slug
+
         if current_task.startswith("planter_") and "planters" in queue_order:
             return "planters"
 
         if current_task.startswith("travelling_"):
-            travelling_target = current_task.replace("travelling_", "")
+            travelling_target = current_task_slug.replace("travelling_", "")
             gather_candidate = f"gather_{travelling_target}"
             if gather_candidate in queue_order:
                 return gather_candidate
