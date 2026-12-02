@@ -1359,6 +1359,8 @@ class QuestMixin:
         observedStatuses = ["unknown"] * len(objectives)
         observedRemaining = [None] * len(objectives)
 
+        titleScreenRows = set()  # objective rows already drawn on the title's screen
+
         def observeRow(index, text, status, fullRow=True):
             """Record a row's status and return the objective it belongs to, or None when it could not be told."""
             if not fullRow:
@@ -1375,6 +1377,10 @@ class QuestMixin:
             if progress:
                 done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
                 observedRemaining[row] = max(0, total - done)
+            if index is not None:
+                # A call carrying the panel's position comes from the title's screen;
+                # rows read below it pass index=None.
+                titleScreenRows.add(row)
             return row
 
         def screensBelowTitle():
@@ -1594,7 +1600,11 @@ class QuestMixin:
             if rowsRead:
                 # Only the quest log of the title's screen, then each row read below it once, in order.
                 screenOriginal = screenOriginal[:findLogEnd(screenOriginal) or screenOriginal.shape[0]]
-            for _, (pixels, status) in sorted(rowsRead.items()):
+            for objectiveRow, (pixels, status) in sorted(rowsRead.items()):
+                if objectiveRow in titleScreenRows:
+                    # Already drawn on the title's screen: stacking the scrolled copy
+                    # is what duplicated this row in latest-quest.png.
+                    continue
                 color = (0, 255, 0) if status == "complete" else (0, 0, 255)
                 row = np.full((pixels.shape[0], screenOriginal.shape[1], 3), 255, np.uint8)
                 row[:, :pixels.shape[1]] = pixels[:, :screenOriginal.shape[1]]
