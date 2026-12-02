@@ -935,6 +935,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         def scanAndClaim():
             """Returns the badge's state after claiming, or None if it can't be read."""
             info = macro.findBadge(badgeId, keepBadgeMenuOpen=True)
+            if info is None:
+                return
             beforeTier = info["tier"]
             if info["status"] == "claimable":
                 info = macro.claimBadgeReward(badgeId, info)
