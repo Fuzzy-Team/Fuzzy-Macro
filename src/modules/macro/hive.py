@@ -129,12 +129,14 @@ class HiveMixin:
                 if not convertBalloon:
                     blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                     try:
-                        convertBalloon = float(blessing) >= float(self.setdat.get("convert_balloon_min_blessing", 0))
+                        blessingVal = float(blessing)
+                        convertBalloon = blessingVal > 0 and blessingVal >= float(self.setdat.get("convert_balloon_min_blessing", 0))
                     except (TypeError, ValueError):
                         # An unreadable stack leaves conversion to the timer.
                         convertBalloon = False
 
             convertedBackpack = False
+            backpackEmptySince = None
             timedOut = False
             balloonStartHoney = 0
             balloonBlessing = "0"
@@ -218,36 +220,47 @@ class HiveMixin:
 
                 #check if backpack is done
                 if not convertedBackpack:
+                    backpack = 0
                     for _ in range(4):
                         backpack = self.getBackpack()
-                        if backpack: break #continue converting
+                        if backpack: break #stop checking this iteration
+                    if backpack:
+                        # A colour gap can read as empty for a moment; discard any
+                        # empty-window evidence and start the check again next iteration.
+                        backpackEmptySince = None
+                        balloonStartHoney = 0
                     else:
-                        #backpack is done converting, now convert balloon
-                        convertedBackpack = True
-                        if not convertBalloon: break
-                        # Backpack honey is already counted, so the rise from here is the balloon's.
-                        # getBackpack reads 0 for colours outside its narrow windows as well as for an
-                        # empty backpack, and the honey counter can still be rolling up the backpack's
-                        # honey, so check the bar for a moment and keep the highest reading. A single
-                        # reading taken on a bad frame hands the rest of the backpack's honey to the
-                        # balloon and reports far more than it made.
-                        balloonStartHoney = self.getHoney()
-                        for _ in range(3):
-                            time.sleep(0.25)
-                            if self.getBackpack():
-                                convertedBackpack = False
-                                break
-                            balloonStartHoney = max(balloonStartHoney, self.getHoney())
-                        if not convertedBackpack:
-                            continue
-                        # Those readings can all lose the same leading digits, so hold the start at
-                        # the balance from before the conversion: the balloon cannot have begun
-                        # below the level the conversion started from. A start of 0 means every
-                        # read failed, and the line stays out rather than report a guessed number.
-                        if balloonStartHoney:
-                            balloonStartHoney = max(balloonStartHoney, honeyAtConvertStart)
-                        balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                        self.logger.webhook("", "Converting Balloon", "light blue")
+                        if not convertBalloon:
+                            convertedBackpack = True
+                            break
+                        # getBackpack reads 0 for the last <5% and for colour gaps. Wait for
+                        # that tail and the last bee flights to roll into the honey counter,
+                        # and for the hive prompt to confirm that a balloon is actually running.
+                        # No honey is sampled during the wait: an OCR spike in any one of those
+                        # reads would raise every later end read below it. The start is taken
+                        # once, when the balloon is confirmed.
+                        if "stop" not in text and "making" not in text:
+                            # The convert prompt is inactive, so the five-second wait starts again.
+                            backpackEmptySince = None
+                        elif backpackEmptySince is None:
+                            backpackEmptySince = time.time()
+                        if backpackEmptySince is not None and time.time() - backpackEmptySince >= 5.0 and ("stop" in text or "making" in text):
+                            convertedBackpack = True
+                            # Honey only rises while converting, so keep the middle of the reads
+                            # at or above the balance from before the conversion: lower reads lost
+                            # a digit, and the middle drops a lone extra-digit spike. A start of
+                            # 0 means every read failed, and the line stays out rather than report
+                            # a guessed number.
+                            startReadings = []
+                            for i in range(3):
+                                if i:
+                                    time.sleep(0.15)
+                                honey = self.getHoney()
+                                if honey and honey >= honeyAtConvertStart:
+                                    startReadings.append(honey)
+                            balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
+                            balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                            self.logger.webhook("", "Converting Balloon", "light blue")
 
                 # Check for conversion timeout
                 max_convert_time = self.setdat.get("max_convert_time", 5)
