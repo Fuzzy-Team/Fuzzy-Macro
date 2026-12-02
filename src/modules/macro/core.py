@@ -4,6 +4,7 @@ import math
 import sys
 import threading
 import traceback
+import ctypes
 import time as raw_time
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
@@ -498,16 +499,61 @@ class macro(
                 print(traceback.format_exc())
             raw_time.sleep(1)
 
+    def _hasUnscaledMacNotch(self):
+        if sys.platform != "darwin" or virtual_display.active():
+            return False
+
+        def _displayHasUnshieldedNotch():
+            try:
+                from AppKit import NSScreen
+                screen = NSScreen.mainScreen()
+                if (
+                    screen is None
+                    or not screen.respondsToSelector_("safeAreaInsets")
+                    or float(screen.safeAreaInsets().top) <= 0.0
+                ):
+                    return False
+            except (AttributeError, ImportError):
+                # AppKit is unavailable, so let the screenshot make the call.
+                return True
+
+            try:
+                import Quartz
+                sky = ctypes.CDLL("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight")
+                safeAperture = sky.SLSDisplayIsSafeAperture
+                safeAperture.argtypes = [ctypes.c_uint32]
+                safeAperture.restype = ctypes.c_bool
+                if safeAperture(Quartz.CGMainDisplayID()):
+                    return False
+            except (
+                OSError,
+                AttributeError,
+                ImportError,
+                TypeError,
+                ValueError,
+                ctypes.ArgumentError,
+            ):
+                pass
+            return True
+
+        def _topStripIsBlack():
+            topScreen = mssScreenshot(0, 0, max(1, int(self.robloxWindow.mw)), 2)
+            return topScreen.convert("L").getextrema() == (0, 0)
+
+        if not (_displayHasUnshieldedNotch() and _topStripIsBlack()):
+            return False
+
+        time.sleep(0.5)
+        if is_stopped():
+            return False
+        self.setRobloxWindowInfo(setYOffset=False)
+        return _displayHasUnshieldedNotch() and _topStripIsBlack()
+
     def startDetect(self):
         #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
-        #check roblox scaling
-        #this is done by checking if all pixels at the top of the screen are black
-        topScreen = mssScreenshot(0, 0, self.robloxWindow.mw, 2)
-        extrema = topScreen.convert("L").getextrema()
-        #all are black. Only the macOS notch scaling does this.
-        if sys.platform == "darwin" and extrema == (0, 0):
+        if self._hasUnscaledMacNotch():
             messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera"', title='Roblox scaling')
         time.sleep(1)
         self.moveMouseToDefault()
@@ -561,14 +607,10 @@ class macro(
                         self.run.value = 0
                     return False
             else:
-                if virtual_display.active():
-                    self.setRobloxWindowInfo()
-                    self.startDetect()
-                else:
-                    self.startDetect()
-                    if is_stopped():
-                        return False
-                    self.setRobloxWindowInfo()
+                self.setRobloxWindowInfo()
+                self.startDetect()
+                if is_stopped():
+                    return False
         if is_stopped():
             return False
     
