@@ -1558,7 +1558,7 @@ class QuestMixin:
         if objectivePanels:
             # A petal card can carry one row the catalog does not (the running total),
             # so allow one panel beyond the catalog. Identity still comes from text.
-            for i, panel in enumerate(objectivePanels[:len(objectives) + 1]):
+            for i, panel in enumerate(objectivePanels[:len(objectives) + (1 if hasPetalObjectives else 0)]):
                 x, y, w, h = panel["bbox"]
                 textImg = Image.fromarray(screen[y:y+h, x:x+w])
                 textChunk = []
