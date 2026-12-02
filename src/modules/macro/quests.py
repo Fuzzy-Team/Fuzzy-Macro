@@ -449,7 +449,11 @@ class QuestMixin:
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
-        self.questObservations[questGiver] = None
+        # A captured-screen read is passive: wiping the observation here throws away
+        # the live read handleQuest just recorded, so runQuestGathers loses the quest
+        # and loops back to the hive forever.
+        if questScreens is None:
+            self.questObservations[questGiver] = None
         #map quest giver to a shorthand form for ocr searching
         questGiverShort = {
             "polar bear": "polar",
