@@ -2751,7 +2751,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if current_task_id in enabled_tasks:
                     current_index = enabled_tasks.index(current_task_id)
                     next_task_id = enabled_tasks[(current_index + 1) % len(enabled_tasks)]
-                else:
+                elif str(current_task_raw).strip().lower() in ("", "none"):
+                    # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
                     next_task_id = enabled_tasks[0]
 
             mode_label = {
