@@ -93,6 +93,11 @@ def isFieldlessPetalTotal(text):
     return ("petal" in words or "petals" in words) and not words & PETAL_FIELD_WORDS
 
 
+def isPetalPool(actions):
+    """True when every row is a bloom-petal field (or the running total); only that catalog may absent rows."""
+    return bool(actions) and all(action.startswith("gatherpetal_") or action == "petaltotal" for action in actions)
+
+
 def extract_gather_field(action):
     kind, _, target = action.partition("_")
     return target.replace("_", " ") if kind in ("gather", "gathergoo", "gatherpetal") else None
@@ -132,7 +137,8 @@ class QuestMixin:
         # Rows the read never identified are not work: keep them out of the observation
         # so gathering is not sent to a field that may not even be on the card.
         identified = [row for row, status in enumerate(statuses) if status in ("complete", "incomplete")]
-        keep = identified or list(range(len(actions)))
+        petalQuest = isPetalPool(actions)
+        keep = identified if petalQuest and identified else list(range(len(actions)))
         actions = list(actions)
         # A field-less petal total stays the only blocker while its own count is short,
         # but once every field row is done it must keep one field row alive or the macro
@@ -147,7 +153,7 @@ class QuestMixin:
         # Build with the full lists so every objective's catalog row index, and hence its
         # (giver, title, row) id, stays stable for deferred/attempted/short bookkeeping.
         observations = make_quest_objectives(giver, title, actions, statuses, remaining)
-        if identified:
+        if petalQuest and identified:
             observations = [observations[row] for row in identified]
         self.questObservations[giver] = observations
         # A fresh read replaces what we counted ourselves.
@@ -1687,7 +1693,7 @@ class QuestMixin:
         # a subset; every other quest has mandatory rows that must never be absented.
         # Require a real card-end signal, every full panel identified, a read petaltotal
         # and at least one identified field row before dropping unread candidates.
-        petalCandidates = all(action.startswith("gatherpetal_") or action == "petaltotal" for action in objectives)
+        petalCandidates = isPetalPool(objectives)
         totalSeen = ("petaltotal" in objectives
                      and observedStatuses[objectives.index("petaltotal")] in ("complete", "incomplete"))
         fieldSeen = any(action.startswith("gatherpetal_") and status in ("complete", "incomplete")
