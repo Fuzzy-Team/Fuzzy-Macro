@@ -1341,7 +1341,6 @@ class QuestMixin:
             pass
 
         objectives = list(quest_data[questGiver][questTitle])
-        hasPetalObjectives = any(action.startswith("gatherpetal_") for action in objectives)
         maxObjectiveScanHeight = int(((len(objectives) * 110) + 60) * self.robloxWindow.multi)
 
         #merge the texts into chunks. Using those chunks, compare it with the known objectives
@@ -1442,7 +1441,7 @@ class QuestMixin:
             matches = [row for row, action in enumerate(objectives) if objective_matches_text(action, text)]
             if len(matches) == 1:
                 row = matches[0]
-            elif hasPetalObjectives and isFieldlessPetalTotal(text):
+            elif isPetalPool(objectives) and isFieldlessPetalTotal(text):
                 # The quest's running-petal total is not in the catalog; give it its
                 # own non-gathering row so its status is neither lost nor credited
                 # to a field the card does not have.
@@ -1451,9 +1450,9 @@ class QuestMixin:
                     observedStatuses.append("unknown")
                     observedRemaining.append(None)
                 row = objectives.index("petaltotal")
-            elif not hasPetalObjectives and index is not None and len(objectivePanels) >= len(objectives):
-                # Keep the old positional fallback for every non-petal quest: one OCR
-                # misread must not leave a row unread and hold up the hand-in.
+            elif not isPetalPool(objectives) and index is not None and len(objectivePanels) >= len(objectives):
+                # Keep the old positional fallback for every non-petal-pool card: one
+                # OCR misread must not leave a row unread and hold up the hand-in.
                 row = index
             else:
                 return None
@@ -1564,7 +1563,7 @@ class QuestMixin:
         if objectivePanels:
             # A petal card can carry one row the catalog does not (the running total),
             # so allow one panel beyond the catalog. Identity still comes from text.
-            for i, panel in enumerate(objectivePanels[:len(objectives) + (1 if hasPetalObjectives else 0)]):
+            for i, panel in enumerate(objectivePanels[:len(objectives) + (1 if isPetalPool(objectives) else 0)]):
                 x, y, w, h = panel["bbox"]
                 textImg = Image.fromarray(screen[y:y+h, x:x+w])
                 textChunk = []
@@ -1580,7 +1579,7 @@ class QuestMixin:
                 # the position when every panel was detected).
                 matchedRows = [row for row, action in enumerate(objectives) if objective_matches_text(action, completionText)]
                 panelRow = matchedRows[0] if len(matchedRows) == 1 else (
-                    i if not matchedRows and not hasPetalObjectives and len(objectivePanels) >= len(objectives) else None)
+                    i if not matchedRows and not isPetalPool(objectives) and len(objectivePanels) >= len(objectives) else None)
                 objectiveData = objectives[panelRow].split("_") if panelRow is not None else []
                 if objectiveData and objectiveData[0] == "feed":
                     amount = 0
