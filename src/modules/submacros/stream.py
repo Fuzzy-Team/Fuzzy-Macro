@@ -22,6 +22,9 @@ class cloudflaredStream:
         self.publicURL = None
         self.cfProc = None
         self.cfToken = None
+        # Guards the tunnel lifecycle (streaming, cfToken, cfProc, publicURL) so a
+        # stop() cannot interleave with a launch or with URL publication.
+        self._cfLock = threading.Lock()
         self.target_fps = 60
         self.last_frame_time = 0
         self.frame_count = 0
@@ -524,9 +527,13 @@ class cloudflaredStream:
             # short-circuit on the stale streaming flag instead of retrying.
             if self.serverThread is threading.current_thread():
                 print(f"Stream server could not start: {error}")
-                self.streaming = False
-                self.publicURL = None
-                self._clearStreamURLFile()
+                with self._cfLock:
+                    self.streaming = False
+                    if self.serverThread is threading.current_thread():
+                        self.serverThread = None
+                    proc = self._retireTunnelLocked()
+                # Nothing can consume the tunnel's stdout now, so retire it too.
+                self._terminateProc(proc)
     
     def isCloudflaredInstalled(self):
         return self.cloudflaredPath
@@ -535,54 +542,97 @@ class cloudflaredStream:
         time.sleep(2)
         # stop(), a newer start(), or a server thread that reset the stream after
         # failing to bind cancels this launch
-        if self.cfToken is not token or not self.streaming:
+        with self._cfLock:
+            cancelled = self.cfToken is not token or not self.streaming
+        if cancelled:
             return
         if not self.cloudflaredPath:
             print("Cloudflare tunnel unavailable: cloudflared binary not found, skipping")
             return
         print("Launching Cloudflare tunnel")
-        proc = self.cfProc = subprocess.Popen(
+        proc = subprocess.Popen(
             [self.cloudflaredPath, "tunnel", "--url", "http://localhost:8081"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True
         )
         
+        with self._cfLock:
+            # stop() can run while Popen is spawning, before cfProc is registered;
+            # it saw None and returned, so retire this process here. Never reset the
+            # token or the URL: they may already belong to a replacement start().
+            stale = not self.streaming or self.cfToken is not token
+            if not stale:
+                self.cfProc = proc
+        if stale:
+            self._terminateProc(proc)
+            return
+
         #extract the cloudflare link
         # keep reading after the URL is found so cloudflared never blocks on a full pipe
-        for line in proc.stdout:
-            if not self.publicURL:
+        try:
+            for line in proc.stdout:
+                with self._cfLock:
+                    if not self.streaming or self.cfToken is not token or self.cfProc is not proc:
+                        break
+                    published = bool(self.publicURL)
+                if published:
+                    continue
                 match = re.search(r"https://[a-zA-Z0-9\-]+\.trycloudflare\.com", line)
-                if match:
-                    url = match.group()
-                    print("Cloudflare URL:", url)
+                if not match:
+                    continue
+                url = match.group()
+                # The ownership check and the publication share _cfLock with stop(),
+                # so a stop landing here either suppresses this URL or removes it
+                # afterwards. A retired tunnel's URL is never republished.
+                with self._cfLock:
+                    if (not self.streaming or self.cfToken is not token
+                            or self.cfProc is not proc or self.publicURL):
+                        continue
                     self.publicURL = url
-                    # Write stream URL to file for Discord bot
-                    try:
-                        import os
-                        stream_url_file = os.path.join(os.path.dirname(__file__), '..', '..', 'stream_url.txt')
-                        with open(stream_url_file, 'w') as f:
-                            f.write(url)
-                    except Exception as e:
-                        print(f"Failed to write stream URL to file: {e}")
+                    self._writeStreamURLFile(url)
+                print("Cloudflare URL:", url)
+        finally:
+            # Every exit path retires the local child, so cloudflared is never left
+            # running without a reader.
+            with self._cfLock:
+                if self.cfProc is proc:
+                    self.cfProc = None
+                    self.publicURL = None
+                    self._clearStreamURLFile()
+            self._terminateProc(proc)
 
-        # cloudflared exited on its own, so the tunnel is gone
-        if self.cfProc is proc:
-            self.publicURL = None
-            self._clearStreamURLFile()
+    @staticmethod
+    def _terminateProc(proc):
+        """Stop one Popen. Called without _cfLock: proc.wait can block for seconds."""
+        if not proc:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
-    def _stopCloudflared(self):
+    def _retireTunnelLocked(self):
+        """Invalidate the current tunnel; the caller reaps the returned proc outside _cfLock."""
         self.cfToken = None
         self.publicURL = None
         proc = self.cfProc
         self.cfProc = None
-        if proc:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        self._clearStreamURLFile()
+        return proc
+
+    def _writeStreamURLFile(self, url):
+        try:
+            stream_url_file = os.path.join(os.path.dirname(__file__), '..', '..', 'stream_url.txt')
+            with open(stream_url_file, 'w') as f:
+                f.write(url)
+        except OSError as e:
+            print(f"Failed to write stream URL to file: {e}")
 
     def _clearStreamURLFile(self):
         try:
@@ -594,8 +644,16 @@ class cloudflaredStream:
 
     def start(self, resolution=1.0):
         self.resolution = resolution
-        self.streaming = True
-        self.restart_count = 0
+        with self._cfLock:
+            self.streaming = True
+            self.restart_count = 0
+            # Retire an earlier tunnel and claim this start's token atomically. A
+            # later start replaces the token, so this start's worker cancels instead
+            # of tearing down the newer tunnel.
+            oldProc = self._retireTunnelLocked()
+            self.cfToken = object()
+            token = self.cfToken
+        self._terminateProc(oldProc)
 
         #start the server thread if not already running
         if not self.serverThread or not self.serverThread.is_alive():
@@ -604,27 +662,29 @@ class cloudflaredStream:
             print(f"Stream started on http://localhost:8081 (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
-        self._stopCloudflared()
         if not self.cloudflaredPath:
+            with self._cfLock:
+                if self.cfToken is token:
+                    self.cfToken = None
             print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works)")
             return
-        self.cfToken = object()
-        threading.Thread(target=self._run_cloudflared, args=(self.cfToken,), daemon=True).start()
+        threading.Thread(target=self._run_cloudflared, args=(token,), daemon=True).start()
 
     def stop(self):
-        was_streaming = self.streaming
-        # Flip the flag and wake parked /video_feed generators before announcing the
-        # stop, so they exit at once instead of printing their ending line in a
-        # delayed burst after "Stream stopped."
-        self.streaming = False
+        with self._cfLock:
+            was_streaming = self.streaming
+            # Flip the flag and retire this tunnel under the same lock as the
+            # launch/publication path. A newer start() landing during the capture
+            # join below owns a different token/proc and must survive this stop.
+            self.streaming = False
+            proc = self._retireTunnelLocked()
+        # Wake parked /video_feed generators before announcing the stop, so they exit
+        # at once instead of printing their ending line in a delayed burst.
         with self.frame_condition:
             self.frame_condition.notify_all()
-        self.publicURL = None
 
         if was_streaming:
             print("Stream stopped.")
-
-        self._clearStreamURLFile()
         
         #stop the capture thread
         # read once: the thread clears capture_thread itself when the last viewer leaves
@@ -632,7 +692,7 @@ class cloudflaredStream:
         if thread and thread.is_alive():
             thread.join(timeout=1.0)
         
-        self._stopCloudflared()
+        self._terminateProc(proc)
         
         #clear frame buffer
         with self.frame_condition:
