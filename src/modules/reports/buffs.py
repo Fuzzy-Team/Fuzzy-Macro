@@ -368,7 +368,8 @@ class BuffDetector():
         if xOffset is None:
             xOffset = -16 * scale
         cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
-        cropY = 0
+        # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
+        cropY = max(0, height - self.buffSize - 2)
         tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
         if tile.size == 0:
             return "0"
