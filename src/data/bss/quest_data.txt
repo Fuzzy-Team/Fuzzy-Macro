@@ -91,7 +91,7 @@ kill_2_werewolf
 gather_cactus
 
 -mashed blooms
-gatherpetal_pumpkin
+gather_pumpkin
 gatherpetal_dandelion
 gatherpetal_bamboo
 kill_1_spider
