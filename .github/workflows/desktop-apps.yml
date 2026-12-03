@@ -28,13 +28,14 @@ jobs:
       - name: Open the app and close its window
         run: |
           open "build/macos-${{ matrix.arch }}/Fuzzy Macro.app"
+          # The GUI listens on a port from 8000 to 8099, which tells the page apart from model downloads
           for i in $(seq 1 180); do
             macro=$(pgrep -f "Contents/MacOS/Fuzzy Macro$" || true)
-            if [ -n "$macro" ] && lsof -nP -a -p "$macro" -iTCP -sTCP:ESTABLISHED >/dev/null 2>&1; then break; fi
+            if [ -n "$macro" ] && lsof -nP -a -p "$macro" -iTCP:8000-8099 -sTCP:ESTABLISHED >/dev/null 2>&1; then break; fi
             sleep 1
           done
           cat ~/Library/Logs/"Fuzzy Macro"/app.log || true
-          lsof -nP -a -p "$macro" -iTCP -sTCP:ESTABLISHED >/dev/null 2>&1 || { echo "The window never connected"; exit 1; }
+          lsof -nP -a -p "$macro" -iTCP:8000-8099 -sTCP:ESTABLISHED >/dev/null 2>&1 || { echo "The window never connected"; exit 1; }
           pkill -f "Resources/window.py"
           for i in $(seq 1 30); do
             kill -0 "$macro" 2>/dev/null || exit 0
@@ -61,7 +62,7 @@ jobs:
           $connected = $false
           for ($i = 0; $i -lt 240 -and -not $connected; $i++) {
             Start-Sleep 1
-            $connected = [bool](Get-NetTCPConnection -OwningProcess $macro.Id -State Established -ErrorAction SilentlyContinue)
+            $connected = [bool](Get-NetTCPConnection -OwningProcess $macro.Id -State Established -LocalPort (8000..8099) -ErrorAction SilentlyContinue)
           }
           Get-Content "$env:LOCALAPPDATA\Fuzzy Macro\Logs\app.log" -ErrorAction SilentlyContinue
           if (-not $connected) { throw "The window never connected" }
