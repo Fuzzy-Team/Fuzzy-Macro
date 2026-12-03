@@ -91,9 +91,9 @@ class MobMixin:
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
-            self.enableShiftLock()
+            # Damage mode leaves shift lock as found: live tests chased Mondo better
+            # with it off than with the enable/disable pair.
             result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
-            self.disableShiftLock()
             if is_stopped():
                 self.clear_task_status()
                 return False
