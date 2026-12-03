@@ -5,7 +5,8 @@
 #   packaging/macos/build.sh x86_64    # Intel, macOS 12+
 #
 # Needs the Xcode command-line tools. Either CPU builds on an Apple Silicon or Intel Mac.
-# The result is dist/Fuzzy-Macro-<version>-macOS-<cpu>.zip, signed ad hoc.
+# The results are dist/Fuzzy-Macro-<version>-macOS-<cpu>.zip and .pkg, an installer that puts the
+# app in Applications. The app is signed ad hoc and the installer is unsigned.
 set -euo pipefail
 
 ARCH="${1:?usage: build.sh arm64|x86_64}"
@@ -17,9 +18,10 @@ OUT="$ROOT/build/macos-$ARCH"
 PYTHON_RELEASE="20261201"
 PYTHON_VERSION="3.12.16"
 case "$ARCH" in
-    arm64)  TRIPLE="aarch64-apple-darwin"; MIN_MACOS="13.0"; PLATFORM="macosx_13_0_arm64"
+    # HOSTS: the Macs the installer accepts. Apple Silicon runs the Intel app through Rosetta.
+    arm64)  TRIPLE="aarch64-apple-darwin"; MIN_MACOS="13.0"; PLATFORM="macosx_13_0_arm64"; HOSTS="arm64"
             SHA256="0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2" ;;
-    x86_64) TRIPLE="x86_64-apple-darwin";  MIN_MACOS="12.0"; PLATFORM="macosx_12_0_x86_64"
+    x86_64) TRIPLE="x86_64-apple-darwin";  MIN_MACOS="12.0"; PLATFORM="macosx_12_0_x86_64"; HOSTS="x86_64,arm64"
             SHA256="5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e" ;;
     *) echo "Unknown CPU $ARCH, use arm64 or x86_64" >&2; exit 1 ;;
 esac
@@ -147,3 +149,37 @@ ZIP="$ROOT/dist/Fuzzy-Macro-$VERSION-macOS-$ARCH.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 echo "Built $ZIP"
+
+# The installer always puts the app in Applications, even when another copy of it (like this
+# build) is elsewhere on the Mac, and refuses Macs the app can't run on.
+STAGE="$OUT/pkg-root"
+rm -rf "$STAGE" "$OUT/app.pkg"
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/Fuzzy Macro.app"
+pkgbuild --analyze --root "$STAGE" "$OUT/component.plist" >/dev/null
+plutil -replace 0.BundleIsRelocatable -bool NO "$OUT/component.plist"
+pkgbuild --quiet --root "$STAGE" --component-plist "$OUT/component.plist" --install-location /Applications \
+    --identifier com.fuzzyteam.fuzzymacro --version "$VERSION" "$OUT/app.pkg"
+cat > "$OUT/distribution.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Fuzzy Macro</title>
+    <options customize="never" require-scripts="false" hostArchitectures="$HOSTS"/>
+    <domains enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="$MIN_MACOS"/></allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="app" visible="false">
+        <pkg-ref id="com.fuzzyteam.fuzzymacro"/>
+    </choice>
+    <pkg-ref id="com.fuzzyteam.fuzzymacro" version="$VERSION" onConclusion="none">app.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+PKG="$ROOT/dist/Fuzzy-Macro-$VERSION-macOS-$ARCH.pkg"
+rm -f "$PKG"
+productbuild --quiet --distribution "$OUT/distribution.xml" --package-path "$OUT" "$PKG"
+rm -rf "$STAGE" "$OUT/app.pkg" "$OUT/component.plist" "$OUT/distribution.xml"
+echo "Built $PKG"

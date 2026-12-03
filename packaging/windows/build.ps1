@@ -2,8 +2,9 @@
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 #
-# Needs git and Visual Studio or its Build Tools with the C++ workload. The result is
-# dist\Fuzzy-Macro-<version>-Windows-x64.zip, holding a "Fuzzy Macro" folder with Fuzzy Macro.exe.
+# Needs git, Visual Studio or its Build Tools with the C++ workload, and Inno Setup 6. The results
+# are dist\Fuzzy-Macro-<version>-Windows-x64.zip, holding a "Fuzzy Macro" folder with
+# Fuzzy Macro.exe, and the installer dist\Fuzzy-Macro-<version>-Windows-x64-Setup.exe.
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -92,7 +93,7 @@ try {
 }
 Invoke-Checked tar -xf "$Out\macro.tar" -C "$Res\macro"
 Set-Content -NoNewline "$Res\build.txt" $Build
-Remove-Item "$Out\macro.tar", "$Out\files.txt", "$Out\compile.bat", "$Out\app.rc", "$Out\app.res", "$Out\launcher.obj", $Icon
+Remove-Item "$Out\macro.tar", "$Out\files.txt", "$Out\compile.bat", "$Out\app.rc", "$Out\app.res", "$Out\launcher.obj"
 
 $Version = (Get-Content "$Root\src\webapp\version.txt" -Raw).Trim()
 New-Item -ItemType Directory -Force "$Root\dist" | Out-Null
@@ -100,3 +101,11 @@ $Zip = "$Root\dist\Fuzzy-Macro-$Version-Windows-x64.zip"
 if (Test-Path $Zip) { Remove-Item $Zip }
 Invoke-Checked tar -a -cf $Zip -C $Out "Fuzzy Macro"
 Write-Host "Built $Zip"
+
+Write-Host "Building the installer"
+$Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+if (-not $Iscc) { $Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+if (-not (Test-Path $Iscc)) { throw "Inno Setup 6 is not installed" }
+Invoke-Checked $Iscc /Q "/DAppDir=$AppDir" "/DIcon=$Icon" "/DVersion=$Version" "/DOutputDir=$Root\dist" "$Here\installer.iss"
+Remove-Item $Icon
+Write-Host "Built $Root\dist\Fuzzy-Macro-$Version-Windows-x64-Setup.exe"
