@@ -91,9 +91,13 @@ class MobMixin:
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
-            self.enableShiftLock()
+            # The fight aims at screen-space health bar positions and moves the cursor while the left
+            # button is held, and Roblox turns cursor movement into camera movement under Shift Lock.
+            # So the branch makes sure an inherited lock is off instead of turning one on.
+            self.ensure_shift_lock_off("Mondo damage start")
             result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
-            self.keyboard.press("shift")
+            # #623 assumed the lock above was turned on; with no lock turned on, only turn off one that is on.
+            self.ensure_shift_lock_off("Mondo damage end")
             if is_stopped():
                 self.clear_task_status()
                 return False
