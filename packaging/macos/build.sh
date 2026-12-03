@@ -32,6 +32,8 @@ PACKAGES=(
     discord.py aiohttp==3.10.5 mss==9.0.1
     "opencv-python-headless<4.11" ocrmac pyobjc-framework-CoreML "pyobjc-framework-ColorSync<12.0"
     pyobjc-framework-ApplicationServices
+    # The app's own window (window.py), not part of install_dependencies.command
+    pyobjc-framework-WebKit
 )
 
 # Download a standalone Python, checked against its published SHA-256.
@@ -62,7 +64,8 @@ HOST_PY="$HOST/python/bin/python3"
 
 APP="$OUT/Fuzzy Macro.app"
 RES="$APP/Contents/Resources"
-rm -rf "$OUT"
+# Only the build output, so a Finder window open on the folder does not break the build
+rm -rf "$APP" "$OUT/wheels"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 tar -xzf "$(python_dir "$TRIPLE" "$SHA256")" -C "$RES"
 SITE="$RES/python/lib/python3.12/site-packages"
@@ -92,7 +95,7 @@ clang -arch "$ARCH" -mmacosx-version-min="$MIN_MACOS" -O2 \
 rm -rf "$RES/python/bin" "$RES/python/include" "$RES/python/share" "$RES/python/lib/pkgconfig"
 
 echo "Copying the macro's files"
-cp "$HERE/bootstrap.py" "$RES/"
+cp "$HERE/bootstrap.py" "$HERE/window.py" "$RES/"
 mkdir -p "$RES/macro"
 (cd "$ROOT" && git ls-files -z | xargs -0 tar -cf - | tar -xf - -C "$RES/macro")
 # A new build id makes the app copy its files into Application Support again.

@@ -68,6 +68,7 @@ def main():
     log_to_file()
     install_files()
     os.environ["FUZZY_MACRO_APP"] = "1"
+    os.environ["FUZZY_MACRO_WINDOW"] = os.path.join(RESOURCES, "window.py")
     if "SSL_CERT_FILE" not in os.environ:
         import certifi
         os.environ["SSL_CERT_FILE"] = certifi.where()
