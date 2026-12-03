@@ -45,9 +45,18 @@ if __name__ == "__main__":
     except Exception:
         pass
 
+    # Download missing AI models without holding up the window. A feature that needs a model
+    # still being downloaded waits for it (modelManager.ensure_missing_models).
+    def downloadMissingModels():
+        try:
+            ensure_missing_supported_models()
+        except Exception as exc:
+            print(f"[models] Could not download missing models: {exc}")
+
     try:
+        import threading
         from modules.misc.modelManager import ensure_missing_supported_models
-        ensure_missing_supported_models()
+        threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
     except Exception:
         pass
 

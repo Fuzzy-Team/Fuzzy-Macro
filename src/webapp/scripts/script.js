@@ -154,7 +154,33 @@ async function startUpdate() {
   }
 }
 
+// Show model downloads in the update progress bar. A real update takes over the bar.
+let showingModelProgress = false;
+async function showModelDownloadProgress() {
+  const updateBtn = document.getElementById("update-btn");
+  if (updateBtn && updateBtn.classList.contains("active")) return;
+  let state = null;
+  try {
+    state = await eel.getModelDownloadProgress()();
+  } catch (e) {
+    return;
+  }
+  const progress = document.getElementById("update-progress");
+  if (!state) {
+    if (showingModelProgress && progress) progress.classList.add("d-none");
+    showingModelProgress = false;
+    return;
+  }
+  const [done, total] = state;
+  showingModelProgress = true;
+  progress.classList.remove("d-none");
+  document.getElementById("update-progress-bar").style.width = `${total ? (100 * done) / total : 100}%`;
+  document.getElementById("update-progress-label").textContent = `Downloading models (${done}/${total})`;
+  document.getElementById("update-progress-percent").textContent = `${total ? Math.round((100 * done) / total) : 100}%`;
+}
+
 document.addEventListener("DOMContentLoaded", function () {
+  if (window.eel) setInterval(showModelDownloadProgress, 1000);
   // Check for updates on startup (with a small delay to ensure eel is ready)
   setTimeout(() => {
     checkForUpdatesOnStartup();

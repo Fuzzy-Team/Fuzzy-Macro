@@ -23,6 +23,34 @@ except ImportError:  # Windows
     import msvcrt
 
 
+@contextmanager
+def fileLock(lock_path, timeout=None):
+    """Hold an exclusive lock on lock_path, shared by every thread and process. On Windows, give up
+    after timeout seconds; None waits as long as it takes."""
+    with open(lock_path, "a+") as lock_file:
+        if fcntl is not None:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        else:
+            lock_file.seek(0)
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while True:  # LK_LOCK only retries once a second, so poll instead
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if deadline is not None and time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.01)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            else:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def replaceFile(source, destination):
     """os.replace that waits out a reader holding the destination open, which Windows refuses to replace."""
     for attempt in range(20):
@@ -542,29 +570,8 @@ class MacroProfileStore:
     def _file_lock(self, profile):
         profile_dir = self._profile_dir(profile)
         os.makedirs(profile_dir, exist_ok=True)
-        lock_path = os.path.join(profile_dir, ".macro_profile.lock")
-        with open(lock_path, "a+") as lock_file:
-            if fcntl is not None:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            else:
-                lock_file.seek(0)
-                deadline = time.monotonic() + 30
-                while True:  # LK_LOCK only retries once a second, so poll instead
-                    try:
-                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        if time.monotonic() > deadline:
-                            raise
-                        time.sleep(0.01)
-            try:
-                yield
-            finally:
-                if fcntl is not None:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-                else:
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        with fileLock(os.path.join(profile_dir, ".macro_profile.lock"), timeout=30):
+            yield
 
     def _write_file(self, path, data, fields=False, changed=None):
         if fields:
