@@ -15,7 +15,7 @@ from modules.controls.sleep import HANG_FILE, INTERRUPT_NONE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.misc import messageBox
 from modules.misc.ColorProfile import DisplayColorProfile
-from modules.misc.appManager import getWindowSize, missingPermissions
+from modules.misc.appManager import PERMISSION_APP, getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
@@ -662,9 +662,10 @@ def runApp(macroTarget):
             missingPerms = missingPermissions()
             if missingPerms:
                 names = " and ".join(missingPerms)
-                text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
+                restart = "Fuzzy Macro" if PERMISSION_APP != "Terminal" else "Terminal and the macro"
+                text = f"{PERMISSION_APP} does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable {PERMISSION_APP} in each, then restart {restart}."
                 if "Accessibility" in missingPerms:
-                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
+                    text += f"\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow {PERMISSION_APP} under System & App Protection Override instead: add {PERMISSION_APP} there, then add Roblox.app in its sheet and set it to At Any Time."
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
                 run.value = 3

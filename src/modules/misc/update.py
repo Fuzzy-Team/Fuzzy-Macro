@@ -824,6 +824,8 @@ def delete_backup_if_pending(destination=None):
 
 def _run_install_script(destination):
     """Start the platform's dependency installer detached and silent. Fails silently."""
+    if os.environ.get("FUZZY_MACRO_APP"):
+        return  # Fuzzy Macro.app carries its own libraries; a newer app brings new ones.
     try:
         import subprocess
         if sys.platform == "win32":

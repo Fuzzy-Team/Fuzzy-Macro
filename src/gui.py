@@ -1638,8 +1638,15 @@ def launch():
         openInDefaultBrowser()
         return
 
+    chromeArgs = ["--incognito", f"--app={start_url}"]
     try:
-        eel.start('index.html', mode = "chrome", app_mode = True, block = False, port=port, cmdline_args=["--incognito", f"--app={start_url}"])
+        chromePath = eel.chrome.find_path()
+        if os.environ.get("FUZZY_MACRO_APP") and chromePath and ".app/" in chromePath:
+            # macOS blocks Chrome from its own profile when Fuzzy Macro.app starts it as a child, so let macOS start it
+            chromeApp = chromePath.split(".app/")[0] + ".app"
+            eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=["open", "-n", "-a", chromeApp, "--args"] + chromeArgs)
+        else:
+            eel.start('index.html', mode = "chrome", app_mode = True, block = False, port=port, cmdline_args=chromeArgs)
     except EnvironmentError:
         print("Chrome/Chromium could not be found. Opening in default browser...")
         openInDefaultBrowser()

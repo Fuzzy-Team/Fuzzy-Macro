@@ -6,6 +6,8 @@ import time
 import pyautogui as pag
 from modules.screen import virtual_display
 IS_WINDOWS = sys.platform == "win32"
+# macOS grants permissions to the app that started the macro: Fuzzy Macro.app, or Terminal for the script install.
+PERMISSION_APP = "Fuzzy Macro" if os.environ.get("FUZZY_MACRO_APP") else "Terminal"
 if not IS_WINDOWS:
     from AppKit import NSWorkspace
 mw,mh = pag.size()
@@ -61,7 +63,7 @@ def useSessionEventTap():
     _darwin.kCGHIDEventTap = Quartz.kCGSessionEventTap
 
 def missingPermissions():
-    """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
+    """Names of the macOS permissions PERMISSION_APP still needs. An API missing on an older macOS is skipped."""
     missing = []
     try:
         ax = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")

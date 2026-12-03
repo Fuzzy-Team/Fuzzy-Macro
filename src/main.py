@@ -11,6 +11,10 @@ if sys.platform == "win32":
 
 
 def exitForMissingDependencies(message):
+    if os.environ.get("FUZZY_MACRO_APP"):
+        # The app's libraries are fixed, so code that needs new ones needs a newer app.
+        messageBox.msgBox(title="Update Fuzzy Macro", text="This version of the macro needs a newer Fuzzy Macro app. Download the latest app from the Fuzzy Macro releases page.")
+        sys.exit(0)
     windows = sys.platform == "win32"
     script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "install_dependencies.bat" if windows else "install_dependencies.command"))
     try:
