@@ -95,7 +95,7 @@ clang -arch "$ARCH" -mmacosx-version-min="$MIN_MACOS" -O2 \
 rm -rf "$RES/python/bin" "$RES/python/include" "$RES/python/share" "$RES/python/lib/pkgconfig"
 
 echo "Copying the macro's files"
-cp "$HERE/bootstrap.py" "$HERE/window.py" "$RES/"
+cp "$ROOT/packaging/bootstrap.py" "$HERE/window.py" "$RES/"
 mkdir -p "$RES/macro"
 (cd "$ROOT" && git ls-files -z | xargs -0 tar -cf - | tar -xf - -C "$RES/macro")
 # A new build id makes the app copy its files into Application Support again.

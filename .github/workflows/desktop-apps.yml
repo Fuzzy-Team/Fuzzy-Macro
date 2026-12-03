@@ -1,0 +1,75 @@
+# Builds the Mac and Windows apps, then checks each one starts, opens its window and quits when
+# the window closes. It runs when the packaging changes, or from the Actions tab; the zips are
+# attached to the run.
+name: Desktop apps
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/desktop-apps.yml"
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: packaging/macos/build.sh ${{ matrix.arch }}
+      - name: Open the app and close its window
+        run: |
+          open "build/macos-${{ matrix.arch }}/Fuzzy Macro.app"
+          for i in $(seq 1 180); do
+            macro=$(pgrep -f "Contents/MacOS/Fuzzy Macro$" || true)
+            if [ -n "$macro" ] && lsof -nP -a -p "$macro" -iTCP -sTCP:ESTABLISHED >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          cat ~/Library/Logs/"Fuzzy Macro"/app.log || true
+          lsof -nP -a -p "$macro" -iTCP -sTCP:ESTABLISHED >/dev/null 2>&1 || { echo "The window never connected"; exit 1; }
+          pkill -f "Resources/window.py"
+          for i in $(seq 1 30); do
+            kill -0 "$macro" 2>/dev/null || exit 0
+            sleep 1
+          done
+          echo "The macro kept running after its window closed"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fuzzy-Macro-macOS-${{ matrix.arch }}
+          path: dist/*.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: packaging\windows\build.ps1
+      - name: Open the app and close its window
+        shell: pwsh
+        run: |
+          $macro = Start-Process "build\windows\Fuzzy Macro\Fuzzy Macro.exe" -PassThru
+          $connected = $false
+          for ($i = 0; $i -lt 240 -and -not $connected; $i++) {
+            Start-Sleep 1
+            $connected = [bool](Get-NetTCPConnection -OwningProcess $macro.Id -State Established -ErrorAction SilentlyContinue)
+          }
+          Get-Content "$env:LOCALAPPDATA\Fuzzy Macro\Logs\app.log" -ErrorAction SilentlyContinue
+          if (-not $connected) { throw "The window never connected" }
+          if (-not (Get-Process msedgewebview2 -ErrorAction SilentlyContinue)) { throw "The page opened outside the app window" }
+          $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*window.py*" }
+          Stop-Process -Id $window.ProcessId
+          if (-not $macro.WaitForExit(30000)) { throw "The macro kept running after its window closed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fuzzy-Macro-Windows-x64
+          path: dist/*.zip
