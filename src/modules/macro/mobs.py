@@ -93,6 +93,7 @@ class MobMixin:
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
             self.enableShiftLock()
             result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
+            self.keyboard.press("shift")
             if is_stopped():
                 self.clear_task_status()
                 return False
@@ -174,6 +175,7 @@ class MobMixin:
                         self.keyboard.walk("s",0.20)
                         self.keyboard.walk("a",2.65)
             else:
+                self.keyboard.press("shift")
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
@@ -203,6 +205,7 @@ class MobMixin:
                         self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
                         time.sleep(0.035) 
                     time.sleep(3) #longer since we are not detecting anything
+                self.keyboard.press("shift")
             else:
                 time.sleep(mondo_buff_wait * 60)
             if is_stopped():
