@@ -1196,6 +1196,12 @@ def getModelStatus():
 
 
 @eel.expose
+def getModelDownloadProgress():
+    """(models finished, models to download) while models are downloading, else None"""
+    return modelManager.download_progress
+
+
+@eel.expose
 def downloadMissingModels(model_names=None):
     """Download all missing supported models, or the named missing models."""
     if not _model_download_lock.acquire(blocking=False):

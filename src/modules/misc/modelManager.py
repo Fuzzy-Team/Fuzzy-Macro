@@ -429,12 +429,20 @@ def ensure_supported_models():
     return {"downloaded": downloaded, "skipped": skipped, "model_dir": MODEL_DIR}
 
 
+# (models finished, models to download) while a download runs, else None. The GUI polls this
+# to fill its progress bar, so the download thread never has to call into the GUI.
+download_progress = None
+
+
 @contextmanager
 def _model_download_progress(total):
+    global download_progress
     width = 0
 
     def update(completed, message):
+        global download_progress
         nonlocal width
+        download_progress = (completed, total)
         filled = 24 * completed // total if total else 24
         line = f"[models] [{'#' * filled}{'-' * (24 - filled)}] {completed}/{total} {message}"
         sys.stdout.write("\r" + line.ljust(width))
@@ -444,6 +452,7 @@ def _model_download_progress(total):
     try:
         yield update
     finally:
+        download_progress = None
         if width:
             sys.stdout.write("\n")
             sys.stdout.flush()
