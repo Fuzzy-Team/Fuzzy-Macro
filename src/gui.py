@@ -1644,7 +1644,14 @@ def launch():
     if appWindow:
         eel.start('index.html', mode=None, block=False, port=port)
         # Started here rather than by eel so the window's errors reach the macro's log
-        subprocess.Popen([sys.executable, appWindow, start_url], stdout=sys.stdout, stderr=sys.stderr)
+        window = subprocess.Popen([sys.executable, appWindow, start_url], stdout=sys.stdout, stderr=sys.stderr)
+
+        # eel quits once the page disconnects, which misses a window closed before its page connected
+        def closeWithWindow():
+            gevent.get_hub().threadpool.apply(window.wait)
+            eel._websocket_close("index.html")
+
+        gevent.spawn(closeWithWindow)
         return
 
     if sys.platform == "darwin" and chromeNeedsNewerMacOS():

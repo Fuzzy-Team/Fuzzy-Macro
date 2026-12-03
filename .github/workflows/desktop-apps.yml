@@ -31,6 +31,8 @@ jobs:
           # The GUI listens on a port from 8000 to 8099, which tells the page apart from model downloads
           for i in $(seq 1 180); do
             macro=$(pgrep -f "Contents/MacOS/Fuzzy Macro$" || true)
+            # The runner's display isn't sRGB, so the macro asks to change it in a popup that holds up the GUI
+            [ -n "$macro" ] && pkill -P "$macro" -x osascript && echo "Closed a startup popup"
             if [ -n "$macro" ] && lsof -nP -a -p "$macro" -iTCP:8000-8099 -sTCP:ESTABLISHED >/dev/null 2>&1; then break; fi
             sleep 1
           done

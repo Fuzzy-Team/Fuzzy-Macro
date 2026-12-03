@@ -20,13 +20,17 @@ SYNCHRONIZE = 0x00100000
 INFINITE = 0xFFFFFFFF
 
 
-def close_with_parent(window):
+def wait_for_parent():
     # A handle opened now keeps pointing at the macro process even if Windows reuses its id later
     kernel32 = ctypes.windll.kernel32
     parent = kernel32.OpenProcess(SYNCHRONIZE, False, os.getppid())
     if parent:
         kernel32.WaitForSingleObject(parent, INFINITE)
-        window.destroy()
+
+
+def close_with_parent(window):
+    wait_for_parent()
+    window.destroy()
 
 
 def main():
@@ -45,3 +49,5 @@ if __name__ == "__main__":
         # Without the WebView2 runtime (some older Windows 10 installs), use the default browser
         print(f"Could not open the app window: {exc}")
         webbrowser.open(URL)
+        # The macro quits when this process ends, so stay until it quits by itself once the tab closes
+        wait_for_parent()
