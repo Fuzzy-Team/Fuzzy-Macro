@@ -27,8 +27,9 @@ from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
 
-# Only JS files expose functions back to Python; skip parsing HTML/text assets at every launch.
-eel.init('webapp', allowed_extensions=['.js'])
+# eel parses every matching file for eel.expose() at launch. Only these two scripts expose
+# functions to Python, so list them here when another script starts calling eel.expose().
+eel.init('webapp', allowed_extensions=['script.js', 'home.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -1460,8 +1461,8 @@ def checkForUpdates():
         # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
-        update_info = updateModule.check_for_updates_silent(update_channel)
-        return update_info
+        # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
+        return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
     except Exception as e:
         print(f"Error checking for updates: {e}")
         return None
