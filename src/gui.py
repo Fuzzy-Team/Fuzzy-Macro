@@ -1642,7 +1642,9 @@ def launch():
     # Fuzzy Macro.app opens the GUI in its own window. The macro quits when that window closes.
     appWindow = os.environ.get("FUZZY_MACRO_WINDOW")
     if appWindow:
-        eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=[sys.executable, appWindow, start_url])
+        eel.start('index.html', mode=None, block=False, port=port)
+        # Started here rather than by eel so the window's errors reach the macro's log
+        subprocess.Popen([sys.executable, appWindow, start_url], stdout=sys.stdout, stderr=sys.stderr)
         return
 
     if sys.platform == "darwin" and chromeNeedsNewerMacOS():

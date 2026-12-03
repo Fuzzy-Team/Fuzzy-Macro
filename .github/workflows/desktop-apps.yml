@@ -35,7 +35,12 @@ jobs:
             sleep 1
           done
           cat ~/Library/Logs/"Fuzzy Macro"/app.log || true
-          lsof -nP -a -p "$macro" -iTCP:8000-8099 -sTCP:ESTABLISHED >/dev/null 2>&1 || { echo "The window never connected"; exit 1; }
+          if ! lsof -nP -a -p "$macro" -iTCP:8000-8099 -sTCP:ESTABLISHED >/dev/null 2>&1; then
+            ps -axo pid,ppid,command | command grep -E "Fuzzy Macro|WebKit" || true
+            lsof -nP -a -p "$macro" -iTCP || true
+            echo "The window never connected"
+            exit 1
+          fi
           pkill -f "Resources/window.py"
           for i in $(seq 1 30); do
             kill -0 "$macro" 2>/dev/null || exit 0
@@ -67,9 +72,13 @@ jobs:
           Get-Content "$env:LOCALAPPDATA\Fuzzy Macro\Logs\app.log" -ErrorAction SilentlyContinue
           if (-not $connected) { throw "The window never connected" }
           if (-not (Get-Process msedgewebview2 -ErrorAction SilentlyContinue)) { throw "The page opened outside the app window" }
-          $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*window.py*" }
-          Stop-Process -Id $window.ProcessId
-          if (-not $macro.WaitForExit(30000)) { throw "The macro kept running after its window closed" }
+          # Close the window as a user would, with its close button
+          $window = Get-CimInstance Win32_Process -Filter "Name = 'Fuzzy Macro.exe'" | Where-Object { $_.CommandLine -like "*window.py*" }
+          if (-not (Get-Process -Id $window.ProcessId).CloseMainWindow()) { throw "Could not close the app window" }
+          if (-not $macro.WaitForExit(30000)) {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -in "Fuzzy Macro.exe", "msedgewebview2.exe" } | Format-Table ProcessId, ParentProcessId, Name -AutoSize
+            throw "The macro kept running after its window closed"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Fuzzy-Macro-Windows-x64
