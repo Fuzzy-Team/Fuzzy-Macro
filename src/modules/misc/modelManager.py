@@ -492,26 +492,30 @@ def ensure_missing_models(model_names):
             continue
         # a large download on a slow connection can take minutes, as can waiting for the app's own download
         pause_hang_watchdog()
-        with _download_lock():
-            if os.path.exists(local_path):
-                skipped.append(model_name)  # the app's background download just finished it
-                continue
-            try:
-                remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-                print(f"[models] Downloading missing {model_name}...")
-                _download_remote_tree(remote_files, model_name, local_path)
-                downloaded.append(model_name)
-            except Exception as exc:
-                print(f"[models] Remote check failed for {model_name}: {exc}")
+        try:
+            with _download_lock():
+                if os.path.exists(local_path):
+                    skipped.append(model_name)  # the app's background download just finished it
+                    continue
                 try:
-                    print(f"[models] Checking repository zip for {model_name}...")
-                    _copy_from_repo_zip(model_name, local_path)
+                    remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
+                    print(f"[models] Downloading missing {model_name}...")
+                    _download_remote_tree(remote_files, model_name, local_path)
                     downloaded.append(model_name)
-                except Exception as zip_exc:
-                    missing_remote.append(model_name)
-                    failures[model_name] = (
-                        f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
-                    )
+                except Exception as exc:
+                    print(f"[models] Remote check failed for {model_name}: {exc}")
+                    try:
+                        print(f"[models] Checking repository zip for {model_name}...")
+                        _copy_from_repo_zip(model_name, local_path)
+                        downloaded.append(model_name)
+                    except Exception as zip_exc:
+                        missing_remote.append(model_name)
+                        failures[model_name] = (
+                            f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
+                        )
+        except OSError as exc:
+            # without the lock another process may be mid-download, so don't download
+            failures[model_name] = f"could not lock the model folder: {exc}"
 
     # Callers can explicitly request the ONNX fallback on macOS.  Do not run
     # the platform cleanup here, as it would delete that fallback before the
