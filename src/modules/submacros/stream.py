@@ -554,7 +554,11 @@ class cloudflaredStream:
             [self.cloudflaredPath, "tunnel", "--url", "http://localhost:8081"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True
+            text=True,
+            # cloudflared's output need not match the console encoding (Windows
+            # especially), and one undecodable byte must not kill the only thread
+            # reading the tunnel.
+            errors="replace"
         )
         
         with self._cfLock:
@@ -570,6 +574,9 @@ class cloudflaredStream:
 
         #extract the cloudflare link
         # keep reading after the URL is found so cloudflared never blocks on a full pipe
+        # Keep the last non-URL lines so a tunnel that dies without a URL can
+        # still show why, instead of leaving "Check terminal" pointing at nothing.
+        tail = deque(maxlen=20)
         try:
             for line in proc.stdout:
                 with self._cfLock:
@@ -580,6 +587,9 @@ class cloudflaredStream:
                     continue
                 match = re.search(r"https://[a-zA-Z0-9\-]+\.trycloudflare\.com", line)
                 if not match:
+                    stripped = line.strip()
+                    if stripped:
+                        tail.append(stripped)
                     continue
                 url = match.group()
                 # The ownership check and the publication share _cfLock with stop(),
@@ -596,11 +606,60 @@ class cloudflaredStream:
             # Every exit path retires the local child, so cloudflared is never left
             # running without a reader.
             with self._cfLock:
+                # Still owning the tunnel here means cloudflared exited on its own:
+                # stop(), a newer start(), and the server-failure reset all retire
+                # it under this lock first, so their runs are never owned.
+                failed = self.cfProc is proc and not self.publicURL
                 if self.cfProc is proc:
                     self.cfProc = None
                     self.publicURL = None
                     self._clearStreamURLFile()
-            self._terminateProc(proc)
+            # poll() is non-blocking and only reaps a child that has already exited,
+            # so after EOF this is cloudflared's own status. It must run before any
+            # terminate: that SIGTERM would replace the real status with -15.
+            exitCode = proc.poll() if failed else None
+            if failed and exitCode is None:
+                # EOF can arrive while the process is still exiting; give it a
+                # bounded chance to report its own code before giving up.
+                try:
+                    exitCode = proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    exitCode = None
+            try:
+                # "Check terminal for more info" only helps if the tunnel's output
+                # is visible. A published URL or a deliberate stop stays silent.
+                if failed:
+                    if exitCode is None:
+                        print("Cloudflare tunnel produced no URL (exit status unavailable)")
+                    else:
+                        print(f"Cloudflare tunnel exited without a URL (exit code {exitCode})")
+                    for line in tail:
+                        self._printTailLine("  " + line)
+            finally:
+                # Always reap the child, even if printing the diagnostic failed.
+                self._terminateProc(proc)
+
+    @staticmethod
+    def _printTailLine(text):
+        """Print one cloudflared line without ever raising on the console.
+
+        errors="replace" can leave U+FFFD in the text, and a cp1252 or ascii
+        console cannot encode it. Escape only the characters that console
+        rejects, so ordinary text stays readable; pythonw's sys.stdout is None
+        and print is already a no-op there.
+        """
+        try:
+            print(text)
+            return
+        except UnicodeEncodeError:
+            pass
+        except (OSError, ValueError):
+            return
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        try:
+            print(text.encode(encoding, "backslashreplace").decode(encoding))
+        except (OSError, ValueError):
+            pass
 
     @staticmethod
     def _terminateProc(proc):
