@@ -376,10 +376,24 @@ class EventDetectionMixin:
         if "guiding" not in text or "star" not in text:
             return
 
+        # readBlueText() joins the feed boxes with no separator, so the whole feed is one
+        # string and a later "+1 Blueberry (from Pine Tree Forest)" was the last field
+        # found. Only the newest star's own message can name the field: it ends at its
+        # Field/Forest or where the next loot line starts. A loot line always starts with
+        # a number and the star message has none, so the number is a safer end than the
+        # "+", which OCR often drops.
+        message = text[text.rfind("guiding"):]
+        amount = re.search(r"\d", message)
+        if amount:
+            message = message[:amount.start()]
+        suffix = re.search(r"(?:field|forest)s?", message)
+        if suffix:
+            message = message[:suffix.end()]
+
         allFields = list(startLocationDimensions.keys())
-        detectedFields = self._extractAFBBoostedFields(text, allFields)
+        detectedFields = self._extractAFBBoostedFields(message, allFields)
         if not detectedFields:
-            normalized = self._normalizeAFBText(text)
+            normalized = self._normalizeAFBText(message)
             detectedFields = [field for field in allFields if self._normalizeAFBText(field) in normalized]
         if not detectedFields:
             return
