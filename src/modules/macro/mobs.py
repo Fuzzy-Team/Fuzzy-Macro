@@ -134,6 +134,7 @@ class MobMixin:
                 self.reset(convert=True)
                 return False
             if is_stopped():
+                self.keyboard.press("shift")   # the loot exits below turn Shift Lock off; a stop returns before them
                 self.clear_task_status()
                 return False
             if result == "defeated":
