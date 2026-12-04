@@ -24,6 +24,9 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 HAYSTACK_W = 349
 HAYSTACK_H = 49
 QUICK_DETECTION_WINDOW_MS = 6000
+# An empty OCR read looks the same as a temporary backend failure, so the same crop is read
+# again after this long instead of caching the failure for the toast's whole life.
+OCR_RETRY_MS = 1000
 BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
 
 # Detection key → display name / category / report icon slug
@@ -72,6 +75,15 @@ def _scale_image(img: Image.Image, scale: int) -> Image.Image:
 BATTLE_POINTS_RE = re.compile(r"\+\s*(\d[\d,]*)\s*Battle\s*Points?", re.IGNORECASE)  # "Point" when it is +1
 
 
+def _compact(text: str) -> str:
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
+# letters-only item name -> ITEM_META key
+ITEM_BY_NAME = {_compact(meta["display"]): key for key, meta in ITEM_META.items()}
+TOAST_RE = re.compile(r"\+\s*(\d[\d,]*)\s*([A-Za-z][A-Za-z \-]*)")
+
+
 class ItemMonitor:
     def __init__(self, robloxWindow):
         self.robloxWindow = robloxWindow
@@ -89,6 +101,7 @@ class ItemMonitor:
         self.item_templates = {}
         self.digit_templates = {}
         self.plus_template = None
+        self._last_ocr_banner = None  # (digest, (key, n) or None, ms) of the last banner read by the OCR fallback
         self._load_templates()
 
     def _scale(self) -> int:
@@ -231,6 +244,45 @@ class ItemMonitor:
             return 0
         return int("".join(str(found[x]) for x in sorted(found)))
 
+    def _read_toast_ocr(self, banner: Image.Image):
+        """Read a banner the templates missed. Returns (key, amount) or None.
+
+        Retina only: the 2x client never matches the shipped 1x templates. An identical crop
+        with a recognized item is not read again, but still refreshes the dedup time, so a
+        toast that fades after 6 s is counted once. An empty read is retried once a second
+        instead of cached for the toast's life, because a temporary OCR failure would
+        otherwise never recover while that toast is visible. Any pixel change re-reads it,
+        so a long-lived toast can cost one OCR call per poll while it changes. The 6 s dedup
+        in _record_detection keeps those re-reads from double counting.
+        """
+        if self._scale() != 2:
+            return None
+        digest = hash(banner.tobytes())
+        read = self._last_ocr_banner
+        if read is not None and read[0] == digest:
+            if read[1]:
+                # The same crop is still on screen: refresh its dedup time instead of reading
+                # it again, so a later fade cannot count the same toast twice.
+                return self._record_detection(*read[1])
+            if time.time() * 1000 - read[2] < OCR_RETRY_MS:
+                return None
+            # The last read of this crop came back empty, which is also what a temporary OCR
+            # failure looks like: read it again rather than lose the toast until it fades.
+        # imported here because the main process imports this module for reports and shouldn't load the OCR models
+        import modules.screen.ocr as ocr
+        text = " ".join(t for _box, (t, _conf) in ocr.ocrRead(banner.convert("RGB")))
+        self._last_ocr_banner = (digest, None, time.time() * 1000)
+        for amount, name in TOAST_RE.findall(text):
+            compact = _compact(name)
+            key = ITEM_BY_NAME.get(compact)
+            if key is None and compact.endswith("s"):
+                key = ITEM_BY_NAME.get(compact[:-1])  # the live toast pluralizes: "Sunflower Seeds"
+            if key and key != "Battle Points":  # Battle Points are counted from the whole feed
+                n = int(amount.replace(",", ""))
+                self._last_ocr_banner = (digest, (key, n), time.time() * 1000)
+                return self._record_detection(key, n)
+        return None
+
     def _read_battle_points(self):
         """Count the new "Defeated Mantis! (+5 Battle Points)" lines in the whole blue feed.
         A kill pushes its line several rows up within a second, out of the toast crop, so the whole feed is read.
@@ -251,6 +303,28 @@ class ItemMonitor:
             seen.append((n, now))
         self.battle_point_lines = seen + old
 
+    def _record_detection(self, key, n):
+        """Dedup a toast still on screen, then record what it adds. Returns (key, amount)."""
+        if n <= 0:
+            # Nothing to record, so leave the dedup state alone: resetting last_detected_value
+            # to 0 here would let the next +4 read of the same toast count four more.
+            return None
+        now = time.time() * 1000
+        last_t = self.last_detection_time.get(key)
+        if last_t is not None and (now - last_t) < QUICK_DETECTION_WINDOW_MS:
+            amount = max(0, n - self.last_detected_value.get(key, 0))
+        else:
+            amount = n
+
+        self.last_detection_time[key] = now
+        self.last_detected_value[key] = n
+
+        if amount <= 0:
+            return None
+
+        self._record(key, amount)
+        return key, amount
+
     def _record(self, key, amount):
         self.collected_items[key] = self.collected_items.get(key, 0) + amount
         self.session_collected_items[key] = self.session_collected_items.get(key, 0) + amount
@@ -266,10 +340,12 @@ class ItemMonitor:
         haystack = self._create_haystack()
         self.query_total += 1
         if haystack is None or not self.item_templates:
+            self._last_ocr_banner = None  # no toast on screen, so the next one isn't a repeat
             return None
 
         banner = self._isolate_haystack(haystack)
         if banner is None:
+            self._last_ocr_banner = None
             return None
 
         self._read_battle_points()  # only while the feed is showing, to skip the extra OCR the rest of the time
@@ -281,32 +357,20 @@ class ItemMonitor:
                 matched_needle = needle
                 break
 
-        if not matched_key:
-            return None
+        if matched_key:
+            digits_img = self._isolate_digits(banner, matched_needle)
+            if digits_img is not None:
+                n = self._detect_digits(digits_img)
+                if n > 0:
+                    # The template path owns this toast, duplicates included: a deduped None
+                    # means stop, not that OCR should re-read the same banner. Dropping the
+                    # OCR digest here keeps the next toast from being skipped as a repeat.
+                    self._last_ocr_banner = None
+                    return self._record_detection(matched_key, n)
 
-        digits_img = self._isolate_digits(banner, matched_needle)
-        if digits_img is None:
-            return None
-
-        n = self._detect_digits(digits_img)
-        if n <= 0:
-            return None
-
-        now = time.time() * 1000
-        last_t = self.last_detection_time.get(matched_key)
-        if last_t is not None and (now - last_t) < QUICK_DETECTION_WINDOW_MS:
-            amount = max(0, n - self.last_detected_value.get(matched_key, 0))
-        else:
-            amount = n
-
-        self.last_detection_time[matched_key] = now
-        self.last_detected_value[matched_key] = n
-
-        if amount <= 0:
-            return None
-
-        self._record(matched_key, amount)
-        return matched_key, amount
+        # Only a banner the template path recorded nothing from reaches OCR: no match, no
+        # digit crop, or digits that read as 0. The 1x templates themselves stay untouched.
+        return self._read_toast_ocr(banner)
 
     @staticmethod
     def sorted_items(collected_items, exclude=("Honey",)):
