@@ -88,17 +88,21 @@ class NavigationMixin:
                 ("a", 0.5),
             ):
                 if is_stopped():
+                    self.keyboard.press("shift")
                     return False
                 self.keyboard.press(key, seconds)
             for key in (".", ".", "o", "o", "o", "o"):
                 if is_stopped():
+                    self.keyboard.press("shift")
                     return False
                 self.keyboard.press(key)
             for key, seconds in hiveHubStartLocationOffsets[startLocation]:
                 if is_stopped():
+                    self.keyboard.press("shift")
                     return False
                 self.keyboard.press(key, seconds)
             if is_stopped():
+                self.keyboard.press("shift")
                 return False
             self.keyboard.press("shift")
             return True
