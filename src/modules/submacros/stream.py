@@ -585,7 +585,9 @@ class cloudflaredStream:
                     published = bool(self.publicURL)
                 if published:
                     continue
-                match = re.search(r"https://[a-zA-Z0-9\-]+\.trycloudflare\.com", line)
+                # cloudflared's own error text names its API host,
+                # https://api.trycloudflare.com/tunnel, which is not a tunnel.
+                match = re.search(r"https://(?!(?i:api\.))[a-zA-Z0-9\-]+\.trycloudflare\.com", line)
                 if not match:
                     stripped = line.strip()
                     if stripped:
