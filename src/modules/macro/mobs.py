@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -108,7 +109,15 @@ class MobMixin:
         elif self.setdat["mondo_buff_loot"]: # If looting is enabled, wait until mondo is defeated
             self.logger.webhook("", "Waiting for Mondo to be defeated", "light green")
             self.enableShiftLock() #moves slightly up (or down) when hitting wall, so this reduces that
-            result = self.mondoFight()
+            try:
+                result = self.mondoFight()
+            except BaseException:
+                # A raise here (skip/reset interrupt, display or OCR error) would otherwise leave
+                # Shift Lock on, since only the returns below turn it back off. Keep the original
+                # error even if the press fails in this cleanup path.
+                with contextlib.suppress(Exception):
+                    self.keyboard.press("shift")
+                raise
             if result == "died":
                 self.died = True
                 self.keyboard.press("shift")
