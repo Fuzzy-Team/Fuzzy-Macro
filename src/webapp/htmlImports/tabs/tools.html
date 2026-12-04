@@ -2,6 +2,8 @@
   <div id="tools-nav" class="sub-nav-bar">
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
+    <div id="tools-boost-tracker" class="tools-tab-item">Boost Tracker</div>
+    <div id="tools-buff-magnifier" class="tools-tab-item">Buff Magnifier</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
@@ -74,6 +76,37 @@
         `
       );
     </script>
+  </div>
+
+  <div id="tools-boost-tracker-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container">
+      <h2>Boost Tracker</h2>
+      <p class="boost-tracker-note">
+        Reads the buff bar once a second while you play, with the macro running or stopped. It never presses keys.
+        It pauses while the macro is paused. Turn it off here; stopping the macro does not.
+      </p>
+      <div class="seperator"></div>
+
+      <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+        <button id="boost-tracker-start" class="purple-button" onclick="startBoostTracker()">Start</button>
+        <button id="boost-tracker-stop" class="purple-button" onclick="stopBoostTracker()" style="display:none;">Stop</button>
+        <button id="boost-tracker-popout" class="purple-button" onclick="openBoostTrackerWindow()">Pop Out</button>
+      </div>
+      <p class="boost-tracker-note">
+        The pop-out is a small window you can move anywhere. It cannot float over a fullscreen game, so use it beside Roblox or on another screen, and keep it off the buff bar.
+      </p>
+
+      <p id="boost-tracker-state" class="boost-tracker-state" role="status">Off</p>
+      <ul id="boost-tracker-list" class="boost-tracker-rows"></ul>
+
+      <div class="seperator"></div>
+      <h3>Not available</h3>
+      <ul id="boost-tracker-unavailable" class="boost-tracker-unavailable"></ul>
+      <p class="boost-tracker-note">
+        "(est.)" means a countdown from a timer the macro already uses, counted from when the tracker saw the buff start.
+        "up 1:20" is the time since the tracker saw it start; a buff already up when you turned the tracker on has no known start.
+      </p>
+    </div>
   </div>
 
   <div id="tools-hotbar-buff-tab" class="sub-tab-panel">
@@ -175,9 +208,80 @@
               }).replace("0.6rem", "0")}
               </div>
             </form>
+            ${buildHotbarBuffConditionsRow(`hotbar_buff_tool_slot${slot}_buff_conditions`)}
           </div>
         `;
       }
+    </script>
+  </div>
+
+  <div id="tools-buff-magnifier-tab" class="sub-tab-panel">
+    <script>
+      const buffMagnifierParent = document.getElementById("tools-buff-magnifier-tab");
+      buildStandardContainer(buffMagnifierParent, "Buff Magnifier", "Shows an enlarged live copy of your buff bar next to the game while Roblox is in front, so you can read stacks while boosting by hand. It is click-through and never appears in screenshots.", [
+        {
+          id: "buff_magnifier_zoom",
+          title: "Zoom",
+          desc: "How much bigger the copy is. Applies while the tool is running.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "1.5x", value: "1.5" },
+              { label: "2x", value: "2" },
+              { label: "3x", value: "3" },
+              { label: "4x", value: "4" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+            length: 8,
+          },
+        },
+        {
+          id: "buff_magnifier_width",
+          title: "Buff Bar Width",
+          desc: "How much of the buff bar to show, in screen points from its left edge. Default is 400.",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 4,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "buff_magnifier_position",
+          title: "Position",
+          desc: "Where the copy sits in the game window. It never covers the buff bar itself.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Top Center", value: "top-center" },
+              { label: "Top Right", value: "top-right" },
+              { label: "Bottom Left", value: "bottom-left" },
+              { label: "Bottom Right", value: "bottom-right" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+            length: 10,
+          },
+        },
+      ]);
+
+      buffMagnifierParent.insertAdjacentHTML(
+        "beforeend",
+        `
+          <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
+            <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+              <button id="buff-magnifier-start" class="purple-button" onclick="startBuffMagnifierTool()">Start</button>
+              <button id="buff-magnifier-stop" class="purple-button" onclick="stopBuffMagnifierTool()" style="display:none;">Stop</button>
+            </div>
+            <p id="buff-magnifier-message" style="margin-top:0.75rem; opacity:0.85;">Ready</p>
+            <p style="font-size:0.9rem; opacity:0.75; margin-top:0.5rem;">
+              Start hotkey: <span id="buff-magnifier-start-hotkey" style="font-weight:600;">Not set</span>.
+              Stop hotkey: <span id="buff-magnifier-stop-hotkey" style="font-weight:600;">F3</span>.
+              You can change these in Config. Roblox must be fullscreen and in front, and Terminal needs Screen Recording permission.
+              Not available in 1080p display mode.
+            </p>
+          </div>
+        `
+      );
     </script>
   </div>
 

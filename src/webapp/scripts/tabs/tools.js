@@ -419,6 +419,16 @@ async function refreshToolStopHotkey() {
       hotbarBuffStartHotkey.textContent = settings.hotbar_buff_start_keybind || "F4";
     }
 
+    const buffMagnifierStartHotkey = document.getElementById("buff-magnifier-start-hotkey");
+    if (buffMagnifierStartHotkey) {
+      buffMagnifierStartHotkey.textContent = settings.buff_magnifier_start_keybind || "Not set";
+    }
+
+    const buffMagnifierStopHotkey = document.getElementById("buff-magnifier-stop-hotkey");
+    if (buffMagnifierStopHotkey) {
+      buffMagnifierStopHotkey.textContent = stopKey;
+    }
+
     const hotbarBuffStopHotkey = document.getElementById("hotbar-buff-stop-hotkey");
     if (hotbarBuffStopHotkey) {
       hotbarBuffStopHotkey.textContent = stopKey;
@@ -497,6 +507,10 @@ async function syncToolSessionState() {
 
     if (result?.status?.hotbar_buff) {
       renderHotbarBuffStatus(result.status.hotbar_buff);
+    }
+
+    if (result?.status?.buff_magnifier) {
+      renderBuffMagnifierStatus(result.status.buff_magnifier);
     }
   } catch (error) {
     console.error("Failed to sync tool session:", error);
@@ -1089,6 +1103,52 @@ async function stopHotbarBuffTool() {
   }
 }
 
+function renderBuffMagnifierStatus(status) {
+  if (!status) return;
+
+  const message = document.getElementById("buff-magnifier-message");
+  const startButton = document.getElementById("buff-magnifier-start");
+  const stopButton = document.getElementById("buff-magnifier-stop");
+
+  if (message) message.textContent = status.message || "Ready";
+  if (startButton) startButton.style.display = status.running ? "none" : "";
+  if (stopButton) stopButton.style.display = status.running ? "" : "none";
+}
+
+async function refreshBuffMagnifierStatus() {
+  if (!window.eel || typeof eel.getBuffMagnifierStatus !== "function") return;
+
+  try {
+    renderBuffMagnifierStatus(await eel.getBuffMagnifierStatus()());
+  } catch (error) {
+    console.error("Failed to refresh buff magnifier status:", error);
+  }
+}
+
+async function startBuffMagnifierTool() {
+  if (!window.eel || typeof eel.startBuffMagnifierTool !== "function") return;
+
+  try {
+    const result = await eel.startBuffMagnifierTool()();
+    await refreshBuffMagnifierStatus();
+    const message = document.getElementById("buff-magnifier-message");
+    if (message && result && !result.ok) message.textContent = result.message;
+  } catch (error) {
+    console.error("Failed to start buff magnifier:", error);
+  }
+}
+
+async function stopBuffMagnifierTool() {
+  if (!window.eel || typeof eel.stopBuffMagnifierTool !== "function") return;
+
+  try {
+    await eel.stopBuffMagnifierTool()();
+    await refreshBuffMagnifierStatus();
+  } catch (error) {
+    console.error("Failed to stop buff magnifier:", error);
+  }
+}
+
 function initializeHotbarBuffTool() {
   refreshHotbarBuffStatus();
   switchHotbarBuffToolSlot(1);
@@ -1110,6 +1170,60 @@ function switchHotbarBuffToolSlot(slot) {
   panel.classList.add("active");
 }
 
+function renderBoostTrackerStatus(status) {
+  if (!status) return;
+
+  document.getElementById("boost-tracker-state").textContent = status.running ? status.message : "Off";
+  document.getElementById("boost-tracker-start").style.display = status.running ? "none" : "";
+  document.getElementById("boost-tracker-stop").style.display = status.running ? "" : "none";
+  renderBoostTrackerRows(document.getElementById("boost-tracker-list"), status);
+
+  const unavailable = document.getElementById("boost-tracker-unavailable");
+  if (!unavailable.children.length) {
+    unavailable.replaceChildren(
+      ...status.unavailable.map(({ label, reason }) => {
+        const item = document.createElement("li");
+        const name = document.createElement("strong");
+        name.textContent = label;
+        item.append(name, ` ${reason}`);
+        return item;
+      })
+    );
+  }
+}
+
+async function refreshBoostTrackerStatus() {
+  if (!window.eel || typeof eel.getBoostTrackerStatus !== "function") return;
+
+  try {
+    renderBoostTrackerStatus(await eel.getBoostTrackerStatus()());
+  } catch (error) {
+    console.error("Failed to refresh boost tracker status:", error);
+  }
+}
+
+async function startBoostTracker() {
+  await eel.startBoostTracker()();
+  refreshBoostTrackerStatus();
+}
+
+async function stopBoostTracker() {
+  await eel.stopBoostTracker()();
+  refreshBoostTrackerStatus();
+}
+
+// A small window the user can move; it opens where it was last left.
+function openBoostTrackerWindow() {
+  let box = { left: 80, top: 80, width: 290, height: 270 };
+  try {
+    box = { ...box, ...JSON.parse(localStorage.getItem("boost_tracker_window")) };
+  } catch (error) {
+    /* storage unavailable or corrupt: the default place */
+  }
+  const features = `popup=yes,left=${box.left},top=${box.top},width=${box.width},height=${box.height}`;
+  window.open("tracker.html", "boostTracker", features);
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -1118,6 +1232,8 @@ function switchToolsTab(target) {
 const TOOL_STATUS_POLLERS = [
   ["tools-autoclicker-tab", refreshAutoClickerStatus],
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
+  ["tools-boost-tracker-tab", refreshBoostTrackerStatus],
+  ["tools-buff-magnifier-tab", refreshBuffMagnifierStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
   ["tools-mutation-rolling-tab", refreshMutationRollingStatus],

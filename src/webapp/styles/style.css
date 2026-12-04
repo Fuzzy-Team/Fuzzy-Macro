@@ -1106,6 +1106,82 @@ select:focus {
   line-height: 1.2;
 }
 
+/* Boost Tracker: the Tools tab list and the pop-out window share these rows */
+.boost-tracker-note {
+  font-size: 0.9rem;
+  color: var(--text-dim);
+  margin-top: 0.75rem;
+}
+
+.boost-tracker-state {
+  font-size: 0.9rem;
+  color: var(--text-dim);
+  margin: 1rem 0 0.5rem;
+  min-height: 1.2em;
+}
+
+.boost-tracker-rows,
+.boost-tracker-unavailable {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.boost-tracker-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.boost-tracker-row:last-child {
+  border-bottom: 0;
+}
+
+.boost-tracker-row span {
+  min-width: 0;
+}
+
+.boost-tracker-row strong {
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.boost-tracker-row.active strong,
+.boost-tracker-row.ready strong {
+  color: var(--primary);
+}
+
+.boost-tracker-unavailable li {
+  font-size: 0.9rem;
+  color: var(--text-dim);
+  margin-top: 0.5rem;
+}
+
+.boost-tracker-unavailable strong {
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+body.boost-tracker-popout {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  overflow: auto;
+  animation: none;
+  padding: 0.5rem;
+  box-sizing: border-box;
+}
+
+body.boost-tracker-popout .boost-tracker-state {
+  margin: 0.25rem 0.7rem 0.5rem;
+}
+
 @media (max-width: 720px) {
   .bond-calc-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1571,6 +1647,28 @@ select:focus {
 
 .multi-checklist-compact {
   width: 100%;
+}
+
+/* Hotbar slot buff conditions: a short row of tiles under the setting's text */
+.boost-hotbar-buffs-row {
+  flex-direction: column;
+  gap: 0;
+}
+
+.boost-hotbar-buffs-row .boost-hotbar-form-copy {
+  width: 100%;
+}
+
+.multi-checklist-hotbar-buffs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  max-height: none;
+  padding: 0.6rem;
+  overflow: visible;
+}
+
+.multi-checklist-hotbar-buffs .multi-check-option {
+  flex: 1 1 10rem;
 }
 
 /* Drag List */

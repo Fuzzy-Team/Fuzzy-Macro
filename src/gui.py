@@ -24,7 +24,10 @@ from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
+from modules.submacros.buffMagnifier import BuffMagnifierRunner
 import modules.controls.keyboard as keyboardModule
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
+from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
 
 # eel parses every matching file for eel.expose() at launch. Only these two scripts expose
@@ -511,13 +514,21 @@ class HotbarBuffRunner:
             interval *= 60
         return max(0, interval)
 
+    def _buff_conditions_met(self, conditions):
+        if self._buff_detector is None:
+            self._buff_detector = BuffDetector(RobloxWindowBounds())
+        self._buff_detector.robloxWindow.setRobloxWindowBounds(setYOffset=False)
+        return self._buff_detector.buffConditionsMet(conditions)
+
     def _run(self):
+        self._buff_detector = None
         try:
             while not self._stop_event.is_set():
                 settings = settingsManager.loadAllSettings()
                 timings = self._load_timings()
                 used_slot = None
                 enabled_count = 0
+                waiting_for_buffs = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set():
@@ -528,6 +539,10 @@ class HotbarBuffRunner:
 
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
+                        continue
+                    conditions = normalizeHotbarBuffConditions(settings.get(f"hotbar_buff_tool_slot{slot}_buff_conditions"))
+                    if conditions and not self._buff_conditions_met(conditions):
+                        waiting_for_buffs.append(slot)
                         continue
 
                     for _ in range(2):
@@ -557,7 +572,11 @@ class HotbarBuffRunner:
                     self._update_status(
                         running=True,
                         state="running",
-                        message="Hotbar buff tool running. Waiting for the next configured slot timer.",
+                        message=(
+                            f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
+                            if waiting_for_buffs
+                            else "Hotbar buff tool running. Waiting for the next configured slot timer."
+                        ),
                     )
                 if self._stop_event.wait(1):
                     break
@@ -578,6 +597,7 @@ class HotbarBuffRunner:
 
 
 _hotbar_buff_runner = HotbarBuffRunner()
+_buff_magnifier_runner = BuffMagnifierRunner()
 
 
 def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
@@ -1347,7 +1367,37 @@ def stopHotbarBuffTool():
 def getHotbarBuffStatus():
     return _hotbar_buff_runner.get_status()
 
+@eel.expose
+def startBuffMagnifierTool():
+    return _buff_magnifier_runner.start(getRunState())
+
+@eel.expose
+def stopBuffMagnifierTool():
+    return _buff_magnifier_runner.stop()
+
+@eel.expose
+def getBuffMagnifierStatus():
+    return _buff_magnifier_runner.get_status()
+
 _keybind_recording = False
+
+# The boost tracker is not a tool: it never blocks the macro and the macro's stop leaves it on,
+# so it can be used for manual boosting. It only pauses reading while the macro is paused.
+@eel.expose
+def startBoostTracker():
+    from modules.reports.live_buffs import live_boost_tracker
+    live_boost_tracker.paused = lambda: run is not None and run.value == 6
+    return live_boost_tracker.start()
+
+@eel.expose
+def stopBoostTracker():
+    from modules.reports.live_buffs import live_boost_tracker
+    return live_boost_tracker.stop()
+
+@eel.expose
+def getBoostTrackerStatus():
+    from modules.reports.live_buffs import live_boost_tracker
+    return live_boost_tracker.snapshot()
 
 @eel.expose
 def setKeybindRecording(recording):
@@ -1359,7 +1409,7 @@ def isKeybindRecording():
 
 @eel.expose
 def isAnyToolRunning():
-    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active()
+    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active() or _buff_magnifier_runner.is_active()
 
 @eel.expose
 def stopAllTools():
@@ -1369,6 +1419,7 @@ def stopAllTools():
         "ssa_roller": stopSsaRollerTool(),
         "mutation_rolling": stopMutationRollingTool(),
         "hotbar_buff": stopHotbarBuffTool(),
+        "buff_magnifier": stopBuffMagnifierTool(),
     }
     return {"ok": True, "results": results}
 
@@ -1388,6 +1439,7 @@ def syncToolSession(session_id):
                 "ssa_roller": getSsaRollerStatus(),
                 "mutation_rolling": getMutationRollingStatus(),
                 "hotbar_buff": getHotbarBuffStatus(),
+                "buff_magnifier": getBuffMagnifierStatus(),
             },
         }
 
@@ -1409,6 +1461,7 @@ def syncToolSession(session_id):
             "ssa_roller": getSsaRollerStatus(),
             "mutation_rolling": getMutationRollingStatus(),
             "hotbar_buff": getHotbarBuffStatus(),
+            "buff_magnifier": getBuffMagnifierStatus(),
         },
     }
 

@@ -3,7 +3,42 @@ import threading
 import time
 import urllib.request
 
+from modules.misc import settingsManager
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+
+# Main-account buff states the host can send to Fuzzy alts as `?buff <state> on|off`, and the hotbar
+# "Use When" value that waits for each one.
+ALT_BUFF_STATE_USE_WHEN = {"main_gummyball": "gummyball", "main_boost": "boost"}
+# The host repeats an active state this often. An alt drops a state it has not heard about for the TTL,
+# so a paused, crashed or stopped host never leaves a state stuck on.
+ALT_BUFF_STATE_HEARTBEAT = 30
+ALT_BUFF_STATE_TTL = 90
+ALT_BUFF_STATES_FILE = "alt_buff_states.txt"
+
+
+def record_alt_buff_state(state, active):
+    """Alt side: remember when the host last said `state` was active."""
+    if state not in ALT_BUFF_STATE_USE_WHEN.values():
+        return
+    seen = settingsManager.loadUserLiteral(ALT_BUFF_STATES_FILE)
+    seen = dict(seen) if isinstance(seen, dict) else {}
+    if active:
+        seen[state] = time.time()
+    else:
+        seen.pop(state, None)
+    settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, seen)
+
+
+def active_alt_buff_states():
+    """Alt side: the host buff states heard about within the TTL."""
+    try:
+        seen = settingsManager.loadUserLiteral(ALT_BUFF_STATES_FILE)
+    except Exception:
+        return set()
+    if not isinstance(seen, dict):
+        return set()
+    now = time.time()
+    return {state for state, at in seen.items() if isinstance(at, (int, float)) and 0 <= now - at <= ALT_BUFF_STATE_TTL}
 
 
 class TadAltSync:
@@ -17,6 +52,8 @@ class TadAltSync:
         self.current_field = None  # boosted field the alts were last sent to; None once they are back on the default field
         self._lock = threading.Lock()
         self._command_lock = threading.Lock()
+        self._buff_lock = threading.Lock()
+        self._buff_states = {}  # state -> (last sent value, time it was sent)
 
     def update_settings(self, settings):
         self.settings = settings
@@ -53,6 +90,47 @@ class TadAltSync:
             except Exception:
                 failures.append(number)
         return failures
+
+    def buff_states_enabled(self):
+        return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._enabled_webhooks())
+
+    def sync_buff_states(self, states):
+        """Tell the alts which buffs are active on the host. `states` holds only states that were actually read.
+
+        Sends a state when it changes and repeats an active one every ALT_BUFF_STATE_HEARTBEAT seconds. Only Fuzzy
+        alts in Alt Mode understand `?buff`, so this is off unless the user turns it on.
+        """
+        if not self.buff_states_enabled():
+            return
+        now = time.monotonic()
+        webhooks = self._enabled_webhooks()
+        if not self._buff_lock.acquire(blocking=False):
+            return  # an earlier send is still waiting on a webhook
+        try:
+            for state, active in states.items():
+                if state not in ALT_BUFF_STATE_USE_WHEN.values():
+                    continue
+                active = bool(active)
+                last = self._buff_states.get(state)
+                if last is None and not active:
+                    continue  # never announced as on, so the alts already treat it as off
+                if last is not None and last[0] == active and not (active and now - last[1] >= ALT_BUFF_STATE_HEARTBEAT):
+                    continue
+                # A missed "on" is repeated by the heartbeat and a missed "off" ends at the alt's TTL.
+                self._send_all(webhooks, f"?buff {state} {'on' if active else 'off'}")
+                self._buff_states[state] = (active, now)
+        finally:
+            self._buff_lock.release()
+
+    def clear_buff_states(self):
+        """Tell the alts every host buff state is off, e.g. when the host stops."""
+        if not self.buff_states_enabled():
+            return
+        webhooks = self._enabled_webhooks()
+        with self._buff_lock:
+            for state in ALT_BUFF_STATE_USE_WHEN.values():
+                self._send_all(webhooks, f"?buff {state} off")
+            self._buff_states.clear()
 
     def _log(self, title, description, color):
         if self.logger is not None:
@@ -136,6 +214,7 @@ class TadAltSync:
 
     def _initialize_alts(self, webhooks, default_field, generation):
         try:
+            self.clear_buff_states()
             failures = self._change_field(
                 webhooks, default_field, apply_default_settings=True, generation=generation
             )

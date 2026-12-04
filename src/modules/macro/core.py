@@ -24,6 +24,7 @@ from modules.controls.sleep import (
 )
 from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
 from modules.misc import messageBox
+from modules.misc.sound_alerts import SoundAlerts
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen import virtual_display
 from modules.screen.screenshot import benchmarkMSS, mssScreenshot
@@ -31,11 +32,11 @@ from modules.submacros.fieldDriftCompensation import (
     fieldDriftCompensation as fieldDriftCompensationClass,
 )
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
-from modules.reports.buffs import BuffDetector
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
@@ -180,6 +181,7 @@ class macro(
         self.windBoostedAt = 0
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
+        self.soundAlerts = SoundAlerts()
         self.buffBarBoostPausedUntil = 0
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
@@ -409,8 +411,10 @@ class macro(
         self.scanBlueTextAnnouncements()
         self.buffBandScreen = None #captured on first use by captureBuffBand
         self.scanGummyballBuff()
+        self.scanPrecisionBuff()
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
+        self.syncAltBuffStates()
         self.useHotbar()
 
     def useHotbar(self, tapping=False):
@@ -428,6 +432,8 @@ class macro(
             hotbarSlotTimings = None
         if not isinstance(hotbarSlotTimings, dict):
             hotbarSlotTimings = {}
+        # Buff states the main account sent to this alt; always empty on a macro that is not in Alt Mode
+        mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" else set()
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
             #check if use when is correct
@@ -449,6 +455,8 @@ class macro(
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
                 continue
+            elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
+                continue
             # If 'always', or matches any of the above, allow
             #check cd
             cdSecs = self.setdat[f"hotbar{i}_use_every_value"]
@@ -458,6 +466,10 @@ class macro(
             if not isinstance(slotTiming, (int, float)):
                 slotTiming = 0
             if time.time() - slotTiming < cdSecs: continue
+            # Optional buffs this slot waits for. Read last because it takes a screenshot.
+            buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
+            if buffConditions and not self.buffDetector.buffConditionsMet(buffConditions):
+                continue
             if not self.canUseSproutBeanSlot(i):
                 continue
             sproutHotbarSlot = False
