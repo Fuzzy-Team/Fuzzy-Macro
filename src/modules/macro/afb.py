@@ -6,6 +6,40 @@ from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_t
 from modules.macro.game_data import startLocationDimensions
 
 
+# The "(from <field>)" note on a loot line names where the item came from, never a
+# boosted field. It is only a loot source when a ")" closes it, and the source text
+# may not contain a boost, guiding or falling word, so a ")" that OCR dropped cannot
+# make the match run on into the next boost message and take its real field with
+# it. Parentheses and newlines are excluded so the match cannot jump into an
+# unrelated "(...)" or into another feed line.
+AFB_LOOT_SOURCE = re.compile(
+    r"\(\s*from\b(?:(?!boost|guiding|falling)[^()\n]){0,40}\)",
+    re.IGNORECASE,
+)
+
+# A loot line starts with its amount ("+1", "+1,250") and only ends with the
+# source. Dropping just the source leaves the item name in the line, so an item
+# that is also a field name ("+1 Pineapple (from Pineapple Patch)") is read as a
+# boosted field. Drop the whole line instead: from the amount through the closing
+# ")". The amount only starts at the first character of a digit run, so the match
+# is linear: without that anchor every digit in a long OCR run starts its own
+# attempt, and a 20000-digit line takes tens of seconds. The gap is bounded, may
+# not hold a boost, guiding or falling word (nor "Field"/"Forest": a boost message
+# names its field with that suffix, so a digit OCR put inside one, "boosted 5
+# Mushroom Field", cannot start the match and swallow the field name), and may not
+# hold a digit or a comma, so it cannot walk back through the amount's own
+# characters. Neither the gap nor the source may hold a boost, guiding or falling
+# word, so a dropped ")" followed by a later one cannot make the match run on into
+# the next boost message and take its real field with it.
+AFB_LOOT_LINE = re.compile(
+    r"(?<![\d,])"
+    r"[+]?\d[\d,]*"
+    r"(?:(?!boost|guiding|falling|field|forest)[^()\n\d,]){0,60}"
+    r"\(\s*from\b(?:(?!boost|guiding|falling)[^()\n]){0,40}\)",
+    re.IGNORECASE,
+)
+
+
 class AFBMixin:
     def saveAFB(self, name):
         return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("AFB.txt"))
@@ -237,8 +271,10 @@ class AFBMixin:
         boostCandidateText = self._removeAFBNonBoostText(rawBlueTexts)
         boostedLines = []
         for line in boostCandidateText.split("\n"):
-            line = self._normalizeAFBText(line)
-            if "boost" in line or "guiding" in line or "falling" in line:
+            normalized = self._normalizeAFBText(line)
+            if "boost" in normalized or "guiding" in normalized or "falling" in normalized:
+                # Keep the raw line: normalization drops digits, and the loot amount
+                # is what marks where the boost message ends.
                 boostedLines.append(line)
 
         if boostedLines:
@@ -246,7 +282,22 @@ class AFBMixin:
             # line first and use the first one that names a field. If every boost
             # line is fieldless, do not fall through to item/quest text.
             for line in reversed(boostedLines):
-                found = findFields(line, knownCandidates)
+                # Drop the whole loot line, so an item that is also a field name is
+                # not read as a boosted field; the source-only drop then still
+                # cleans a loot line whose amount OCR dropped.
+                line = AFB_LOOT_LINE.sub(" ", line)
+                line = AFB_LOOT_SOURCE.sub(" ", line)
+                # readBlueText() glues the next feed line onto the boost message, and
+                # a loot line starts with its amount ("+1 Blueberry (from Pine Tree
+                # Forest)"), so end the newest boost message at its first digit.
+                # Otherwise the loot's field would be taken as the boosted field,
+                # while an older boost earlier in the line still counts.
+                lowerLine = line.lower()
+                boostAt = max(lowerLine.rfind("boost"), lowerLine.rfind("guiding"), lowerLine.rfind("falling"))
+                amount = re.search(r"\d", line[boostAt:]) if boostAt != -1 else None
+                if amount:
+                    line = line[:boostAt + amount.start()]
+                found = findFields(self._normalizeAFBText(line), knownCandidates)
                 if found:
                     return found
             return []
