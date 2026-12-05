@@ -2502,9 +2502,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         img = await asyncio.get_running_loop().run_in_executor(None, _screenshot)
         with io.BytesIO() as imageBinary:
-            await asyncio.get_running_loop().run_in_executor(None, img.save, imageBinary, "PNG")
+            # JPEG encodes a full-size capture in milliseconds where PNG took seconds here.
+            def _encode():
+                (img if img.mode == "RGB" else img.convert("RGB")).save(imageBinary, "JPEG", quality=90)
+            await asyncio.get_running_loop().run_in_executor(None, _encode)
             imageBinary.seek(0)
-            await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.png"))
+            await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
