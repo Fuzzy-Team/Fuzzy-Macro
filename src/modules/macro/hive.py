@@ -613,7 +613,29 @@ class HiveMixin:
         # On Windows the walk ends no more than about 4 studs inside the front of the pad, so this step
         # often took the player off it, where the convert that follows can't start.
         if sys.platform != "win32":
-            self.walkStuds("s", 4)
+            # convert(bypass=True) skips its makehoney template gate and presses E blind, so
+            # step off only when the make-honey text prompt is not showing.
+            promptVisible = False
+            stopped = False
+            for attempt in range(3):
+                if self._hiveAcquisitionControlStatus() == "stopped":
+                    stopped = True
+                    break
+                try:
+                    promptVisible = bool(self.isBesideE(["make"], ["stop"]))
+                except (InterruptRequested, virtual_display.DisplayError):
+                    raise
+                except Exception:
+                    promptVisible = False
+                if promptVisible:
+                    break
+                if attempt < 2:
+                    time.sleep(0.2)
+            if not promptVisible and not stopped:
+                stopped = self._hiveAcquisitionControlStatus() == "stopped"
+            print(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
+            if not promptVisible and not stopped:
+                self.walkStuds("s", 4)
 
     def walkStudsAsyncThen(self, async_key, async_studs, sync_key, sync_studs):
         """Walk two keys at once for the shorter leg, then finish the longer leg alone."""
