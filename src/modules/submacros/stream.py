@@ -538,6 +538,13 @@ class cloudflaredStream:
     def isCloudflaredInstalled(self):
         return self.cloudflaredPath
 
+    # A quick tunnel occasionally fails to start: cloudflared can report a quick
+    # Tunnel ID parse error, or exit before publishing a URL. Either way the
+    # launch is replaced, after terminating any process still alive, and retried
+    # a bounded number of times.
+    TUNNEL_MAX_ATTEMPTS = 3
+    TUNNEL_RETRY_DELAY = 2
+
     def _run_cloudflared(self, token):
         time.sleep(2)
         # stop(), a newer start(), or a server thread that reset the stream after
@@ -549,6 +556,60 @@ class cloudflaredStream:
         if not self.cloudflaredPath:
             print("Cloudflare tunnel unavailable: cloudflared binary not found, skipping")
             return
+
+        for attempt in range(1, self.TUNNEL_MAX_ATTEMPTS + 1):
+            if attempt > 1 and not self._waitForTunnelRetry(token):
+                return
+            outcome, payload = self._runCloudflaredAttempt(token)
+            # A published URL is never retried, and a stream retired by stop() or
+            # by a newer start() stays retired.
+            if outcome != "failed":
+                return
+            kind, exitCode, tail = payload
+            with self._cfLock:
+                cancelled = self.cfToken is not token or not self.streaming
+            if cancelled:
+                return
+            if attempt < self.TUNNEL_MAX_ATTEMPTS:
+                reason = "quick Tunnel ID parse error" if kind == "parse" else "no URL"
+                print(f"Cloudflare tunnel attempt {attempt}/{self.TUNNEL_MAX_ATTEMPTS} failed "
+                      f"({reason}); retrying in {self.TUNNEL_RETRY_DELAY}s")
+                continue
+            # Retries exhausted: report the last attempt's reason and output. A
+            # deliberate stop or a published URL never reaches this point.
+            if kind == "parse":
+                print("Cloudflare tunnel produced no URL (quick Tunnel ID parse error)")
+            elif exitCode is None:
+                print("Cloudflare tunnel produced no URL (exit status unavailable)")
+            else:
+                print(f"Cloudflare tunnel exited without a URL (exit code {exitCode})")
+            for line in tail:
+                self._printTailLine("  " + line)
+
+    def _waitForTunnelRetry(self, token):
+        """Pause before another attempt; False when a stop()/start() retires this one.
+
+        Sliced so stop() does not have to wait out the whole delay before the
+        worker notices it must not launch another tunnel.
+        """
+        deadline = time.time() + self.TUNNEL_RETRY_DELAY
+        while time.time() < deadline:
+            time.sleep(0.1)
+            with self._cfLock:
+                if self.cfToken is not token or not self.streaming:
+                    return False
+        return True
+
+    def _runCloudflaredAttempt(self, token):
+        """Launch cloudflared once and read it until it publishes or ends.
+
+        Returns (outcome, payload):
+          ("published", None)  a URL was published; must never be retried
+          ("stopped", None)    stop()/start()/a server reset retired this attempt
+          ("failed", (kind, exitCode, tail))  no URL; the caller decides on a retry
+        kind is "parse" for cloudflared's transient quick Tunnel ID parse error,
+        "exit" when the process ended without publishing a URL.
+        """
         print("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
             [self.cloudflaredPath, "tunnel", "--url", "http://localhost:8081"],
@@ -570,13 +631,18 @@ class cloudflaredStream:
                 self.cfProc = proc
         if stale:
             self._terminateProc(proc)
-            return
+            return ("stopped", None)
 
         #extract the cloudflare link
         # keep reading after the URL is found so cloudflared never blocks on a full pipe
         # Keep the last non-URL lines so a tunnel that dies without a URL can
         # still show why, instead of leaving "Check terminal" pointing at nothing.
         tail = deque(maxlen=20)
+        # Set once this attempt publishes; the loop keeps reading afterwards so
+        # cloudflared never blocks on a full pipe, but the attempt is then final.
+        publishedURL = None
+        kind = "exit"
+        exitCode = None
         try:
             for line in proc.stdout:
                 with self._cfLock:
@@ -592,6 +658,11 @@ class cloudflaredStream:
                     stripped = line.strip()
                     if stripped:
                         tail.append(stripped)
+                        # The parse error means no URL will be published. It may
+                        # exit on its own; stop reading so the attempt is replaced.
+                        if "failed to parse quick Tunnel ID" in stripped:
+                            kind = "parse"
+                            break
                     continue
                 url = match.group()
                 # The ownership check and the publication share _cfLock with stop(),
@@ -603,43 +674,42 @@ class cloudflaredStream:
                         continue
                     self.publicURL = url
                     self._writeStreamURLFile(url)
+                publishedURL = url
                 print("Cloudflare URL:", url)
         finally:
             # Every exit path retires the local child, so cloudflared is never left
             # running without a reader.
             with self._cfLock:
-                # Still owning the tunnel here means cloudflared exited on its own:
-                # stop(), a newer start(), and the server-failure reset all retire
-                # it under this lock first, so their runs are never owned.
-                failed = self.cfProc is proc and not self.publicURL
-                if self.cfProc is proc:
+                # Still owning the tunnel here means it ended on its own: stop(), a
+                # newer start(), and the server-failure reset all retire it under
+                # this lock first, so their runs are never owned.
+                owned = self.cfProc is proc
+                if owned:
                     self.cfProc = None
                     self.publicURL = None
                     self._clearStreamURLFile()
-            # poll() is non-blocking and only reaps a child that has already exited,
-            # so after EOF this is cloudflared's own status. It must run before any
-            # terminate: that SIGTERM would replace the real status with -15.
-            exitCode = proc.poll() if failed else None
-            if failed and exitCode is None:
-                # EOF can arrive while the process is still exiting; give it a
-                # bounded chance to report its own code before giving up.
-                try:
-                    exitCode = proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    exitCode = None
-            try:
-                # "Check terminal for more info" only helps if the tunnel's output
-                # is visible. A published URL or a deliberate stop stays silent.
-                if failed:
-                    if exitCode is None:
-                        print("Cloudflare tunnel produced no URL (exit status unavailable)")
-                    else:
-                        print(f"Cloudflare tunnel exited without a URL (exit code {exitCode})")
-                    for line in tail:
-                        self._printTailLine("  " + line)
-            finally:
-                # Always reap the child, even if printing the diagnostic failed.
-                self._terminateProc(proc)
+            if owned and kind != "parse" and not publishedURL:
+                # poll() is non-blocking and only reaps a child that has already
+                # exited, so after EOF this is cloudflared's own status. It must run
+                # before any terminate: that SIGTERM would replace the real status
+                # with -15.
+                exitCode = proc.poll()
+                if exitCode is None:
+                    # EOF can arrive while the process is still exiting; give it a
+                    # bounded chance to report its own code before giving up.
+                    try:
+                        exitCode = proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        exitCode = None
+            # The child is reaped here whether it already exited or is still
+            # alive, so no process is left behind before the next attempt.
+            self._terminateProc(proc)
+
+        if not owned:
+            return ("stopped", None)
+        if publishedURL:
+            return ("published", None)
+        return ("failed", (kind, exitCode, list(tail)))
 
     @staticmethod
     def _printTailLine(text):
