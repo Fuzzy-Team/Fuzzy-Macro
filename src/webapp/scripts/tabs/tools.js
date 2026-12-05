@@ -8,6 +8,11 @@ const AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY = 3;
 const TICKET_CALC_DEFAULT_NEXT_PRICE = 100000;
 const TICKET_CALC_MAX_TICKETS = 100000;
 const TICKET_CALC_PRESETS = [10, 100, 500];
+const TICKET_CALC_MID_BRANCH_START = 499;
+const TICKET_CALC_LATE_BRANCH_START = 50000;
+const TICKET_CALC_LATE_BRANCH_BASE = 1e11;
+const TICKET_CALC_LATE_BRANCH_SCALE = 1e7;
+const TICKET_CALC_LATE_BRANCH_EXPONENT = 37 / 20;
 
 const TREAT_COST_HONEY = 10000;
 const BOND_REQUIREMENTS = [
@@ -230,8 +235,19 @@ function getTicketsBoughtFromNextPrice(nextPrice) {
   if (nextPrice === TICKET_CALC_DEFAULT_NEXT_PRICE) return 0;
   if (nextPrice < 102000) return 1;
 
+  // Branch boundaries come from the forward function so the two directions cannot drift apart.
+  const midBranchMinPrice = getTicketPriceAfterBought(TICKET_CALC_MID_BRANCH_START);
+  const lateBranchMinPrice = getTicketPriceAfterBought(TICKET_CALC_LATE_BRANCH_START + 1);
+
+  if (nextPrice >= lateBranchMinPrice) {
+    const pastLateBranchStart =
+      (nextPrice / 1000 - 1 - TICKET_CALC_LATE_BRANCH_BASE / 1000) / (TICKET_CALC_LATE_BRANCH_SCALE / 1000);
+    const lateBranchOffset = Math.floor(Math.pow(pastLateBranchStart, 1 / TICKET_CALC_LATE_BRANCH_EXPONENT)) + 1;
+    return TICKET_CALC_LATE_BRANCH_START + lateBranchOffset;
+  }
+
   const scaledPrice = nextPrice / 1000 - 100;
-  const inverseExponent = nextPrice <= 1824000 ? 5 / 6 : 10 / 17;
+  const inverseExponent = nextPrice < midBranchMinPrice ? 5 / 6 : 10 / 17;
   return Math.floor(Math.pow(scaledPrice, inverseExponent)) + 1;
 }
 
@@ -239,7 +255,16 @@ function getTicketPriceAfterBought(ticketsBought) {
   if (ticketsBought <= 0) return TICKET_CALC_DEFAULT_NEXT_PRICE;
   if (ticketsBought === 1) return 101000;
 
-  const exponent = ticketsBought < 499 ? 6 / 5 : 17 / 10;
+  if (ticketsBought > TICKET_CALC_LATE_BRANCH_START) {
+    const pastLateBranchStart = ticketsBought - TICKET_CALC_LATE_BRANCH_START;
+    const lateBranchPrice =
+      TICKET_CALC_LATE_BRANCH_BASE / 1000 +
+      (TICKET_CALC_LATE_BRANCH_SCALE / 1000) * Math.pow(pastLateBranchStart, TICKET_CALC_LATE_BRANCH_EXPONENT);
+    // This branch has no 100,000 term, so the ceiling applies to the price itself.
+    return Math.ceil(lateBranchPrice) * 1000;
+  }
+
+  const exponent = ticketsBought < TICKET_CALC_MID_BRANCH_START ? 6 / 5 : 17 / 10;
   return Math.ceil(Math.pow(ticketsBought, exponent) + 99) * 1000;
 }
 
