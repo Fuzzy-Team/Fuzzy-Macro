@@ -34,12 +34,15 @@ class RejoinMixin:
         )
         return None if percent is None else percent >= LOADING_SCREEN_PERCENT
 
-    def _watchLoadingScreen(self, loaded, finished):
+    def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
         seen = False
         goneChecks = 0
-        while not finished.wait(0.5):
-            if not appManager.isAppFocused("Roblox"):
+        while not stop_event.wait(0.5):
+            # Fuzzy Display captures its own screen, so Roblox need not be the
+            # frontmost app there; the join loop skips the focus check for the
+            # same reason.
+            if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
                 goneChecks = 0
                 continue
             showing = self._loadingScreenShowing()
@@ -340,12 +343,11 @@ class RejoinMixin:
             # sprinkler counts, but an already-open client must see it disappear
             # first, since the old server's sprinkler is still up after launch.
             sawSprinklerGap = not clientAlreadyOpen
-            # On Windows one pass of the loop below can take 14 seconds while Roblox loads, and the
+            # One pass of the loop below can take 14 seconds while Roblox loads, and the
             # loading screen can be up for only 2, so it is also watched on its own thread.
             watchedLoad = threading.Event()
             watchFinished = self._loadWatchFinished = threading.Event()
-            if sys.platform == "win32":
-                threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
+            threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
             # Joins from a closed Roblox have taken up to 43 seconds on Windows.
             loadTimeout = 60 if sys.platform == "win32" else 36
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
