@@ -24,6 +24,9 @@ from modules.submacros.tadAltSync import TadAltSync
 
 CRASH_RESTART_DELAYS = (2, 5, 15, 30, 60)
 CRASH_STARTUP_WINDOW_SECONDS = 600
+# The tunnel retries in the background, so the URL waiter outlasts the old fixed
+# 15 s window, but a cloudflared that hangs without a URL must still give up.
+STREAM_URL_WAIT_SECONDS = 60
 
 
 def getCrashRestartDelay(consecutiveCrashes):
@@ -352,33 +355,76 @@ def runApp(macroTarget):
         if stream.streaming:
             return True
 
-        def waitForStreamURL():
-            #wait for up to 15 seconds for the public link
-            for _ in range(150):
-                time.sleep(0.1)
-                if stream.publicURL:
-                    logger.webhook("Stream Started", f'Stream URL: {stream.publicURL}', "purple", route_category="stream")
+        def postStreamStarted(url):
+            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
 
-                    # If bot is enabled, request pinning of the stream message
-                    if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
-                        import modules.logging.webhook as webhookModule
-                        if webhookModule.last_channel_id:
-                            try:
-                                pin_requests.put({
-                                    'channel_id': webhookModule.last_channel_id,
-                                    'search_text': 'Stream URL'
-                                })
-                                print("Pin request queued for stream URL message")
-                            except Exception as e:
-                                print(f"Error queueing pin request: {e}")
+            # If bot is enabled, request pinning of the stream message
+            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
+                import modules.logging.webhook as webhookModule
+                if webhookModule.last_channel_id:
+                    try:
+                        pin_requests.put({
+                            'channel_id': webhookModule.last_channel_id,
+                            'search_text': 'Stream URL'
+                        })
+                        print("Pin request queued for stream URL message")
+                    except Exception as e:
+                        print(f"Error queueing pin request: {e}")
+
+        def postStreamFailed():
+            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+
+        def waitForStreamURL(launch):
+            # The tunnel retries in the background, so watch this launch until it
+            # publishes, ends, or STREAM_URL_WAIT_SECONDS passes: a URL that only
+            # appears after a retry must still be announced.
+            deadline = time.monotonic() + STREAM_URL_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                url = stream.publicURL
+                if url:
+                    # Never announce a URL that belongs to a newer start.
+                    if stream.cfToken is launch.token:
+                        postStreamStarted(url)
+                    return
+                if launch.done.is_set():
+                    # The worker finished: check once more for a URL published on its
+                    # way out, then report only a launch that failed and was not
+                    # retired by a stop() or a newer start() since.
+                    url = stream.publicURL
+                    if url and stream.cfToken is launch.token:
+                        postStreamStarted(url)
+                    elif stream.shouldReportFailed(launch):
+                        postStreamFailed()
+                    return
+                if stream.cfToken is not launch.token or not stream.streaming:
+                    # Covers the window between an abandon and done being set: a launch
+                    # that already gave up reports here rather than waiting for the cap.
+                    if stream.shouldReportFailed(launch):
+                        postStreamFailed()
                     return
 
-            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+            # Still launching but nothing published: give up on this hung launch so a
+            # later start() is not refused by a stale streaming flag. stop() is not
+            # called, so the HTTP server thread stays up for a later start.
+            abandoned, keptURL = stream._abandonTunnel(launch.token, launch, keepPublished=True)
+            if abandoned:
+                # The abandon released _cfLock before terminating the process, so a
+                # start() can land here; report only if this launch still describes
+                # the stream.
+                if stream.shouldReportFailed(launch):
+                    postStreamFailed()
+            elif keptURL:
+                postStreamStarted(keptURL)
+            elif stream.shouldReportFailed(launch):
+                # A worker that gave up inside the last poll interval already retired
+                # this launch; report it here instead of staying silent.
+                postStreamFailed()
 
         if stream.isCloudflaredInstalled():
             logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-            stream.start(settings.get("stream_resolution", 0.75))
-            Thread(target=waitForStreamURL, daemon=True).start()
+            launch = stream.start(settings.get("stream_resolution", 0.75))
+            Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
         showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
