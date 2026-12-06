@@ -357,6 +357,7 @@ class cloudflaredStream:
             monitor = sct.monitors[1]
             
             while self.streaming:
+                iteration_start = time.monotonic()
                 with self.viewers_lock:
                     if self.viewers == 0:
                         # nobody is watching; the next viewer starts a new thread
@@ -395,7 +396,7 @@ class cloudflaredStream:
                     print(f"Capture error: {e}")
                 
                 # no point capturing faster than frames are sent
-                time.sleep(1 / self.target_fps)
+                time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
 
     def generateFrames(self):
         self.start_capture_thread()
