@@ -206,6 +206,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     
     taskCompleted = True
     questCache = {}
+    # Givers whose priority task left a non-empty quest cache entry that the next wipe keeps.
+    freshQuestReads = set()
     emptyHandIns = {}
     warnedBeeLocked = set()
     questScanScreens = None
@@ -381,6 +383,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             interrupted_status = status.value.replace('_', ' ').title() if status.value else "Current Task"
             macro.clear_task_status()
             taskCompleted = True
+            freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
                 if func == macro.gather and len(args) > 4 and args[4]:
                     macro.badgeGatherSkipped = True
@@ -455,9 +458,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskWatchKey:
                 questWatchContext = macro.startQuestTaskWatch(taskWatchKey)
                 if questWatchContext and questWatchContext.get("skip_task"):
+                    # The watch just re-read the quest, so no cached read is still fresh.
+                    freshQuestReads.clear()
                     questWatchContext = None
                     return None
             #execute the task
+            # A task can change quest progress, so no read is reused past it.
+            freshQuestReads.clear()
             if func:
                 returnVal = func(*args)
                 taskCompleted = True
@@ -610,6 +617,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if executeQuest and (objectives is None or not objectives) and canClaimTimedBearQuest(questGiver):
             submitting = objectives == []
             taskCompleted = True
+            freshQuestReads.clear()
             objectives = macro.getNewQuest(questGiver, submitting)
             if objectives is False:
                 # Stop or an unreachable giver aborted before the hand-in; keep
@@ -847,6 +855,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         keepMenuOpen = macro.setdat.get("quest_progress_watch", False)
         # Support tasks and quest claims may have changed progress since the first scan.
         questCache.clear()
+        freshQuestReads.clear()
         questScanScreens = None
         taskCompleted = False
         def scanQuestProgress():
@@ -918,6 +927,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if affected:
                 runTask(refreshQuestProgress, resetAfter=False, allowAFB=False)
             questCache.clear()
+            freshQuestReads.clear()
             questScanScreens = None
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
@@ -1092,9 +1102,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
             taskFailures.clear()  # a changed planter or field is a different task
-        if taskCompleted or settingsChanged:
+        if settingsChanged:
             questCache.clear()
             macro.questObservations = {}
+            freshQuestReads.clear()
+        elif taskCompleted:
+            # Keep only the givers read live since the last task; drop every other cached read.
+            keptCache = {giver: questCache[giver] for giver in freshQuestReads
+                         if questCache.get(giver)}
+            keptObservations = {giver: macro.questObservations[giver] for giver in keptCache
+                                if giver in macro.questObservations}
+            questCache.clear()
+            questCache.update(keptCache)
+            macro.questObservations = keptObservations
+            freshQuestReads.clear()
         questScanScreens = None
         taskCompleted = False
         macro.questGatherInterruptMobs.clear()
@@ -1361,9 +1382,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))
-                claimed = [handleQuest(claimGiver) for claimGiver in givers]
+                claimed = []
                 for claimGiver in givers:
+                    # A cache hit adds no read, so only a live read can be kept.
+                    wasCached = questCache.get(claimGiver) is not None and not taskCompleted
+                    claimed.append(handleQuest(claimGiver))
                     executedTasks.add("quest_" + claimGiver.replace(" ", "_"))
+                    # Keep a giver's cached read across the next pass only if it was read live
+                    # after the last task and no task, interrupt or claim has run since;
+                    # a later giver's claim clears it.
+                    if not wasCached and questCache.get(claimGiver):
+                        freshQuestReads.add(claimGiver)
                 for requiredTasks, feeds in claimed:
                     for task in requiredTasks:
                         macro.setdat[task] = True
