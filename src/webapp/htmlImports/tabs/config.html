@@ -285,7 +285,7 @@
       }
 
       // Helper function to get category badge text
-      function getCategoryBadge(category) {
+      function getCategoryBadge(category, taskId) {
         const badges = {
           gather: "GATHER",
           collect: "COLLECT",
@@ -294,6 +294,17 @@
           badge: "BADGE",
           special: "SPECIAL",
         };
+        // Same tab-word chips as the script.js copy; data-category is unchanged.
+        const tabBadges = {
+          collect_blue_booster: "BOOST",
+          collect_red_booster: "BOOST",
+          collect_mountain_booster: "BOOST",
+          collect_sticker_stack: "BOOST",
+          auto_field_boost: "BOOST",
+          mondo_buff: "KILL",
+          ant_challenge: "COLLECT",
+        };
+        if (tabBadges[taskId]) return tabBadges[taskId];
         return badges[category] || "";
       }
 
@@ -382,10 +393,10 @@
             <div class="drag-item" data-id="collect_extreme_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Extreme Memory Match</span></div>
             <div class="drag-item" data-id="collect_winter_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Winter Memory Match</span></div>
             <div class="drag-item" data-id="collect_honeystorm" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Honeystorm</span></div>
-            <div class="drag-item" data-id="collect_blue_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Blue Booster</span></div>
-            <div class="drag-item" data-id="collect_red_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Red Booster</span></div>
-            <div class="drag-item" data-id="collect_mountain_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Mountain Booster</span></div>
-            <div class="drag-item" data-id="collect_sticker_stack" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sticker Stack</span></div>
+            <div class="drag-item" data-id="collect_blue_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Boost: Blue Booster</span></div>
+            <div class="drag-item" data-id="collect_red_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Boost: Red Booster</span></div>
+            <div class="drag-item" data-id="collect_mountain_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Boost: Mountain Booster</span></div>
+            <div class="drag-item" data-id="collect_sticker_stack" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Boost: Sticker Stack</span></div>
             <div class="drag-item" data-id="collect_sticker_printer" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sticker Printer</span></div>
             <div class="drag-item" data-id="collect_sprouts" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sprouts</span></div>
             <div class="drag-item" data-id="kill_stump_snail" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Stump Snail</span></div>
@@ -398,10 +409,10 @@
             <div class="drag-item" data-id="kill_spider" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Spider</span></div>
             <div class="drag-item" data-id="kill_werewolf" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Werewolf</span></div>
             <div class="drag-item" data-id="kill_coconut_crab" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Coconut Crab</span></div>
-            <div class="drag-item" data-id="mondo_buff" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Mondo Buff</span></div>
+            <div class="drag-item" data-id="mondo_buff" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Mondo</span></div>
             <div class="drag-item" data-id="stinger_hunt" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Stinger Hunt</span></div>
-            <div class="drag-item" data-id="auto_field_boost" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Auto Field Boost</span></div>
-            <div class="drag-item" data-id="ant_challenge" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Ant Challenge</span></div>
+            <div class="drag-item" data-id="auto_field_boost" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Boost: Auto Field Boost</span></div>
+            <div class="drag-item" data-id="ant_challenge" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Ant Challenge</span></div>
             <div class="drag-item" data-id="blender" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Blender</span></div>
           </div>
         </div>
@@ -419,7 +430,7 @@
             if (!taskId || item.getAttribute("data-category")) return;
 
             const category = getTaskCategory(taskId);
-            const badge = getCategoryBadge(category);
+            const badge = getCategoryBadge(category, taskId);
             item.setAttribute("data-category", category);
 
             if (!item.querySelector(".category-badge")) {

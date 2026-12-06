@@ -841,7 +841,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   }
 
   // Helper function to get category badge
-  function getCategoryBadge(category) {
+  function getCategoryBadge(category, taskId) {
     const badges = {
       gather: "GATHER",
       collect: "COLLECT",
@@ -850,6 +850,18 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       badge: "BADGE",
       special: "SPECIAL",
     };
+    // For these tasks the chip text follows the settings tab they live under.
+    // data-category is left alone, so the chip colours do not move.
+    const tabBadges = {
+      collect_blue_booster: "BOOST",
+      collect_red_booster: "BOOST",
+      collect_mountain_booster: "BOOST",
+      collect_sticker_stack: "BOOST",
+      auto_field_boost: "BOOST",
+      mondo_buff: "KILL",
+      ant_challenge: "COLLECT",
+    };
+    if (tabBadges[taskId]) return tabBadges[taskId];
     return badges[category] || "";
   }
 
@@ -910,10 +922,10 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       collect_robo_pass_dispenser: "Collect: Robo Pass Dispenser",
       collect_gummy_beacon: "Collect: Gummy Beacon",
       collect_gingerbread: "Collect: Gingerbread House",
-      collect_blue_booster: "Collect: Blue Booster",
-      collect_red_booster: "Collect: Red Booster",
-      collect_mountain_booster: "Collect: Mountain Booster",
-      collect_sticker_stack: "Collect: Sticker Stack",
+      collect_blue_booster: "Boost: Blue Booster",
+      collect_red_booster: "Boost: Red Booster",
+      collect_mountain_booster: "Boost: Mountain Booster",
+      collect_sticker_stack: "Boost: Sticker Stack",
       collect_sticker_printer: "Collect: Sticker Printer",
       collect_sprouts: "Collect: Sprouts",
       collect_sticker_sprout: "Collect: Sticker Sprout",
@@ -927,10 +939,10 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       kill_coconut_crab: "Kill: Coconut Crab",
       kill_king_beetle: "Kill: King Beetle",
       kill_tunnel_bear: "Kill: Tunnel Bear",
-      mondo_buff: "Collect: Mondo Buff",
+      mondo_buff: "Kill: Mondo",
       stinger_hunt: "Stinger Hunt",
-      auto_field_boost: "Auto Field Boost",
-      ant_challenge: "Ant Challenge",
+      auto_field_boost: "Boost: Auto Field Boost",
+      ant_challenge: "Collect: Ant Challenge",
       quest_polar_bear: "Quest: Polar Bear",
       quest_brown_bear: "Quest: Brown Bear",
       quest_black_bear: "Quest: Black Bear",
@@ -971,7 +983,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     }
 
     const category = getCategory(taskId);
-    const badge = getCategoryBadge(category);
+    const badge = getCategoryBadge(category, taskId);
     const enabled = isTaskEnabled(taskId, settings);
     const locked = isPriorityList && isPriorityLockedTask(taskId);
 
