@@ -2349,17 +2349,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return False
         
         # Execute tasks in priority order
+        # A stop requested earlier in this pass must not begin a pass of tasks.
+        if run.value == 0:
+            break
         if priorityOrder and len(priorityOrder) > 0:
             # Keep executing tasks until no more tasks can be executed
             # This ensures mobs check all fields before moving to next task
             maxIterations = len(priorityOrder) * 10  # Safety limit to prevent infinite loops
             iteration = 0
-            while iteration < maxIterations:
+            while iteration < maxIterations and run.value != 0:
                 iteration += 1
                 anyTaskExecuted = False
                 # Track which regular mob tasks we've checked in this iteration to prevent infinite loops
                 regularMobTasksChecked = set()
                 for taskId in priorityOrder:
+                    if run.value == 0:
+                        break
                     # Skip if already executed (for non-mob tasks)
                     if taskId in executedTasks:
                         continue
@@ -2407,6 +2412,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 blenderData = loadBlenderData()
                 if blenderData["collectTime"] > -1 and time.time() > blenderData["collectTime"]:
                     runTask(macro.blender, args=(blenderData,))
+
+        # A stop in the priority loop must not start the gathers and idle work below.
+        if run.value == 0:
+            break
 
         if taskTypeMode:
             if taskCompleted:
