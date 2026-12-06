@@ -418,7 +418,17 @@ class HiveMixin:
             self.clickdialog(mustFindDialog=True)
             print(f"checked dialog: {time.time()-st}")
 
-            keepOld = self.keepOldCheck()
+            # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
+            # keepOldCheck() is untouched; its other callers still search the full height.
+            keepOldImg = self.adjustImage("./images/menu", "keep") #keep old / replace popup
+            x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            h = max(1, int(self.robloxWindow.mh*0.45))
+            res = locateImageOnScreen(keepOldImg, x, y, 650, h, 0.8)
+            keepOld = None
+            if res:
+                ix, iy = [j//self.robloxWindow.multi for j in res[1]]
+                keepOld = (x+ix+5, y+iy+5)
             if keepOld is not None:
                 time.sleep(0.1)
                 mouse.moveTo(*keepOld)
@@ -427,8 +437,8 @@ class HiveMixin:
 
             noImg = self.adjustImage("./images/menu", "no") #yes/no popup
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
-            y = self.robloxWindow.my
-            res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            res = locateImageOnScreen(noImg, x, y, 650, h, 0.8)
             print(f"checked yes/no popup: {time.time()-st}")
             if res:
                 x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
