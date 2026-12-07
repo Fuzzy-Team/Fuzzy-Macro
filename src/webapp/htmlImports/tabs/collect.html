@@ -275,6 +275,13 @@
         };
       });
 
+      const memoryMatchBoards = [
+        ["normal", "Memory Match"],
+        ["mega", "Mega Memory Match"],
+        ["extreme", "Extreme Memory Match"],
+        ["winter", "Winter Memory Match"],
+      ];
+
       buildStandardContainer(parentCollectActivities, "Memory Match 💭", "", [
         {
           id: "memory_match",
@@ -314,14 +321,35 @@
         },
         {
           id: "memory_match_rewards",
-          title: "Preferred Rewards",
-          desc: "When any rewards are selected, known matching pairs for those rewards are prioritized. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
+          title: "High-Priority Rewards",
+          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
           type: {
             name: "multicheck",
             data: memoryMatchRewardOptions,
             triggerFunction: saveProfileTriggerFunction,
           },
         },
+        {
+          id: "memory_match_disabled_rewards",
+          title: "Disabled Rewards",
+          desc: "Known matching pairs for the selected rewards are never claimed on any board, even on the last chance. Rewards the macro cannot recognize on a tile can still be matched. Quests that need pairs follow this too.",
+          type: {
+            name: "multicheck",
+            data: memoryMatchRewardOptions,
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        ...memoryMatchBoards.map(([board, name]) => ({
+          id: `memory_match_disabled_rewards_${board}`,
+          title: `${name} Rewards`,
+          desc: `Rewards this board may claim. Click a tile to turn it off for this board only. Rewards disabled for all boards stay off here too.`,
+          type: {
+            name: "multicheck",
+            inverted: true,
+            data: memoryMatchRewardOptions.filter((reward) => reward.types && reward.types.includes(board)),
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        })),
       ]);
 
       const windShrineItemsArray = toImgArray(blenderIcons);

@@ -199,7 +199,8 @@ function getInputValueFromElement(ele) {
   } else if (ele.tagName == "SELECT") {
     return ele.value;
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
-    return Array.from(ele.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value);
+    const inverted = ele.dataset.inverted === "true";
+    return Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
   } else if (ele.tagName == "INPUT" && ele.type == "range") {
     return ele.dataset.inputType == "float" ? parseFloat(ele.value) : parseInt(ele.value, 10);
   } else if (ele.tagName == "DIV" && ele.className.includes("keybind-input")) {
@@ -1019,8 +1020,9 @@ function loadInputs(obj, save = "") {
           selected = v.split(",").map((value) => value.trim()).filter(Boolean);
         }
       }
+      const inverted = ele.dataset.inverted === "true";
       Array.from(ele.querySelectorAll("input[type='checkbox']")).forEach((input) => {
-        input.checked = selected.includes(input.value);
+        input.checked = selected.includes(input.value) !== inverted;
       });
     } else {
       ele.value = v;

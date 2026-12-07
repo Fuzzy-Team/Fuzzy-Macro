@@ -243,8 +243,14 @@ class MemoryMatch:
         self.used_default_attempts = True
         return self.DEFAULT_ATTEMPTS
 
-    def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None) -> None:
-        """Solve the memory match game."""
+    def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None,
+                         disabled_rewards: Optional[List[str]] = None) -> None:
+        """Solve the memory match game.
+
+        Disabled rewards come first: a known pair of one is never claimed, not even on
+        the last chance or when every tile is flipped. Preferred rewards only rank the
+        pairs that are left. A reward the templates cannot name is never disabled.
+        """
         # Get grid configuration
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
         self.reward_templates = self.reward_templates_by_type.get(self._normalize_mm_type(mm_type), {})
@@ -252,6 +258,9 @@ class MemoryMatch:
         self.seen_buckets = []
         preferred_rewards = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
         preferred_rewards = preferred_rewards.intersection(self.reward_templates.keys())
+        disabled_rewards = set(self._normalize_reward_name(x) for x in (disabled_rewards or []))
+        disabled_rewards.intersection_update(self.reward_templates.keys())
+        preferred_rewards -= disabled_rewards
         
         # Initialize game state
         checked_coords: Set[Tuple[int, int]] = set()
@@ -291,7 +300,7 @@ class MemoryMatch:
             
             # With every tile flipped, claim any pair skipped earlier for not being preferred.
             all_flipped = len(checked_coords) >= len(grid_coords)
-            target_pair = self._find_known_pair(tile_rewards, preferred_rewards, claimed_coords, any_reward=all_flipped)
+            target_pair = self._find_known_pair(tile_rewards, preferred_rewards, disabled_rewards, claimed_coords, any_reward=all_flipped)
             if target_pair is not None:
                 first_idx, second_idx = target_pair
                 print(f"Known match found: {tile_rewards[first_idx]}")
@@ -322,7 +331,7 @@ class MemoryMatch:
 
             # First tile
             first_tile_index, first_tile_hash = self._click_first_tile(
-                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards, offset_x, offset_y, middle_x, middle_y
+                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, offset_x, offset_y, middle_x, middle_y
             )
             
             if first_tile_index is None:
@@ -334,7 +343,7 @@ class MemoryMatch:
             
             # Second tile
             consumed_attempts = self._click_second_tile(
-                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards,
+                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards, disabled_rewards,
                 first_tile_index, first_tile_hash, offset_x, offset_y, 
                 middle_x, middle_y, current_attempt, attempts, used_default_attempts, min_attempts
             )
@@ -438,7 +447,7 @@ class MemoryMatch:
 
     def _click_first_tile(self, grid_coords: List[Tuple[int, int]], checked_coords: Set[Tuple[int, int]], 
                           mm_data: List[Optional[ImageHash]], tile_rewards: List[Optional[str]],
-                          claimed_coords: Set[int], preferred_rewards: Set[str],
+                          claimed_coords: Set[int],
                           offset_x: int, offset_y: int, middle_x: int, middle_y: int) -> Tuple[Optional[int], Optional[ImageHash]]:
         """Click the first tile and return its index and hash."""
         for i, (x_raw, y_raw) in enumerate(grid_coords):
@@ -486,7 +495,7 @@ class MemoryMatch:
 
     def _click_second_tile(self, grid_coords: List[Tuple[int, int]], checked_coords: Set[Tuple[int, int]], 
                           mm_data: List[Optional[ImageHash]], tile_rewards: List[Optional[str]],
-                          claimed_coords: Set[int], preferred_rewards: Set[str],
+                          claimed_coords: Set[int], preferred_rewards: Set[str], disabled_rewards: Set[str],
                           first_tile_index: int, first_tile_hash: ImageHash, 
                           offset_x: int, offset_y: int, middle_x: int, middle_y: int, 
                           current_attempt: int, attempts: int, used_default_attempts: bool,
@@ -504,8 +513,10 @@ class MemoryMatch:
         if match_found is not None:
             if wait_while_paused() or is_stopped():
                 return 0
-            # On the last chance, or with no tile left to flip instead, there is nothing left to save the pair for, so take it even if not preferred.
-            if not self._should_claim_match(tile_rewards[first_tile_index], tile_rewards[match_found], preferred_rewards):
+            # On the last chance, or with no tile left to flip instead, there is nothing left to save the pair for, so take it even if not preferred. A disabled pair is never taken.
+            if self._is_disabled_pair(tile_rewards[first_tile_index], tile_rewards[match_found], disabled_rewards):
+                match_found = None
+            elif not self._should_claim_match(tile_rewards[first_tile_index], tile_rewards[match_found], preferred_rewards):
                 is_last_chance = (current_attempt + 1 >= attempts) or len(checked_coords) >= len(grid_coords)
                 if not is_last_chance:
                     chances_left = self._read_chances(middle_x, middle_y, offset_x)
@@ -573,7 +584,8 @@ class MemoryMatch:
                         print(f"[MM] Match found on second tile: indices {i} & {match_found}")
                     else:
                         print("Match found on second tile")
-                    if not self._should_claim_match(tile_reward, tile_rewards[match_found], preferred_rewards):
+                    if (self._is_disabled_pair(tile_reward, tile_rewards[match_found], disabled_rewards)
+                            or not self._should_claim_match(tile_reward, tile_rewards[match_found], preferred_rewards)):
                         mm_data[i] = tile_hash
                         tile_rewards[i] = tile_reward
                         self._record_seen(tile_hash, i)
@@ -637,6 +649,10 @@ class MemoryMatch:
     def _is_preferred_reward(self, reward: Optional[str], preferred_rewards: Set[str]) -> bool:
         return reward is not None and self._normalize_reward_name(reward) in preferred_rewards
 
+    def _is_disabled_pair(self, reward_a: Optional[str], reward_b: Optional[str], disabled_rewards: Set[str]) -> bool:
+        """Return whether either side of a known pair is a disabled reward."""
+        return self._is_preferred_reward(reward_a, disabled_rewards) or self._is_preferred_reward(reward_b, disabled_rewards)
+
     def _should_claim_match(self, reward_a: Optional[str], reward_b: Optional[str], preferred_rewards: Set[str]) -> bool:
         """Return whether a known matching pair should be claimed now."""
         if not preferred_rewards:
@@ -647,14 +663,16 @@ class MemoryMatch:
         # If both sides are unknown, fall back to normal match behavior.
         return reward_a is None and reward_b is None
 
-    def _find_known_pair(self, tile_rewards: List[Optional[str]], preferred_rewards: Set[str], claimed_coords: Set[int], any_reward: bool = False) -> Optional[Tuple[int, int]]:
-        """Find two unclaimed tiles known to match: a preferred reward, or any reward when `any_reward`."""
+    def _find_known_pair(self, tile_rewards: List[Optional[str]], preferred_rewards: Set[str], disabled_rewards: Set[str],
+                         claimed_coords: Set[int], any_reward: bool = False) -> Optional[Tuple[int, int]]:
+        """Find two unclaimed tiles known to match: a preferred reward, or any reward when `any_reward`. Never a disabled one."""
         if not preferred_rewards and not any_reward:
             return None
         for _, indices in self.seen_buckets:
             candidates = [
                 idx for idx in indices
-                if idx not in claimed_coords and (any_reward or self._is_preferred_reward(tile_rewards[idx], preferred_rewards))
+                if idx not in claimed_coords and not self._is_preferred_reward(tile_rewards[idx], disabled_rewards)
+                and (any_reward or self._is_preferred_reward(tile_rewards[idx], preferred_rewards))
             ]
             if len(candidates) >= 2:
                 return candidates[0], candidates[1]
