@@ -1,4 +1,5 @@
 """Lifecycle and coordinates for the bundled, single-client Fuzzy Display helper."""
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -13,7 +14,9 @@ import uuid
 ENV = "FUZZY_DISPLAY_SESSION"
 # Published by DisplaySession so a child started before the session can find it.
 POINTER = os.path.join(tempfile.gettempdir(), "fuzzy-display-session.json")
-WIDTH, HEIGHT = 1920, 1080
+# Game-area sizes the helper accepts. Each runs at 1x scale.
+SIZES = {"1920x1080": (1920, 1080), "1600x900": (1600, 900), "1366x768": (1366, 768)}
+DEFAULT_SIZE = "1920x1080"
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "fuzzy-display"
 
 
@@ -88,7 +91,7 @@ def unpublish_session(directory):
 def state(require_window=False, allow_error=False):
     directory = session_dir()
     if directory is None:
-        raise DisplayError("1080p display mode is not active.")
+        raise DisplayError("Virtual display mode is not active.")
     try:
         with open(os.path.join(directory, "status.json")) as handle:
             result = json.load(handle)
@@ -108,7 +111,7 @@ def command(action, timeout=8):
     import fcntl  # Fuzzy Display is macOS only
     directory = session_dir()
     if directory is None:
-        raise DisplayError("1080p display mode is not active.")
+        raise DisplayError("Virtual display mode is not active.")
     with open(os.path.join(directory, "command.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return _command(directory, action, timeout)
@@ -143,11 +146,27 @@ def prepare_window():
     raise DisplayError("Roblox could not settle on Fuzzy Display.")
 
 
+@lru_cache(maxsize=None)
+def _session_size(directory):
+    return SIZES[(Path(directory) / "size").read_text().strip()]
+
+
+def size():
+    """Game-area size of the running session. Every process reads it from the session directory."""
+    directory = session_dir()
+    if directory is None:
+        raise DisplayError("Virtual display mode is not active.")
+    try:
+        return _session_size(directory)
+    except (OSError, KeyError) as error:
+        raise DisplayError("Cannot read the Fuzzy Display size: {}".format(error))
+
+
 def origin():
     result = state(require_window=True)
     x, y, width, height = result["content"]
-    if (width, height) != (WIDTH, HEIGHT):
-        raise DisplayError("Roblox's game area is not 1920x1080.")
+    if (width, height) != size():
+        raise DisplayError("Roblox's game area is not {}x{}.".format(*size()))
     return int(x), int(y)
 
 
@@ -167,7 +186,7 @@ def to_local(x, y):
 
 def screen_size():
     if active():
-        return WIDTH, HEIGHT
+        return size()
     import pyautogui
     return pyautogui.size()
 
@@ -178,9 +197,13 @@ class DisplaySession:
         self.process = None
         self.directory = None
         self.log = None
+        self.resolution = None
 
-    def start(self):
-        if self.process is not None and self.process.poll() is None:
+    def start(self, resolution=DEFAULT_SIZE):
+        if resolution not in SIZES:
+            raise DisplayError("Unsupported virtual display resolution {}.".format(resolution))
+        # The helper's size is fixed at launch, so a new resolution needs a new helper.
+        if self.process is not None and self.process.poll() is None and self.resolution == resolution:
             try:
                 result = prepare_window()
                 command("show")
@@ -192,13 +215,15 @@ class DisplaySession:
             self.close()
         version = platform.mac_ver()[0].split(".")[0]
         if platform.system() != "Darwin" or not version.isdigit() or int(version) < 13:
-            raise DisplayError("1080p virtual display mode requires macOS 13 or later.")
+            raise DisplayError("Virtual display mode requires macOS 13 or later.")
         manifest = json.loads((ASSETS / "manifest.json").read_text())
         archive = ASSETS / "FuzzyDisplay.tar.gz"
         if hashlib.sha256(archive.read_bytes()).hexdigest() != manifest["sha256"]:
             raise DisplayError("The bundled Fuzzy Display archive is damaged. Reinstall Fuzzy Macro.")
         self.directory = tempfile.TemporaryDirectory(prefix="fuzzy-display-")
         directory = Path(self.directory.name)
+        (directory / "size").write_text(resolution)
+        self.resolution = resolution
         # A stable app path keeps macOS privacy permissions attached across starts.
         from modules.misc import settingsManager
         installed = Path(settingsManager.getUserDataPath("fuzzy-display")) / manifest["sha256"]
@@ -216,7 +241,7 @@ class DisplaySession:
                 raise DisplayError("The installed Fuzzy Display binary is damaged.")
             executable.chmod(0o755)
             self.log = open(str(directory / "helper.log"), "w+")
-            self.process = subprocess.Popen([str(executable), str(directory), str(os.getpid())], stdout=self.log, stderr=self.log)
+            self.process = subprocess.Popen([str(executable), str(directory), str(os.getpid()), resolution], stdout=self.log, stderr=self.log)
             os.environ[ENV] = str(directory)
             deadline = time.monotonic() + 10
             while not (directory / "status.json").exists():
@@ -253,6 +278,7 @@ class DisplaySession:
                     self.process.kill()
                     self.process.wait(timeout=2)
         self.process = None
+        self.resolution = None
         os.environ.pop(ENV, None)
         if self.log is not None:
             self.log.close()

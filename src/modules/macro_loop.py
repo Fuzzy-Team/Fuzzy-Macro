@@ -169,7 +169,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
             routeSettings=logModule.build_route_settings(settings),
             webhookTimeFormat=settings.get("webhook_time_format", 24),
         )
-        logger.webhook("1080p Display Error", str(error), "red", ping_category="ping_critical_errors")
+        logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
 
 
 def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):

@@ -1,11 +1,11 @@
 {
-  "version": "1.0.4",
+  "version": "1.1.0",
   "protocol": 1,
   "repository": "https://github.com/Fuzzy-Team/Fuzzy-Display",
-  "source_commit": "52e9e8320da205ce0c2e8c982ac130167984d887",
-  "upstream_commit": "52e9e8320da205ce0c2e8c982ac130167984d887",
-  "sha256": "4c709852e4e621f1b58f3c6150347767ca5fcae232df1a63c42b4e12c59aa836",
-  "executable_sha256": "53ea8e7cb13fb1e619314352eec340ce5c2a46b8ceec36f3887911454f4908cb",
+  "source_commit": "22daf59143d6186f72ca222d83a6a29c24efe822",
+  "upstream_commit": "22daf59143d6186f72ca222d83a6a29c24efe822",
+  "sha256": "5ffea2d8892f7dd8c9d8b24751dc7d41bdacdea8948369f6f453dfbba9aeb193",
+  "executable_sha256": "ec2c08f1443932c1200516ae169fc2d4eed36a46e3e88a7326e220d6a9834f1b",
   "minimum_macos": "13.0",
   "architectures": [
     "arm64",

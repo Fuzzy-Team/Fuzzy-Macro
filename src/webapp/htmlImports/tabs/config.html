@@ -685,12 +685,26 @@
       buildStandardContainer(parentOther, "Display", "", [
         {
           id: "use_1080p_virtual_display",
-          title: "Use 1080p virtual display",
-          desc: "Runs Roblox with a 1920×1080 game area for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
+          title: "Use virtual display",
+          desc: "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
+        {
+          id: "virtual_display_resolution",
+          title: "Virtual Display Resolution",
+          desc: "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "1920×1080", value: "1920x1080" },
+              { label: "1600×900", value: "1600x900" },
+              { label: "1366×768", value: "1366x768" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use 1080p virtual display");
+      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",

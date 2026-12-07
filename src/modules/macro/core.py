@@ -493,7 +493,7 @@ class macro(
             except virtual_display.DisplayError as error:
                 self.keyboard.releaseMovement()
                 mouse.mouseUp()
-                self.logger.webhook("1080p Display Error", str(error), "red")
+                self.logger.webhook("Virtual Display Error", str(error), "red")
                 if self.run is not None:
                     self.run.value = 0
                 return
