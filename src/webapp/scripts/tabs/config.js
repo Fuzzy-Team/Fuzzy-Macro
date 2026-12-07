@@ -351,7 +351,7 @@ function initializeDragAndDrop() {
   });
 }
 
-// Visible drag targets in DOM order: ordinary rows plus the two group headers.
+// Visible drag targets in DOM order: ordinary rows plus the planters header.
 function getDragElements(container) {
   return [
     ...container.querySelectorAll(
@@ -461,12 +461,9 @@ function initializeQuickActions() {
         container.insertBefore(item, first || null);
       } else {
         if (item.classList.contains("priority-locked")) return;
-        const unlocked = [
-          ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-        ];
-        const firstUnlocked = unlocked[0];
-        if (firstUnlocked) {
-          container.insertBefore(item, firstUnlocked);
+        const firstChild = container.firstElementChild;
+        if (firstChild) {
+          container.insertBefore(item, firstChild);
         }
       }
       if (typeof reapplyPriorityLockedPositions === "function") {
@@ -487,13 +484,10 @@ function initializeQuickActions() {
         container.appendChild(item);
       } else {
         if (item.classList.contains("priority-locked")) return;
-        const unlocked = [
-          ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-        ];
-        const lastUnlocked = unlocked[unlocked.length - 1];
-        if (lastUnlocked) {
-          if (lastUnlocked.nextSibling) {
-            container.insertBefore(item, lastUnlocked.nextSibling);
+        const lastChild = container.lastElementChild;
+        if (lastChild) {
+          if (lastChild.nextSibling) {
+            container.insertBefore(item, lastChild.nextSibling);
           } else {
             container.appendChild(item);
           }

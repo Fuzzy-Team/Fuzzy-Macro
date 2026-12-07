@@ -463,54 +463,25 @@ async function saveSetting(ele, type) {
   return true;
 }
 
+// Only the Planters block is locked now; every quest is its own draggable row.
 function isPriorityLockedTask(taskId) {
-  return !!taskId && (String(taskId).startsWith("quest_") || taskId === "planters");
-}
-
-function normalizePriorityOrderGrouping(orderArray) {
-  if (!Array.isArray(orderArray)) return [];
-  const order = orderArray.slice();
-  const quests = order.filter((id) => String(id).startsWith("quest_"));
-  if (!quests.length) return order;
-  const firstQuestIdx = order.findIndex((id) => String(id).startsWith("quest_"));
-  const insertAt = order
-    .slice(0, firstQuestIdx)
-    .filter((id) => !String(id).startsWith("quest_")).length;
-  const withoutQuests = order.filter((id) => !String(id).startsWith("quest_"));
-  withoutQuests.splice(insertAt, 0, ...quests);
-  return withoutQuests;
+  return taskId === "planters";
 }
 
 function getPriorityLockAnchors(orderArray) {
-  const order = normalizePriorityOrderGrouping(orderArray);
+  const order = Array.isArray(orderArray) ? orderArray.slice() : [];
   let unlockedCount = 0;
-  let questAnchor = null;
   let planterAnchor = null;
-  let questBeforePlanter = true;
-  let seenQuest = false;
-  let seenPlanter = false;
 
   for (const id of order) {
-    if (String(id).startsWith("quest_")) {
-      if (questAnchor === null) {
-        questAnchor = unlockedCount;
-        if (seenPlanter) questBeforePlanter = false;
-      }
-      seenQuest = true;
-      continue;
-    }
     if (id === "planters") {
-      if (planterAnchor === null) {
-        planterAnchor = unlockedCount;
-        if (!seenQuest) questBeforePlanter = false;
-      }
-      seenPlanter = true;
+      if (planterAnchor === null) planterAnchor = unlockedCount;
       continue;
     }
     unlockedCount += 1;
   }
 
-  return { order, questAnchor, planterAnchor, questBeforePlanter };
+  return { order, planterAnchor };
 }
 
 function createPriorityLockHeader(group, title, label) {
@@ -534,129 +505,76 @@ function createPriorityLockHeader(group, title, label) {
 function storePriorityLockAnchors(container, orderArray) {
   if (!container) return getPriorityLockAnchors(orderArray);
   const anchors = getPriorityLockAnchors(orderArray);
-  const questIds = anchors.order.filter((id) => String(id).startsWith("quest_"));
-  container.dataset.questAnchor =
-    anchors.questAnchor === null || anchors.questAnchor === undefined
-      ? ""
-      : String(anchors.questAnchor);
   container.dataset.planterAnchor =
     anchors.planterAnchor === null || anchors.planterAnchor === undefined
       ? ""
       : String(anchors.planterAnchor);
-  container.dataset.questBeforePlanter = anchors.questBeforePlanter ? "true" : "false";
-  container.dataset.lockedQuestIds = JSON.stringify(questIds);
   container.dataset.hasPlanters = anchors.order.includes("planters") ? "true" : "false";
+  // The locked-quests block is gone; drop its dataset keys so none linger.
+  delete container.dataset.questAnchor;
+  delete container.dataset.questBeforePlanter;
+  delete container.dataset.lockedQuestIds;
   return anchors;
 }
 
 function getPriorityLockAnchorValues(container) {
-  const questAnchor =
-    container.dataset.questAnchor === "" || container.dataset.questAnchor == null
-      ? null
-      : Number(container.dataset.questAnchor);
   const planterAnchor =
     container.dataset.planterAnchor === "" || container.dataset.planterAnchor == null
       ? null
       : Number(container.dataset.planterAnchor);
-  const questBeforePlanter = container.dataset.questBeforePlanter !== "false";
-  let questIds = [];
-  try {
-    questIds = JSON.parse(container.dataset.lockedQuestIds || "[]");
-  } catch (e) {
-    questIds = [];
-  }
-  if (!Array.isArray(questIds)) questIds = [];
   const hasPlanters = container.dataset.hasPlanters === "true";
-  return { questAnchor, planterAnchor, questBeforePlanter, questIds, hasPlanters };
+  return { planterAnchor, hasPlanters };
 }
 
 function mergePriorityOrderWithLocks(unlockedIds, lockState) {
-  const {
-    questAnchor,
-    planterAnchor,
-    questBeforePlanter,
-    questIds,
-    hasPlanters,
-  } = lockState;
+  const { planterAnchor, hasPlanters } = lockState;
   const order = [];
   let unlockedIndex = 0;
-  let questsInserted = !questIds.length;
   let planterInserted = !hasPlanters;
 
-  const insertQuests = () => {
-    order.push(...questIds);
-    questsInserted = true;
-  };
   const insertPlanter = () => {
     order.push("planters");
     planterInserted = true;
   };
-  const maybeInsertLocked = () => {
-    const atQuest =
-      !questsInserted && questAnchor !== null && unlockedIndex === questAnchor;
-    const atPlanter =
-      !planterInserted &&
-      planterAnchor !== null &&
-      unlockedIndex === planterAnchor;
-    if (atQuest && atPlanter) {
-      if (questBeforePlanter) {
-        insertQuests();
-        insertPlanter();
-      } else {
-        insertPlanter();
-        insertQuests();
-      }
-    } else if (atQuest) {
-      insertQuests();
-    } else if (atPlanter) {
-      insertPlanter();
-    }
-  };
 
   while (unlockedIndex < unlockedIds.length) {
-    maybeInsertLocked();
+    if (
+      !planterInserted &&
+      planterAnchor !== null &&
+      unlockedIndex === planterAnchor
+    ) {
+      insertPlanter();
+    }
     order.push(unlockedIds[unlockedIndex]);
     unlockedIndex += 1;
   }
-  maybeInsertLocked();
-  if (!questsInserted) insertQuests();
   if (!planterInserted) insertPlanter();
   return order;
 }
 
 function reapplyPriorityLockedPositions(container) {
   if (!container || container.id !== "task_priority_order-container") return;
-  // The group headers are draggable now. Their DOM position is the position
-  // they were dropped at, and buildPriorityOrderFromContainer() refreshes the
-  // anchors from it, so nothing is moved back here.
+  // The planters header is draggable now. Its DOM position is the position it
+  // was dropped at, and buildPriorityOrderFromContainer() refreshes the anchor
+  // from it, so nothing is moved back here.
 }
 
-// The headers are draggable, so the DOM is the authority on where each group
-// sits. Recompute the anchors from the current child order before saving, so
+// The planters header is draggable, so the DOM is the authority on where it
+// sits. Recompute the anchor from the current child order before saving, so
 // mergePriorityOrderWithLocks() uses the position the user dropped the header
 // at instead of the one loaded earlier.
 function updatePriorityLockAnchorsFromContainer(container) {
   if (!container) return;
   let unlockedCount = 0;
-  let questAnchor = null;
   let planterAnchor = null;
-  let questBeforePlanter = true;
-  let seenQuest = false;
-  let seenPlanter = false;
 
   for (const child of [...container.children]) {
     if (child.classList.contains("priority-lock-header")) {
-      if (child.dataset.lockGroup === "quest" && questAnchor === null) {
-        questAnchor = unlockedCount;
-        if (seenPlanter) questBeforePlanter = false;
-        seenQuest = true;
-      } else if (
+      if (
         child.dataset.lockGroup === "planter" &&
         planterAnchor === null
       ) {
         planterAnchor = unlockedCount;
-        if (!seenQuest) questBeforePlanter = false;
-        seenPlanter = true;
       }
       continue;
     }
@@ -669,11 +587,12 @@ function updatePriorityLockAnchorsFromContainer(container) {
     }
   }
 
-  container.dataset.questAnchor =
-    questAnchor === null ? "" : String(questAnchor);
   container.dataset.planterAnchor =
     planterAnchor === null ? "" : String(planterAnchor);
-  container.dataset.questBeforePlanter = questBeforePlanter ? "true" : "false";
+  // Drop the keys the old locked-quests block wrote.
+  delete container.dataset.questAnchor;
+  delete container.dataset.questBeforePlanter;
+  delete container.dataset.lockedQuestIds;
 }
 
 function buildPriorityOrderFromContainer(container) {
@@ -871,7 +790,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
 
   // Create items in the specified order
-  let questHeaderInserted = false;
   let planterHeaderInserted = false;
 
   renderOrder.forEach((taskId) => {
@@ -988,12 +906,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     const enabled = isTaskEnabled(taskId, settings);
     const locked = isPriorityList && isPriorityLockedTask(taskId);
 
-    if (isPriorityList && taskId.startsWith("quest_") && !questHeaderInserted) {
-      container.appendChild(
-        createPriorityLockHeader("quest", "Quests")
-      );
-      questHeaderInserted = true;
-    }
     if (isPriorityList && taskId === "planters" && !planterHeaderInserted) {
       container.appendChild(
         createPriorityLockHeader("planter", "Planters")
@@ -1001,7 +913,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       planterHeaderInserted = true;
     }
 
-    // Quests/planters are represented only by the locked summary blocks above.
+    // Planters is represented only by the locked header above.
     if (isPriorityList && locked) {
       return;
     }
