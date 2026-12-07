@@ -277,6 +277,7 @@
       // Helper function to get category for a task
       function getTaskCategory(taskId) {
         // Keep these in step with getCategory() in script.js.
+        if (taskId === "planters") return "planters";
         if (taskId === "mondo_buff") return "kill";
         if (taskId === "ant_challenge") return "collect";
         if (
@@ -305,6 +306,7 @@
           quest: "QUEST",
           badge: "BADGE",
           special: "SPECIAL",
+          planters: "PLANTERS",
         };
         // Same tab-word chips as the script.js copy; getTaskCategory() matches.
         const tabBadges = {
