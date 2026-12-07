@@ -29,6 +29,10 @@ async function switchConfigTab(target) {
 async function loadConfig() {
   const settings = await loadAllSettings();
   setDropdownData("hidden_patterns", await eel.getPatterns()());
+  // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere
+  const fonts = await eel.getSystemFonts()();
+  setDropdownData("gui_font", [{ label: "Default (Poppins)", value: "default" }, ...fonts]);
+  document.getElementById("gui_font").closest("form").style.display = fonts.length ? "" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
   await loadModelStatus();

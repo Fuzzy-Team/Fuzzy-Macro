@@ -137,3 +137,22 @@ function applyTheme(value) {
 
 // Apply the last theme before the page paints so it doesn't flash the default.
 applyTheme(localStorage.getItem("gui_theme"));
+
+// Text size (font_scale, percent) and font (gui_font) set the --font-scale and --font-ui tokens that style.css reads.
+// The last values are remembered like the theme so the page paints with them.
+function applyFontScale(value) {
+  if (value) localStorage.setItem("font_scale", value);
+  const percent = Number(value);
+  const scale = percent >= 50 && percent <= 200 ? percent / 100 : 1;
+  document.documentElement.style.setProperty("--font-scale", scale);
+}
+
+function applyFont(value) {
+  if (value) localStorage.setItem("gui_font", value);
+  const name = String(value || "").replace(/["\\]/g, "").trim();
+  if (!name || name.toLowerCase() === "default") document.documentElement.style.removeProperty("--font-ui");
+  else document.documentElement.style.setProperty("--font-ui", `"${name}", "Poppins", sans-serif`);
+}
+
+applyFontScale(localStorage.getItem("font_scale"));
+applyFont(localStorage.getItem("gui_font"));

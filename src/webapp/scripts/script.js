@@ -826,6 +826,10 @@ function loadInputs(obj, save = "") {
     // Specific logic for theme switching
     if (k === "gui_theme") {
       applyTheme(v);
+    } else if (k === "font_scale") {
+      applyFontScale(v);
+    } else if (k === "gui_font") {
+      applyFont(v);
     }
     const ele = document.getElementById(k);
     if (ele) setInputElementValue(ele, v);
@@ -1411,6 +1415,10 @@ function dropdownClicked(event) {
     if (parentEle.id === "gui_theme") {
       applyTheme(getDropdownValue(parentEle));
       showThemeColors();
+    } else if (parentEle.id === "font_scale") {
+      applyFontScale(getDropdownValue(parentEle));
+    } else if (parentEle.id === "gui_font") {
+      applyFont(getDropdownValue(parentEle));
     }
     let funcParams = parentEle.dataset.onchange.replace("this", "parentEle");
     eval(funcParams);
