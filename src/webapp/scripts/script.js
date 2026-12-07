@@ -821,6 +821,18 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
 
   // Helper function to get category
   function getCategory(taskId) {
+    // Chip colour follows the chip word: config.html mirrors this mapping.
+    if (taskId === "mondo_buff") return "kill";
+    if (taskId === "ant_challenge") return "collect";
+    if (
+      taskId === "collect_blue_booster" ||
+      taskId === "collect_red_booster" ||
+      taskId === "collect_mountain_booster" ||
+      taskId === "collect_sticker_stack" ||
+      taskId === "auto_field_boost"
+    ) {
+      return "boost";
+    }
     if (taskId.startsWith("gather_")) return "gather";
     if (taskId.startsWith("collect_")) return "collect";
     if (taskId.startsWith("kill_")) return "kill";
@@ -840,7 +852,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       special: "SPECIAL",
     };
     // For these tasks the chip text follows the settings tab they live under.
-    // data-category is left alone, so the chip colours do not move.
+    // getCategory() returns a matching category so the colour follows too.
     const tabBadges = {
       collect_blue_booster: "BOOST",
       collect_red_booster: "BOOST",
