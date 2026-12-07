@@ -8,7 +8,7 @@ import time
 import pyautogui as pag
 from modules.screen.robloxWindow import RobloxWindowBounds
 import os
-from modules.misc.modelManager import CoreMLModel, import_coreml
+from modules.misc.modelManager import CoreMLModel, ensure_missing_models, import_coreml
 try:
     from PIL import Image
 except Exception:
@@ -119,6 +119,8 @@ class fieldDriftCompensation():
         if self._sprinkler_model_failed:
             return False
 
+        # The app downloads missing models in the background, so wait for this one if it hasn't arrived yet
+        ensure_missing_models(("sprinkler_detection_standard.mlmodelc" if import_coreml() is not None else "sprinkler_detection_standard.onnx",))
         model_path_coreml = settingsManager.getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
         has_coreml = bool(model_path_coreml and os.path.exists(model_path_coreml))
         model_path_onnx = settingsManager.getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
@@ -342,6 +344,7 @@ class fieldDriftCompensation():
         locator = locator or self.getSaturatorLocation
         _, correction_steps = self.correctionBudget(fieldDimensions)
         for _ in range(correction_steps):
+            if is_stopped(): break #a stop must not keep pressing movement keys
             if saturatorLocation is None: break #cant find saturator
             x,y = saturatorLocation
             if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 

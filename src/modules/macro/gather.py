@@ -6,6 +6,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import INTERRUPT_NONE, InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import pattern_supports_field, field_pattern_variables, GatherPatternRunner, GatherSession
 from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     collectData,
@@ -89,7 +90,7 @@ class GatherMixin:
 
     #place sprinklers by jumping up and down and placing them middair
     #fieldDimensions and startOffset (right, up tiles from the field center) spread sprinklers that place more than one
-    #across the field. Without them, they are all placed where the player stands
+    #across the field. Without them, or with the spread_sprinklers setting off, they are all placed where the player stands
     #sprinklerOffset (right, up tiles) is the field's sprinkler offset, already included in startOffset. It shifts the spread
     def placeSprinkler(self, fieldDimensions=None, startOffset=(0, 0), sprinklerOffset=(0, 0)):
         sprinklerSlot = str(self.setdat['sprinkler_slot'])
@@ -97,7 +98,7 @@ class GatherMixin:
         times = sprinklerCount.get(sprinklerType, 1)
         if is_stopped():
             return False
-        if times > 1 and fieldDimensions:
+        if times > 1 and fieldDimensions and self.setdat.get("spread_sprinklers", True):
             base = (startOffset[0] - sprinklerOffset[0], startOffset[1] - sprinklerOffset[1])
             spots = [(x + sprinklerOffset[0], y + sprinklerOffset[1]) for x, y in sprinklerSpots(times, fieldDimensions, base)]
             return self.placeSprinklersSpread(sprinklerSlot, spots, startOffset)
@@ -213,6 +214,7 @@ class GatherMixin:
             "pattern_debug_mode": defaults["fuzzy_ai_debug_mode"],
             "pattern_record_video": defaults["fuzzy_ai_record_video"],
             "pattern_record_video_fps": defaults["fuzzy_ai_record_video_fps"],
+            "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_ai_gather_model_file": str(fieldSetting.get("ai_gather_model_file", "")),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
@@ -226,6 +228,7 @@ class GatherMixin:
         }
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
+        gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.robloxWindow.questMenuVisibleForAI = False
         if not ((questObjective and self.setdat.get("quest_progress_watch", False))
                 or (badgeName and self.setdat.get("badge_progress_watch", False))):
@@ -721,6 +724,13 @@ class GatherMixin:
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
                                         "light blue", route_category="gathering")
                     break
+
+                if is_field_alt(self.setdat):
+                    leaveReason = field_alt_leave_reason(settingsManager.loadSettings(), normalized_field, gatherCalledAt, time.time())
+                    if leaveReason:
+                        keepGathering = False
+                        self.logger.webhook("Gathering: Ended", leaveReason, "light green", route_category="gathering")
+                        break
 
                 patternStartTime = time.time()
                 # wait for any inventory interaction to finish before clicking again

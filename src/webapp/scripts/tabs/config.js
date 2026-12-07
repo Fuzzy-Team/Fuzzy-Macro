@@ -68,8 +68,14 @@ function hotbarItemSettings() {
     {
       id: "sprinkler_type",
       title: "Sprinkler Type",
-      desc: "The type of sprinkler that you use. Silver, Golden and Diamond sprinklers are spread out across the field when gathering",
+      desc: "The type of sprinkler that you use",
       type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
+    },
+    {
+      id: "spread_sprinklers",
+      title: "Spread Out Sprinklers",
+      desc: "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot",
+      type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
     },
     {
       id: "sprinkler_slot",
@@ -288,7 +294,7 @@ function initializeDragAndDrop() {
 
     container.addEventListener("dragstart", (e) => {
       draggedElement = e.target.closest(".drag-item");
-      if (!draggedElement || draggedElement.classList.contains("priority-locked")) {
+      if (!draggedElement) {
         e.preventDefault();
         draggedElement = null;
         return;
@@ -302,9 +308,6 @@ function initializeDragAndDrop() {
       if (draggedElement) {
         draggedElement.classList.remove("dragging");
         draggedElement = null;
-        if (typeof reapplyPriorityLockedPositions === "function") {
-          reapplyPriorityLockedPositions(container);
-        }
         saveDragOrder(container);
       }
     });
@@ -313,17 +316,22 @@ function initializeDragAndDrop() {
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
 
-      const draggable = container.querySelector(".drag-item.dragging");
+      const draggable = container.querySelector(".dragging");
       if (!draggable) return;
 
       const afterElement = getDragAfterElement(container, e.clientY);
       if (afterElement == null) {
-        container.appendChild(draggable);
+        // Below every visible row: land right after the last visible
+        // one, so rows hidden by the search box keep their place below it.
+        const visible = getDragElements(container);
+        const last = visible[visible.length - 1];
+        if (last && last.nextSibling) {
+          container.insertBefore(draggable, last.nextSibling);
+        } else {
+          container.appendChild(draggable);
+        }
       } else {
         container.insertBefore(draggable, afterElement);
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
       }
     });
 
@@ -337,12 +345,15 @@ function initializeDragAndDrop() {
   });
 }
 
+// Visible drag targets in DOM order.
+function getDragElements(container) {
+  return [...container.querySelectorAll(".drag-item:not(.dragging)")].filter(
+    (element) => element.style.display !== "none"
+  );
+}
+
 function getDragAfterElement(container, y) {
-  const draggableElements = [
-    ...container.querySelectorAll(
-      ".drag-item:not(.dragging):not(.priority-locked)"
-    ),
-  ];
+  const draggableElements = getDragElements(container);
 
   return draggableElements.reduce(
     (closest, child) => {
@@ -372,15 +383,6 @@ function saveDragOrder(container) {
   eel.saveDictProfileSettings(data);
 }
 
-function updatePriorityLockHeaderVisibility(container, searchTerm = "") {
-  if (!container) return;
-  const term = String(searchTerm || "").toLowerCase().trim();
-  container.querySelectorAll(".priority-lock-header").forEach((header) => {
-    const text = header.textContent.toLowerCase();
-    header.style.display = !term || text.includes(term) ? "" : "none";
-  });
-}
-
 function initializePrioritySearch() {
   const searchInput = document.getElementById("priority-search-input");
   if (!searchInput) return;
@@ -398,13 +400,18 @@ function initializePrioritySearch() {
     items.forEach((item) => {
       const text =
         item.querySelector(".drag-text")?.textContent.toLowerCase() || "";
-      if (searchTerm === "" || text.includes(searchTerm)) {
+      const chip =
+        item.querySelector(".category-badge")?.textContent.toLowerCase() || "";
+      if (
+        searchTerm === "" ||
+        text.includes(searchTerm) ||
+        chip.includes(searchTerm)
+      ) {
           item.style.display = "";
       } else {
           item.style.display = "none";
       }
     });
-    updatePriorityLockHeaderVisibility(container, searchTerm);
   });
 }
 
@@ -419,19 +426,10 @@ function initializeQuickActions() {
     if (e.target.classList.contains("move-to-top")) {
       const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
-      if (!container || !item || item.classList.contains("priority-locked")) {
+      if (!container || !item) {
         return;
       }
-      const unlocked = [
-        ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-      ];
-      const firstUnlocked = unlocked[0];
-      if (firstUnlocked) {
-        container.insertBefore(item, firstUnlocked);
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.insertBefore(item, container.firstElementChild);
       saveDragOrder(container);
     }
 
@@ -439,23 +437,10 @@ function initializeQuickActions() {
     if (e.target.classList.contains("move-to-bottom")) {
       const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
-      if (!container || !item || item.classList.contains("priority-locked")) {
+      if (!container || !item) {
         return;
       }
-      const unlocked = [
-        ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-      ];
-      const lastUnlocked = unlocked[unlocked.length - 1];
-      if (lastUnlocked) {
-        if (lastUnlocked.nextSibling) {
-          container.insertBefore(item, lastUnlocked.nextSibling);
-        } else {
-          container.appendChild(item);
-        }
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.appendChild(item);
       saveDragOrder(container);
     }
   });
@@ -678,6 +663,9 @@ async function refreshAllSettings() {
     // SSA Roller settings are profile data outside loadInputs; refresh its form too.
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
+    }
+    if (typeof restoreMutationRollingSettings === "function") {
+      await restoreMutationRollingSettings();
     }
 
     console.log("All settings refreshed for new profile");

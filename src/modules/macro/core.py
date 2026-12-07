@@ -1,13 +1,17 @@
 import copy
 import json
+import math
+import sys
 import threading
 import traceback
+import ctypes
 import time as raw_time
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
 import modules.logging.log as logModule
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import (
     raise_if_interrupted,
@@ -54,6 +58,24 @@ from modules.macro.badges import BadgeMixin
 from modules.macro.afb import AFBMixin
 
 
+DEFAULT_MOVESPEED = DEFAULT_GENERAL_SETTINGS["movespeed"]
+
+
+def _normalizeMovespeed(value):
+    """Use the default when a blank, zero, or non-numeric movespeed would break walking."""
+    if isinstance(value, bool):
+        return DEFAULT_MOVESPEED
+    try:
+        # A huge int raises OverflowError on conversion; a guard must not leak it.
+        magnitude = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_MOVESPEED
+    if not math.isfinite(magnitude) or magnitude <= 0:
+        return DEFAULT_MOVESPEED
+    # Keep a valid int/float as saved; only legacy string values need converting.
+    return value if isinstance(value, (int, float)) else magnitude
+
+
 class macro(
     ShiftLockMixin,
     EventDetectionMixin,
@@ -96,6 +118,7 @@ class macro(
         # tasks can change setdat for one pass, so keep the loaded copy apart
         self._loadedProfile = profile
         self.setdat = copy.deepcopy(profile["settings"])
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
         self.fieldSettings = copy.deepcopy(profile["fields"])
         self._reportedProfileProblems = []
 
@@ -115,6 +138,8 @@ class macro(
             self.logger,
             use_glitter=self.useGlitterFromSlot,
         )
+        self.mainBoost = None #(field, time) the main last sent the field alts to
+        self.mainBoostEndSent = None
         self._fieldBoosterGlitterGeneration = 0
         self._fieldBoosterGlitterLock = threading.Lock()
         self._inventoryInteractionLock = threading.RLock()
@@ -162,6 +187,8 @@ class macro(
         self.hotbarLock = threading.Lock()
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
+        self.windBoostedField = None  # set by watchWindShrineBoost after a donation
+        self.windBoostedAt = 0
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
         self.buffBarBoostPausedUntil = 0
@@ -215,6 +242,7 @@ class macro(
         profile = settingsManager.loadMacroProfile()
         # Start every pass from the saved settings so quest overrides do not carry over.
         self.setdat = copy.deepcopy(profile["settings"])
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
@@ -393,6 +421,7 @@ class macro(
         self.buffBandScreen = None #captured on first use by captureBuffBand
         self.scanGummyballBuff()
         self.scanBuffBarBoost()
+        self.checkMainBoostEnd()
         self.useHotbar()
 
     def useHotbar(self, tapping=False):
@@ -481,16 +510,61 @@ class macro(
                 print(traceback.format_exc())
             raw_time.sleep(1)
 
+    def _hasUnscaledMacNotch(self):
+        if sys.platform != "darwin" or virtual_display.active():
+            return False
+
+        def _displayHasUnshieldedNotch():
+            try:
+                from AppKit import NSScreen
+                screen = NSScreen.mainScreen()
+                if (
+                    screen is None
+                    or not screen.respondsToSelector_("safeAreaInsets")
+                    or float(screen.safeAreaInsets().top) <= 0.0
+                ):
+                    return False
+            except (AttributeError, ImportError):
+                # AppKit is unavailable, so let the screenshot make the call.
+                return True
+
+            try:
+                import Quartz
+                sky = ctypes.CDLL("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight")
+                safeAperture = sky.SLSDisplayIsSafeAperture
+                safeAperture.argtypes = [ctypes.c_uint32]
+                safeAperture.restype = ctypes.c_bool
+                if safeAperture(Quartz.CGMainDisplayID()):
+                    return False
+            except (
+                OSError,
+                AttributeError,
+                ImportError,
+                TypeError,
+                ValueError,
+                ctypes.ArgumentError,
+            ):
+                pass
+            return True
+
+        def _topStripIsBlack():
+            topScreen = mssScreenshot(0, 0, max(1, int(self.robloxWindow.mw)), 2)
+            return topScreen.convert("L").getextrema() == (0, 0)
+
+        if not (_displayHasUnshieldedNotch() and _topStripIsBlack()):
+            return False
+
+        time.sleep(0.5)
+        if is_stopped():
+            return False
+        self.setRobloxWindowInfo(setYOffset=False)
+        return _displayHasUnshieldedNotch() and _topStripIsBlack()
+
     def startDetect(self):
         #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
-        #check roblox scaling
-        #this is done by checking if all pixels at the top of the screen are black
-        topScreen = mssScreenshot(0, 0, self.robloxWindow.mw, 2)
-        extrema = topScreen.convert("L").getextrema()
-        #all are black
-        if extrema == (0, 0):
+        if self._hasUnscaledMacNotch():
             messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera"', title='Roblox scaling')
         time.sleep(1)
         self.moveMouseToDefault()
@@ -502,8 +576,8 @@ class macro(
         mouse.moveBy(100, 0)
         time.sleep(0.15)
         newX = mouse.getPos()[0]
-        if originalX == newX:
-            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nVisit https://fuzzy-team.gitbook.io/fuzzy-macro/common-fixes/terminal-permissions for detailed instructions\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
+        if sys.platform == "darwin" and originalX == newX:
+            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nVisit https://fuzzy-team.gitbook.io/fuzzy-macro/common-fixes/terminal-permissions for detailed instructions\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
         time.sleep(1)
 
     def start(self):
@@ -544,14 +618,10 @@ class macro(
                         self.run.value = 0
                     return False
             else:
-                if virtual_display.active():
-                    self.setRobloxWindowInfo()
-                    self.startDetect()
-                else:
-                    self.startDetect()
-                    if is_stopped():
-                        return False
-                    self.setRobloxWindowInfo()
+                self.setRobloxWindowInfo()
+                self.startDetect()
+                if is_stopped():
+                    return False
         if is_stopped():
             return False
     

@@ -1,3 +1,4 @@
+import sys
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
@@ -22,6 +23,35 @@ def formatHoney(n):
 def hiveRedMask(hsv):
     """Bright pure red, the claim arrows' heads. Hive faces are more orange (hue 4-7) and avatar parts are dimmer."""
     return cv2.inRange(hsv, np.array([0, 130, 200]), np.array([3, 255, 255]))
+
+
+# Windows: points on the claim arrow that runs from spawn to hive 6, in window heights (x from the centre, y from the top).
+# Measured at 1024x768; the same line at 1366x768.
+PAD6_ARROW_POINTS = ((-0.651, 0.235), (-0.5625, 0.2734), (-0.4974, 0.3014), (-0.4063, 0.3411))
+
+
+def pad6ArrowHeadHidden(bgr, windowWidth, windowHeight, bandX, bandY):
+    """True when hive 6's arrowhead can't be seen but its arrow's thin red line is on three of those points
+    (another player's balloon can cover one).
+    The head is off the left edge at 4:3, and behind the menu icons in the top left (which keep their pixel
+    size, ending about 330 across and 150 down) in short windows. At 1080 high it is below them."""
+    headX, headY = windowWidth / 2 - 0.8026 * windowHeight, 0.168 * windowHeight
+    if headX >= 330 or (headX >= 0 and headY >= 160):  # in view, so it is found the usual way
+        return False
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, np.array([0, 150, 170]), np.array([9, 255, 255])) > 0
+    thickness = max(3, round(0.0117 * windowHeight))  # 9 px at 768
+    seen = 0
+    for x, y in PAD6_ARROW_POINTS:
+        column = round(windowWidth / 2 + x * windowHeight) - bandX
+        row = round(y * windowHeight) - bandY
+        if not (0 <= column < red.shape[1] and 2 * thickness <= row < red.shape[0] - 2 * thickness):
+            continue
+        onLine = red[row - thickness // 2:row + thickness // 2 + 1, column]
+        above = red[row - 2 * thickness, column]
+        below = red[row + 2 * thickness, column]
+        seen += bool(onLine.mean() >= 0.7 and not above and not below)
+    return seen >= 3
 
 
 def _restore_reset_state_on_interrupt(func):
@@ -57,213 +87,283 @@ class HiveMixin:
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
                 break
+        else:
+            # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
+            # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
+            # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
+            if bypass and sys.platform == "win32":
+                for step in range(5):
+                    prompt = self.getTextBesideE()
+                    if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):
+                        break
+                    if step < 4:
+                        self.walkStuds("w", 4)
+                        time.sleep(0.5)
 
         self.set_task_status("converting", activity="converting")
         st = time.time()
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
         self.converting = True
-        self.useQuestItems("convert")
         liveGatherReport = None
-        if self.liveGatherReportEnabled():
-            liveGatherReport = self.createLiveGatherReport("conversion_events")
-            liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
+        try:
+            # Honey only rises while converting, so the balance here is a floor for every later
+            # read: a balloon start that lost digits sits below it and cannot report more than the
+            # whole conversion earned.
+            honeyAtConvertStart = self.getHoney()
+            self.useQuestItems("convert")
+            if self.liveGatherReportEnabled():
+                liveGatherReport = self.createLiveGatherReport("conversion_events")
+                liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
 
-        #check if convert balloon
-        conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
-        convertBalloon = (conv_setting == "always") or \
-                self.isBalloonEveryDue() or \
-                (conv_setting == "every_gather" and forced_convert_balloon is True)
+            #check if convert balloon
+            conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+            convertBalloon = (conv_setting == "always") or \
+                    self.isBalloonEveryDue() or \
+                    (conv_setting == "every_gather" and forced_convert_balloon is True)
         
-        if conv_setting == "balloon_blessing":
-            convertBalloon = self.hasRespawned(
-                "convert_balloon", int(self.setdat.get("convert_balloon_always_after", 50)) * 60
-            )
-            if not convertBalloon:
-                blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                try:
-                    convertBalloon = float(blessing) >= float(self.setdat.get("convert_balloon_min_blessing", 0))
-                except (TypeError, ValueError):
-                    # An unreadable stack leaves conversion to the timer.
-                    convertBalloon = False
+            if conv_setting == "balloon_blessing":
+                convertBalloon = self.hasRespawned(
+                    "convert_balloon", int(self.setdat.get("convert_balloon_always_after", 50)) * 60
+                )
+                if not convertBalloon:
+                    blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                    try:
+                        blessingVal = float(blessing)
+                        convertBalloon = blessingVal > 0 and blessingVal >= float(self.setdat.get("convert_balloon_min_blessing", 0))
+                    except (TypeError, ValueError):
+                        # An unreadable stack leaves conversion to the timer.
+                        convertBalloon = False
 
-        convertedBackpack = False
-        timedOut = False
-        balloonStartHoney = 0
-        balloonBlessing = "0"
-        inactiveHoneyChecks = 0
+            convertedBackpack = False
+            backpackEmptySince = None
+            timedOut = False
+            balloonStartHoney = 0
+            balloonBlessing = "0"
+            inactiveHoneyChecks = 0
 
-        if self.enableNightDetection:
-            self.keyboard.press(",")
+            if self.enableNightDetection:
+                self.keyboard.press(",")
         
-        while True:
-            # Check if paused and wait
-            if self.checkPauseAndWait():
-                # Stop was requested while paused
-                self.clear_task_status()
-                if liveGatherReport:
-                    liveGatherReport.stop()
-                self.converting = False
-                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                return False
+            while True:
+                # Check if paused and wait
+                if self.checkPauseAndWait():
+                    # Stop was requested while paused
+                    self.clear_task_status()
+                    if liveGatherReport:
+                        liveGatherReport.stop()
+                        liveGatherReport = None
+                    self.converting = False
+                    self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                    return False
             
-            #check if the macro is done converting/not converting
-            text = self.getTextBesideE()
-            #done converting
-            doneConverting = False
-            if not "stop" in text and not "making" in text:
-                for i in ["pollen", "flower", "field"]:
-                    if i in text:
-                        doneConverting = True
-                        break
-            if doneConverting: 
-                break
-            #not converting
-            if "make" in text and not "stop" in text:
-                self.keyboard.press("e")
-                time.sleep(2)
+                #check if the macro is done converting/not converting
+                text = self.getTextBesideE()
+                #done converting
+                doneConverting = False
+                if not "stop" in text and not "making" in text:
+                    for i in ["pollen", "flower", "field"]:
+                        if i in text:
+                            doneConverting = True
+                            break
+                if doneConverting:
+                    break
+                #not converting
+                if "make" in text and not "stop" in text:
+                    self.keyboard.press("e")
+                    time.sleep(2)
 
-            if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
-                if self.isInactiveHoneyResetPaused():
-                    inactiveHoneyChecks = 0
-                else:
-                    inactiveHoneyChecks = 0 if self.isActiveHoney() else inactiveHoneyChecks + 1
-                    if inactiveHoneyChecks > 30:
-                        self.logger.webhook("Converting: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
-                        self.clear_task_status()
-                        if liveGatherReport:
-                            liveGatherReport.stop()
-                        if self.enableNightDetection:
-                            self.keyboard.press(".")
-                        self.converting = False
+                if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
+                    if self.isInactiveHoneyResetPaused():
+                        inactiveHoneyChecks = 0
+                    else:
+                        inactiveHoneyChecks = 0 if self.isActiveHoney() else inactiveHoneyChecks + 1
+                        if inactiveHoneyChecks > 30:
+                            self.logger.webhook("Converting: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
+                            self.clear_task_status()
+                            if liveGatherReport:
+                                liveGatherReport.stop()
+                                liveGatherReport = None
+                            if self.enableNightDetection:
+                                self.keyboard.press(".")
+                            self.converting = False
+                            try:
+                                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            finally:
+                                # A failed report save must not skip the reset that recovers the stalled convert.
+                                self.reset(convert=False)
+                            return False
+
+                # Clicking during conversion keeps the equipped tool active. Allow users
+                # to leave it idle while they are at their hive instead.
+                if not self.setdat.get("disable_tool_at_hive", False):
+                    mouse.click()
+
+                if (
+                    self.vicFields
+                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
+                    and self.night
+                    and self.setdat["stinger_hunt"]
+                ):
+                    self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                    if liveGatherReport:
+                        liveGatherReport.stop()
+                        liveGatherReport = None
+                    self.keyboard.press(".")
+                    self.converting = False
+                    if self.confirmNight():
+                        if self.stingerHunt(forced_convert_balloon=forced_convert_balloon):
+                            return True
+                    if self.cannonFromHive:
+                        return self.convert(forced_convert_balloon=forced_convert_balloon)
+                    return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
+
+                #check if backpack is done
+                if not convertedBackpack:
+                    backpack = 0
+                    for _ in range(4):
+                        backpack = self.getBackpack()
+                        if backpack: break #stop checking this iteration
+                    if backpack:
+                        # A colour gap can read as empty for a moment; discard any
+                        # empty-window evidence and start the check again next iteration.
+                        backpackEmptySince = None
+                        balloonStartHoney = 0
+                    else:
+                        if not convertBalloon:
+                            convertedBackpack = True
+                            break
+                        # getBackpack reads 0 for the last <5% and for colour gaps. Wait for
+                        # that tail and the last bee flights to roll into the honey counter,
+                        # and for the hive prompt to confirm that a balloon is actually running.
+                        # No honey is sampled during the wait: an OCR spike in any one of those
+                        # reads would raise every later end read below it. The start is taken
+                        # once, when the balloon is confirmed.
+                        if "stop" not in text and "making" not in text:
+                            # The convert prompt is inactive, so the five-second wait starts again.
+                            backpackEmptySince = None
+                        elif backpackEmptySince is None:
+                            backpackEmptySince = time.time()
+                        if backpackEmptySince is not None and time.time() - backpackEmptySince >= 5.0 and ("stop" in text or "making" in text):
+                            convertedBackpack = True
+                            # Honey only rises while converting, so keep the middle of the reads
+                            # at or above the balance from before the conversion: lower reads lost
+                            # a digit, and the middle drops a lone extra-digit spike. A start of
+                            # 0 means every read failed, and the line stays out rather than report
+                            # a guessed number.
+                            startReadings = []
+                            for i in range(3):
+                                if i:
+                                    time.sleep(0.15)
+                                honey = self.getHoney()
+                                if honey and honey >= honeyAtConvertStart:
+                                    startReadings.append(honey)
+                            balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
+                            balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                            self.logger.webhook("", "Converting Balloon", "light blue")
+
+                # Check for conversion timeout
+                max_convert_time = self.setdat.get("max_convert_time", 5)
+                if time.time()-st > max_convert_time*60:
+                    timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
+                    self.logger.webhook("", timeout_msg, "orange", "screen")
+
+                    behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
+                    if behavior == "rejoin":
+                        rejoined = False
                         try:
-                            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            rejoined = self.rejoin(rejoinMsg=timeout_msg)
                         finally:
-                            # A failed report save must not skip the reset that recovers the stalled convert.
-                            self.reset(convert=False)
+                            # the rejoin left the hive and reset the camera, so skip the finish steps.
+                            self.clear_task_status()
+                            if liveGatherReport:
+                                liveGatherReport.stop()
+                                liveGatherReport = None
+                            self.converting = False
+                            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+                            if not rejoined or is_stopped():
+                                self.alreadyConverted = False
+                        # True stops callers from retrying the convert after a successful rejoin.
+                        if rejoined and not is_stopped():
+                            self.alreadyConverted = True
+                            if hasattr(self, "convertFailCount"):
+                                self.convertFailCount = 0
+                            return True
                         return False
 
-            # Clicking during conversion keeps the equipped tool active. Allow users
-            # to leave it idle while they are at their hive instead.
-            if not self.setdat.get("disable_tool_at_hive", False):
-                mouse.click()
+                    # Default behavior is "move on"
+                    timedOut = True
+                    break
 
-            if (
-                self.vicFields
-                and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                and self.night
-                and self.setdat["stinger_hunt"]
-            ):
-                self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                if liveGatherReport:
-                    liveGatherReport.stop()
-                self.keyboard.press(".")
-                self.converting = False
-                if self.confirmNight():
-                    if self.stingerHunt(forced_convert_balloon=forced_convert_balloon):
-                        return True
-                if self.cannonFromHive:
-                    return self.convert(forced_convert_balloon=forced_convert_balloon)
-                return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
-            
-            #check if backpack is done
-            if not convertedBackpack:
-                for _ in range(4):
-                    backpack = self.getBackpack()
-                    if backpack: break #continue converting
-                else:
-                    #backpack is done converting, now convert balloon
-                    convertedBackpack = True
-                    if not convertBalloon: break
-                    # Backpack honey is already counted, so the rise from here is the balloon's.
-                    balloonStartHoney = self.getHoney()
-                    balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                    self.logger.webhook("", "Converting Balloon", "light blue")
-
-            # Check for conversion timeout
-            max_convert_time = self.setdat.get("max_convert_time", 5)
-            if time.time()-st > max_convert_time*60:
-                timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
-                self.logger.webhook("", timeout_msg, "orange", "screen")
-                
-                behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
-                if behavior == "rejoin":
-                    rejoined = False
-                    try:
-                        rejoined = self.rejoin(rejoinMsg=timeout_msg)
-                    finally:
-                        # the rejoin left the hive and reset the camera, so skip the finish steps.
+                #check for afb
+                if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
+                    #glitter is not up, but dice is
+                    if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed:
+                        self.stop = True
+                        self.cAFBDice = True
+                        self.logger.webhook("Rebuffing","AFB", "brown")
+                        time.sleep(1)
+                        self.AFB()
+                        self.cAFBDice = False
+                        self.logger.webhook("", "Still converting", "brown")
+                    #glitter is up, g
+                    elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
                         self.clear_task_status()
-                        if liveGatherReport:
-                            liveGatherReport.stop()
-                        self.converting = False
-                        self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-                        if not rejoined or is_stopped():
-                            self.alreadyConverted = False
-                    # True stops callers from retrying the convert after a successful rejoin.
-                    if rejoined and not is_stopped():
-                        self.alreadyConverted = True
-                        if hasattr(self, "convertFailCount"):
-                            self.convertFailCount = 0
-                        return True
-                    return False
+                        self.stop = True
+                        self.cAFBglitter = True
+                        self.logger.webhook("Converting: interrupted","AFB", "orange")
+                        time.sleep(1)
+                        self.AFB()
+                        self.AFBglitter = False
+                        self.cAFBglitter = False
+                        self.logger.webhook("", "Continuing conversion", "brown")
+                        self.set_task_status("converting", activity="converting")
+                    if not self.converting: break
 
-                # Default behavior is "move on"
-                timedOut = True
-                break
+            if convertBalloon:
+                self.saveTiming("convert_balloon")
+                # A timed-out conversion leaves the balloon unfinished, so it doesn't reset the emergency ping.
+                if not timedOut: self.balloonConvertedAt = time.time()
+            self.clear_task_status()
+            if liveGatherReport:
+                liveGatherReport.stop()
+                liveGatherReport = None
+            #deal with the extra delay
+            balloonLines = []
+            if convertBalloon and convertedBackpack:
+                # One read can gain a digit (a spike) or lose one, and either lands in the balloon
+                # total. Read a few times and keep the middle of the readings that are at least the
+                # start: honey only rises while converting, so a lower read failed, and the middle
+                # drops a lone spike.
+                endReadings = []
+                if balloonStartHoney:
+                    for i in range(3):
+                        if i:
+                            time.sleep(0.15)
+                        honey = self.getHoney()
+                        if honey >= balloonStartHoney:
+                            endReadings.append(honey)
+                endHoney = sorted(endReadings)[(len(endReadings) - 1) // 2] if endReadings else 0
+                # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
+                if balloonStartHoney and endHoney >= balloonStartHoney:
+                    balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
+                if balloonBlessing not in (None, "", "0"):
+                    balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
+            self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
+            wait = self.setdat["convert_wait"]
+            if (wait):
+                self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
+            time.sleep(wait)
 
-            #check for afb
-            if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
-                #glitter is not up, but dice is
-                if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed: 
-                    self.stop = True
-                    self.cAFBDice = True
-                    self.logger.webhook("Rebuffing","AFB", "brown")
-                    time.sleep(1)
-                    self.AFB()
-                    self.cAFBDice = False
-                    self.logger.webhook("", "Still converting", "brown")
-                #glitter is up, g
-                elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
-                    self.clear_task_status()
-                    self.stop = True
-                    self.cAFBglitter = True
-                    self.logger.webhook("Converting: interrupted","AFB", "orange")
-                    time.sleep(1)
-                    self.AFB()
-                    self.AFBglitter = False
-                    self.cAFBglitter = False
-                    self.logger.webhook("", "Continuing conversion", "brown")
-                    self.set_task_status("converting", activity="converting")
-                if not self.converting: break
-
-        if convertBalloon:
-            self.saveTiming("convert_balloon")
-            # A timed-out conversion leaves the balloon unfinished, so it doesn't reset the emergency ping.
-            if not timedOut: self.balloonConvertedAt = time.time()
-        self.clear_task_status()
-        if liveGatherReport:
-            liveGatherReport.stop()
-        #deal with the extra delay
-        balloonLines = []
-        if convertBalloon and convertedBackpack:
-            endHoney = self.getHoney()
-            # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
-            if balloonStartHoney and endHoney >= balloonStartHoney:
-                balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
-            if balloonBlessing not in (None, "", "0"):
-                balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
-        self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
-        wait = self.setdat["convert_wait"]
-        if (wait):
-            self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
-        time.sleep(wait)
-
-        if self.enableNightDetection:
-            self.keyboard.press(".")
-        self.converting = False
-        self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
-        return True
+            if self.enableNightDetection:
+                self.keyboard.press(".")
+            self.converting = False
+            self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+            return True
+        finally:
+            if liveGatherReport:
+                liveGatherReport.stop()
+            self.converting = False
 
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):
@@ -318,7 +418,17 @@ class HiveMixin:
             self.clickdialog(mustFindDialog=True)
             print(f"checked dialog: {time.time()-st}")
 
-            keepOld = self.keepOldCheck()
+            # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
+            # keepOldCheck() is untouched; its other callers still search the full height.
+            keepOldImg = self.adjustImage("./images/menu", "keep") #keep old / replace popup
+            x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            h = max(1, int(self.robloxWindow.mh*0.45))
+            res = locateImageOnScreen(keepOldImg, x, y, 650, h, 0.8)
+            keepOld = None
+            if res:
+                ix, iy = [j//self.robloxWindow.multi for j in res[1]]
+                keepOld = (x+ix+5, y+iy+5)
             if keepOld is not None:
                 time.sleep(0.1)
                 mouse.moveTo(*keepOld)
@@ -327,8 +437,8 @@ class HiveMixin:
 
             noImg = self.adjustImage("./images/menu", "no") #yes/no popup
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
-            y = self.robloxWindow.my
-            res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            res = locateImageOnScreen(noImg, x, y, 650, h, 0.8)
             print(f"checked yes/no popup: {time.time()-st}")
             if res:
                 x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
@@ -341,7 +451,8 @@ class HiveMixin:
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
-            res = locateImageOnScreen(stickerBookImg, x, y, 100, 80, 0.8)
+            # the close button reaches 90 pixels below the top of this area (the Sticker Book opened from the inventory sits lower)
+            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100, 0.8)
             if res:
                 if is_stopped():
                     return _finish_reset(False)
@@ -508,6 +619,34 @@ class HiveMixin:
             return
         self.keyboard.tileWalk(key, studs / self._STUDS_PER_TILE)
 
+    def stepBackAfterClaim(self):
+        # On Windows the walk ends no more than about 4 studs inside the front of the pad, so this step
+        # often took the player off it, where the convert that follows can't start.
+        if sys.platform != "win32":
+            # convert(bypass=True) skips its makehoney template gate and presses E blind, so
+            # step off only when the make-honey text prompt is not showing.
+            promptVisible = False
+            stopped = False
+            for attempt in range(3):
+                if self._hiveAcquisitionControlStatus() == "stopped":
+                    stopped = True
+                    break
+                try:
+                    promptVisible = bool(self.isBesideE(["make"], ["stop"]))
+                except (InterruptRequested, virtual_display.DisplayError):
+                    raise
+                except Exception:
+                    promptVisible = False
+                if promptVisible:
+                    break
+                if attempt < 2:
+                    time.sleep(0.2)
+            if not promptVisible and not stopped:
+                stopped = self._hiveAcquisitionControlStatus() == "stopped"
+            print(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
+            if not promptVisible and not stopped:
+                self.walkStuds("s", 4)
+
     def walkStudsAsyncThen(self, async_key, async_studs, sync_key, sync_studs):
         """Walk two keys at once for the shorter leg, then finish the longer leg alone."""
         async_studs = max(0.0, float(async_studs or 0))
@@ -561,31 +700,49 @@ class HiveMixin:
         self.walkStuds(nudge_key, nudge_studs)
         time.sleep(0.25)
 
-    def claimHivePromptVisible(self):
+    def claimHivePromptVisible(self, walking=False):
         try:
             if self.isBesideEImage("claimhive"):
                 return True
         except Exception:
             pass
+        # On Windows a text read takes about a second, long enough to walk past an open pad. While
+        # walking, only read when the E key is up and the images haven't shown that the hive is taken.
+        # A standing check always reads, since a Roblox pop-up can cover the E key and part of the prompt.
+        if walking and sys.platform == "win32":
+            if self.occupiedHiveImageVisible() or not self.isBesideEImage("ebutton"):
+                return False
+            # Stand still for the read. Walking on, the player reaches the next pad, and the next step
+            # takes that pad's prompt for the one it is leaving, so every pad after it is counted wrong.
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["claim"], ["send", "trad", "trade"], log=True))
 
-    def occupiedHivePromptVisible(self):
+    def occupiedHiveImageVisible(self):
         for name in ("sendtrade", "tradedisabled", "tradelocked"):
             try:
                 if self.isBesideEImage(name):
                     return True
             except Exception:
                 pass
+        return False
+
+    def occupiedHivePromptVisible(self, walking=False):
+        if self.occupiedHiveImageVisible():
+            return True
+        if walking and sys.platform == "win32":
+            if not self.isBesideEImage("ebutton"):
+                return False
+            self.keyboard.releaseMovement()
         return bool(self.isBesideE(["send", "trad", "trade"], ["claim"], log=True))
 
-    def anyHivePromptVisible(self):
-        return bool(self.hivePromptKind())
+    def anyHivePromptVisible(self, walking=False):
+        return bool(self.hivePromptKind(walking))
 
-    def hivePromptKind(self):
+    def hivePromptKind(self, walking=False):
         """Return the currently observed hive-prompt type, if any."""
-        if self.claimHivePromptVisible():
+        if self.claimHivePromptVisible(walking):
             return "claim"
-        if self.occupiedHivePromptVisible():
+        if self.occupiedHivePromptVisible(walking):
             return "occupied"
         return None
 
@@ -638,8 +795,10 @@ class HiveMixin:
             for _ in range(40):
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     return 0
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible():
+                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
                     break
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)  # a text read stops the walk
                 time.sleep(0.01)
             # Walk until the next pad's claim/occupied prompt appears.
             while True:
@@ -648,7 +807,9 @@ class HiveMixin:
                 if time.monotonic() >= deadline:
                     self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
                     break
-                if self.claimHivePromptVisible():
+                if sys.platform == "win32":
+                    self.keyboard.keyDown(direction, False)
+                if self.claimHivePromptVisible(walking=True):
                     self.keyboard.keyUp("a", False)
                     self.keyboard.keyUp("d", False)
                     self.logger.webhook("", f"Hive {slot} detected as available", "light green")
@@ -656,7 +817,7 @@ class HiveMixin:
                         slot, excluded_slots, prompt_confirmed=True
                     )
                     break
-                if self.occupiedHivePromptVisible():
+                if self.occupiedHivePromptVisible(walking=True):
                     self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
                     break
                 time.sleep(0.01)
@@ -732,7 +893,7 @@ class HiveMixin:
         )
         if claimed:
             self.logger.webhook("", f"Hive {claimed} detected as available", "light green")
-            self.walkStuds("s", 4)
+            self.stepBackAfterClaim()
             return claimed
 
         if self.occupiedHivePromptVisible():
@@ -771,8 +932,14 @@ class HiveMixin:
 
         # Pad centers as a fraction of the band width (measured at 1920x1080).
         first_pad, pad_pitch = 0.0393, 0.1526
-        min_area = 0.00004 * band_w ** 2  # small enough for a head half-covered by another player
-        max_stroke = 0.013 * band_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
+        # On Windows the 3D view scales with the window height around its centre, so use the band a 16:9 window
+        # of this height would have. At 4:3, pad 1 was rejected, pad 5 read as 6, and pad 6 is out of view.
+        view_w, view_left = band_w, 0.0
+        if sys.platform == "win32":
+            view_w = band_w * (16 * self.robloxWindow.mh) / (9 * self.robloxWindow.mw)
+            view_left = (band_w - view_w) / 2
+        min_area = 0.00004 * view_w ** 2  # small enough for a head half-covered by another player
+        max_stroke = 0.013 * view_w  # arrows are ~12px at 1881px wide; hive faces and rims are far thicker
 
         num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         slots = set()
@@ -786,9 +953,13 @@ class HiveMixin:
             # the head sits on the disk row, which skips red hive faces at the top edge and stray red lower down
             if not 0.08 * band_h <= ys[top] <= 0.28 * band_h:
                 continue
-            pad = (xs[top] / band_w - first_pad) / pad_pitch
+            pad = ((xs[top] - view_left) / view_w - first_pad) / pad_pitch
             if 0 <= round(pad) <= 5 and abs(pad - round(pad)) < 0.4:
                 slots.add(6 - round(pad))
+        if sys.platform == "win32" and pad6ArrowHeadHidden(
+                bgr, self.robloxWindow.mw, self.robloxWindow.mh,
+                int(self.robloxWindow.mw * 0.01), int(self.robloxWindow.mh * 0.12)):
+            slots.add(6)
         return sorted(slots)
 
     def chooseDetectedHiveSlot(self, available_slots, preferred_slot, excluded_slots=None):
@@ -843,6 +1014,19 @@ class HiveMixin:
             time.sleep(0.35)
 
             available = self.detectOpenHiveSlotsFromSpawn()
+            # Some Windows joins start with the camera facing straight away from the hives, and the spin check
+            # above never matches at spawn. A pad is always open here, so seeing none means look behind.
+            if not available and sys.platform == "win32":
+                for turn in range(2): # turn round, and back again if that shows nothing either
+                    for _ in range(4):
+                        self.keyboard.press(".")
+                    if turn:
+                        break
+                    time.sleep(0.35)
+                    available = self.detectOpenHiveSlotsFromSpawn()
+                    if available:
+                        self.logger.webhook("", "The camera faced away from the hives; turned it round", "dark brown")
+                        break
             if available:
                 self.logger.webhook(
                     "",
@@ -882,7 +1066,7 @@ class HiveMixin:
                     target, excluded_slots, prompt_confirmed=(prompt == "claim")
                 )
                 if claimed:
-                    self.walkStuds("s", 4)
+                    self.stepBackAfterClaim()
                     return claimed
 
                 # First pick was wrong/occupied — try other spawn-detected pads before a full scan.
@@ -906,7 +1090,7 @@ class HiveMixin:
                     )
                     claimed = self.walkBetweenHiveSlotsForClaim(current, nxt, excluded_slots | failed)
                     if claimed:
-                        self.walkStuds("s", 4)
+                        self.stepBackAfterClaim()
                         return claimed
                     failed.add(nxt)
                     current = nxt

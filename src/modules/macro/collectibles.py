@@ -2,11 +2,13 @@ from modules.misc.imageManipulation import average_hash
 import math
 import pyautogui as pag
 import re
+import sys
 import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.macro.game_data import (
@@ -18,9 +20,60 @@ from modules.macro.game_data import (
 )
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen
 from modules.screen.screenshot import mssScreenshot
+from modules.macro.events import BUFF_BAND_HEIGHT
+
+# Fields the Wind Shrine can boost, checked in this order (first match wins).
+# A field is only searched for when its images/buffs/winds_<field> icon exists.
+WIND_FIELDS = ("sunflower", "dandelion", "mushroom", "clover", "blue flower", "strawberry", "spider",
+               "bamboo", "pineapple", "stump", "rose", "pine tree", "cactus", "pumpkin", "mountain top",
+               "coconut", "pepper")
+WIND_ICON_TOLERANCE = 23  # per colour channel
+WIND_SEARCH_SECONDS = 60  # longest the buff bar is watched after a donation
+WIND_SEARCH_GRACE = 1.5   # extra seconds of watching once the shrine loot walk is done
+WIND_GATHER_MINUTES = 14  # the winds last 15 minutes; gathering moves back a minute early
+
+
+#the fields each booster can boost, mirroring the `fields` global in its collect path
+fieldBoosterCandidateFields = {
+    "blue_booster": ["pine tree", "blue flower", "bamboo", "stump"],
+    "red_booster": ["rose", "strawberry", "mushroom", "pepper"],
+    "mountain_booster": ["sunflower", "dandelion", "spider", "clover", "pineapple", "pumpkin", "cactus"],
+}
 
 
 class CollectiblesMixin:
+    def watchWindShrineBoost(self, stop):
+        """Watch the buff bar for the field the Wind Shrine just boosted, until it shows up,
+        stop is set, or WIND_SEARCH_SECONDS pass. Fields in wind_shrine_fields become the gather field."""
+        icons = []
+        for field in WIND_FIELDS:
+            try:
+                self.adjustImage("./images/buffs", f"winds_{field.replace(' ', '_')}")
+                icons.append(field)
+            except FileNotFoundError:
+                continue
+        if not icons:
+            return
+        end = time.time() + WIND_SEARCH_SECONDS
+        while not stop.is_set() and time.time() < end and not is_stopped():
+            w = self.robloxWindow
+            screen = captureRegionBGR(w.mx, w.my, w.mw, BUFF_BAND_HEIGHT)
+            field = next((f for f in icons if self.boostIconVisible(screen, f, "winds", WIND_ICON_TOLERANCE)), None)
+            if field:
+                self.logger.webhook("", f"Wind Shrine boosted {field.title()}", "light blue", "screen")
+                if field in self.setdat.get("wind_shrine_fields", []):
+                    self.windBoostedField = field
+                    self.windBoostedAt = time.time()
+                return
+            sleep(0.05)
+
+    def windGatherField(self):
+        """The Wind Shrine field to gather in instead of the planned one, or None."""
+        field = self.windBoostedField
+        if field in self.setdat.get("wind_shrine_fields", []) and time.time() - self.windBoostedAt < WIND_GATHER_MINUTES * 60:
+            return field
+        return None
+
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
@@ -63,11 +116,12 @@ class CollectiblesMixin:
                     continue
             return normalizeShrineItemName(" ".join(textParts))
 
+        # Windows draws the item picker at the same pixel size at every resolution; only its centre moves.
         def shrineScaleX(value):
-            return math.floor(value * (self.robloxWindow.mw / 1920))
+            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mw / 1920))
 
         def shrineScaleY(value):
-            return math.floor(value * (self.robloxWindow.mh / 1080))
+            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mh / 1080))
 
         def clickWindShrineDialogsUntilGone():
             dialogImg = self.adjustImage("./images/menu", "dialog")
@@ -195,7 +249,14 @@ class CollectiblesMixin:
 
         if not foundItem:
             self.logger.webhook("", f"Wind Shrine offering failed: could not find {item.title()} in shrine selector", "red", "screen")
-            self.keyboard.press("e")
+            if sys.platform == "win32":
+                # E leaves the picker open on Windows. Click Cancel, then the message that follows it.
+                mouse.moveTo(selectorCenterX + 78, selectorCenterY + 127)
+                mouse.click()
+                time.sleep(0.5)
+                clickWindShrineDialogsUntilGone()
+            else:
+                self.keyboard.press("e")
             if questDonation:
                 self.questItemShort[questDonation["id"]] = time.time()
             return None
@@ -215,12 +276,20 @@ class CollectiblesMixin:
         mouse.click()
         time.sleep(2)
         clickWindShrineDialogsUntilGone()
+        # The winds buff shows up while walking off, so the buff bar is watched during the loot walk.
+        stopWindSearch = threading.Event()
+        windSearch = threading.Thread(target=self.watchWindShrineBoost, args=(stopWindSearch,), name="wind-shrine-boost", daemon=True)
+        windSearch.start()
         self.logger.webhook("", f"Offered {item.title()} x{quantity} to Wind Shrine", "bright green", "screen")
         if questDonation:
             self.questItemUses[questDonation["id"]] = self.questItemUses.get(questDonation["id"], 0) + quantity
         time.sleep(0.5)
         lootWindShrineTokens()
         self.logger.webhook("", "Collected loot from Wind Shrine", "bright green", "screen")
+        graceEnd = time.time() + WIND_SEARCH_GRACE
+        while windSearch.is_alive() and time.time() < graceEnd and not is_stopped():
+            sleep(0.05)
+        stopWindSearch.set()
         return cooldownSeconds
 
     def scheduleFieldBoosterGlitterExtension(self):
@@ -248,6 +317,9 @@ class CollectiblesMixin:
                     self.logger.webhook("", f"Could not extend field booster: {error}", "red")
                 return
             self.logger.webhook("", f"Used Glitter from {glitter_slot_label(glitterSlot)}; extending field booster", "bright green")
+            if self.mainBoost:
+                self.mainBoost = (self.mainBoost[0], time.time())
+                broadcast_to_field_alts(self.setdat, f"{STAY_IN}{self.mainBoost[0]}{STAY_IN_END}")
 
         threading.Thread(target=useGlitter, name="field-booster-glitter-extension", daemon=True).start()
 
@@ -648,23 +720,38 @@ class CollectiblesMixin:
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
                 for _ in range(4):
-                    bluetexts += ocr.readBlueText().lower()
-                # Reuse AFB parsing logic to robustly detect boosted field names.
-                allCandidateFields = list(startLocationDimensions.keys())
-                detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+                    bluetexts += ocr.readBlueText().lower() + "\n"
+                # Reuse AFB parsing logic to robustly detect boosted field names, but only let it
+                # match fields this booster can boost so another field name in the feed can't win.
+                candidateFields = fieldBoosterCandidateFields.get(objective, list(startLocationDimensions.keys()))
+                detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, candidateFields)
                 boostedField = detectedBoostedFields[-1] if detectedBoostedFields else ""
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
+                    #field alts follow the main only into a boosted field it gathers in
+                    if self.setdat.get("gather_boosted", False):
+                        self.mainBoost = (boostedField, time.time())
+                        broadcast_to_field_alts(self.setdat, f"{GO_TO}{boostedField}{GO_TO_END}")
+                    else:
+                        broadcast_to_field_alts(self.setdat, REVERT_DISLIKED)
                     extendFieldBooster = self.setdat.get("field_booster_glitter_extend_enabled", False)
-                    self.tadAltSync.sync_to_boost(
-                        boostedField,
-                        extend_with_glitter=False if extendFieldBooster else None,
-                        extension_duration=15 * 60 if extendFieldBooster else 0,
-                    )
+                    #on a thread because moving the alts waits over 10s, which would waste the start of the
+                    #main's booster and stall the walk into the boosted field.
+                    threading.Thread(
+                        target=self.tadAltSync.sync_to_boost,
+                        args=(boostedField,),
+                        kwargs={
+                            "extend_with_glitter": False if extendFieldBooster else None,
+                            "extension_duration": 15 * 60 if extendFieldBooster else 0,
+                        },
+                        name="tad-alt-sync-boost",
+                        daemon=True,
+                    ).start()
                     if extendFieldBooster:
                         self.scheduleFieldBoosterGlitterExtension()
                 else:
+                    broadcast_to_field_alts(self.setdat, REVERT_UNSEEN)
                     self.tadAltSync.initialize_alts()
                 if is_stopped():
                     updateHourlyTime()

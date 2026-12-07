@@ -114,6 +114,11 @@ class MondoMixin:
         mouse.mouseDown()
         try:
             anchored = self.placeSprinkler()    # to come back to when the search wanders off
+            # placeSprinkler reported not in field, so step left once and retry. A live test on the
+            # real game showed a 2.3 s walk fixes it.
+            if anchored is False and not is_stopped():
+                self.keyboard.walk("a", 2.3)
+                anchored = self.placeSprinkler()
             startedAt = time.monotonic()
             loops = misses = 0
             recentered = False

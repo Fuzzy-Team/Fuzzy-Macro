@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -126,7 +127,8 @@ class MobMixin:
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
-            self.enableShiftLock()
+            # Damage mode leaves shift lock as found: live tests chased Mondo better
+            # with it off than with the enable/disable pair.
             result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
             if is_stopped():
                 self.clear_task_status()
@@ -142,7 +144,15 @@ class MobMixin:
         elif self.setdat["mondo_buff_loot"]: # If looting is enabled, wait until mondo is defeated
             self.logger.webhook("", "Waiting for Mondo to be defeated", "light green")
             self.enableShiftLock() #moves slightly up (or down) when hitting wall, so this reduces that
-            result = self.mondoFight()
+            try:
+                result = self.mondoFight()
+            except BaseException:
+                # A raise here (skip/reset interrupt, display or OCR error) would otherwise leave
+                # Shift Lock on, since only the returns below turn it back off. Keep the original
+                # error even if the press fails in this cleanup path.
+                with contextlib.suppress(Exception):
+                    self.keyboard.press("shift")
+                raise
             if result == "died":
                 self.died = True
                 self.keyboard.press("shift")
@@ -168,6 +178,7 @@ class MobMixin:
                 self.reset(convert=True)
                 return False
             if is_stopped():
+                self.keyboard.press("shift")   # the loot exits below turn Shift Lock off; a stop returns before them
                 self.clear_task_status()
                 return False
             linkRole = self.mondoLinkRole()
@@ -218,6 +229,7 @@ class MobMixin:
                         self.keyboard.walk("s",0.20)
                         self.keyboard.walk("a",2.65)
             else:
+                self.disableShiftLock()
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
@@ -247,6 +259,7 @@ class MobMixin:
                         self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
                         time.sleep(0.035) 
                     time.sleep(3) #longer since we are not detecting anything
+                self.disableShiftLock()
             else:
                 time.sleep(mondo_buff_wait * 60)
             if is_stopped():

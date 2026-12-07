@@ -72,7 +72,12 @@ os_ver=$(sw_vers -productVersion)
 # result to an exact version (for example, 10.15.0), which misclassified every
 # later patch release such as Catalina 10.15.7 and Monterey 12.3.3.
 version_at_least() {
-	[ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+	# sw_vers reports ".0" releases without the patch number (13.0), which sort -V
+	# ranks below 13.0.0, so pad both versions to major.minor.patch first.
+	local have="$1" need="$2"
+	case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
+	case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
+	[ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
 }
 
 #check mac compatibility
@@ -93,10 +98,42 @@ printf "\033[32;1mYour mac is compatible \033[0m\n\n\n"
 
 #Check if python ver is installed
 
-python_ver="3.9"
-python_link="/www.python.org/ftp/python/3.9.8/python-3.9.8-macos11.pkg"
+# Only use a framework build of Python (python.org's, which the .pkg below installs, or
+# Homebrew's). A python3.x found on PATH can be a pyenv shim, which is not a framework build,
+# and a venv built from that is slow and has no Python Dock icon.
+brew_prefix="$(brew --prefix 2>/dev/null)"
+framework_python() {
+	local framework="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
+	local brew="$brew_prefix/opt/python@$1/bin/python$1"
+	if [ ! -x "$framework" ] && [ -n "$brew_prefix" ] && [ -x "$brew" ]; then
+		echo "$brew"
+	else
+		echo "$framework"
+	fi
+}
+
 constraints=$'numpy<2'
-if [ "$chip" = 'i386' ]; then
+if [ "$chip" = 'arm64' ]; then
+	# Apple Silicon runs Python 3.9 to 3.12 (numpy<2 has no wheels for 3.13). Keep the version
+	# an existing virtual environment was built with, so updates never switch Python. Otherwise
+	# use the newest one installed, and install 3.12 when there is none.
+	python_ver=""
+	venv_ver=$("$VENV_PATH/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+	for ver in $venv_ver 3.12 3.11 3.10 3.9; do
+		case "$ver" in
+			3.9|3.10|3.11|3.12) ;;
+			*) continue ;;
+		esac
+		if [ -x "$(framework_python "$ver")" ]; then
+			python_ver="$ver"
+			break
+		fi
+	done
+	if [ -z "$python_ver" ]; then
+		python_ver="3.12"
+		python_link="/www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg"
+	fi
+elif [ "$chip" = 'i386' ]; then
 	if version_at_least "$os_ver" "12.0.0"; then
 		python_ver="3.8"
 		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
@@ -108,18 +145,12 @@ if [ "$chip" = 'i386' ]; then
 	else 
 		python_ver="3.7"
 		python_link="/www.python.org/ftp/python/3.7.9/python-3.7.9-macosx10.9.pkg"
-		constraints=$'numpy<2\npyobjc-core<10.0\npyobjc<10.0'
+		# urllib3 2.x needs OpenSSL 1.1.1+, and python.org's Python 3.7.0 to 3.7.3 ship 1.1.0.
+		constraints=$'numpy<2\npyobjc-core<10.0\npyobjc<10.0\nurllib3<2'
 	fi
 fi
 
-# Only use a framework build of Python (python.org's, which the .pkg above installs, or
-# Homebrew's). A python3.9 found on PATH can be a pyenv shim, which is not a framework build,
-# and a venv built from that is slow and has no Python Dock icon.
-PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/${python_ver}/bin/python${python_ver}"
-brew_python="$(brew --prefix 2>/dev/null)/opt/python@${python_ver}/bin/python${python_ver}"
-if [ ! -x "$PYTHON_CMD" ] && [ -x "$brew_python" ]; then
-	PYTHON_CMD="$brew_python"
-fi
+PYTHON_CMD="$(framework_python "$python_ver")"
 
 filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
 
@@ -141,7 +172,7 @@ if "$PYTHON_CMD" --version; then
 				echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
 			else
 				echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
-				echo -e "\033[1;33mFix: reinstall Python 3.9 with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
+				echo -e "\033[1;33mFix: reinstall Python $python_ver with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
 			fi
 		fi
 else
@@ -223,7 +254,7 @@ else
 	packages="$packages discord.py aiohttp==3.10.5 mss==9.0.1"
 fi
 
-if [ "$python_ver" = '3.9' ] || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
+if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
 	# This installs the latest opencv-headless below 4.11.
 	# Core ML models run through the system framework, so coremltools is not needed
 	packages="$packages opencv-python-headless<4.11 ocrmac pyobjc-framework-CoreML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
@@ -258,8 +289,9 @@ else
 	# Apple Vision OCR needs macOS 10.15, so use easyocr. 1.7.1 is the last release that
 	# works with python-bidi 0.4.2 (the newest for Python 3.7), and torch 1.13.1 is the last
 	# for Python 3.7. --no-deps keeps easyocr from adding a second OpenCV package and
-	# scikit-image (its wheels need macOS 10.15; ocr.py stands in for it).
-	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 easyocr==1.7.1" "--no-deps" || pip_failed
+	# scikit-image (its wheels need macOS 10.15; ocr.py stands in for it). pyobjc 9.2's
+	# ApplicationServices imports CoreText without declaring it, so list CoreText here.
+	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 pyobjc-framework-CoreText<11.0 easyocr==1.7.1" "--no-deps" || pip_failed
 	packages="$packages pyobjc-core<11.0 pyobjc-framework-Cocoa<11.0 $wheels/opencv_python-4.11.0.86-cp37-cp37m-macosx_10_12_x86_64.whl#sha256=6fa718f43386ab0f9d1435592229bb36b53f701d141b70ff048b706e0dd2a4f6 torch==1.13.1 torchvision==0.14.1 scipy shapely pyclipper python-bidi==0.4.2 PyYAML ninja packaging"
 fi
 install_pip_package "$packages" || pip_failed
@@ -298,15 +330,20 @@ def main():
     # change working directory to the default SSL directory
     os.chdir(openssl_dir)
     relpath_to_certifi_cafile = os.path.relpath(certifi.where())
-    print(" -- removing any existing file or link")
     try:
-        os.remove(openssl_cafile)
-    except FileNotFoundError:
-        pass
-    print(" -- creating symlink to certifi certificate bundle")
-    os.symlink(relpath_to_certifi_cafile, openssl_cafile)
-    print(" -- setting permissions")
-    os.chmod(openssl_cafile, STAT_0o775)
+        print(" -- removing any existing file or link")
+        try:
+            os.remove(openssl_cafile)
+        except FileNotFoundError:
+            pass
+        print(" -- creating symlink to certifi certificate bundle")
+        os.symlink(relpath_to_certifi_cafile, openssl_cafile)
+        print(" -- setting permissions")
+        os.chmod(openssl_cafile, STAT_0o775)
+    except PermissionError:
+        # Python's OpenSSL folder can be owned by root. run_macro.command points
+        # SSL_CERT_FILE at certifi, so the macro does not need this link.
+        print(" -- no permission to write there, skipping (run_macro.command uses certifi directly)")
     print(" -- update complete")
 
 if __name__ == '__main__':

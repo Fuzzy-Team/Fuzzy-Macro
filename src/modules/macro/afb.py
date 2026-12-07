@@ -6,6 +6,40 @@ from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_t
 from modules.macro.game_data import startLocationDimensions
 
 
+# The "(from <field>)" note on a loot line names where the item came from, never a
+# boosted field. It is only a loot source when a ")" closes it, and the source text
+# may not contain a boost, guiding or falling word, so a ")" that OCR dropped cannot
+# make the match run on into the next boost message and take its real field with
+# it. Parentheses and newlines are excluded so the match cannot jump into an
+# unrelated "(...)" or into another feed line.
+AFB_LOOT_SOURCE = re.compile(
+    r"\(\s*from\b(?:(?!boost|guiding|falling)[^()\n]){0,40}\)",
+    re.IGNORECASE,
+)
+
+# A loot line starts with its amount ("+1", "+1,250") and only ends with the
+# source. Dropping just the source leaves the item name in the line, so an item
+# that is also a field name ("+1 Pineapple (from Pineapple Patch)") is read as a
+# boosted field. Drop the whole line instead: from the amount through the closing
+# ")". The amount only starts at the first character of a digit run, so the match
+# is linear: without that anchor every digit in a long OCR run starts its own
+# attempt, and a 20000-digit line takes tens of seconds. The gap is bounded, may
+# not hold a boost, guiding or falling word (nor "Field"/"Forest": a boost message
+# names its field with that suffix, so a digit OCR put inside one, "boosted 5
+# Mushroom Field", cannot start the match and swallow the field name), and may not
+# hold a digit or a comma, so it cannot walk back through the amount's own
+# characters. Neither the gap nor the source may hold a boost, guiding or falling
+# word, so a dropped ")" followed by a later one cannot make the match run on into
+# the next boost message and take its real field with it.
+AFB_LOOT_LINE = re.compile(
+    r"(?<![\d,])"
+    r"[+]?\d[\d,]*"
+    r"(?:(?!boost|guiding|falling|field|forest)[^()\n\d,]){0,60}"
+    r"\(\s*from\b(?:(?!boost|guiding|falling)[^()\n]){0,40}\)",
+    re.IGNORECASE,
+)
+
+
 class AFBMixin:
     def saveAFB(self, name):
         return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("AFB.txt"))
@@ -203,37 +237,87 @@ class AFBMixin:
             "honey",
             "from",
         }
+        # "hive hub" is a travel point, never a boosted gathering field, so only
+        # candidates with an explicit field pattern are considered below.
+        # readBlueText() joins OCR boxes with '', so names can be glued to the next
+        # word ("TheBambooFieldisnowboosted"). Accept a boundary or the words that can
+        # follow a field name in a boost/guiding-star message.
+        prefix = r"(?:^|(?<=the)|(?<=in)|(?<=at)|(?<![a-z]))"
+        tail = r"(?=\b|is|was|has|are|by|boost|guiding|falling)"
+
+        def findFieldPosition(line, pattern, requireSuffix=False):
+            words = r"\s*".join(re.escape(word) for word in pattern)
+            if requireSuffix:
+                suffix = r"\s*(?:field|forest)s?"
+            else:
+                suffix = r"(?:\s*(?:field|forest)s?)?"
+            match = re.search(prefix + words + suffix + tail, line)
+            return match.start() if match else None
+
+        knownCandidates = [candidate for candidate in candidateFields if candidate in fields]
+
+        def findFields(line, candidates, requireSuffixForSingleWord=False):
+            matches = []
+            for candidate in candidates:
+                for pattern in fields[candidate]:
+                    requireSuffix = requireSuffixForSingleWord and len(pattern) == 1
+                    position = findFieldPosition(line, pattern, requireSuffix)
+                    if position is not None:
+                        matches.append((position, candidate))
+                        break
+            matches.sort()
+            return [candidate for _, candidate in matches]
 
         boostCandidateText = self._removeAFBNonBoostText(rawBlueTexts)
-        normalized = self._normalizeAFBText(boostCandidateText)
-        boostedLines = [line for line in boostCandidateText.split("\n") if "boosted" in line.lower()]
-        latestBoostText = boostedLines[-1] if boostedLines else rawBlueTexts
-        tokens = set(normalized.split()) if not boostedLines else set()
-        if boostedLines:
-            lineNormalized = self._normalizeAFBText(latestBoostText)
-            orderedMatches = []
-            for candidate in candidateFields:
-                fieldPatterns = fields.get(candidate, [[x for x in candidate.split() if x]])
-                for pattern in fieldPatterns:
-                    phrasePattern = r"\b" + r"\s+".join(re.escape(word) for word in pattern) + r"\b"
-                    match = re.search(phrasePattern, lineNormalized)
-                    if match:
-                        orderedMatches.append((match.start(), candidate))
-                        break
-            orderedMatches.sort(key=lambda x: x[0])
-            return [candidate for _, candidate in orderedMatches]
+        boostedLines = []
+        for line in boostCandidateText.split("\n"):
+            normalized = self._normalizeAFBText(line)
+            if "boost" in normalized or "guiding" in normalized or "falling" in normalized:
+                # Keep the raw line: normalization drops digits, and the loot amount
+                # is what marks where the boost message ends.
+                boostedLines.append(line)
 
-        boostedFields = []
-        for candidate in candidateFields:
-            fieldPatterns = fields.get(candidate, [[x for x in candidate.split() if x]])
-            candidateCompact = candidate.replace(" ", "")
-            if any((word in tokens and word not in candidateCompact) for word in ignore):
+        if boostedLines:
+            # A later read can be a truncated "...is now boosted", so try the newest
+            # line first and use the first one that names a field. If every boost
+            # line is fieldless, do not fall through to item/quest text.
+            for line in reversed(boostedLines):
+                # Drop the whole loot line, so an item that is also a field name is
+                # not read as a boosted field; the source-only drop then still
+                # cleans a loot line whose amount OCR dropped.
+                line = AFB_LOOT_LINE.sub(" ", line)
+                line = AFB_LOOT_SOURCE.sub(" ", line)
+                # readBlueText() glues the next feed line onto the boost message, and
+                # a loot line starts with its amount ("+1 Blueberry (from Pine Tree
+                # Forest)"), so end the newest boost message at its first digit.
+                # Otherwise the loot's field would be taken as the boosted field,
+                # while an older boost earlier in the line still counts.
+                lowerLine = line.lower()
+                boostAt = max(lowerLine.rfind("boost"), lowerLine.rfind("guiding"), lowerLine.rfind("falling"))
+                amount = re.search(r"\d", line[boostAt:]) if boostAt != -1 else None
+                if amount:
+                    line = line[:boostAt + amount.start()]
+                found = findFields(self._normalizeAFBText(line), knownCandidates)
+                if found:
+                    return found
+            return []
+
+        # A cut-off or misread "boosted" leaves no boost line. Keep the origin/main
+        # fallback, but only on lines that are not quests or loot pickups, and require
+        # "Field"/"Forest" for single-word names so "+1 Cactus" cannot match.
+        fallbackLines = []
+        for line in boostCandidateText.split("\n"):
+            lowerLine = line.lower()
+            if "quest" in lowerLine or "+" in line or "harvest" in lowerLine:
                 continue
-            for pattern in fieldPatterns:
-                if set(pattern).issubset(tokens):
-                    boostedFields.append(candidate)
-                    break
-        return boostedFields
+            fallbackLines.append(line)
+        fallbackText = self._normalizeAFBText("\n".join(fallbackLines))
+        tokens = set(fallbackText.split())
+        allowedCandidates = [
+            candidate for candidate in knownCandidates
+            if not any((word in tokens and word not in candidate.replace(" ", "")) for word in ignore)
+        ]
+        return findFields(fallbackText, allowedCandidates, requireSuffixForSingleWord=True)
 
     def _AFBTimeLimitReached(self):
         if self.AFBLIMIT:

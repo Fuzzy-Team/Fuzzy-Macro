@@ -1,9 +1,10 @@
 import cv2
 import numpy as np
+from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time
-from modules.macro.game_data import cyrillicToLatin
+from modules.macro.game_data import allPlanters, cyrillicToLatin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -71,17 +72,76 @@ class ScreenMixin:
     def _compactPromptText(self, text):
         return ''.join(ch for ch in str(text or "").lower() if ch.isalnum())
 
+    def _findNearWord(self, haystack, needle):
+        '''Return the (start, end) of an exact or one-character-off needle, else None.'''
+        if not needle or len(haystack) < len(needle):
+            return None
+        if needle in haystack:
+            start = haystack.find(needle)
+            return start, start + len(needle)
+        if len(needle) < 5:
+            return None
+        allowed = (len(needle) - 1) / len(needle)
+        best = None
+        for start in range(len(haystack) - len(needle) + 1):
+            window = haystack[start:start + len(needle)]
+            if SequenceMatcher(None, window, needle).ratio() < allowed:
+                continue
+            # SequenceMatcher can match a shifted substring; prefer the window
+            # whose characters line up with the needle, which is the OCR typo.
+            aligned = sum(a == b for a, b in zip(window, needle))
+            if best is None or aligned > best[0]:
+                best = (aligned, (start, start + len(needle)))
+        return best[1] if best else None
+
+    def _containsNearWord(self, haystack, needle):
+        return self._findNearWord(haystack, needle) is not None
+
+    def _ambiguousWithAnotherPlanter(self, candidate, target):
+        '''True when a one-typo candidate is also a one-typo match for a different planter name,
+        e.g. "tickerplanter" is one character from both "ticket" and "sticker".'''
+        for name in allPlanters:
+            other = self._compactPromptText(name)
+            if "planter" not in other:
+                other += "planter"
+            if other == target or abs(len(candidate) - len(other)) > 1:
+                continue
+            if SequenceMatcher(None, candidate, other).ratio() >= 1 - (1 / len(other)):
+                return True
+        return False
+
     def isSpecificPlanterPrompt(self, planter, promptText=None):
         promptText = self.getTextBesideE() if promptText is None else promptText
         compactPrompt = self._compactPromptText(promptText)
         compactPlanter = self._compactPromptText(planter)
         if not compactPrompt:
             return False
-        if "harvest" not in compactPrompt or "planter" not in compactPrompt:
-            return False
         if not compactPlanter:
-            return True
-        return compactPlanter in compactPrompt
+            return (self._containsNearWord(compactPrompt, "harvest")
+                    and self._containsNearWord(compactPrompt, "planter"))
+        target = compactPlanter if "planter" in compactPlanter else f"{compactPlanter}planter"
+        harvest = self._findNearWord(compactPrompt, "harvest")
+        if not harvest:
+            return False
+        remainder = compactPrompt[harvest[1]:]
+        #words can sit between the verb and the name ("Harvest the Plastic Planter"), but the
+        #name must start there: an extra leading letter would turn "sticker" into "ticket"
+        position = remainder.find(target)
+        if position >= 0:
+            prefix = remainder[:position]
+            if prefix in ("", "the", "your", "a", "an") or prefix.lstrip("x").isdigit():
+                return True
+        #1x OCR can drop or add one character: allow one length either side, but always keep the
+        #same first letter so a shifted window can't turn another planter's name into this one
+        allowed = 1 - (1 / len(target))
+        for length in (len(target) - 1, len(target), len(target) + 1):
+            candidate = remainder[:length]
+            if len(candidate) != length or candidate[0] != target[0]:
+                continue
+            if (SequenceMatcher(None, candidate, target).ratio() >= allowed
+                    and not self._ambiguousWithAnotherPlanter(candidate, target)):
+                return True
+        return False
 
     def isBesideEImage(self, name):
         template = self.adjustImage("./images/menu",name)

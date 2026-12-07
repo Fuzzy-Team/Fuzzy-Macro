@@ -28,6 +28,15 @@ function renderRunButtons(runState, settings) {
       stopBtn.disabled = true;
       stopBtn.textContent = "Stopping...";
     }
+  } else if (runState === 1) {
+    // Start requested: the backend is still opening Roblox and setting up, so
+    // keep Start hidden and Stop available instead of reverting to Start.
+    if (startBtn) startBtn.classList.add("d-none");
+    if (stopBtn) {
+      stopBtn.classList.remove("d-none");
+      stopBtn.disabled = false;
+      stopBtn.textContent = `Starting... Stop [${stopKey}]`;
+    }
   } else if (runState === 4) {
     // Reconnecting: the supervisor still owns the session, so Start must stay
     // hidden and Stop must remain available until the macro is running again.
@@ -326,7 +335,7 @@ async function loadTasks() {
     for (const taskId of bugOnlyTasks) {
       if (taskId === "ant_challenge") {
         const emoji = killEmojis["ant_challenge"] || "";
-        out += taskHTML("Kill", `${emoji} Ant Challenge`);
+        out += taskHTML("Collect", `${emoji} Ant Challenge`);
       } else if (taskId === "stinger_hunt") {
         const emoji = killEmojis["stinger_hunt"] || "";
         out += taskHTML("Kill", `${emoji} Stinger Hunt`);
@@ -376,7 +385,7 @@ async function loadTasks() {
       return { enabled: false };
     }
 
-    if (taskId.startsWith("collect_")) {
+    if (taskId.startsWith("collect_") && !boosters.includes(taskId)) {
       const collectName = taskId.replace("collect_", "");
 
       // Handle special cases
@@ -395,7 +404,7 @@ async function loadTasks() {
         if (!setdat.sticker_stack) return { enabled: false };
         return {
           enabled: true,
-          title: "Collect Buff",
+          title: "Boost",
           desc: toImgArray(stickerStackIcon).join("<br>"),
         };
       }
@@ -495,8 +504,8 @@ async function loadTasks() {
       if (!setdat.mondo_buff) return { enabled: false };
       return {
         enabled: true,
-        title: "Collect",
-        desc: `${collectEmojis.mondo_buff || ""} ${toTitleCase("mondo buff")}`,
+        title: "Kill",
+        desc: `${collectEmojis.mondo_buff || ""} ${toTitleCase("mondo")}`,
       };
     }
 
@@ -513,7 +522,7 @@ async function loadTasks() {
       if (!setdat.Auto_Field_Boost) return { enabled: false };
       return {
         enabled: true,
-        title: "Collect Buff",
+        title: "Boost",
         desc: `${collectEmojis.Auto_Field_Boost || ""} ${toTitleCase(
           "auto field boost"
         )}`,
@@ -524,7 +533,7 @@ async function loadTasks() {
       if (!setdat.ant_challenge) return { enabled: false };
       return {
         enabled: true,
-        title: "Kill",
+        title: "Collect",
         desc: `${killEmojis.ant_challenge || ""} ${toTitleCase(
           "ant challenge"
         )}`,
@@ -542,7 +551,7 @@ async function loadTasks() {
       const emoji = fieldBoosterEmojis[boosterName] || "";
       return {
         enabled: true,
-        title: "Collect Buff",
+        title: "Boost",
         desc: `${emoji} ${toTitleCase(boosterName.replaceAll("_", " "))}`,
       };
     }

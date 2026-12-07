@@ -43,6 +43,9 @@ BATTLE_TTL = 180
 # An assigned main that hasn't started the battle by then can be passed over.
 ASSIGN_TIMEOUT = 60
 MACRO_STATUS_TIMEOUT = 15
+MAX_TEXT = 64
+MAX_PENDING = 2 * MAX_PEERS
+ROLES = ("main", "searcher")
 COUNTERS = ("servers", "nights", "vics_found", "vics_killed", "mondo_servers", "mondos_killed")
 
 
@@ -58,6 +61,27 @@ def _allowed_address(host):
     if getattr(address, "ipv4_mapped", None):
         address = address.ipv4_mapped
     return address.is_loopback or address.is_private or address.is_link_local
+
+
+def _text(value, limit=MAX_TEXT):
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def _clean_status(status):
+    """Keep only the fields the hub reads, with their types checked, so one peer's
+    malformed status can't break the peer list for everyone."""
+    counters = status.get("counters")
+    counters = counters if isinstance(counters, dict) else {}
+    return {
+        "running": status.get("running") is True,
+        "state": _text(status.get("state"), 20),
+        "vic_role": status.get("vic_role") if status.get("vic_role") in ROLES else "",
+        "mondo_role": status.get("mondo_role") if status.get("mondo_role") in ROLES else "",
+        "join_new": status.get("join_new") is True,
+        "join_in_progress": status.get("join_in_progress") is True,
+        "counters": {key: max(0, min(counters[key], 10**9)) for key in COUNTERS
+                     if isinstance(counters.get(key), int) and not isinstance(counters.get(key), bool)},
+    }
 
 
 def _send_line(sock, message):
@@ -122,6 +146,7 @@ class Hub:
         self.battles = {}      # server -> {"field", "found", "fighters", "assigned", "done"}
         self.activity = []
         self.server = None
+        self.pending = 0       # connections that haven't finished signing in
         self.stopped = threading.Event()
 
     def start(self):
@@ -161,20 +186,29 @@ class Hub:
                 continue
             except OSError:
                 return
-            if not _allowed_address(address[0]):
+            with self.lock:
+                too_many = self.pending >= MAX_PENDING
+                if not too_many:
+                    self.pending += 1
+            if too_many or not _allowed_address(address[0]):
+                if not too_many:
+                    with self.lock:
+                        self.pending -= 1
                 sock.close()
                 continue
             threading.Thread(target=self._serve, args=(sock, address[0]), daemon=True).start()
 
     def _serve(self, sock, address):
         peer_id = None
+        signing_in = True
         try:
             sock.settimeout(10)
             nonce = secrets.token_hex(16)
             _send_line(sock, {"t": "challenge", "v": PROTOCOL_VERSION, "nonce": nonce})
             reader = _LineReader(sock)
             hello = reader.read()
-            if not hello or hello.get("t") != "hello" or not isinstance(hello.get("id"), str) or not hello["id"]:
+            if (not hello or hello.get("t") != "hello" or not isinstance(hello.get("id"), str)
+                    or not 0 < len(hello["id"]) <= MAX_TEXT):
                 return
             if not hmac.compare_digest(str(hello.get("proof", "")), _proof(self.key, nonce, hello["id"])):
                 _send_line(sock, {"t": "denied", "reason": "wrong key"})
@@ -187,6 +221,7 @@ class Hub:
                     return
                 if existing is not None:
                     self._close(existing)     # a reconnect replaces the old socket
+                    self._release(hello["id"])
                 peer_id = hello["id"]
                 self.peers[peer_id] = {
                     "sock": sock, "name": str(hello.get("name") or "Unknown")[:60], "address": address,
@@ -195,6 +230,8 @@ class Hub:
                 }
                 self._log(f"{self.peers[peer_id]['name']} joined")
                 _send_line(sock, {"t": "welcome"})
+                self.pending -= 1
+                signing_in = False
             self._broadcast_peers()
             sock.settimeout(PEER_TIMEOUT)
             while not self.stopped.is_set():
@@ -206,9 +243,12 @@ class Hub:
             return
         finally:
             with self.lock:
+                if signing_in:
+                    self.pending -= 1
                 peer = self.peers.get(peer_id)
                 if peer is not None and peer["sock"] is sock:
                     self._close(peer)
+                    self._release(peer_id)
                     self._log(f"{peer['name']} left")
                 else:
                     try:
@@ -226,10 +266,8 @@ class Hub:
             if kind == "status":
                 status = message.get("status")
                 if isinstance(status, dict):
-                    peer["status"] = status
-                    if status.get("state") == "battling":
-                        peer["assigned"].clear()
-            elif kind == "event" and isinstance(message.get("kind"), str):
+                    peer["status"] = _clean_status(status)
+            elif kind == "event" and isinstance(message.get("kind"), str) and 0 < len(message["kind"]) <= MAX_TEXT:
                 data = message.get("data") if isinstance(message.get("data"), dict) else {}
                 self._vic_event(peer_id, message["kind"], data)
                 relay = {"t": "event", "from": peer_id, "name": peer["name"], "kind": message["kind"], "data": data}
@@ -243,19 +281,26 @@ class Hub:
 
     def _vic_event(self, peer_id, kind, data):
         server = data.get("server")
-        if not isinstance(server, str) or not server:
+        if not isinstance(server, str) or not 0 < len(server) <= MAX_TEXT:
             return
         name = self.peers[peer_id]["name"]
-        field = str(data.get("field") or "")
+        field = _text(data.get("field"), 20)
+        if kind in ("vic_battle", "vic_report"):
+            self.peers[peer_id]["assigned"].pop(server, None)    # it answered the assignment
         battle = self.battles.get(server)
+        if battle is not None and battle["done"]:
+            return      # defeated; a late report from another macro doesn't reopen it
         if kind in ("vic_found", "vic_battle"):
-            if battle is None or battle["done"]:
-                battle = self.battles[server] = {"field": field, "found": time.monotonic(),
-                                                 "fighters": set(), "assigned": set(), "done": False}
+            if battle is None:
+                if len(self.battles) >= 4 * MAX_PEERS:
+                    return
+                battle = self.battles[server] = {"field": field, "found": time.monotonic(), "fighters": set(),
+                                                 "assigned": set(), "tried": set(), "done": False}
                 if kind == "vic_found":
                     self._log(f"{name} found a Vicious Bee in {field.title()}")
             if kind == "vic_battle":
                 battle["fighters"].add(peer_id)
+                battle["tried"].add(peer_id)
                 self._log(f"{name} is fighting the Vicious Bee in {field.title() or battle['field'].title()}")
         elif kind == "vic_report" and battle is not None:
             battle["fighters"].discard(peer_id)
@@ -265,6 +310,12 @@ class Hub:
                 self._log(f"{name} defeated the Vicious Bee in {battle['field'].title()}")
             else:
                 self._log(f"{name} left the Vicious Bee battle in {battle['field'].title()} without a confirmed defeat")
+
+    def _release(self, peer_id):
+        """A peer that left can no longer be fighting or about to fight; its battles open up again."""
+        for battle in self.battles.values():
+            battle["fighters"].discard(peer_id)
+            battle["assigned"].discard(peer_id)
 
     def _free_main(self, peer):
         status = peer["status"]
@@ -278,18 +329,27 @@ class Hub:
         already being fought to every free main that joins in-progress battles."""
         now = time.monotonic()
         for server, battle in list(self.battles.items()):
-            if battle["done"] or now - battle["found"] > BATTLE_TTL:
+            if now - battle["found"] > BATTLE_TTL:
                 del self.battles[server]
                 continue
-            started = bool(battle["fighters"] or battle["assigned"])
+            if battle["done"]:
+                continue
+            # A main that was sent but never started the fight stops holding the battle.
+            for peer_id in list(battle["assigned"]):
+                sent = self.peers[peer_id]["assigned"].get(server)
+                if sent is None or now - sent > ASSIGN_TIMEOUT:
+                    battle["assigned"].discard(peer_id)
+            started = bool(battle["fighters"])
+            if battle["assigned"] and not started:
+                continue    # a main is on its way; wait for it to start or time out
             option = "join_in_progress" if started else "join_new"
             candidates = [(peer_id, peer) for peer_id, peer in self.peers.items()
-                          if peer_id not in battle["fighters"] and peer_id not in battle["assigned"]
-                          and self._free_main(peer) and peer["status"].get(option)]
+                          if peer_id not in battle["tried"] and self._free_main(peer) and peer["status"].get(option)]
             if not started:
                 candidates = candidates[:1]
             for peer_id, peer in candidates:
                 battle["assigned"].add(peer_id)
+                battle["tried"].add(peer_id)
                 peer["assigned"][server] = now
                 self._log(f"Sent {peer['name']} to the Vicious Bee in {battle['field'].title()}")
                 self._send(peer, {"t": "assign", "kind": "vic_battle",
@@ -400,6 +460,8 @@ class Client:
                 self.stopped.wait(RECONNECT_EVERY)
                 continue
             try:
+                if not _allowed_address(sock.getpeername()[0]):
+                    raise ConnectionError("Macro Link only connects to addresses on your own network")
                 reader = _LineReader(sock)
                 challenge = reader.read()
                 if not challenge or challenge.get("t") != "challenge" or challenge.get("v") != PROTOCOL_VERSION:
