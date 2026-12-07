@@ -12,6 +12,7 @@ from PIL import Image
 
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
+from modules.macro.inventory import uncheckGridView
 from modules.misc import messageBox
 from modules.screen.imageSearch import templateMatch
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -234,7 +235,8 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.1)
             mouse.click()
             click_inventory_button()
-            time.sleep(0.1)
+            time.sleep(0.3)
+            uncheckGridView(self._roblox_window)
             self._inventory_open = True
             self._scroll_steps = None
         else:
