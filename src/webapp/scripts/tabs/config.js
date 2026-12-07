@@ -487,6 +487,263 @@ async function resetTaskPriorities() {
   }
 }
 
+/*
+=============================================
+Task rules: phases, groups and per-task run rules for the task queue.
+Saved as the profile's task_schedule; the macro reads it in modules/task_schedule.py.
+=============================================
+*/
+
+const TASK_PHASE_LABELS = { priority: "Priority", auto: "Auto", before_gather: "Pre-Gather" };
+// Placed by the macro itself, so they take no rules.
+const TASK_RULE_FIXED = ["planters", "stinger_hunt", "mondo_buff", "auto_field_boost"];
+// Collects without a saved cooldown, so a failure or an offset can't be measured.
+const TASK_RULE_UNTIMED_COLLECTS = ["collect_sprouts", "collect_sticker_sprout", "collect_sticker_stack"];
+
+const TASK_RULE_FIELDS = [
+  { section: "Execution", key: "cooldown", label: "Extra cooldown", unit: "s", kind: "int",
+    hint: "Wait this long after the task runs before it can run again. 0 adds no wait." },
+  { section: "Execution", key: "immediate", label: "Immediate priority", kind: "int",
+    hint: "Above 0 runs ahead of every phase, highest first, and is checked again after each task." },
+  { section: "Execution", key: "max_retries", label: "Max retries", kind: "int", timed: true,
+    hint: "Failed collects in a row before it waits for its full cooldown. 0 uses Max task retries." },
+  { section: "Execution", key: "failure_backoff", label: "Failure backoff", unit: "s", kind: "int", timed: true,
+    hint: "Extra wait added for each failed collect in a row." },
+  { section: "Scheduling", key: "window_start", label: "Window start", kind: "time",
+    hint: "Earliest local time it may run. Empty allows any time." },
+  { section: "Scheduling", key: "window_end", label: "Window end", kind: "time",
+    hint: "Latest local time it may run. A start later than the end spans midnight." },
+  { section: "Scheduling", key: "max_per_hour", label: "Max per hour", kind: "int",
+    hint: "0 for no limit." },
+  { section: "Scheduling", key: "max_per_session", label: "Max per session", kind: "int",
+    hint: "0 for no limit. Resets when the macro restarts." },
+  { section: "Scheduling", key: "collection_offset", label: "Collection offset", unit: "min", kind: "signed", timed: true,
+    hint: "Shifts the ready time. -5 goes 5 minutes early; arriving early reads the real cooldown from the game." },
+  { section: "Conditions", key: "require_converting", label: "Only when converting", kind: "bool",
+    hint: "Runs only right after the macro converts, and never cuts a gather short." },
+  { section: "Conditions", key: "min_bag_percent", label: "Min backpack %", kind: "float", min: 0, max: 100,
+    hint: "Runs only when the backpack is at least this full. 0 ignores it." },
+];
+
+let taskSchedule = { tasks: {}, groups: {}, max_retries: 0 };
+let taskRulesEditing = null; // { type: "task" | "group", id }
+
+function setTaskSchedule(schedule) {
+  const source = schedule && typeof schedule === "object" ? schedule : {};
+  taskSchedule = {
+    tasks: source.tasks && typeof source.tasks === "object" ? { ...source.tasks } : {},
+    groups: source.groups && typeof source.groups === "object" ? { ...source.groups } : {},
+    max_retries: Number(source.max_retries) || 0,
+  };
+  const input = document.getElementById("task-schedule-max-retries");
+  if (input) input.value = taskSchedule.max_retries;
+}
+
+function taskRulesApply(taskId) {
+  return !taskId.startsWith("quest_") && !TASK_RULE_FIXED.includes(taskId);
+}
+
+function taskHasPhase(taskId) {
+  return taskRulesApply(taskId) && !taskId.startsWith("gather_") && !taskId.startsWith("badge_");
+}
+
+function taskIsTimedCollect(taskId) {
+  return taskId.startsWith("collect_") && !TASK_RULE_UNTIMED_COLLECTS.includes(taskId);
+}
+
+function taskGroupKey(taskId) {
+  const key = (taskSchedule.tasks[taskId] || {}).group || "";
+  return key && taskSchedule.groups[key] ? key : "";
+}
+
+function taskRuleSummary(taskId) {
+  const entry = taskSchedule.tasks[taskId] || {};
+  const group = taskGroupKey(taskId);
+  const parts = [];
+  const phase = group ? taskSchedule.groups[group].phase : entry.phase;
+  if (taskHasPhase(taskId) && phase && phase !== "auto") parts.push(TASK_PHASE_LABELS[phase] || phase);
+  if (group) parts.push(taskSchedule.groups[group].label || group);
+  if (Number(entry.immediate) > 0) parts.push(`Immediate ${entry.immediate}`);
+  const ruled = TASK_RULE_FIELDS.some((field) => field.key !== "immediate" && entry[field.key]);
+  if (ruled && !parts.length) parts.push("Rules");
+  return parts.join(" · ");
+}
+
+function refreshTaskRuleChips() {
+  document.querySelectorAll("#task_priority_order-container .drag-item[data-id]").forEach((item) => {
+    const chip = item.querySelector(".task-rule-chip");
+    if (!chip) return;
+    const summary = taskRuleSummary(item.dataset.id);
+    chip.textContent = summary;
+    chip.hidden = !summary;
+  });
+}
+
+function saveTaskSchedule() {
+  eel.saveProfileSetting("task_schedule", taskSchedule);
+  refreshTaskRuleChips();
+}
+
+function taskRuleInput(field, value) {
+  const id = `task-rule-${field.key}`;
+  if (field.kind === "bool") {
+    return `<label class="task-rule-row task-rule-check" for="${id}">
+        <span class="task-rule-label">${field.label}<small>${field.hint}</small></span>
+        <input type="checkbox" id="${id}" data-rule="${field.key}"${value ? " checked" : ""}>
+      </label>`;
+  }
+  const type = field.kind === "time" ? "time" : "number";
+  const attrs = field.kind === "time" ? "" :
+    ` inputmode="${field.kind === "float" ? "decimal" : "numeric"}" step="${field.kind === "float" ? "any" : "1"}"` +
+    (field.kind === "signed" ? "" : ` min="${field.min ?? 0}"`) + (field.max !== undefined ? ` max="${field.max}"` : "");
+  const shown = value || "";
+  return `<label class="task-rule-row" for="${id}">
+      <span class="task-rule-label">${field.label}${field.unit ? ` (${field.unit})` : ""}<small>${field.hint}</small></span>
+      <input type="${type}" id="${id}" data-rule="${field.key}" value="${escapeHtml(String(shown))}" placeholder="${field.kind === "time" ? "" : "0"}" autocomplete="off"${attrs}>
+    </label>`;
+}
+
+function renderTaskRules() {
+  const { type, id } = taskRulesEditing;
+  const isGroup = type === "group";
+  const entry = isGroup ? (taskSchedule.groups[id] || {}).defaults || {} : taskSchedule.tasks[id] || {};
+  const group = isGroup ? id : taskGroupKey(id);
+  const container = document.getElementById("task-rules-fields");
+  const title = document.getElementById("task-rules-title");
+  const note = document.getElementById("task-rules-note");
+  let html = "";
+
+  if (isGroup) {
+    const info = taskSchedule.groups[id] || {};
+    title.textContent = `Group: ${info.label || id}`;
+    note.textContent = "Every task in the group runs in the group's phase. A rule left at 0 or empty on a task uses the group's value. Only one Pre-Gather task from a group runs per cycle.";
+    html += `<label class="task-rule-row" for="task-rule-group-label"><span class="task-rule-label">Name</span>
+      <input type="text" id="task-rule-group-label" maxlength="40" value="${escapeHtml(info.label || "")}" autocomplete="off"></label>`;
+  } else {
+    const item = document.querySelector(`#task_priority_order-container .drag-item[data-id="${CSS.escape(id)}"] .drag-text`);
+    title.textContent = item ? item.textContent : id;
+    note.textContent = group
+      ? "Rules left at 0 or empty use the group's values."
+      : "Rules left at 0 or empty don't limit the task.";
+    const options = Object.entries(taskSchedule.groups)
+      .map(([key, info]) => `<option value="${escapeHtml(key)}"${key === group ? " selected" : ""}>${escapeHtml(info.label || key)}</option>`)
+      .join("");
+    html += `<label class="task-rule-row" for="task-rule-group"><span class="task-rule-label">Group<small>Tasks in a group share its phase and default rules.</small></span>
+      <select id="task-rule-group"><option value="">None</option>${options}<option value="__new__">New group…</option></select></label>
+      <label class="task-rule-row" for="task-rule-new-group" id="task-rule-new-group-row" hidden><span class="task-rule-label">New group name</span>
+      <input type="text" id="task-rule-new-group" maxlength="40" autocomplete="off"></label>`;
+  }
+
+  if (isGroup || taskHasPhase(id)) {
+    const phase = isGroup ? (taskSchedule.groups[id] || {}).phase : group ? taskSchedule.groups[group].phase : entry.phase;
+    const disabled = !isGroup && !!group;
+    html += `<label class="task-rule-row" for="task-rule-phase"><span class="task-rule-label">Phase<small>${
+      disabled ? "Set by the group." : "Priority runs first, Auto keeps its place in the list, Pre-Gather runs right before the next gather."
+    }</small></span><select id="task-rule-phase"${disabled ? " disabled" : ""}>${Object.entries(TASK_PHASE_LABELS)
+      .map(([value, label]) => `<option value="${value}"${(phase || "auto") === value ? " selected" : ""}>${label}</option>`)
+      .join("")}</select></label>`;
+  }
+
+  let section = "";
+  TASK_RULE_FIELDS.forEach((field) => {
+    if (!isGroup && field.timed && !taskIsTimedCollect(id)) return;
+    if (field.section !== section) {
+      section = field.section;
+      html += `<h4 class="task-rule-section">${section}</h4>`;
+    }
+    html += taskRuleInput(field, entry[field.key]);
+  });
+  container.innerHTML = html;
+
+  document.getElementById("task-rules-delete-group").hidden = !isGroup;
+  document.getElementById("task-rules-edit-group").hidden = isGroup || !group;
+  const groupSelect = document.getElementById("task-rule-group");
+  if (groupSelect) {
+    groupSelect.addEventListener("change", () => {
+      document.getElementById("task-rule-new-group-row").hidden = groupSelect.value !== "__new__";
+      const phaseSelect = document.getElementById("task-rule-phase");
+      if (phaseSelect) phaseSelect.disabled = groupSelect.value !== "" && groupSelect.value !== "__new__";
+    });
+  }
+}
+
+function openTaskRules(type, id) {
+  taskRulesEditing = { type, id };
+  renderTaskRules();
+  const modal = document.getElementById("task-rules-modal");
+  modal.style.display = "flex";
+  const first = modal.querySelector("input, select");
+  if (first) first.focus();
+}
+
+function closeTaskRules() {
+  document.getElementById("task-rules-modal").style.display = "none";
+  taskRulesEditing = null;
+}
+
+function readTaskRuleValues() {
+  const values = {};
+  document.querySelectorAll("#task-rules-fields [data-rule]").forEach((input) => {
+    const field = TASK_RULE_FIELDS.find((item) => item.key === input.dataset.rule);
+    let value;
+    if (field.kind === "bool") value = input.checked;
+    else if (field.kind === "time") value = input.value.trim();
+    else {
+      value = Number(input.value) || 0;
+      if (field.kind !== "signed") value = Math.max(field.min ?? 0, value);
+      if (field.max !== undefined) value = Math.min(field.max, value);
+      if (field.kind !== "float") value = Math.trunc(value);
+    }
+    if (value) values[field.key] = value;
+  });
+  return values;
+}
+
+function saveTaskRules() {
+  if (!taskRulesEditing) return;
+  const { type, id } = taskRulesEditing;
+  const rules = readTaskRuleValues();
+  const phaseSelect = document.getElementById("task-rule-phase");
+  if (type === "group") {
+    const label = document.getElementById("task-rule-group-label").value.trim();
+    taskSchedule.groups[id] = { label: label || taskSchedule.groups[id].label || id, phase: phaseSelect.value, defaults: rules };
+  } else {
+    const entry = { ...rules };
+    let group = document.getElementById("task-rule-group").value;
+    if (group === "__new__") {
+      const label = document.getElementById("task-rule-new-group").value.trim();
+      if (!label) {
+        document.getElementById("task-rule-new-group").focus();
+        return;
+      }
+      let index = 1;
+      while (taskSchedule.groups[`group-${index}`]) index += 1;
+      group = `group-${index}`;
+      taskSchedule.groups[group] = { label, phase: "auto", defaults: {} };
+    }
+    if (group) entry.group = group;
+    else if (phaseSelect && phaseSelect.value !== "auto") entry.phase = phaseSelect.value;
+    if (Object.keys(entry).length) taskSchedule.tasks[id] = entry;
+    else delete taskSchedule.tasks[id];
+  }
+  saveTaskSchedule();
+  closeTaskRules();
+}
+
+function deleteTaskGroup() {
+  if (!taskRulesEditing || taskRulesEditing.type !== "group") return;
+  const key = taskRulesEditing.id;
+  delete taskSchedule.groups[key];
+  Object.entries(taskSchedule.tasks).forEach(([taskId, entry]) => {
+    if (entry.group !== key) return;
+    const { group, ...rest } = entry;
+    if (Object.keys(rest).length) taskSchedule.tasks[taskId] = rest;
+    else delete taskSchedule.tasks[taskId];
+  });
+  saveTaskSchedule();
+  closeTaskRules();
+}
+
 $("#config-placeholder")
   .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
   .on("click", ".config-tab-item", (event) =>
@@ -495,6 +752,28 @@ $("#config-placeholder")
   .on("click", "#reset-task-priorities-button", (event) => {
     event.preventDefault();
     resetTaskPriorities();
+  })
+  .on("click", ".task-rules-btn", (event) => {
+    const item = event.currentTarget.closest(".drag-item");
+    if (item) openTaskRules("task", item.dataset.id);
+  })
+  .on("click", "#task-rules-edit-group", () => {
+    const group = taskGroupKey(taskRulesEditing.id);
+    if (group) openTaskRules("group", group);
+  })
+  .on("click", "#task-rules-delete-group", deleteTaskGroup)
+  .on("click", "#task-rules-cancel", closeTaskRules)
+  .on("click", "#task-rules-save", saveTaskRules)
+  .on("click", "#task-rules-modal", (event) => {
+    if (event.target.id === "task-rules-modal") closeTaskRules();
+  })
+  .on("keydown", "#task-rules-modal", (event) => {
+    if (event.key === "Escape") closeTaskRules();
+  })
+  .on("change", "#task-schedule-max-retries", (event) => {
+    taskSchedule.max_retries = Math.max(0, Math.min(10, Math.trunc(Number(event.currentTarget.value) || 0)));
+    event.currentTarget.value = taskSchedule.max_retries;
+    saveTaskSchedule();
   });
 
 /*

@@ -62,6 +62,7 @@ class HiveMixin:
         st = time.time()
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
+        self.lastConvertAt = time.time()
         self.converting = True
         self.useQuestItems("convert")
         liveGatherReport = None

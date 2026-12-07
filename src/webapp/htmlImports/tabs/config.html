@@ -334,6 +334,10 @@
           <button id="reset-task-priorities-button" class="import-export-button" type="button">
             Reset Task Priorities
           </button>
+          <label class="task-rule-global" title="Failed collects in a row before a collect waits for its full cooldown. 0 keeps retrying every cycle. A task's own Max Retries wins.">
+            Max task retries
+            <input type="number" id="task-schedule-max-retries" min="0" max="10" step="1" inputmode="numeric" autocomplete="off">
+          </label>
         </div>
         <div id="task_priority_order" class="drag-list" data-onchange="saveSetting(this, 'profile')">
           <div class="drag-list-container" id="task_priority_order-container">
@@ -403,6 +407,20 @@
             <div class="drag-item" data-id="auto_field_boost" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Auto Field Boost</span></div>
             <div class="drag-item" data-id="ant_challenge" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Ant Challenge</span></div>
             <div class="drag-item" data-id="blender" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Blender</span></div>
+          </div>
+        </div>
+        <div id="task-rules-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="task-rules-title">
+          <div class="modal-dialog poppins-regular task-rules-dialog">
+            <h3 id="task-rules-title">Task Rules</h3>
+            <p id="task-rules-note"></p>
+            <div id="task-rules-fields" class="task-rules-fields"></div>
+            <div class="modal-actions">
+              <button id="task-rules-delete-group" class="btn-cancel" type="button">Delete Group</button>
+              <button id="task-rules-edit-group" class="btn-cancel" type="button">Edit Group</button>
+              <span class="task-rules-spacer"></span>
+              <button id="task-rules-cancel" class="btn-cancel" type="button">Cancel</button>
+              <button id="task-rules-save" class="btn-confirm" type="button">Save</button>
+            </div>
           </div>
         </div>
       `;

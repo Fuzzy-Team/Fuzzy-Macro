@@ -2058,6 +2058,103 @@ select:focus {
   transform: scale(0.98);
 }
 
+/* Task queue rules */
+.task-rule-chip {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14rem;
+}
+
+.task-rule-global {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.task-rule-global input {
+  width: 4rem;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+}
+
+.task-rules-dialog {
+  max-width: 34rem;
+  max-height: 85vh;
+}
+
+.task-rules-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.task-rule-section {
+  margin: 0.75rem 0 0;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.task-rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--text-main);
+  font-size: 0.9rem;
+}
+
+.task-rule-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.task-rule-label small {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.task-rule-row input:not([type="checkbox"]),
+.task-rule-row select {
+  flex: 0 0 8.5rem;
+  width: 8.5rem;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-rule-row input:focus-visible,
+.task-rule-row select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.task-rules-spacer {
+  flex: 1;
+}
+
+.task-rules-dialog .modal-actions [hidden],
+.task-rule-row[hidden] {
+  display: none;
+}
+
 /* Profile Management Styles */
 .profile-card {
   background: var(--surface);

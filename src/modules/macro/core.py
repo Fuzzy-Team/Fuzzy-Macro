@@ -107,6 +107,8 @@ class macro(
         # Balloon age counts from the last finished balloon conversion, or from macro start, so an old session doesn't ping on launch.
         self.balloonConvertedAt = time.time()
         self.balloonPingedFor = None
+        # When the last convert started; tasks set to Only When Converting run right after one
+        self.lastConvertAt = 0.0
         self.tadAltSync = TadAltSync(
             self.setdat,
             self.logger,

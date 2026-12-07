@@ -724,6 +724,9 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   container.innerHTML = "";
 
   const isPriorityList = dragListElement.id === "task_priority_order";
+  if (isPriorityList && typeof setTaskSchedule === "function") {
+    setTaskSchedule(settings && settings.task_schedule);
+  }
   const lockAnchors = isPriorityList
     ? storePriorityLockAnchors(container, orderArray)
     : { order: orderArray.slice() };
@@ -972,6 +975,8 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       return;
     }
 
+    const hasRules = isPriorityList && typeof taskRulesApply === "function" && taskRulesApply(taskId);
+    const ruleSummary = hasRules ? taskRuleSummary(taskId) : "";
     const itemElement = document.createElement("div");
     itemElement.className = `drag-item${enabled ? "" : " disabled"}`;
     itemElement.setAttribute("data-id", taskId);
@@ -981,7 +986,9 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
       <span class="category-badge">${badge}</span>
       <span class="drag-text">${escapeHtml(taskName)}</span>
+      ${hasRules ? `<span class="task-rule-chip"${ruleSummary ? "" : " hidden"}>${escapeHtml(ruleSummary)}</span>` : ""}
       <div class="drag-actions">
+        ${hasRules ? `<button class="drag-action-btn task-rules-btn" type="button" aria-label="Rules for ${escapeHtml(taskName)}">Rules</button>` : ""}
         <button class="drag-action-btn move-to-top" title="Move to top">↑ Top</button>
         <button class="drag-action-btn move-to-bottom" title="Move to bottom">↓ Bottom</button>
       </div>

@@ -5,6 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.task_schedule import TaskScheduleState, order_tasks, task_rules
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
@@ -335,13 +336,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Consecutive failures per task (keyed by function and its first two args), cleared when a gather finishes
     MAX_TASK_FAILURES = 3
     taskFailures = {}
+    # Run counts, failure backoff and convert tracking for the task queue's run rules
+    queueSchedule = TaskScheduleState()
+    lastTaskStartedAt = time.time()
+    lastTaskInterrupted = False
+    # Full cooldowns, before any collect replaces one with the time left it read off the game
+    baseCollectCooldowns = dict(macro.collectCooldowns)
 
     #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
-        nonlocal taskCompleted
+        nonlocal taskCompleted, lastTaskStartedAt
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
@@ -368,7 +375,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return taskKeys.get(functionName)
 
         def handle_interrupt(action):
-            nonlocal taskCompleted
+            nonlocal taskCompleted, lastTaskInterrupted
+            lastTaskInterrupted = True
             skipTask.value = INTERRUPT_NONE
             macro.stickerSproutInterruptRequested = False
             macro.keyboard.releaseMovement()
@@ -444,6 +452,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         # Only this task is interruptible. Rejoin, startup and menu scanning run
         # outside here with no handler, so they must not be handed an interrupt.
+        if func:
+            lastTaskStartedAt = time.time()
         arm_interrupts()
         armed = True
         try:
@@ -957,6 +967,27 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if run.value == 0 or info is None or info["status"] in ("not_found", "done") or info["tier"] != startTier:
                 break
 
+    def collectCooldown(name):
+        """The collectible's cooldown shifted by its Collection Offset. A cooldown read off the
+        game after arriving early is the real time left, so it is used as it is."""
+        cooldown = macro.collectCooldowns[name]
+        if cooldown == baseCollectCooldowns.get(name):
+            cooldown = max(0, cooldown + task_rules(macro.setdat, f"collect_{name}")["collection_offset"] * 60)
+        return cooldown
+
+    def lastQueueRun(taskId):
+        timing = macro.getTiming(f"task_cooldown_{taskId}")
+        return timing if isinstance(timing, (int, float)) else 0
+
+    def queueTaskBlocked(taskId, duringGather=False):
+        """Why a run rule holds the task back right now, or None."""
+        # A gather is never cut short for a task that only runs after a convert; the gather ends with one.
+        if duringGather and task_rules(macro.setdat, taskId)["require_converting"]:
+            return "waiting for a convert"
+        return queueSchedule.blocked(macro.setdat, taskId, last_run=lambda: lastQueueRun(taskId),
+                                     converted=macro.lastConvertAt >= lastTaskStartedAt,
+                                     backpack=macro.getBackpack)
+
     lastProfileCheck = float("-inf")
 
     def cooldownTaskReady():
@@ -987,6 +1018,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return True
         tasks = macro.questTaskWatchers if mode == "quest" else get_task_list_order(macro.setdat)
         for task in tasks:
+            if mode != "quest" and queueTaskBlocked(task, duringGather=True):
+                continue
             if task.startswith("kill_"):
                 mob = task[5:]
                 if not macro.setdat.get(mob, False):
@@ -1003,7 +1036,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if item == "sticker_stack":
                     if macro.hasStickerStackRespawned():
                         return True
-                elif item in macro.collectCooldowns and macro.hasRespawned(item, macro.collectCooldowns[item]):
+                elif item in macro.collectCooldowns and macro.hasRespawned(item, collectCooldown(item)):
                     if item in macroModule.fieldBoosterData and not macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60):
                         continue
                     if item != "wreath" or isBackpackReadyForWreath():
@@ -1318,8 +1351,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             settingsManager.saveUserText("manualplanters.txt", planterDataRaw)
             return normalized
         
-        # Get priority order from settings, or use empty list if not set
-        priorityOrder = get_task_list_order(macro.setdat)
+        # Get priority order from settings, arranged by each task's phase and Immediate Priority
+        priorityOrder = order_tasks(macro.setdat, get_task_list_order(macro.setdat))
+        immediateTasks = [taskId for taskId in priorityOrder if task_rules(macro.setdat, taskId)["immediate"] > 0]
+        queueSchedule.new_cycle()
         
         # Track which tasks have been executed to avoid duplicates
         executedTasks = set()
@@ -1385,7 +1420,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Special case: sticker_printer
                 if collectName == "sticker_printer":
-                    if macro.setdat["sticker_printer"] and macro.hasRespawned("sticker_printer", macro.collectCooldowns["sticker_printer"]):
+                    if macro.setdat["sticker_printer"] and macro.hasRespawned("sticker_printer", collectCooldown("sticker_printer")):
                         runTask(macro.collectStickerPrinter)
                         executedTasks.add(taskId)
                         return True
@@ -1402,7 +1437,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Field boosters (handled separately due to gather logic)
                 if collectName in ["blue_booster", "red_booster", "mountain_booster"]:
                     if collectName in macroModule.fieldBoosterData:
-                        if macro.setdat[collectName] and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]) and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60):
+                        if macro.setdat[collectName] and macro.hasRespawned(collectName, collectCooldown(collectName)) and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60):
                             boostedField = runTask(macro.collect, args=(collectName,))
                             if macro.setdat["gather_boosted"] and boostedField:
                                 if macro.pineTapDue(boostedField):
@@ -1418,7 +1453,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Regular collect items
                 if collectName in macroModule.collectData:
-                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
+                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, collectCooldown(collectName)):
                         if collectName == "wreath" and not isBackpackReadyForWreath():
                             macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                             return False
@@ -2228,6 +2263,30 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             return False
         
+        def runQueued(taskId):
+            """Run one queue task under its run rules and record the outcome."""
+            nonlocal lastTaskInterrupted
+            if queueTaskBlocked(taskId):
+                return False
+            lastTaskInterrupted = False
+            taskExecuted = executeTask(taskId)
+            if not taskExecuted or is_stopped():
+                return taskExecuted
+            queueSchedule.record_run(macro.setdat, taskId)
+            succeeded = True
+            # A collect that left its cooldown unsaved did not happen (see backOffFailedQuestCollect).
+            collectName = taskId[len("collect_"):] if taskId.startswith("collect_") else None
+            if (collectName in baseCollectCooldowns and collectName not in ("sticker_stack", "sticker_sprout")
+                    and not lastTaskInterrupted):
+                succeeded = not macro.hasRespawned(collectName, collectCooldown(collectName))
+                if queueSchedule.record_result(macro.setdat, taskId, succeeded):
+                    macro.logger.webhook("", f"{collectName.replace('_', ' ').title()} ran out of retries, waiting for its next cooldown", "orange")
+                    macro.saveTiming(collectName)
+            # A failed collect waits on its failure backoff instead of the extra cooldown
+            if succeeded and task_rules(macro.setdat, taskId)["cooldown"]:
+                macro.saveTiming(f"task_cooldown_{taskId}")
+            return taskExecuted
+
         # Execute tasks in priority order
         if priorityOrder and len(priorityOrder) > 0:
             # Keep executing tasks until no more tasks can be executed
@@ -2251,10 +2310,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             continue  # Already checked this mob in this iteration
                         regularMobTasksChecked.add(taskId)
                     # Execute the task
-                    taskExecuted = executeTask(taskId)
+                    taskExecuted = runQueued(taskId)
                     # Planters can leave the player in the last field when the next planter is a direct walk away
                     if taskId == "planters" and taskExecuted and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
+                    # Immediate Priority tasks jump the line as soon as they are ready
+                    if taskExecuted:
+                        for urgent in immediateTasks:
+                            if urgent != taskId and urgent not in executedTasks and not is_stopped():
+                                if runQueued(urgent) and not urgent.startswith("kill_"):
+                                    executedTasks.add(urgent)
                     if taskExecuted:
                         anyTaskExecuted = True
                         # For regular mob kill tasks, don't mark as executed so they can be checked again in next iteration
