@@ -1,6 +1,7 @@
 import atexit
 import ctypes
 import eel
+import gevent
 import multiprocessing
 import pyautogui as pag
 import signal
@@ -23,12 +24,23 @@ from modules.submacros.tadAltSync import TadAltSync
 
 CRASH_RESTART_DELAYS = (2, 5, 15, 30, 60)
 CRASH_STARTUP_WINDOW_SECONDS = 600
+# The tunnel retries in the background, so the URL waiter outlasts the old fixed
+# 15 s window, but a cloudflared that hangs without a URL must still give up.
+STREAM_URL_WAIT_SECONDS = 60
 
 
 def getCrashRestartDelay(consecutiveCrashes):
     index = min(max(consecutiveCrashes, 1), len(CRASH_RESTART_DELAYS)) - 1
     return CRASH_RESTART_DELAYS[index]
 
+
+def killProcess(proc):
+    """Force-kill a child. Windows refuses a second TerminateProcess on a child that is already exiting,
+    so a child that outlives terminate() is left to finish exiting instead of crashing the app."""
+    try:
+        proc.kill()
+    except PermissionError:
+        print(f"Process {proc.pid} did not exit after terminate")
 
 def runApp(macroTarget):
     print("Loading gui...")
@@ -86,8 +98,11 @@ def runApp(macroTarget):
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
 
-    disconnectCooldownUntil = 0
+    disconnectCheckAt = 0
+    disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
     disconnectDetected = False
+    robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
+    robloxWindowMisses = 0
 
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
@@ -119,10 +134,14 @@ def runApp(macroTarget):
     #setup stream class
     stream = cloudflaredStream()
     standbyCaffeinateProc = None
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
 
     def stopStandbyKeepAwake():
         """Stop only the caffeinate instance started by this macro."""
         nonlocal standbyCaffeinateProc
+        if sys.platform == "win32":
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+            return
         if standbyCaffeinateProc is None:
             return
         if standbyCaffeinateProc.poll() is None:
@@ -139,11 +158,15 @@ def runApp(macroTarget):
 
     def startStandbyKeepAwake():
         nonlocal standbyCaffeinateProc
+        if sys.platform == "win32":
+            #applies to the calling thread until stopStandbyKeepAwake runs on it
+            return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED))
         if standbyCaffeinateProc is not None and standbyCaffeinateProc.poll() is None:
             return True
         try:
             standbyCaffeinateProc = subprocess.Popen(
-                ["/usr/bin/caffeinate", "-di"],
+                # -w ends caffeinate when the macro exits, even if it is killed
+                ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -195,7 +218,7 @@ def runApp(macroTarget):
                 discordBotProc.terminate()
                 discordBotProc.join(timeout=2)
                 if discordBotProc.is_alive():
-                    discordBotProc.kill()
+                    killProcess(discordBotProc)
                     discordBotProc.join(timeout=2)
         except NameError:
             pass
@@ -222,11 +245,11 @@ def runApp(macroTarget):
             macroProc.terminate()
             macroProc.join(timeout=2)
             if macroProc.is_alive():
-                macroProc.kill()
+                killProcess(macroProc)
                 macroProc.join(timeout=2)
         macroProc = None
         stream.stop()
-        #if discordBotProc.is_alive(): discordBotProc.kill()
+        #if discordBotProc.is_alive(): killProcess(discordBotProc)
         releaseInputsSafely()
         releaseInputsSafely()
     
@@ -243,9 +266,16 @@ def runApp(macroTarget):
             pass  # eel may not be ready yet
 
     atexit.register(onExit)
-    # run_macro.command and the Discord /close command stop the app with SIGTERM.
-    # Exit through SystemExit so onExit still stops the macro and releases keys.
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+    # run_macro.command stops the app with SIGTERM, and closing the Terminal window sends SIGHUP
+    # (Windows has no SIGHUP). Exit through SystemExit so onExit still stops the macro and releases keys.
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, lambda signum, frame: sys.exit(0))
+    quitRequested = []
+    if sys.platform == "win32":
+        # gevent's Windows loop can swallow a KeyboardInterrupt raised inside its callbacks,
+        # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
+        signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
 
     #setup and launch gui
     gui.run = run
@@ -267,35 +297,36 @@ def runApp(macroTarget):
     
     #use run.value to control the macro loop
 
-    #check color profile
-    try:
-        colorProfileManager = DisplayColorProfile()
-        currentProfileColor = colorProfileManager.getCurrentColorProfile()
-        if not "sRGB" in currentProfileColor:
-            try:
-                if messageBox.msgBoxOkCancel(title="Incorrect Color Profile", text=f"You current display's color profile is {currentProfileColor} but sRGB is required for the macro.\nPress 'Ok' to change color profiles"):
-                    colorProfileManager.resetDisplayProfile()
-                    colorProfileManager.setCustomProfile("/System/Library/ColorSync/Profiles/sRGB Profile.icc")
-                    messageBox.msgBox(title="Color Profile Success", text="Successfully changed the current color profile to sRGB")
+    #color profile, screen recording and keyboard access only apply to macOS
+    if sys.platform == "darwin":
+        try:
+            colorProfileManager = DisplayColorProfile()
+            currentProfileColor = colorProfileManager.getCurrentColorProfile()
+            if not "sRGB" in currentProfileColor:
+                try:
+                    if messageBox.msgBoxOkCancel(title="Incorrect Color Profile", text=f"You current display's color profile is {currentProfileColor} but sRGB is required for the macro.\nPress 'Ok' to change color profiles"):
+                        colorProfileManager.resetDisplayProfile()
+                        colorProfileManager.setCustomProfile("/System/Library/ColorSync/Profiles/sRGB Profile.icc")
+                        messageBox.msgBox(title="Color Profile Success", text="Successfully changed the current color profile to sRGB")
 
-            except Exception as e:
-                messageBox.msgBox(title="Failed to change color profile", text=e)
-    except Exception:
-        pass
+                except Exception as e:
+                    messageBox.msgBox(title="Failed to change color profile", text=e)
+        except Exception:
+            pass  # An unavailable color profile must not prevent startup.
     
-    #check full keyboard access
-    try:
-        result = subprocess.run(
-            ["defaults", "read", "com.apple.universalaccess", "KeyboardAccessEnabled"],
-            capture_output=True,
-            text=True
-        )
-        value = result.stdout.strip()
-        if value == "1":
-            messageBox.msgBox(title="Full Keyboard Access", text = "Full Keyboard Access is enabled. The macro will not work properly\
-                \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
-    except Exception as e:
-        print("Error reading Full Keyboard Access:", e)
+        #check full keyboard access
+        try:
+            result = subprocess.run(
+                ["defaults", "read", "com.apple.universalaccess", "KeyboardAccessEnabled"],
+                capture_output=True,
+                text=True
+            )
+            value = result.stdout.strip()
+            if value == "1":
+                messageBox.msgBox(title="Full Keyboard Access", text = "Full Keyboard Access is enabled. The macro will not work properly\
+                    \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
+        except Exception as e:
+            print("Error reading Full Keyboard Access:", e)
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -324,36 +355,79 @@ def runApp(macroTarget):
         if stream.streaming:
             return True
 
-        def waitForStreamURL():
-            #wait for up to 15 seconds for the public link
-            for _ in range(150):
-                time.sleep(0.1)
-                if stream.publicURL:
-                    logger.webhook("Stream Started", f'Stream URL: {stream.publicURL}', "purple", route_category="stream")
+        def postStreamStarted(url):
+            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
 
-                    # If bot is enabled, request pinning of the stream message
-                    if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
-                        import modules.logging.webhook as webhookModule
-                        if webhookModule.last_channel_id:
-                            try:
-                                pin_requests.put({
-                                    'channel_id': webhookModule.last_channel_id,
-                                    'search_text': 'Stream URL'
-                                })
-                                print("Pin request queued for stream URL message")
-                            except Exception as e:
-                                print(f"Error queueing pin request: {e}")
+            # If bot is enabled, request pinning of the stream message
+            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
+                import modules.logging.webhook as webhookModule
+                if webhookModule.last_channel_id:
+                    try:
+                        pin_requests.put({
+                            'channel_id': webhookModule.last_channel_id,
+                            'search_text': 'Stream URL'
+                        })
+                        print("Pin request queued for stream URL message")
+                    except Exception as e:
+                        print(f"Error queueing pin request: {e}")
+
+        def postStreamFailed():
+            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+
+        def waitForStreamURL(launch):
+            # The tunnel retries in the background, so watch this launch until it
+            # publishes, ends, or STREAM_URL_WAIT_SECONDS passes: a URL that only
+            # appears after a retry must still be announced.
+            deadline = time.monotonic() + STREAM_URL_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                url = stream.publicURL
+                if url:
+                    # Never announce a URL that belongs to a newer start.
+                    if stream.cfToken is launch.token:
+                        postStreamStarted(url)
+                    return
+                if launch.done.is_set():
+                    # The worker finished: check once more for a URL published on its
+                    # way out, then report only a launch that failed and was not
+                    # retired by a stop() or a newer start() since.
+                    url = stream.publicURL
+                    if url and stream.cfToken is launch.token:
+                        postStreamStarted(url)
+                    elif stream.shouldReportFailed(launch):
+                        postStreamFailed()
+                    return
+                if stream.cfToken is not launch.token or not stream.streaming:
+                    # Covers the window between an abandon and done being set: a launch
+                    # that already gave up reports here rather than waiting for the cap.
+                    if stream.shouldReportFailed(launch):
+                        postStreamFailed()
                     return
 
-            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+            # Still launching but nothing published: give up on this hung launch so a
+            # later start() is not refused by a stale streaming flag. stop() is not
+            # called, so the HTTP server thread stays up for a later start.
+            abandoned, keptURL = stream._abandonTunnel(launch.token, launch, keepPublished=True)
+            if abandoned:
+                # The abandon released _cfLock before terminating the process, so a
+                # start() can land here; report only if this launch still describes
+                # the stream.
+                if stream.shouldReportFailed(launch):
+                    postStreamFailed()
+            elif keptURL:
+                postStreamStarted(keptURL)
+            elif stream.shouldReportFailed(launch):
+                # A worker that gave up inside the last poll interval already retired
+                # this launch; report it here instead of staying silent.
+                postStreamFailed()
 
         if stream.isCloudflaredInstalled():
             logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-            stream.start(settings.get("stream_resolution", 0.75))
-            Thread(target=waitForStreamURL, daemon=True).start()
+            launch = stream.start(settings.get("stream_resolution", 0.75))
+            Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        messageBox.msgBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
+        showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
         return False
 
     def processStreamControlCommands(settings):
@@ -383,6 +457,9 @@ def runApp(macroTarget):
                 break
 
             action = str(command.get("action", "")).lower()
+            if action == "quit":
+                # Sent by Discord /close. SystemExit runs onExit; a Windows process kill would skip it.
+                sys.exit(0)
             if action == "disable":
                 stopStandbyKeepAwake()
                 standbyState.active = False
@@ -404,11 +481,11 @@ def runApp(macroTarget):
             if not startStandbyKeepAwake():
                 standbyState.active = False
                 standbyState.deadline = 0.0
-                logger.webhook("Macro Standby Failed", "Could not start macOS keep-awake mode.", "red", route_category="macro_status")
+                logger.webhook("Macro Standby Failed", "Could not keep the computer awake.", "red", route_category="macro_status")
                 continue
 
             standbyState.active = True
-            standbyState.deadline = current_time + duration_seconds if duration_seconds else 0.0
+            standbyState.deadline = time.time() + duration_seconds if duration_seconds else 0.0
             status.value = "standby"
             try:
                 if richPresenceManager is not None:
@@ -445,10 +522,23 @@ def runApp(macroTarget):
                 route_category="macro_status",
             )
 
+    def showMessageBox(title, text):
+        # Native dialogs wait on a worker so Discord /close can still reach onExit.
+        dialog = gevent.get_hub().threadpool.spawn(messageBox.msgBox, title, text)
+        while not dialog.ready():
+            if quitRequested:
+                sys.exit(0)
+            processStandbyCommands()
+            eel.sleep(0.1)
+        dialog.get()
+        processStandbyCommands()
+
     while True:
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
         eel.sleep(1 if standbyState.active else 0.5)
+        if quitRequested:
+            sys.exit(0)
 
         current_time = time.time()
         processStandbyCommands()
@@ -531,7 +621,7 @@ def runApp(macroTarget):
                 discordBotProc.terminate()
                 discordBotProc.join(timeout=2)
                 if discordBotProc.is_alive():
-                    discordBotProc.kill()
+                    killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
             discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
@@ -542,7 +632,7 @@ def runApp(macroTarget):
             discordBotProc.terminate()
             discordBotProc.join(timeout=2)
             if discordBotProc.is_alive():
-                discordBotProc.kill()
+                killProcess(discordBotProc)
                 discordBotProc.join(timeout=1)
             discordBotProc = None
             prevDiscordBotToken = None
@@ -601,8 +691,10 @@ def runApp(macroTarget):
                 mouse.mouseUp()
                 if virtual_display.active():
                     try:
-                        # Moves Roblox back to the user's screen while paused.
-                        virtual_display.command("release")
+                        # The bundled helper only implements prepare/hide/show/quit.
+                        # Sending release is answered with "Unknown helper command.",
+                        # which stops the macro, so hide the preview instead.
+                        virtual_display.command("hide")
                     except virtual_display.DisplayError as error:
                         logger.webhook("1080p Display Error", str(error), "red")
                         run.value = 0
@@ -617,8 +709,10 @@ def runApp(macroTarget):
             if missingPerms:
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
+                if "Accessibility" in missingPerms:
+                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
                 logger.webhook("Missing Permission", text, "red", route_category="system")
-                messageBox.msgBox(title="Missing Permission", text=text)
+                showMessageBox(title="Missing Permission", text=text)
                 run.value = 3
                 showRunState(3)
                 continue
@@ -632,15 +726,10 @@ def runApp(macroTarget):
             except Exception as error:
                 releaseInputsSafely()
                 logger.webhook("1080p Display Error", str(error), "red", route_category="system")
-                messageBox.msgBox(title="1080p Display Error", text=str(error))
+                showMessageBox(title="1080p Display Error", text=str(error))
                 run.value = 3
                 showRunState(3)
                 continue
-            if standbyState.active:
-                stopStandbyKeepAwake()
-                standbyState.active = False
-                standbyState.deadline = 0.0
-                logger.webhook("Macro Standby Disabled", "Starting the macro.", "orange", route_category="macro_status")
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
             if setdat.get("enable_stream", False):
@@ -655,7 +744,7 @@ def runApp(macroTarget):
                 for field in setdat.get("fields", []):
                     fs = fieldSettings.get(field, {})
                     if fs.get("field_drift_compensation", False) and setdat.get("sprinkler_type") != "saturator":
-                        messageBox.msgBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
+                        showMessageBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
                                         but you do not have Supreme Saturator as your sprinkler type in configs.\n\
                                         Color-based Field Drift Compensation requires the Supreme Saturator.\n\
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
@@ -667,9 +756,13 @@ def runApp(macroTarget):
                 if setdat[f"blender_item_{i}"] != "none" and (setdat[f"blender_repeat_{i}"] or setdat[f"blender_repeat_inf_{i}"]):
                     validBlender = True
             if not validBlender:
-                messageBox.msgBox(title="Blender", text="You have blender enabled, \
+                showMessageBox(title="Blender", text="You have blender enabled, \
                                     but there are no more items left to craft.\n\
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
+            if run.value != 1 or standbyState.active:
+                # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
+                # so a /start that followed starts over at the top of the loop, which wakes standby first.
+                continue
             #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
@@ -716,24 +809,37 @@ def runApp(macroTarget):
             # Stop macro/tools and release all inputs first.
             showRunState(0)
 
-            if had_macro_proc:
-                logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
-                if setdat.get("macro_mode", "normal") != "alt":
-                    TadAltSync(setdat, logger).initialize_alts()
             try:
-                gui.stopAllTools()
+                if had_macro_proc:
+                    try:
+                        logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
+                        if setdat.get("macro_mode", "normal") != "alt":
+                            TadAltSync(setdat, logger).initialize_alts()
+                    except Exception:
+                        pass  # logging or alt sync must not keep the macro running
+                try:
+                    gui.stopAllTools()
+                except Exception:
+                    pass
+
+                stopApp()
+                macroProcStartedAt = 0.0
+                nextRestartAt = 0.0
+                crashRestartCount = 0
+                # Closing the helper moves Roblox back to the user's screen and removes the virtual display.
+                displaySession.close()
             except Exception:
-                pass
-
-            stopApp()
-            macroProcStartedAt = 0.0
-            nextRestartAt = 0.0
-            crashRestartCount = 0
-            # Closing the helper moves Roblox back to the user's screen and removes the virtual display.
-            displaySession.close()
-
-            run.value = 3
-            showRunState(3)
+                # A cleanup step failing must not leave the GUI on "Stopping..." forever.
+                import traceback
+                print(f"Error stopping the macro:\n{traceback.format_exc()}")
+                try:
+                    if macroProc and macroProc.is_alive():
+                        killProcess(macroProc)
+                except Exception:
+                    pass
+            finally:
+                run.value = 3
+                showRunState(3)
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
@@ -797,10 +903,12 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        elif run.value == 4: #disconnected
+        elif run.value == 4 or (run.value == 2 and disconnectDetected): #disconnected
             if macroProc and macroProc.is_alive():
-                macroProc.kill()
-                macroProc.join()
+                killProcess(macroProc)
+                macroProc.join(timeout=2)
+                if macroProc.is_alive():
+                    continue  # Keep supervising this child before starting a replacement.
             if disconnectDetected:
                 # The supervisor owns mid-session disconnect detection; persist the
                 # count after the macro process stops and before its replacement starts.
@@ -928,19 +1036,32 @@ def runApp(macroTarget):
         
         # Only read the screen once a macro process is actually running; during a
         # crash backoff Roblox may be gone and the pending restart owns the window.
-        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCooldownUntil:
+        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCheckAt:
             # checking every few seconds is enough to catch a disconnect
-            disconnectCooldownUntil = time.time() + 5
-            img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
-            try:
-                wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
-                disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
-            except virtual_display.DisplayError:
-                # Roblox has no window on the virtual display yet (starting or rejoining).
-                # A failing display is stopped by the display check above.
-                disconnected = False
+            disconnectCheckAt = time.time() + 5
+            disconnected = False
+            if time.time() > disconnectPopupIgnoredUntil:
+                img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
+                try:
+                    wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
+                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
+                except virtual_display.DisplayError:
+                    # Roblox has no window on the virtual display yet (starting or rejoining).
+                    # A failing display is stopped by the display check above.
+                    pass
+            # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
+            # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
+            # It runs during the pop-up's 5 minute pause, since only the replacement macro's own window counts.
+            if sys.platform == "win32":
+                if appManager.hasRobloxWindow():
+                    robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
+                elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
+                    robloxWindowMisses += 1
+                    if robloxWindowMisses >= 2:
+                        robloxWindowSeenBy = None
+                        disconnected = True
             if disconnected:
                 print("disconnected")
                 disconnectDetected = True
-                run.value = 4
-                disconnectCooldownUntil = time.time() + 300  # 5 min cooldown
+                # Keep the detection local so it cannot overwrite a concurrent Stop.
+                disconnectPopupIgnoredUntil = time.time() + 300

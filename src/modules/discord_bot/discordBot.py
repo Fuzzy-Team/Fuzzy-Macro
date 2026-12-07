@@ -14,7 +14,6 @@ import sys
 import os
 import re
 import asyncio
-import signal
 import json
 import ast
 import math
@@ -25,6 +24,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 
 from modules.misc import settingsManager
 from modules.misc.cooldowns import get_cooldown_rows
+from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 
 # Global settings cache to avoid frequent file reads
 _settings_cache = {}
@@ -833,6 +833,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 await message.channel.send(embed=_apply_embed_footer(embed))
                 return
+            # A field alt follows the main's messages from the field alt webhook.
+            if is_field_alt(get_cached_settings()):
+                settings = settingsManager.loadSettings()
+                update = field_alt_update(message.content, settings, time.time())
+                if update is not None:
+                    if update.get("main_boosted_field", "") and update["main_boosted_field"] not in settingsManager.loadFields():
+                        print(f"Ignored field alt message for an unknown field: {message.content}")
+                        return
+                    settingsManager.saveDictProfileSettings(update)
+                    clear_settings_cache()
+                    return
             # Only an alt takes commands from the host's webhook.
             if get_cached_settings().get("macro_mode") != "alt":
                 return
@@ -1727,11 +1738,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if current_task in queue_order:
             return current_task
 
+        current_task_slug = current_task.lower().replace(" ", "_")
+        if current_task_slug in queue_order:
+            return current_task_slug
+
         if current_task.startswith("planter_") and "planters" in queue_order:
             return "planters"
 
         if current_task.startswith("travelling_"):
-            travelling_target = current_task.replace("travelling_", "")
+            travelling_target = current_task_slug.replace("travelling_", "")
             gather_candidate = f"gather_{travelling_target}"
             if gather_candidate in queue_order:
                 return gather_candidate
@@ -2487,9 +2502,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         img = await asyncio.get_running_loop().run_in_executor(None, _screenshot)
         with io.BytesIO() as imageBinary:
-            await asyncio.get_running_loop().run_in_executor(None, img.save, imageBinary, "PNG")
+            # JPEG encodes a full-size capture in milliseconds where PNG took seconds here.
+            def _encode():
+                (img if img.mode == "RGB" else img.convert("RGB")).save(imageBinary, "JPEG", quality=90)
+            await asyncio.get_running_loop().run_in_executor(None, _encode)
             imageBinary.seek(0)
-            await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.png"))
+            await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
@@ -2736,7 +2754,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if current_task_id in enabled_tasks:
                     current_index = enabled_tasks.index(current_task_id)
                     next_task_id = enabled_tasks[(current_index + 1) % len(enabled_tasks)]
-                else:
+                elif str(current_task_raw).strip().lower() in ("", "none"):
+                    # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
                     next_task_id = enabled_tasks[0]
 
             mode_label = {
@@ -2820,7 +2839,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 try:
                     draw = ImageDraw.Draw(img)
                     try:
-                        font = ImageFont.truetype("/Library/Fonts/Arial.ttf", 20)
+                        font = ImageFont.truetype("Arial.ttf", 20)
                     except Exception:
                         font = ImageFont.load_default()
                     lines = [f"{n.title()}: {v}%" for n, v in values.items()]
@@ -2929,6 +2948,28 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("observation")
     async def battery(interaction: discord.Interaction):
         try:
+            if sys.platform == "win32":
+                import ctypes.wintypes
+                class SystemPowerStatus(ctypes.Structure):
+                    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                                ("BatteryLifeTime", ctypes.wintypes.DWORD), ("BatteryFullLifeTime", ctypes.wintypes.DWORD)]
+                status = SystemPowerStatus()
+                available = ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status))
+                #BatteryFlag 128 means no battery, BatteryLifePercent 255 means unknown
+                if not available or status.BatteryFlag == 128 or status.BatteryLifePercent == 255:
+                    await interaction.response.send_message("Battery information not found.")
+                else:
+                    if status.BatteryFlag == 255 or status.ACLineStatus == 255:
+                        state = "in an unknown state"
+                    elif status.BatteryFlag & 8:
+                        state = "charging"
+                    elif status.ACLineStatus == 1:
+                        state = "plugged in, not charging"
+                    else:
+                        state = "discharging"
+                    await interaction.response.send_message(f"Battery is at {status.BatteryLifePercent}% and is currently {state}.")
+                return
             output = subprocess.check_output(["pmset", "-g", "batt"], text=True)
             for line in output.split("\n"):
                 if "InternalBattery" in line:
@@ -2965,23 +3006,32 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     ])
     async def close(interaction: discord.Interaction, action: str = "both"):
         """Close macro and/or Roblox depending on chosen action."""
-        from modules.misc.appManager import closeApp
+        # Acknowledge before the cold import: pyautogui and AppKit can take longer
+        # than Discord's 3 second response window on a machine busy with the macro.
         await interaction.response.defer()
         loop = asyncio.get_running_loop()
+
+        def _closeAppOnWorkerThread():
+            from modules.misc.appManager import closeApp
+            closeApp("Roblox")
+
         try:
             if action == "both":
                 run.value = 0
-                await loop.run_in_executor(None, closeApp, "Roblox")
-                await interaction.followup.send("Closing macro and Roblox...")
-                os.kill(os.getppid(), signal.SIGTERM)
+                await loop.run_in_executor(None, _closeAppOnWorkerThread)
+                try:
+                    await interaction.followup.send("Closing macro and Roblox...")
+                finally:
+                    standby_command_queue.put({"action": "quit"})  # quit even if the reply fails
             elif action == "roblox":
-                await loop.run_in_executor(None, closeApp, "Roblox")
+                await loop.run_in_executor(None, _closeAppOnWorkerThread)
                 await interaction.followup.send("Closing Roblox...")
             elif action == "macro":
-                # stop the macro loop but keep the bot running
-                run.value = 0
-                await interaction.followup.send("Stopping macro (Roblox will remain open).")
-                os.kill(os.getppid(), signal.SIGTERM)
+                # onExit stops the macro; setting run.value = 0 first would start a normal Stop and delay the exit.
+                try:
+                    await interaction.followup.send("Stopping macro (Roblox will remain open).")
+                finally:
+                    standby_command_queue.put({"action": "quit"})
             else:
                 await interaction.followup.send("❌ Unknown action. Use: both, roblox, or macro")
         except Exception as e:

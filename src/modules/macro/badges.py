@@ -4,6 +4,7 @@ import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 from modules.misc.badgeData import FIELD_BADGES, get_badge
+from modules.macro.inventory import uncheckGridView
 from modules.misc.imageManipulation import average_hash
 from PIL import Image
 from modules.screen.screenshot import mssScreenshotNP, mssScreenshotPillowRGBA
@@ -28,6 +29,8 @@ class BadgeMixin:
         self.questMenuStep = None
         self.questGiverSteps = {}
         time.sleep(0.3)
+        if self.questMenuOpen:
+            uncheckGridView(self.robloxWindow)
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
 

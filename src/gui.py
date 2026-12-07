@@ -3,6 +3,8 @@ from modules.gather_session import PATTERN_FIELDS
 import eel.chrome
 import gevent
 import gevent.lock
+from gevent.exceptions import ConcurrentObjectUseError
+from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
@@ -21,17 +23,20 @@ import platform
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
+from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
 
-# Only JS files expose functions back to Python; skip parsing HTML/text assets at every launch.
-eel.init('webapp', allowed_extensions=['.js'])
+# eel parses every matching file for eel.expose() at launch. Only these two scripts expose
+# functions to Python, so list them here when another script starts calling eel.expose().
+eel.init('webapp', allowed_extensions=['script.js', 'home.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
 # the socket, Chrome drops the connection as an invalid frame, and eel then exits the app.
-# Send one eel message at a time, always from the gevent thread.
-_eelSendLock = gevent.lock.Semaphore()
+# Send one eel message at a time per page, always from the gevent thread. The lock is per page so
+# a page that stopped reading can't hold up the others or the main loop.
+_eelSendLocks = {}
 _eelSend = eel._repeated_send
 _eelLoop = gevent.get_hub().loop
 _eelThread = threading.get_ident()
@@ -41,10 +46,24 @@ def _sendOneAtATime(ws, msg):
         # hotkeys call the GUI from pynput's thread
         _eelLoop.run_callback_threadsafe(gevent.spawn, _sendOneAtATime, ws, msg)
         return
-    with _eelSendLock:
-        _eelSend(ws, msg)
+    if ws.closed:
+        return  # eel would retry a closed page 100 times, about 1.3s each on Windows
+    with _eelSendLocks.setdefault(id(ws), gevent.lock.Semaphore()):
+        if not ws.closed:
+            _eelSend(ws, msg)
 
 eel._repeated_send = _sendOneAtATime
+
+def _closeEvenIfBusy(ws, *args, **kwargs):
+    # gevent-websocket writes the close frame itself. If a reply is mid-write it raises, and eel
+    # then never removes the page from its list.
+    try:
+        _webSocketClose(ws, *args, **kwargs)
+    except ConcurrentObjectUseError:
+        pass  # eel must still remove this closed page when its close frame cannot be sent.
+
+_webSocketClose = WebSocket.close
+WebSocket.close = _closeEvenIfBusy
 
 HOURLY_REPORT_ASSET_ROOT = os.path.join(settingsManager.getProjectRoot(), "src", "hourly_report", "assets")
 MEMORY_MATCH_ICON_ROOT = os.path.join(settingsManager.getProjectRoot(), "src", "images", "memorymatch")
@@ -175,6 +194,28 @@ def _handle_ssa_roller_event(event_name, payload=None):
 
 
 _ssa_roller_runner = SsaRollerRunner(event_callback=_handle_ssa_roller_event)
+
+
+def _handle_mutation_roller_event(event_name, payload=None):
+    payload = payload or {}
+    if event_name == "started":
+        _send_tool_webhook("Tool Started", "Mutation Rolling started.", "purple")
+        return
+
+    if event_name != "finished":
+        return
+
+    result = payload.get("result", "")
+    message = payload.get("message", "Mutation Rolling finished.")
+    if result == "success":
+        _send_tool_webhook("Tool Completed", f"Mutation Rolling: {message}", "bright green", "screen")
+    elif result == "stopped":
+        _send_tool_webhook("Tool Stopped", f"Mutation Rolling: {message}", "orange")
+    else:
+        _send_tool_webhook("Tool Error", f"Mutation Rolling: {message}", "red")
+
+
+_mutation_roller_runner = MutationRollerRunner(event_callback=_handle_mutation_roller_event)
 
 
 class AutoClickerRunner:
@@ -547,7 +588,10 @@ def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=No
     _ssa_roller_runner.command = ssa_command
 @eel.expose
 def openLogFolder():
-    subprocess.call(["open", logModule.getLogDir()])
+    if sys.platform == "win32":
+        os.startfile(logModule.getLogDir())
+    else:
+        subprocess.call(["open", logModule.getLogDir()])
 
 @eel.expose
 def start():
@@ -1152,6 +1196,12 @@ def getModelStatus():
 
 
 @eel.expose
+def getModelDownloadProgress():
+    """(models finished, models to download) while models are downloading, else None"""
+    return modelManager.download_progress
+
+
+@eel.expose
 def downloadMissingModels(model_names=None):
     """Download all missing supported models, or the named missing models."""
     if not _model_download_lock.acquire(blocking=False):
@@ -1262,6 +1312,21 @@ def getSsaRollerStatus():
     return _ssa_roller_runner.get_status()
 
 @eel.expose
+def startMutationRollingTool(config=None):
+    # a hotkey start has no form, so it uses the settings saved with the profile
+    if config is None:
+        config = settingsManager.loadAllSettings().get("mutation_rolling_settings")
+    return _mutation_roller_runner.start(config, getRunState())
+
+@eel.expose
+def stopMutationRollingTool():
+    return _mutation_roller_runner.stop()
+
+@eel.expose
+def getMutationRollingStatus():
+    return _mutation_roller_runner.get_status()
+
+@eel.expose
 def startHotbarBuffTool():
     result = _hotbar_buff_runner.start(getRunState())
     if result.get("ok"):
@@ -1294,7 +1359,7 @@ def isKeybindRecording():
 
 @eel.expose
 def isAnyToolRunning():
-    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _hotbar_buff_runner.is_active()
+    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active()
 
 @eel.expose
 def stopAllTools():
@@ -1302,6 +1367,7 @@ def stopAllTools():
         "auto_clicker": stopAutoClickerTool(),
         "auto_gifted_basic_bee": stopAutoGiftedBasicBeeTool(),
         "ssa_roller": stopSsaRollerTool(),
+        "mutation_rolling": stopMutationRollingTool(),
         "hotbar_buff": stopHotbarBuffTool(),
     }
     return {"ok": True, "results": results}
@@ -1320,6 +1386,7 @@ def syncToolSession(session_id):
                 "auto_clicker": getAutoClickerStatus(),
                 "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
                 "ssa_roller": getSsaRollerStatus(),
+                "mutation_rolling": getMutationRollingStatus(),
                 "hotbar_buff": getHotbarBuffStatus(),
             },
         }
@@ -1340,6 +1407,7 @@ def syncToolSession(session_id):
             "auto_clicker": getAutoClickerStatus(),
             "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
             "ssa_roller": getSsaRollerStatus(),
+            "mutation_rolling": getMutationRollingStatus(),
             "hotbar_buff": getHotbarBuffStatus(),
         },
     }
@@ -1399,8 +1467,8 @@ def checkForUpdates():
         # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
-        update_info = updateModule.check_for_updates_silent(update_channel)
-        return update_info
+        # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
+        return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
     except Exception as e:
         print(f"Error checking for updates: {e}")
         return None

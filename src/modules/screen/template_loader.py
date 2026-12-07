@@ -37,12 +37,6 @@ def _load_template_for_display(path_without_ext, display_type):
         chosen = retina_path
     elif os.path.exists(base_path):
         chosen = base_path
-    else:
-        # try any existing variant
-        for p in [retina_path, base_path]:
-            if os.path.exists(p):
-                chosen = p
-                break
     if chosen is None:
         raise FileNotFoundError(f"No template found for {path_without_ext} (tried {retina_path} and {base_path})")
 

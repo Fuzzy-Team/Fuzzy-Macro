@@ -1,4 +1,5 @@
 import os
+import signal
 import sys
 import time as timeModule
 import threading
@@ -11,8 +12,9 @@ import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
 import mss
-import mss.darwin
-mss.darwin.IMAGE_OPTIONS = 0
+if sys.platform == "darwin":
+    import mss.darwin
+    mss.darwin.IMAGE_OPTIONS = 0
 from modules.screen import virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 
@@ -172,7 +174,14 @@ def infer_route_category(title, desc=""):
 
 def build_route_settings(settings):
     settings = settings or {}
-    return {category: settings.get(f"route_{category}", "") for category in ROUTE_CATEGORIES}
+    route_settings = {category: settings.get(f"route_{category}", "") for category in ROUTE_CATEGORIES}
+    # "both" mode keeps webhook delivery as the default, but a per-category channel ID
+    # still needs the bot queue. Carry the mode, bot availability and fallback channel
+    # with the routes so _deliver can resolve either route type.
+    route_settings["_delivery_mode"] = get_delivery_mode(settings)
+    route_settings["_bot_available"] = bool(str(settings.get("discord_bot_token", "") or "").strip())
+    route_settings["_default_channel_id"] = str(settings.get("discord_channel_id", "") or "").strip()
+    return route_settings
 
 
 def get_delivery_mode(settings):
@@ -281,7 +290,8 @@ def logHang(trace):
 def installCrashLog():
     """Log uncaught exceptions in this process's main thread and in its threads."""
     def onException(excType, exc, tb):
-        logException(excType, exc, tb)
+        if excType is not KeyboardInterrupt:  # Ctrl+C is a normal way to quit
+            logException(excType, exc, tb)
         sys.__excepthook__(excType, exc, tb)
 
     sys.excepthook = onException
@@ -301,6 +311,9 @@ def installCrashLog():
 def runLogged(target, *args):
     """Process target wrapper. multiprocessing prints a child's crash without calling sys.excepthook."""
     installCrashLog()
+    if sys.platform == "win32":
+        # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         target(*args)
     except Exception:
@@ -311,17 +324,22 @@ def runLogged(target, *args):
 class webhookQueue:
     def __init__(self):
         self.queue = queue.Queue()
-        self.worker_thread = threading.Thread(target=self._process_queue, daemon=True)
-        self.worker_thread.start()
+        self._lock = threading.Lock()
+        self.worker_thread = None
 
     def _process_queue(self):
         while True:
-            # Wait for a message from the queue
-            data = self.queue.get()
-            if data is None:
-                self.queue.task_done()
-                print("Webhook queue stopped.")
-                break
+            with self._lock:
+                try:
+                    data = self.queue.get_nowait()
+                except queue.Empty:
+                    self.worker_thread = None
+                    break
+                if data is None:
+                    self.queue.task_done()
+                    self.worker_thread = None
+                    print("Webhook queue stopped.")
+                    break
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
@@ -338,7 +356,11 @@ class webhookQueue:
                 self.queue.task_done()
 
     def add_to_queue(self, data):
-        self.queue.put(data)
+        with self._lock:
+            self.queue.put(data)
+            if self.worker_thread is None or not self.worker_thread.is_alive():
+                self.worker_thread = threading.Thread(target=self._process_queue, daemon=True)
+                self.worker_thread.start()
 
 class log:
     # The bot process is the only reader of discordMessageQueue. With bot delivery
@@ -445,8 +467,18 @@ class log:
             return self.discordUserID
         return None
 
+    def _both_mode_bot_routes(self):
+        """True when "both" mode may use a channel-ID route, even if bot delivery is not the default."""
+        return (
+            self.routeSettings.get("_delivery_mode") == "both"
+            and bool(self.routeSettings.get("_bot_available", False))
+        )
+
+    def _bot_messages_allowed(self):
+        return self.enableDiscordBot or self._both_mode_bot_routes()
+
     def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False):
-        if not self.enableDiscordBot or not self.discordMessageQueue:
+        if not self.discordMessageQueue or not self._bot_messages_allowed():
             return None
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         try:
@@ -484,7 +516,17 @@ class log:
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
         if self.enableWebhook and not self.enableDiscordBot:
-            route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
+            if self._both_mode_bot_routes() and self.discordMessageQueue is not None:
+                # Both transports are enabled: a category route may be either type.
+                route, resolved_category, resolved_type = resolve_route(self.routeSettings, category, "")
+                if not route or resolved_type not in ("webhook", "bot"):
+                    route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
+                if not route:
+                    route, resolved_category, resolved_type = resolve_bot_route(
+                        self.routeSettings, category, self.routeSettings.get("_default_channel_id", "")
+                    )
+            else:
+                route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
         elif self.enableDiscordBot and not self.enableWebhook:
             route, resolved_category, resolved_type = resolve_bot_route(self.routeSettings, category, self.webhookURL)
         else:
@@ -531,7 +573,10 @@ class log:
             "desc": desc,
             "color": colors.get(color, colors["light blue"])
         }
-        self.logQueue.put(logData)
+        try:
+            self.logQueue.put(logData)
+        except (EOFError, OSError):
+            pass  # the app's manager is gone; stdout and Discord delivery still work
 
         print(f"[{time}] {title} {desc}")
 

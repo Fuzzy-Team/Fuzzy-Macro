@@ -1,6 +1,8 @@
 from modules.screen import virtual_display
 import re
 import random
+import sys
+import threading
 import requests
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
@@ -15,16 +17,15 @@ from modules.macro.game_data import (
     LOADING_SCREEN_PERCENT,
     LOADING_SCREEN_TOLERANCE,
     MAIN_GAME_PLACE_ID,
-    REJOIN_COLOR_DURATION,
-    REJOIN_COLOR_PERCENT,
-    REJOIN_COLOR_TOLERANCE,
 )
-from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
+from modules.screen.color_check import percent_pixels_similar_to_color
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot
 
 
 class RejoinMixin:
+    _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
+
     def _loadingScreenShowing(self):
         w = self.robloxWindow
         percent = percent_pixels_similar_to_color(
@@ -32,6 +33,29 @@ class RejoinMixin:
             tolerance=LOADING_SCREEN_TOLERANCE, return_none_on_error=True,
         )
         return None if percent is None else percent >= LOADING_SCREEN_PERCENT
+
+    def _watchLoadingScreen(self, loaded, stop_event):
+        """Set `loaded` once the loading screen has been up and is gone."""
+        seen = False
+        goneChecks = 0
+        while not stop_event.wait(0.5):
+            # Fuzzy Display captures its own screen, so Roblox need not be the
+            # frontmost app there; the join loop skips the focus check for the
+            # same reason.
+            if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                goneChecks = 0
+                continue
+            showing = self._loadingScreenShowing()
+            if showing:
+                seen = True
+                goneChecks = 0
+            elif showing is None:
+                goneChecks = 0
+            elif seen:
+                goneChecks += 1
+                if goneChecks >= 2:
+                    loaded.set()
+                    return
 
     def _parseRejoinAtTime(self):
         value = str(self.setdat.get("rejoin_at_time", "00:00")).strip()
@@ -156,13 +180,18 @@ class RejoinMixin:
         return f"roblox://placeID={placeId}&linkCode={code}"
 
     @staticmethod
-    def _joinErrorFromText(rawText):
-        """Classify OCR text from a Roblox join-error dialog."""
+    def _joinErrorFromText(rawText, requireCode = False):
+        """Classify OCR text from a Roblox join-error dialog.
+
+        requireCode drops the phrase-only fallbacks below, which invent a code.
+        """
         text = " ".join(str(rawText or "").lower().split())
         codeMatch = re.search(r"error\s*code\s*[:;]?\s*([0-9s]+)", text)
         code = codeMatch.group(1).replace("s", "5") if codeMatch else ""
         if not code and re.search(r"\bid\s*=\s*17\b", text):
             code = "279"
+        if requireCode and not code:
+            return None
 
         errors = {
             "279": ("connection failure", "retry"),
@@ -190,11 +219,91 @@ class RejoinMixin:
         text = " ".join(result[1][0] for result in ocr.ocrRead(dialog))
         return self._joinErrorFromText(text)
 
+    def _joinErrorFromDialog(self, dialog):
+        """Read a join error from OCR boxes near the centre of the crop.
+
+        _joinErrorFromText matches its phrases anywhere, and player chat sits in
+        this crop, so only lines whose box centre is near the middle - where a
+        Roblox error dialog draws - count, and a match needs a real error code.
+        """
+        try:
+            lines = ocr.ocrRead(dialog)
+        except (virtual_display.DisplayError, InterruptRequested):
+            raise
+        except Exception:
+            return None
+        try:
+            width, height = dialog.size
+        except (AttributeError, TypeError):
+            # numpy captures report size as a pixel count, so use their shape.
+            shape = getattr(dialog, "shape", ())
+            if len(shape) < 2:
+                return None
+            height, width = shape[0], shape[1]
+        if not width or not height:
+            return None
+        kept = []
+        for line in lines or []:
+            try:
+                points = line[0]
+                if len(points) != 4:
+                    continue
+                xs = [float(point[0]) for point in points]
+                ys = [float(point[1]) for point in points]
+                text = str(line[1][0])
+            except (IndexError, KeyError, TypeError, ValueError):
+                continue
+            centreX, centreY = sum(xs) / 4, sum(ys) / 4
+            if not 0.30 * width <= centreX <= 0.70 * width:
+                continue
+            if not 0.25 * height <= centreY <= 0.75 * height:
+                continue
+            kept.append(text)
+        return self._joinErrorFromText(" ".join(kept), requireCode = True)
+
+    def _applyJoinError(self, joinError, joinPS, psLink, invalidServerLinks):
+        """Report a detected join error and apply its retry policy.
+
+        Shared by the join loop and the post-load re-check so both invalidate
+        servers and count attempts the same way. Returns True when rejoining
+        must stop here: an abort, or a stop during the cooldown wait.
+        """
+        code = joinError["code"] or "unknown"
+        action = joinError["action"]
+        if action == "fallback" and joinPS:
+            invalidServerLinks.add(psLink)
+            nextStep = "trying the next configured server"
+        elif action == "cooldown":
+            nextStep = "waiting 30 seconds before retrying"
+        elif action == "abort":
+            nextStep = "stopping rejoin attempts"
+        else:
+            nextStep = "retrying the connection"
+        self.logger.webhook(
+            f"Join error {code}",
+            f"Detected {joinError['reason']}; {nextStep}.",
+            "red",
+            "screen",
+            ping_category="ping_disconnects",
+        )
+        mouse.mouseUp()
+        keyboard.releaseMovement()
+        if action == "abort":
+            if self.run is not None:
+                self.run.value = 0
+            return True
+        if action == "cooldown":
+            time.sleep(30)
+            if is_stopped():
+                return True
+        return False
+
     def _finish_rejoin(self, result):
         # Every exit path restores the rejoin-owned state, so a stopped or
         # failed rejoin cannot leave night detection disabled.
         if self.skipServer is not None:
             self.skipServer.value = 0
+        self._loadWatchFinished.set()
         self.canDetectNight = True
         self.clear_task_status()
         return result
@@ -229,10 +338,19 @@ class RejoinMixin:
         keepOpen = keepOpen or nightOnly
         if not keepOpen and appManager.isAppOpen("roblox"):
             self.logger.webhook("", "Closing Roblox before rejoining", "dark brown")
-            appManager.closeApp("Roblox")
+            try:
+                appManager.closeApp("Roblox")
+            except RuntimeError as exc:
+                print(f"Could not close Roblox: {exc}")
             time.sleep(3)
             if is_stopped():
                 return self._finish_rejoin(False)
+
+        # On Windows and on macOS below 11 (where ocr.py uses EasyOCR) loading the text engine can take
+        # most of a minute. Left to the join loop's first read, it uses up the load time limit and the
+        # loading screen passes unseen.
+        if sys.platform == "win32" or ocr.mac_version < (10, 16):
+            ocr.loadOcrEngine()
 
         # Retry each configured private server in failover order, then use a
         # public server. Skipping one link invalidates only that link, allowing
@@ -241,12 +359,17 @@ class RejoinMixin:
             privateAttempts = max(1, int(self.setdat.get("rejoin_attempts", 5)))
         except (TypeError, ValueError):
             privateAttempts = 5
+        # The setting budgets attempts per private server. Public fallback
+        # attempts are a separate phase, so they no longer inflate the private
+        # progress count (which made N read as N + 5).
+        privateAttemptBudget = len(privateServerLinks) * privateAttempts
         attempts = [server for server in privateServerLinks for _ in range(privateAttempts)]
         if allowPublicFallback or not privateServerLinks:
             attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
-        firstPublicAttempt = len(privateServerLinks) * privateAttempts
+        firstPublicAttempt = privateAttemptBudget
         invalidServerLinks = set()
         launchedAttempts = 0
+        privateLaunchedAttempts = 0
         for i, (serverKey, psLink) in enumerate(attempts):
             if is_stopped():
                 return self._finish_rejoin(False)
@@ -259,8 +382,9 @@ class RejoinMixin:
                 self.skipServer.value = -1 if joinPS else 0
             launchedAttempts += 1
             if serverKey != "public":
+                privateLaunchedAttempts += 1
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
-                self.logger.webhook("", f"Rejoin attempt {launchedAttempts}/{len(attempts)}: {serverName}", "dark brown")
+                self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
             elif privateServerLinks and i == firstPublicAttempt:
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
             
@@ -289,15 +413,6 @@ class RejoinMixin:
             joinErrorScanAfter = loadStartTime + 5
             signUpImage = self.adjustImage("./images/menu", "signup")
             disconnectImage = self.adjustImage("./images/menu", "disconnect")
-            # prepare rejoin color-based detection
-            try:
-                sample_colors = get_sample_colors()
-            except Exception:
-                sample_colors = [(250, 250, 250), (20, 20, 20)]
-            percent_threshold = REJOIN_COLOR_PERCENT
-            sustain_seconds = REJOIN_COLOR_DURATION
-            color_tolerance = REJOIN_COLOR_TOLERANCE
-            sustained_start = 0
             rejoinSuccess = True
             robloxOpenTime = 0
             gameLoaded = False
@@ -312,7 +427,14 @@ class RejoinMixin:
             # sprinkler counts, but an already-open client must see it disappear
             # first, since the old server's sprinkler is still up after launch.
             sawSprinklerGap = not clientAlreadyOpen
-            while not is_stopped() and time.time() - loadStartTime < 36:
+            # One pass of the loop below can take 14 seconds while Roblox loads, and the
+            # loading screen can be up for only 2, so it is also watched on its own thread.
+            watchedLoad = threading.Event()
+            watchFinished = self._loadWatchFinished = threading.Event()
+            threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
+            # Joins from a closed Roblox have taken up to 43 seconds on Windows.
+            loadTimeout = 60 if sys.platform == "win32" else 36
+            while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
                     invalidServerLinks.add(psLink)
@@ -346,123 +468,188 @@ class RejoinMixin:
                     except Exception:
                         joinError = None
                     if joinError:
-                        code = joinError["code"] or "unknown"
-                        action = joinError["action"]
-                        if action == "fallback" and joinPS:
-                            invalidServerLinks.add(psLink)
-                            nextStep = "trying the next configured server"
-                        elif action == "cooldown":
-                            nextStep = "waiting 30 seconds before retrying"
-                        elif action == "abort":
-                            nextStep = "stopping rejoin attempts"
-                        else:
-                            nextStep = "retrying the connection"
-                        self.logger.webhook(
-                            f"Join error {code}",
-                            f"Detected {joinError['reason']}; {nextStep}.",
-                            "red",
-                            "screen",
-                            ping_category="ping_disconnects",
-                        )
-                        mouse.mouseUp()
-                        keyboard.releaseMovement()
-                        if action == "abort":
-                            if self.run is not None:
-                                self.run.value = 0
+                        if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
                             return self._finish_rejoin(False)
-                        if action == "cooldown":
-                            time.sleep(30)
-                            if is_stopped():
-                                return self._finish_rejoin(False)
                         rejoinSuccess = False
                         break
-                if robloxOpenTime:
-                    # The check reads the screen, so Roblox has to be on top.
-                    # Fuzzy Display captures its own screen, so it needs no focus.
-                    if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
-                        appManager.openApp("Roblox")
-                    loadingScreen = self._loadingScreenShowing()
-                    if loadingScreen is None:
-                        # A failed capture is not evidence the loading screen is gone.
-                        loadingGoneChecks = 0
-                    elif loadingScreen:
-                        sawLoadingScreen = True
-                        loadingGoneChecks = 0
-                    elif sawLoadingScreen:
-                        # Two checks in a row so a flicker does not count.
-                        loadingGoneChecks += 1
-                        if loadingGoneChecks >= 2:
+                try:
+                    if robloxOpenTime:
+                        # The check reads the screen, so Roblox has to be on top.
+                        # Fuzzy Display captures its own screen, so it needs no focus.
+                        if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                            appManager.openApp("Roblox")
+                        loadingScreen = self._loadingScreenShowing()
+                        if loadingScreen is None:
+                            # A failed capture is not evidence the loading screen is gone.
+                            loadingGoneChecks = 0
+                        elif loadingScreen:
+                            sawLoadingScreen = True
+                            loadingGoneChecks = 0
+                        elif sawLoadingScreen:
+                            # Two checks in a row so a flicker does not count.
+                            loadingGoneChecks += 1
+                            if loadingGoneChecks >= 2:
+                                gameLoaded = True
+                                break
+                        sprinklerVisible = bool(locateImageOnScreen(
+                            sprinklerImg,
+                            self.robloxWindow.mx,
+                            self.robloxWindow.my + (self.robloxWindow.mh * 3 / 4),
+                            self.robloxWindow.mw,
+                            self.robloxWindow.mh / 4,
+                            0.75,
+                        ))
+                        if not sprinklerVisible:
+                            sawSprinklerGap = True
+                        elif sawSprinklerGap:
                             gameLoaded = True
                             break
-                    sprinklerVisible = bool(locateImageOnScreen(
-                        sprinklerImg,
-                        self.robloxWindow.mx,
-                        self.robloxWindow.my + (self.robloxWindow.mh * 3 / 4),
-                        self.robloxWindow.mw,
-                        self.robloxWindow.mh / 4,
-                        0.75,
-                    ))
-                    if not sprinklerVisible:
-                        sawSprinklerGap = True
-                    elif sawSprinklerGap:
-                        gameLoaded = True
-                        break
-                # Check if the user is stuck on the sign-up screen. Rejoining
-                # always uses the Roblox app deeplink, so prompt them to sign in.
-                if robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7):
-                    self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
-                    rejoinSuccess = False
-                    break
-                if robloxOpenTime and time.time() - robloxOpenTime > 5:
-                    robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
-                    robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
-                    if "connect" in robloxScreenText:
-                        print(robloxScreenText)
-                        self.logger.webhook("","Roblox Home Page is open","brown","screen")
+                    # Check if the user is stuck on the sign-up screen. Rejoining
+                    # always uses the Roblox app deeplink, so prompt them to sign in.
+                    if robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7):
+                        self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
                         rejoinSuccess = False
                         break
+                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
+                        robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
+                        robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
+                        if re.search(r"\bconnect", robloxScreenText):
+                            print(robloxScreenText)
+                            self.logger.webhook("","Roblox Home Page is open","brown","screen")
+                            rejoinSuccess = False
+                            break
 
-                if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
-                    self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
-                    rejoinSuccess = False
-                    break
+                    if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                        self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
+                        rejoinSuccess = False
+                        break
+                except virtual_display.DisplayError:
+                    # Fuzzy Display drops window_ready for a moment while Roblox
+                    # recreates its window during a deeplink. state() without
+                    # allow_error still raises real helper errors.
+                    if virtual_display.active() and not virtual_display.state().get("window_ready"):
+                        time.sleep(0.25)
+                        continue
+                    raise
 
-                # Check for sustained dominant color (light/dark) that indicates a stuck screen.
-                try:
-                    if appManager.isAppFocused("Roblox"):
-                        matched = False
-                        for col in sample_colors:
-                            pct = percent_pixels_similar_to_color(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, col, tolerance=color_tolerance)
-                            if pct >= percent_threshold:
-                                matched = True
-                                break
-                        if matched:
-                            if sustained_start == 0:
-                                sustained_start = time.time()
-                            elif time.time() - sustained_start >= sustain_seconds:
-                                self.logger.webhook("","Detected sustained screen color — retrying rejoin","orange","screen")
-                                rejoinSuccess = False
-                                break
-                        else:
-                            sustained_start = 0
-                    else:
-                        sustained_start = 0
-                except Exception:
-                    sustained_start = 0
                 pausedBefore = paused_seconds()
                 time.sleep(1)
                 pausedFor = paused_seconds() - pausedBefore
                 if pausedFor > 0:
                     # Pause time must not count toward the load timeout, the
-                    # join-error delay or the sustained-color timer.
+                    # or the join-error delay.
                     loadStartTime += pausedFor
                     joinErrorScanAfter += pausedFor
                     if robloxOpenTime:
                         robloxOpenTime += pausedFor
                     if lastJoinErrorScan:
                         lastJoinErrorScan += pausedFor
-                    if sustained_start:
-                        sustained_start += pausedFor
+
+            watchFinished.set()
+            if watchedLoad.is_set() and rejoinSuccess:
+                gameLoaded = True
+
+            # Both load paths skip the loop's join-error and disconnect checks.
+            # Only re-check when no hive claim follows to catch a dialog instead.
+            if gameLoaded and rejoinSuccess and not claimHive and not is_stopped():
+                # The join has finished, so a late /skipserver must not be acknowledged.
+                if self.skipServer is not None:
+                    self.skipServer.value = 0
+                # A deeplink is asynchronous, so an old join-error dialog can
+                # still be up; wait out the loop's own settle window first,
+                # letting pauses push the deadline out rather than count.
+                while time.time() < joinErrorScanAfter and not is_stopped():
+                    pausedBefore = paused_seconds()
+                    time.sleep(0.25)
+                    pausedFor = paused_seconds() - pausedBefore
+                    if pausedFor > 0:
+                        joinErrorScanAfter += pausedFor
+                joinError = None
+                # The captures below read the screen, so Roblox has to be on
+                # top; a finished deeplink load can leave another app there.
+                if (
+                    not is_stopped()
+                    and not virtual_display.active()
+                    and not appManager.isAppFocused("Roblox")
+                ):
+                    appManager.openApp("Roblox")
+                for attempt in range(9):
+                    if is_stopped():
+                        break
+                    try:
+                        # Roblox can recreate its window while loading, so take
+                        # the bounds again just before reading the screen.
+                        try:
+                            self.setRobloxWindowInfo(setYOffset=False)
+                        except (virtual_display.DisplayError, InterruptRequested):
+                            raise
+                        except Exception:
+                            pass
+                        width = max(1, int(self.robloxWindow.mw * 0.7))
+                        height = max(1, int(self.robloxWindow.mh * 0.55))
+                        x = int(self.robloxWindow.mx + (self.robloxWindow.mw - width) / 2)
+                        y = int(self.robloxWindow.my + (self.robloxWindow.mh - height) / 2)
+                        joinError = self._joinErrorFromDialog(mssScreenshot(x, y, width, height))
+                        break
+                    except InterruptRequested:
+                        raise
+                    except virtual_display.DisplayError:
+                        # Fuzzy Display drops window_ready while Roblox recreates
+                        # its window; the loop waits the same way and retries.
+                        if (
+                            attempt >= 8
+                            or is_stopped()
+                            or not virtual_display.active()
+                            or virtual_display.state().get("window_ready")
+                        ):
+                            raise
+                        time.sleep(0.25)
+                    except Exception:
+                        # A failed capture is not evidence of a join error.
+                        joinError = None
+                        break
+                if joinError:
+                    if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                        return self._finish_rejoin(False)
+                    rejoinSuccess = False
+                elif not is_stopped():
+                    # Focus can be taken while the dialog scan above runs.
+                    if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                        appManager.openApp("Roblox")
+                    disconnected = False
+                    for attempt in range(9):
+                        if is_stopped():
+                            break
+                        try:
+                            disconnected = bool(locateImageOnScreen(
+                                disconnectImage,
+                                self.robloxWindow.mx,
+                                self.robloxWindow.my,
+                                self.robloxWindow.mw,
+                                self.robloxWindow.mh,
+                                0.75,
+                            ))
+                            break
+                        except InterruptRequested:
+                            raise
+                        except virtual_display.DisplayError:
+                            # Fuzzy Display drops window_ready while Roblox
+                            # recreates its window; wait it out and retry.
+                            if (
+                                attempt >= 8
+                                or is_stopped()
+                                or not virtual_display.active()
+                                or virtual_display.state().get("window_ready")
+                            ):
+                                raise
+                            time.sleep(0.25)
+                        except Exception:
+                            # A failed capture is not evidence of a disconnect.
+                            disconnected = False
+                            break
+                    if disconnected:
+                        self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
+                        rejoinSuccess = False
 
             if self.skipServer is not None:
                 self.skipServer.value = 0
@@ -473,7 +660,7 @@ class RejoinMixin:
             if not gameLoaded and rejoinSuccess:
                 self.logger.webhook(
                     "",
-                    f"Game load was not confirmed within 36 seconds; trying the next rejoin target ({launchedAttempts}/{len(attempts)}).",
+                    f"Game load was not confirmed within {loadTimeout} seconds; trying the next rejoin target ({launchedAttempts}/{len(attempts)}).",
                     "red",
                     "screen",
                     ping_category="ping_disconnects",
@@ -562,6 +749,10 @@ class RejoinMixin:
                 if not self.reset(convert=False):
                     return self._finish_rejoin(False)
             else:
+                # The convert itself can travel (Auto Field Boost), and it starts on the claimed pad. Without
+                # this, Windows walked to the cannon as if the hive had never been found, and missed it.
+                if sys.platform == "win32":
+                    self.cannonFromHive = True
                 self.convert(bypass=True)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
