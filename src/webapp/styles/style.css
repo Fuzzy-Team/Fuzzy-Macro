@@ -1151,6 +1151,23 @@ select:focus {
   color: var(--text-dim);
 }
 
+.stats-tables {
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.stats-tables .bond-calc-table {
+  min-width: 0;
+}
+
+.stats-tables .bond-calc-table td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .ticket-calc-grid {
   grid-template-columns: minmax(220px, 320px) minmax(180px, 220px) minmax(220px, 320px);
 }

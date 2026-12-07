@@ -6,6 +6,7 @@
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
+    <div id="tools-statistics" class="tools-tab-item">Statistics</div>
   </div>
 
   <div id="tools-autoclicker-tab" class="sub-tab-panel active">
@@ -579,6 +580,25 @@
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
         Requirements: stop the main macro first and keep Roblox visible. The honey limit counts what this tool spends, not your honey in-game. The tool reads each roll with OCR, so watch the first few rolls.
       </p>
+    </div>
+  </div>
+
+  <div id="tools-statistics-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <div class="home-mode-header">
+        <h2>Statistics</h2>
+        <select id="stats-range" class="textbox" aria-label="Time range">
+          <option value="session">Session</option>
+          <option value="today">Today</option>
+          <option value="7d">7 Days</option>
+          <option value="30d">30 Days</option>
+          <option value="lifetime">Lifetime</option>
+        </select>
+      </div>
+      <p id="stats-note" style="font-size:0.95rem; opacity:0.8;" aria-live="polite"></p>
+      <div class="seperator"></div>
+      <div id="stats-summary" class="bond-calc-summary"></div>
+      <div id="stats-tables" class="stats-tables"></div>
     </div>
   </div>
 </div>

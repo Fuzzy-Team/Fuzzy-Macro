@@ -1589,3 +1589,10 @@ def getVicHopStats():
     from modules.reports.vicious import rows, saved_stats
     current, last, total = saved_stats()
     return rows(last, total)
+
+
+@eel.expose
+def getStatistics(rangeName):
+    """Counts for the Statistics view: session, today, 7d, 30d or lifetime. None until anything is tracked."""
+    from modules.reports.statistics import saved
+    return saved(rangeName)

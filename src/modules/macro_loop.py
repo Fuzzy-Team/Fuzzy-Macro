@@ -606,7 +606,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # the cached quest and do not count it as completed.
                 return [], []
             if submitting:
-                macro.hourlyReport.addHourlyStat("quests_completed", 1)
+                macro.hourlyReport.addHourlyStat("quests_completed", 1, detail=questGiver)
             # A fixed list of quests ended: the giver was reached and has nothing more to hand out.
             # Off in the profile after the last quest of its list. Three hand-ins in a row that brought nothing
             # only skip the giver for this run (a quest read can miss, and a quest can be locked).

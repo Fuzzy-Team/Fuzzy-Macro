@@ -6,7 +6,7 @@ import threading
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import planterGrowthData
+from modules.macro.game_data import nectarFields, planterGrowthData
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -444,6 +444,7 @@ class PlanterMixin:
 
         # normalize planter name for inventory lookup
         name = planter.lower().replace(" ", "").replace("-", "")
+        harvested = False
 
         for attempt in range(attempts):
             if is_stopped():
@@ -505,6 +506,11 @@ class PlanterMixin:
                         return False
                     continue
                 self.logger.webhook("", f"Found {planter.title()} in inventory after harvest", "bright green", "screen")
+            if not harvested:
+                # a retry after a confirmed harvest is the same harvest
+                harvested = True
+                nectar = next((n for n, fields in nectarFields.items() if field.replace("_", " ") in fields), None)
+                self.hourlyReport.recordStat("planter_harvests", 1, detail=nectar)
             self.logger.webhook("", f"Looting: {planter.title()} planter", "bright green", "screen", ping_category="ping_conversion_events")
             if collect_loot_enabled:
                 self.keyboard.multiWalk(["s","d"], 0.87)

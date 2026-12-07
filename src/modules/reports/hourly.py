@@ -16,6 +16,7 @@ from modules.reports.buffs import (
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,
 )
+from modules.reports import statistics
 from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.theme import THEMES, resolveReportTheme
 
@@ -178,6 +179,8 @@ class HourlyReport():
         self.sessionReportStats = self._defaultSessionReportStats()
         self.vicLastSession = {}
         self.vicCompletedTotals = {}
+        self.statHistory = statistics.newHistory()
+        self.statSession = statistics.newSession()
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
@@ -552,6 +555,8 @@ class HourlyReport():
         self.hourlyReportStats["start_time"] = 0
         self.hourlyReportStats["start_honey"] = 0
         self.sessionReportStats = self._defaultSessionReportStats()
+        self.statSession = statistics.newSession()
+        self.recordStat("sessions", 1)
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
         self.sessionBuffGatherIntervals = []
         self.sessionUptimeStride = 1
@@ -564,7 +569,17 @@ class HourlyReport():
         # the Honey Earned arrow compares with the last hour of this run only
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
-    def addHourlyStat(self, stat, value, save=True):
+    def recordStat(self, stat, value, detail=None, save=True):
+        """Count an event for the Statistics view only (addHourlyStat also calls this)."""
+        statistics.record(self.statHistory, self.statSession, stat, value, detail)
+        if save:
+            self._dirty = True
+            if time.time() - self._lastSave >= 30:
+                self.saveHourlyReportData()
+
+    def addHourlyStat(self, stat, value, save=True, detail=None):
+        """Add to the report counters; detail (a bug, boss or quest giver) only splits the Statistics view."""
+        self.recordStat(stat, value, detail, save=False)
         self.hourlyReportStats.setdefault(stat, 0)
         if stat.startswith("vic_"):
             self.sessionReportStats.setdefault(stat, 0)
@@ -602,6 +617,8 @@ class HourlyReport():
                 "sessionReportStats": self.sessionReportStats,
                 "vicLastSession": self.vicLastSession,
                 "vicCompletedTotals": self.vicCompletedTotals,
+                "statHistory": self.statHistory,
+                "statSession": self.statSession,
                 "uptimeBuffsValues": self.uptimeBuffsValues,
                 "buffGatherIntervals": self.buffGatherIntervals,
                 "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
@@ -639,6 +656,9 @@ class HourlyReport():
                 raise ValueError("expected a dictionary")
             self.vicLastSession = data.get("vicLastSession", {})
             self.vicCompletedTotals = data.get("vicCompletedTotals", {})
+            # saves from before the Statistics view start tracking now
+            self.statHistory = data.get("statHistory") or statistics.newHistory()
+            self.statSession = data.get("statSession") or statistics.newSession()
             self.hourlyReportStats = data["hourlyReportStats"]
             self.sessionReportStats = data.get("sessionReportStats", self._defaultSessionReportStats())
             # Backfill stats added after older saves were written.
@@ -666,6 +686,8 @@ class HourlyReport():
                 print(f"Warning: Could not quarantine hourly report data: {moveError}")
             self.vicLastSession = {}
             self.vicCompletedTotals = {}
+            self.statHistory = statistics.newHistory()
+            self.statSession = statistics.newSession()
             self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
             self.sessionReportStats = self._defaultSessionReportStats()
             self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()

@@ -8,7 +8,6 @@ from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     mobRespawnTimes,
-    regularMobQuantitiesInFields,
     regularMobTypesInFields,
 )
 from modules.screen.imageSearch import locateImageOnScreen
@@ -138,7 +137,7 @@ class MobMixin:
             if result == "defeated":
                 # Damage-only Mondo runs leave without looting; only the loot path
                 # treats the confirmed defeat as a boss kill.
-                self.hourlyReport.addHourlyStat("bosses", 1)
+                self.hourlyReport.addHourlyStat("bosses", 1, detail="mondo_chick")
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
                 #loot
@@ -250,7 +249,6 @@ class MobMixin:
             #check respawn
             if self.hasMobRespawned(m, field, timings[timingName]):
                 timings[timingName] = time.time()
-                self.hourlyReport.addHourlyStat("bugs", regularMobQuantitiesInFields[field][m])
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob
@@ -399,6 +397,9 @@ class MobMixin:
             raise
 
         attackThread.join()
+        if self.mobRunStatus == "looting":
+            # the "defeated" message confirms a kill; respawn timers alone do not
+            self.hourlyReport.addHourlyStat("bugs", 1, detail=mob)
         if is_stopped():
             self.clear_task_status()
             return
@@ -702,7 +703,7 @@ class MobMixin:
             self.clear_task_status()
             return
         #handle the other stump snail
-        self.hourlyReport.addHourlyStat("bosses", 1)
+        self.hourlyReport.addHourlyStat("bosses", 1, detail="stump_snail")
         self.logger.webhook("","Stump Snail Killed","bright green", "screen", ping_category="ping_mob_events")
         self.saveTiming("stump_snail")
         def keepOld():
@@ -851,7 +852,7 @@ class MobMixin:
             if self.bossStatus == "timelimit":
                 self.logger.webhook("", "Time Limit: Coconut Crab", "red", ping_category="ping_critical_errors")
             elif self.bossStatus == "defeated":
-                self.hourlyReport.addHourlyStat("bosses", 1)
+                self.hourlyReport.addHourlyStat("bosses", 1, detail="coconut_crab")
                 self.keyboard.walk("a", 2)
                 self.logger.webhook("", "Defeated: Coconut Crab", "bright green", "screen", ping_category="ping_mob_events")
                 self.nmLoot(9, 4, "d")
@@ -899,7 +900,7 @@ class MobMixin:
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
-                    self.hourlyReport.addHourlyStat("bosses", 1)
+                    self.hourlyReport.addHourlyStat("bosses", 1, detail="king_beetle")
                     break
                 # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
@@ -974,7 +975,7 @@ class MobMixin:
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
-                    self.hourlyReport.addHourlyStat("bosses", 1)
+                    self.hourlyReport.addHourlyStat("bosses", 1, detail="tunnel_bear")
                     break
                 # Check if died
                 if self.blueTextImageSearch("died", screen=screen):

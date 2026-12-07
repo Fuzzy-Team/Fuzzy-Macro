@@ -943,6 +943,123 @@ function switchHotbarBuffToolSlot(slot) {
   panel.classList.add("active");
 }
 
+//Statistics view: counts come from the same events as the hourly report
+const STATS_BUGS = { ladybug: "Ladybug", rhinobeetle: "Rhino Beetle", mantis: "Mantis", spider: "Spider", scorpion: "Scorpion", werewolf: "Werewolf" };
+const STATS_BOSSES = { king_beetle: "King Beetle", tunnel_bear: "Tunnel Bear", coconut_crab: "Coconut Crab", stump_snail: "Stump Snail", mondo_chick: "Mondo Chick" };
+const STATS_NECTARS = { comforting: "Comforting", refreshing: "Refreshing", satisfying: "Satisfying", motivating: "Motivating", invigorating: "Invigorating" };
+
+function formatStatDuration(seconds) {
+  const minutes = Math.floor((seconds || 0) / 60);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function statsTitleCase(text) {
+  return text.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function statsTable(title, rows) {
+  const table = document.createElement("table");
+  table.className = "bond-calc-table";
+  const head = table.createTHead().insertRow();
+  [title, ""].forEach((text) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = text;
+    head.appendChild(th);
+  });
+  const body = table.createTBody();
+  for (const [label, value] of rows) {
+    const row = body.insertRow();
+    row.insertCell().textContent = label;
+    row.insertCell().textContent = value;
+  }
+  return table;
+}
+
+//rows for the fixed list plus any other detail recorded under the stat
+function statsDetailRows(counts, stat, labels) {
+  const rows = Object.entries(labels).map(([key, label]) => [label, (counts[`${stat}:${key}`] || 0).toLocaleString()]);
+  for (const [key, value] of Object.entries(counts)) {
+    const detail = key.startsWith(`${stat}:`) && key.slice(stat.length + 1);
+    if (detail && !(detail in labels)) rows.push([statsTitleCase(detail), value.toLocaleString()]);
+  }
+  return rows;
+}
+
+async function refreshStatistics() {
+  const select = document.getElementById("stats-range");
+  if (!select) return;
+  let result;
+  try {
+    result = await eel.getStatistics(select.value)();
+  } catch (error) {
+    console.warn("Could not refresh statistics", error);
+    return;
+  }
+  const note = document.getElementById("stats-note");
+  const summary = document.getElementById("stats-summary");
+  const tables = document.getElementById("stats-tables");
+  if (!result) {
+    note.textContent = "Nothing tracked yet. Counting starts the next time the macro runs.";
+    summary.replaceChildren();
+    tables.replaceChildren();
+    return;
+  }
+  const c = result.counts;
+  const since = new Date(result.since * 1000);
+  if (select.value === "session") note.textContent = `Since the last start, ${since.toLocaleString()}.`;
+  else if (select.value === "lifetime" || result.partial) note.textContent = `Tracking started ${since.toLocaleDateString()}, so earlier days are not included.`;
+  else note.textContent = "";
+
+  const activity = ["gathering_time", "converting_time", "bug_run_time", "misc_time"];
+  const active = activity.reduce((total, key) => total + (c[key] || 0), 0);
+  summary.replaceChildren(...[
+    ["Active Time", formatStatDuration(active)],
+    ["Sessions", c.sessions || 0],
+    ["Disconnects", c.disconnects || 0],
+    ["Bug Kills", c.bugs || 0],
+    ["Boss Kills", c.bosses || 0],
+    ["Vicious Bees", c.vicious_bees || 0],
+    ["Quests Completed", c.quests_completed || 0],
+    ["Planter Harvests", c.planter_harvests || 0],
+  ].map(([label, value]) => {
+    const item = document.createElement("div");
+    item.className = "bond-calc-summary-item";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const amount = document.createElement("strong");
+    amount.textContent = typeof value === "number" ? value.toLocaleString() : value;
+    item.append(name, amount);
+    return item;
+  }));
+
+  const quests = statsDetailRows(c, "quests_completed", {});
+  tables.replaceChildren(
+    statsTable("Activity", [
+      ["Gathering", formatStatDuration(c.gathering_time)],
+      ["Converting", formatStatDuration(c.converting_time)],
+      ["Bug Run", formatStatDuration(c.bug_run_time)],
+      ["Travelling", formatStatDuration(c.misc_time)],
+    ]),
+    statsTable("Bug Kills", statsDetailRows(c, "bugs", STATS_BUGS)),
+    statsTable("Boss Kills", statsDetailRows(c, "bosses", STATS_BOSSES)),
+    statsTable("Quests by Giver", quests.length ? quests : [["None in this range", ""]]),
+    statsTable("Harvests by Nectar Field", statsDetailRows(c, "planter_harvests", STATS_NECTARS)),
+  );
+}
+
+function initializeStatistics() {
+  const select = document.getElementById("stats-range");
+  try {
+    const saved = localStorage.getItem("statisticsRange");
+    if (saved && select.querySelector(`option[value="${saved}"]`)) select.value = saved;
+  } catch (error) {}
+  select.addEventListener("change", () => {
+    try { localStorage.setItem("statisticsRange", select.value); } catch (error) {}
+    refreshStatistics();
+  });
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -953,6 +1070,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
+  ["tools-statistics-tab", refreshStatistics],
 ];
 const toolStatusTimers = {};
 
@@ -979,6 +1097,7 @@ async function loadTools() {
   initializeAutoGiftedBasicBeeTool();
   initializeSsaRollerTool();
   initializeHotbarBuffTool();
+  initializeStatistics();
 
   switchToolsTab(
     document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))
