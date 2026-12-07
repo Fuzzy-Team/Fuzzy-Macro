@@ -16,7 +16,7 @@ from datetime import date, timedelta
 RECENT_DAYS = 31
 RANGES = {"today": 1, "7d": 7, "30d": 30}
 TRACKED = frozenset((
-    "bugs", "bosses", "vicious_bees", "quests_completed", "planter_harvests",
+    "bug_encounters", "bosses", "vicious_bees", "quests_completed", "planter_harvests",
     "sessions", "disconnects", "gathering_time", "converting_time", "bug_run_time", "misc_time",
 ))
 

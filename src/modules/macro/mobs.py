@@ -9,6 +9,7 @@ from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     mobRespawnTimes,
+    regularMobQuantitiesInFields,
     regularMobTypesInFields,
 )
 from modules.screen.imageSearch import locateImageOnScreen
@@ -262,6 +263,7 @@ class MobMixin:
             #check respawn
             if self.hasMobRespawned(m, field, timings[timingName]):
                 timings[timingName] = time.time()
+                self.hourlyReport.addHourlyStat("bugs", regularMobQuantitiesInFields[field][m])
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob
@@ -411,8 +413,9 @@ class MobMixin:
 
         attackThread.join()
         if self.mobRunStatus == "looting":
-            # the "defeated" message confirms a kill; respawn timers alone do not
-            self.hourlyReport.addHourlyStat("bugs", 1, detail=mob)
+            # One "defeated" message proves this visit killed a mob, not how many a field held,
+            # so the Statistics view counts visits; the report's Bugs keeps its respawn quantities.
+            self.hourlyReport.recordStat("bug_encounters", 1, detail=mob)
         if is_stopped():
             self.clear_task_status()
             return
