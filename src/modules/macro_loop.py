@@ -1014,8 +1014,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not macro.setdat.get(mob, False):
                     continue
                 if mob in regularMobData:
-                    if any(macro.hasMobRespawned(mob, field) for field in regularMobData[mob]):
+                    if any(macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field) for field in regularMobData[mob]):
                         return True
+                elif mob == "stump_snail" and macro.stumpSnailHeld():
+                    continue
                 elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                     return True
             elif task.startswith("collect_") and mode != "bug":
@@ -1287,7 +1289,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     continue
 
                 if mob == "stump_snail":
-                    if macro.setdat["stump_snail"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
                         executedTasks.add(taskId)
                     continue
@@ -1295,7 +1297,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if mob in regularMobData and macro.setdat.get(mob, False):
                     killedInAnyField = False
                     for field in regularMobData[mob]:
-                        if macro.hasMobRespawned(mob, field):
+                        if macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
                             runTask(macro.killMob, args=(mob, field,), convertAfter=False)
                             killedInAnyField = True
                     if killedInAnyField:
@@ -1507,7 +1509,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 
                 if mob == "stump_snail":
-                    if macro.setdat["stump_snail"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
                         executedTasks.add(taskId)
                         return True
@@ -1519,7 +1521,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
-                            if macro.hasMobRespawned(mob, f):
+                            if macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
                                 runTask(macro.killMob, args=(mob, f,), convertAfter=False)
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields

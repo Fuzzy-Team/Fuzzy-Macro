@@ -240,6 +240,31 @@ class MobMixin:
     def hasMobRespawned(self, mob, field, timing = None):
         return self.hasRespawned(self.formatMobTimingName(mob, field), mobRespawnTimes[mob], True, timing)
 
+    # When the Stump Snail may be fought again after a fight ran out of time
+    stumpSnailRetryAt = 0
+
+    def stumpSnailHeld(self):
+        return time.time() < self.stumpSnailRetryAt
+
+    def bugRunAllows(self, mob, field):
+        """Whether the bug run kills this mob in this field: the field is picked for the mob, and its
+        minimum time between kills has passed since it was last killed in any field.
+        Quest kills don't use this."""
+        fields = self.setdat.get(f"{mob}_fields")
+        if isinstance(fields, list) and field not in fields:
+            return False
+        try:
+            minGap = float(self.setdat.get(f"{mob}_min_kill_interval", 0) or 0) * 60
+        except (TypeError, ValueError):
+            minGap = 0
+        if minGap > 0:
+            timings = self.getTiming()
+            lastKill = max((timings.get(self.formatMobTimingName(mob, f), 0) or 0
+                            for f, mobs in regularMobTypesInFields.items() if mob in mobs), default=0)
+            if time.time() - lastKill < minGap:
+                return False
+        return True
+
     #to be used by the mob run walk paths
     #returns true if there are mobs in the field to be killed (enabled + respawned)
     #returns a list of mobs that have respawned
@@ -247,7 +272,7 @@ class MobMixin:
         mobs = regularMobTypesInFields[field]
         out = []
         for m in mobs:
-            if self.setdat[m] and self.hasMobRespawned(m, field):
+            if self.setdat[m] and self.bugRunAllows(m, field) and self.hasMobRespawned(m, field):
                 out.append(m)
         return out
 
@@ -434,6 +459,14 @@ class MobMixin:
         if is_stopped():
             self.clear_task_status()
             return
+        if not self.setdat.get(f"{mob}_loot", True):
+            self.logger.webhook("", "Defeated: {} (loot collection off)".format(mobName.title()), "bright green", "screen")
+            self.mobRunStatus = "done"
+            self.setMobTimer(field)
+            self.clear_task_status()
+            updateHourlyTime()
+            self.runPath(f"mob_runs/{field}", fileMustExist=False)
+            return
         #loot
         self.logger.webhook("", "Looting: {}".format(mobName.title()), "bright green", "screen")
         #start another background thread to check for token link/time limit
@@ -503,6 +536,11 @@ class MobMixin:
             sideTaskInterval = max(0, int(sideTaskIntervalMinutes)) * 60
         except (TypeError, ValueError):
             sideTaskInterval = 0
+        try:
+            # 0 lets the fight run until the snail dies
+            maxFightTime = max(0, float(self.setdat.get("stump_snail_max_kill_time", 30) or 0)) * 60
+        except (TypeError, ValueError):
+            maxFightTime = 0
         convertWhenFull = self.setdat.get("stump_snail_convert", False)
         useAIGather = self.setdat.get("stump_snail_pattern", "click") == "ai gather"
         patternDuration = 120
@@ -670,7 +708,9 @@ class MobMixin:
 
         try:
             keepOldData = None
-            cycleStart = time.time()
+            fightStart = cycleStart = time.time()
+            def fightTimedOut():
+                return maxFightTime > 0 and time.time() - fightStart >= maxFightTime
             while keepOldData is None and not is_stopped():
                 backpackFull = False
                 if self.checkPauseAndWait():
@@ -689,6 +729,8 @@ class MobMixin:
                     if keepOldData is not None:
                         endFight()
                         break
+                    if fightTimedOut():
+                        break
                     backpackFull = convertWhenFull and self.getBackpack() >= 100
                     if backpackFull or sideTaskInterval <= 0 or time.time() - cycleStart >= sideTaskInterval:
                         mouse.mouseUp()
@@ -696,6 +738,12 @@ class MobMixin:
 
                 if keepOldData is not None:
                     break
+                if fightTimedOut():
+                    # Not a kill, so no timing is saved. The snail waits as long as the fight lasted so other tasks get their turn.
+                    self.stumpSnailRetryAt = time.time() + maxFightTime
+                    self.logger.webhook("", f"Stump Snail: max fight time ({maxFightTime / 60:g} minutes) reached, leaving", "orange", "screen")
+                    self.clear_task_status()
+                    return
                 # The sprinkler is replaced after a side task or convert, so the AI restarts there
                 if sideTaskInterval > 0 and time.time() - cycleStart >= sideTaskInterval or backpackFull:
                     endFight()
