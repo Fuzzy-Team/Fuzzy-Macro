@@ -293,8 +293,8 @@ function initializeDragAndDrop() {
     let draggedElement = null;
 
     container.addEventListener("dragstart", (e) => {
-      draggedElement = e.target.closest(".drag-item, .priority-lock-header");
-      if (!draggedElement || draggedElement.classList.contains("priority-locked")) {
+      draggedElement = e.target.closest(".drag-item");
+      if (!draggedElement) {
         e.preventDefault();
         draggedElement = null;
         return;
@@ -308,9 +308,6 @@ function initializeDragAndDrop() {
       if (draggedElement) {
         draggedElement.classList.remove("dragging");
         draggedElement = null;
-        if (typeof reapplyPriorityLockedPositions === "function") {
-          reapplyPriorityLockedPositions(container);
-        }
         saveDragOrder(container);
       }
     });
@@ -324,7 +321,7 @@ function initializeDragAndDrop() {
 
       const afterElement = getDragAfterElement(container, e.clientY);
       if (afterElement == null) {
-        // Below every visible row and header: land right after the last visible
+        // Below every visible row: land right after the last visible
         // one, so rows hidden by the search box keep their place below it.
         const visible = getDragElements(container);
         const last = visible[visible.length - 1];
@@ -335,9 +332,6 @@ function initializeDragAndDrop() {
         }
       } else {
         container.insertBefore(draggable, afterElement);
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
       }
     });
 
@@ -351,13 +345,11 @@ function initializeDragAndDrop() {
   });
 }
 
-// Visible drag targets in DOM order: ordinary rows plus the planters header.
+// Visible drag targets in DOM order.
 function getDragElements(container) {
-  return [
-    ...container.querySelectorAll(
-      ".drag-item:not(.dragging):not(.priority-locked), .priority-lock-header:not(.dragging)"
-    ),
-  ].filter((element) => element.style.display !== "none");
+  return [...container.querySelectorAll(".drag-item:not(.dragging)")].filter(
+    (element) => element.style.display !== "none"
+  );
 }
 
 function getDragAfterElement(container, y) {
@@ -391,23 +383,6 @@ function saveDragOrder(container) {
   eel.saveDictProfileSettings(data);
 }
 
-function updatePriorityLockHeaderVisibility(container, searchTerm = "") {
-  if (!container) return;
-  const term = String(searchTerm || "").toLowerCase().trim();
-  container.querySelectorAll(".priority-lock-header").forEach((header) => {
-    // Only the chip and label count, so the Top/Bottom buttons do not make
-    // every header match a search for "top" or "bottom".
-    const parts = [
-      header.querySelector(".category-badge"),
-      header.querySelector(".drag-text"),
-    ]
-      .filter(Boolean)
-      .map((part) => part.textContent);
-    const text = (parts.length ? parts.join(" ") : header.textContent).toLowerCase();
-    header.style.display = !term || text.includes(term) ? "" : "none";
-  });
-}
-
 function initializePrioritySearch() {
   const searchInput = document.getElementById("priority-search-input");
   if (!searchInput) return;
@@ -437,7 +412,6 @@ function initializePrioritySearch() {
           item.style.display = "none";
       }
     });
-    updatePriorityLockHeaderVisibility(container, searchTerm);
   });
 }
 
@@ -450,52 +424,23 @@ function initializeQuickActions() {
   // Handle move to top buttons
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("move-to-top")) {
-      const item = e.target.closest(".drag-item, .priority-lock-header");
+      const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
       if (!container || !item) {
         return;
       }
-      if (item.classList.contains("priority-lock-header")) {
-        // Headers mark a whole group: top means before every other slot.
-        const first = [...container.children].find((child) => child !== item);
-        container.insertBefore(item, first || null);
-      } else {
-        if (item.classList.contains("priority-locked")) return;
-        const firstChild = container.firstElementChild;
-        if (firstChild) {
-          container.insertBefore(item, firstChild);
-        }
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.insertBefore(item, container.firstElementChild);
       saveDragOrder(container);
     }
 
     // Handle move to bottom buttons
     if (e.target.classList.contains("move-to-bottom")) {
-      const item = e.target.closest(".drag-item, .priority-lock-header");
+      const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
       if (!container || !item) {
         return;
       }
-      if (item.classList.contains("priority-lock-header")) {
-        // Headers mark a whole group: bottom means after every other slot.
-        container.appendChild(item);
-      } else {
-        if (item.classList.contains("priority-locked")) return;
-        const lastChild = container.lastElementChild;
-        if (lastChild) {
-          if (lastChild.nextSibling) {
-            container.insertBefore(item, lastChild.nextSibling);
-          } else {
-            container.appendChild(item);
-          }
-        }
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.appendChild(item);
       saveDragOrder(container);
     }
   });

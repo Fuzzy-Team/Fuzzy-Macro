@@ -463,153 +463,11 @@ async function saveSetting(ele, type) {
   return true;
 }
 
-// Only the Planters block is locked now; every quest is its own draggable row.
-function isPriorityLockedTask(taskId) {
-  return taskId === "planters";
-}
-
-function getPriorityLockAnchors(orderArray) {
-  const order = Array.isArray(orderArray) ? orderArray.slice() : [];
-  let unlockedCount = 0;
-  let planterAnchor = null;
-
-  for (const id of order) {
-    if (id === "planters") {
-      if (planterAnchor === null) planterAnchor = unlockedCount;
-      continue;
-    }
-    unlockedCount += 1;
-  }
-
-  return { order, planterAnchor };
-}
-
-function createPriorityLockHeader(group, title, label) {
-  const header = document.createElement("div");
-  header.className = "priority-lock-header";
-  header.dataset.lockGroup = group;
-  header.setAttribute("draggable", "true");
-  const text = label || title;
-  header.innerHTML = `
-    <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-    <span class="category-badge">${title}</span>
-    <span class="drag-text">${escapeHtml(text)}</span>
-    <div class="drag-actions">
-      <button class="drag-action-btn move-to-top" title="Move to top">↑ Top</button>
-      <button class="drag-action-btn move-to-bottom" title="Move to bottom">↓ Bottom</button>
-    </div>
-  `;
-  return header;
-}
-
-function storePriorityLockAnchors(container, orderArray) {
-  if (!container) return getPriorityLockAnchors(orderArray);
-  const anchors = getPriorityLockAnchors(orderArray);
-  container.dataset.planterAnchor =
-    anchors.planterAnchor === null || anchors.planterAnchor === undefined
-      ? ""
-      : String(anchors.planterAnchor);
-  container.dataset.hasPlanters = anchors.order.includes("planters") ? "true" : "false";
-  // The locked-quests block is gone; drop its dataset keys so none linger.
-  delete container.dataset.questAnchor;
-  delete container.dataset.questBeforePlanter;
-  delete container.dataset.lockedQuestIds;
-  return anchors;
-}
-
-function getPriorityLockAnchorValues(container) {
-  const planterAnchor =
-    container.dataset.planterAnchor === "" || container.dataset.planterAnchor == null
-      ? null
-      : Number(container.dataset.planterAnchor);
-  const hasPlanters = container.dataset.hasPlanters === "true";
-  return { planterAnchor, hasPlanters };
-}
-
-function mergePriorityOrderWithLocks(unlockedIds, lockState) {
-  const { planterAnchor, hasPlanters } = lockState;
-  const order = [];
-  let unlockedIndex = 0;
-  let planterInserted = !hasPlanters;
-
-  const insertPlanter = () => {
-    order.push("planters");
-    planterInserted = true;
-  };
-
-  while (unlockedIndex < unlockedIds.length) {
-    if (
-      !planterInserted &&
-      planterAnchor !== null &&
-      unlockedIndex === planterAnchor
-    ) {
-      insertPlanter();
-    }
-    order.push(unlockedIds[unlockedIndex]);
-    unlockedIndex += 1;
-  }
-  if (!planterInserted) insertPlanter();
-  return order;
-}
-
-function reapplyPriorityLockedPositions(container) {
-  if (!container || container.id !== "task_priority_order-container") return;
-  // The planters header is draggable now. Its DOM position is the position it
-  // was dropped at, and buildPriorityOrderFromContainer() refreshes the anchor
-  // from it, so nothing is moved back here.
-}
-
-// The planters header is draggable, so the DOM is the authority on where it
-// sits. Recompute the anchor from the current child order before saving, so
-// mergePriorityOrderWithLocks() uses the position the user dropped the header
-// at instead of the one loaded earlier.
-function updatePriorityLockAnchorsFromContainer(container) {
-  if (!container) return;
-  let unlockedCount = 0;
-  let planterAnchor = null;
-
-  for (const child of [...container.children]) {
-    if (child.classList.contains("priority-lock-header")) {
-      if (
-        child.dataset.lockGroup === "planter" &&
-        planterAnchor === null
-      ) {
-        planterAnchor = unlockedCount;
-      }
-      continue;
-    }
-    if (
-      child.classList.contains("drag-item") &&
-      !child.classList.contains("priority-locked") &&
-      child.dataset.id
-    ) {
-      unlockedCount += 1;
-    }
-  }
-
-  container.dataset.planterAnchor =
-    planterAnchor === null ? "" : String(planterAnchor);
-  // Drop the keys the old locked-quests block wrote.
-  delete container.dataset.questAnchor;
-  delete container.dataset.questBeforePlanter;
-  delete container.dataset.lockedQuestIds;
-}
-
 function buildPriorityOrderFromContainer(container) {
   if (!container) return [];
-  updatePriorityLockAnchorsFromContainer(container);
-  if (typeof reapplyPriorityLockedPositions === "function") {
-    reapplyPriorityLockedPositions(container);
-  }
-  const unlockedIds = [
-    ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-  ]
+  return [...container.querySelectorAll(".drag-item[data-id]")]
     .map((item) => item.dataset.id)
     .filter(Boolean);
-  return mergePriorityOrderWithLocks(
-    unlockedIds,
-    getPriorityLockAnchorValues(container)
-  );
 }
 
 // Update enabled/disabled state for all drag items based on settings
@@ -660,11 +518,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   // Clear existing items
   container.innerHTML = "";
 
-  const isPriorityList = dragListElement.id === "task_priority_order";
-  const lockAnchors = isPriorityList
-    ? storePriorityLockAnchors(container, orderArray)
-    : { order: orderArray.slice() };
-  const renderOrder = lockAnchors.order;
+  const renderOrder = orderArray.slice();
 
   // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
@@ -741,6 +595,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   // Helper function to get category
   function getCategory(taskId) {
     // Chip colour follows the chip word: config.html mirrors this mapping.
+    if (taskId === "planters") return "planters";
     if (taskId === "mondo_buff") return "kill";
     if (taskId === "ant_challenge") return "collect";
     if (
@@ -769,6 +624,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       quest: "QUEST",
       badge: "BADGE",
       special: "SPECIAL",
+      planters: "PLANTERS",
     };
     // For these tasks the chip text follows the settings tab they live under.
     // getCategory() returns a matching category so the colour follows too.
@@ -790,9 +646,15 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
 
   // Create items in the specified order
-  let planterHeaderInserted = false;
+  let plantersRendered = false;
 
   renderOrder.forEach((taskId) => {
+    // A saved order can list planters more than once; render the row only once.
+    if (taskId === "planters") {
+      if (plantersRendered) return;
+      plantersRendered = true;
+    }
+
     let taskName = taskId; // Default to taskId if not found in map
 
     // Convert task ID to display name
@@ -904,19 +766,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     const category = getCategory(taskId);
     const badge = getCategoryBadge(category, taskId);
     const enabled = isTaskEnabled(taskId, settings);
-    const locked = isPriorityList && isPriorityLockedTask(taskId);
-
-    if (isPriorityList && taskId === "planters" && !planterHeaderInserted) {
-      container.appendChild(
-        createPriorityLockHeader("planter", "Planters")
-      );
-      planterHeaderInserted = true;
-    }
-
-    // Planters is represented only by the locked header above.
-    if (isPriorityList && locked) {
-      return;
-    }
 
     const itemElement = document.createElement("div");
     itemElement.className = `drag-item${enabled ? "" : " disabled"}`;
