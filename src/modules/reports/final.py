@@ -78,6 +78,27 @@ class FinalReport:
             if baseline is not None and float(baseline or 0.0) > median:
                 baseline = None
 
+            # A read that lost its leading digits sits far below the level the hour opens at. It
+            # would become the floor for the hour and report the missing honey as earned, so treat
+            # the opening run of short reads as failed. Start at the first positive sample:
+            # leading zeroes are failed reads, not a level to compare against.
+            firstIndex = next((i for i, value in enumerate(numericValues) if value > 0), None)
+            if firstIndex is not None:
+                earlyLevel = statistics.median_low([value for value in numericValues if value > 0][:5])
+                openingRead = numericValues[firstIndex]
+                # Two digits of difference is a failed read, not a cheap first minute. Never lift
+                # the floor above the hour's own median: an early cluster of spikes above the level
+                # the hour actually sustains must not become the opening balance.
+                if (len(str(int(earlyLevel))) - len(str(int(openingRead))) >= 2
+                        and earlyLevel <= median):
+                    for i in range(firstIndex, len(numericValues)):
+                        value = numericValues[i]
+                        if value <= 0 or len(str(int(earlyLevel))) - len(str(int(value))) < 2:
+                            break
+                        numericValues[i] = earlyLevel
+                    if baseline is not None and float(baseline or 0.0) < earlyLevel:
+                        baseline = earlyLevel
+
         firstNonZero = next((value for value in numericValues if value > 0), 0.0)
         if baseline is None:
             baseline = firstNonZero

@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from modules.screen.screenshot import mssScreenshotNP
+from modules.screen import virtual_display
 
 _template_cache = None
 
@@ -103,6 +104,12 @@ def detect_shift_lock(roblox_window):
     template_data = _load_templates()
     search_regions = _search_regions(roblox_window)
     scales = (0.5, 0.65, 0.8, 1.0, 1.2, 1.4, 1.6, 2.0)
+    # mssScreenshotNP returns 1x pixels on the virtual display and physical pixels
+    # otherwise (2x on Retina), so match offsets must use the same scale.
+    capture_scale = 1 if virtual_display.active() else roblox_window.multi
+    # The button is drawn at the display's pixel scale, so nothing smaller than that is the
+    # button; the small scales also match white shapes in the scene, such as flower petals.
+    scales = [s for s in scales if s >= capture_scale * 0.8]
 
     best_match = None
     for search_x, search_y, search_w, search_h in search_regions:
@@ -132,8 +139,8 @@ def detect_shift_lock(roblox_window):
                 _, max_val, _, max_loc = cv2.minMaxLoc(result)
                 match_x, match_y = max_loc
                 icon_crop = screen_bgr[match_y:match_y + template_h, match_x:match_x + template_w]
-                center_x = search_x + match_x + template_w // 2
-                center_y = search_y + match_y + template_h // 2
+                center_x = search_x + (match_x + template_w // 2) / capture_scale
+                center_y = search_y + (match_y + template_h // 2) / capture_scale
                 pixel_diff = _template_pixel_diff(icon_crop, scaled_template_color, scaled_mask)
                 weighted_score = _score_candidate(
                     max_val,

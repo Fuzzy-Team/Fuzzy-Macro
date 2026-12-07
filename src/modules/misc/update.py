@@ -776,8 +776,15 @@ def delete_backup_if_pending(destination=None):
     if destination is not None:
         paths_to_check.append(destination)
     cwd = os.getcwd()
-    root = cwd.replace("/src", "")
+    # Windows starts the macro from <root>\src, where a "/src" suffix never matches,
+    # so drop a trailing "src" component by name on every platform.
+    root = os.path.dirname(cwd) if os.path.basename(cwd).lower() == "src" else cwd
     paths_to_check.extend([cwd, root])
+    # The launch directory is not always the install root (run_macro.bat cds into src).
+    try:
+        paths_to_check.append(_installation_root())
+    except OSError:
+        pass
     checked = set()
     for base in paths_to_check:
         if not base or base in checked:
@@ -813,6 +820,28 @@ def delete_backup_if_pending(destination=None):
         except Exception as e:
             print(f"[delete_backup_if_pending] Error: {e}", file=sys.stderr)
 
+
+
+def _run_install_script(destination):
+    """Start the platform's dependency installer detached and silent. Fails silently."""
+    try:
+        import subprocess
+        if sys.platform == "win32":
+            script = os.path.join(destination, "install_dependencies.bat")
+            if os.path.exists(script):
+                subprocess.Popen(["cmd", "/c", "install_dependencies.bat", "--no-launch"], cwd=destination,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+            return
+        script = os.path.join(destination, "install_dependencies.command")
+        if os.path.exists(script):
+            st = os.stat(script)
+            os.chmod(script, st.st_mode | stat.S_IEXEC)
+            subprocess.Popen(["sh", script],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True)
+    except Exception:
+        pass  # Dependency setup is best-effort after the application files have been updated.
 
 
 def update(t="main", update_channel="stable", progress_callback=None):
@@ -991,29 +1020,8 @@ def update(t="main", update_channel="stable", progress_callback=None):
         except Exception:
             pass
         # Attempt to run install dependencies script (non-blocking). Fail silently.
-        try:
-            _report_update_progress(progress_callback, 96, "Finishing update")
-            install_script = os.path.join(destination, "install_dependencies.command")
-            if os.path.exists(install_script):
-                try:
-                    st = os.stat(install_script)
-                    os.chmod(install_script, st.st_mode | stat.S_IEXEC)
-                except Exception:
-                    pass
-                try:
-                    import subprocess
-                    # Detached, fully silent run: redirect stdin/stdout/stderr and
-                    # start a new session so the process isn't tied to this updater.
-                    subprocess.Popen(["sh", install_script],
-                                     stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL,
-                                     stdin=subprocess.DEVNULL,
-                                     start_new_session=True,
-                                     close_fds=True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        _report_update_progress(progress_callback, 96, "Finishing update")
+        _run_install_script(destination)
 
         _report_update_progress(progress_callback, 100, "Update complete")
         msgBox("Update success", "Update complete. You can now relaunch the macro")
@@ -1123,28 +1131,8 @@ def update_from_commit(commit_hash, progress_callback=None):
         except Exception:
             pass
         # Attempt to run install dependencies script (non-blocking). Fail silently.
-        try:
-            _report_update_progress(progress_callback, 96, "Finishing update")
-            install_script = os.path.join(destination, "install_dependencies.command")
-            if os.path.exists(install_script):
-                try:
-                    st = os.stat(install_script)
-                    os.chmod(install_script, st.st_mode | stat.S_IEXEC)
-                except Exception:
-                    pass
-                try:
-                    import subprocess
-                    # Detached, fully silent run
-                    subprocess.Popen(["sh", install_script],
-                                     stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL,
-                                     stdin=subprocess.DEVNULL,
-                                     start_new_session=True,
-                                     close_fds=True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        _report_update_progress(progress_callback, 96, "Finishing update")
+        _run_install_script(destination)
 
         _report_update_progress(progress_callback, 100, "Update complete")
         msgBox("Update success", "Update complete. You can now relaunch the macro")

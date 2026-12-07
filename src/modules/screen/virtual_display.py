@@ -1,5 +1,4 @@
 """Lifecycle and coordinates for the bundled, single-client Fuzzy Display helper."""
-import fcntl
 import hashlib
 import json
 import os
@@ -12,6 +11,8 @@ import time
 import uuid
 
 ENV = "FUZZY_DISPLAY_SESSION"
+# Published by DisplaySession so a child started before the session can find it.
+POINTER = os.path.join(tempfile.gettempdir(), "fuzzy-display-session.json")
 WIDTH, HEIGHT = 1920, 1080
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "fuzzy-display"
 
@@ -21,14 +22,75 @@ class DisplayError(RuntimeError):
 
 
 def active():
-    return bool(os.environ.get(ENV))
+    return bool(session_dir())
+
+
+def session_dir():
+    directory = os.environ.get(ENV)
+    if directory:
+        # close() deletes the session directory, so a child spawned during a session that
+        # still has the variable afterwards must not keep using the dead path.
+        return directory if os.path.isdir(directory) else adopted_session()
+    return adopted_session()
+
+
+def adopted_session():
+    """The live session a direct child of the GUI may use without FUZZY_DISPLAY_SESSION.
+
+    The Discord bot process starts before 1080p mode is enabled and outlives the session,
+    so it never has the variable: it was spawned before start() set it, or it kept a stale
+    copy after close(). Only a direct child of the process that published the session may
+    adopt it, which also rejects a crashed GUI (the child is re-parented), a closed session
+    (close() unpublishes first) and a second Fuzzy Macro instance (different parent).
+    """
+    try:
+        with open(POINTER) as handle:
+            pointer = json.load(handle)
+        owner = int(pointer["owner"])
+        directory = pointer["directory"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if owner != os.getppid() or not os.path.isdir(directory) or not live_status(directory):
+        return None
+    return directory
+
+
+def live_status(directory):
+    """True while the helper in directory is still writing status.json."""
+    try:
+        with open(os.path.join(directory, "status.json")) as handle:
+            result = json.load(handle)
+        return result.get("protocol") == 1 and abs(time.time() - result["updated"]) <= 3
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def publish_session(directory):
+    try:
+        temporary = "{}.{}.tmp".format(POINTER, os.getpid())
+        Path(temporary).write_text(json.dumps({"owner": os.getpid(), "directory": str(directory)}))
+        os.replace(temporary, POINTER)
+    except OSError as error:
+        # The display is already running; a failed publish only costs children the session.
+        print("Could not publish the Fuzzy Display session: {}".format(error))
+
+
+def unpublish_session(directory):
+    try:
+        with open(POINTER) as handle:
+            pointer = json.load(handle)
+        if int(pointer["owner"]) == os.getpid() and pointer["directory"] == str(directory):
+            os.unlink(POINTER)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 
 
 def state(require_window=False, allow_error=False):
-    if not active():
+    directory = session_dir()
+    if directory is None:
         raise DisplayError("1080p display mode is not active.")
     try:
-        with open(os.path.join(os.environ[ENV], "status.json")) as handle:
+        with open(os.path.join(directory, "status.json")) as handle:
             result = json.load(handle)
         if result.get("protocol") != 1 or abs(time.time() - result["updated"]) > 3:
             raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
@@ -43,14 +105,18 @@ def state(require_window=False, allow_error=False):
 
 def command(action, timeout=8):
     # GUI lifecycle and macro placement may request commands from different processes.
-    with open(os.path.join(os.environ[ENV], "command.lock"), "a") as lock:
+    import fcntl  # Fuzzy Display is macOS only
+    directory = session_dir()
+    if directory is None:
+        raise DisplayError("1080p display mode is not active.")
+    with open(os.path.join(directory, "command.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _command(action, timeout)
+        return _command(directory, action, timeout)
 
 
-def _command(action, timeout=8):
+def _command(directory, action, timeout=8):
     request = {"id": uuid.uuid4().hex, "action": action}
-    directory = Path(os.environ[ENV])
+    directory = Path(directory)
     temporary = directory / (request["id"] + ".json")
     temporary.write_text(json.dumps(request))
     temporary.replace(directory / "command.json")
@@ -115,9 +181,13 @@ class DisplaySession:
 
     def start(self):
         if self.process is not None and self.process.poll() is None:
-            result = prepare_window()
-            command("show")
-            return result
+            try:
+                result = prepare_window()
+                command("show")
+                publish_session(self.directory.name)
+                return result
+            except (DisplayError, OSError):
+                self.close()
         if self.directory is not None:
             self.close()
         version = platform.mac_ver()[0].split(".")[0]
@@ -154,19 +224,25 @@ class DisplaySession:
                     self.log.seek(0)
                     raise DisplayError("Fuzzy Display could not start. {}".format(self.log.read()[-2000:]))
                 time.sleep(0.05)
-            return prepare_window()
+            result = prepare_window()
+            publish_session(directory)
+            return result
         except Exception:
             self.close()
             raise
 
     def close(self):
+        # Unpublish first so a child reading the session stops using it before the helper quits.
+        if self.directory is not None:
+            unpublish_session(self.directory.name)
         # Only this Popen's process is ours. The helper restores saved placement.
         if self.process is not None and self.process.poll() is None:
-            try:
-                command("quit")
-            except DisplayError:
-                # Still wait for or terminate our process if its command channel failed.
-                pass
+            if active():
+                try:
+                    command("quit")
+                except (DisplayError, OSError):
+                    # Still wait for or terminate our process if its command channel failed.
+                    pass
             try:
                 self.process.wait(timeout=4)
             except subprocess.TimeoutExpired:

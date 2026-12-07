@@ -1,3 +1,5 @@
+import os
+import sys
 import cv2
 import re
 import fuzzywuzzy
@@ -75,6 +77,50 @@ class ListEnd:
         return self.still >= 2
 
 
+# Field nouns that make a bloom-petal sentence field-specific. Colours do not:
+# "Catch 470 Blue Bloom Petals" is still the field-less total.
+PETAL_FIELD_WORDS = {"clover", "spider", "bamboo", "cactus", "coconut", "dandelion", "mushroom",
+                    "pepper", "pineapple", "pumpkin", "rose", "strawberry", "stump", "sunflower",
+                    "pine", "tree", "mountain", "top", "flower",
+                    # OCR can drop the field noun but keep the sentence: "... from the Field"
+                    # or "... in the Patch" still names a field, not the running total.
+                    "field", "fields", "patch"}
+
+
+def isFieldlessPetalTotal(text):
+    """True for a bloom-petal objective that names no field (the quest's running total)."""
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    return ("petal" in words or "petals" in words) and not words & PETAL_FIELD_WORDS
+
+
+def isPetalPool(actions):
+    """True when every row is a bloom-petal field (or the running total); only that catalog may absent rows."""
+    return bool(actions) and all(action.startswith("gatherpetal_") or action == "petaltotal" for action in actions)
+
+
+def extract_gather_field(action):
+    kind, _, target = action.partition("_")
+    return target.replace("_", " ") if kind in ("gather", "gathergoo", "gatherpetal") else None
+
+
+def objectiveLabel(action):
+    if action == "petaltotal":
+        return "Bloom Petals (any field)"
+    field = extract_gather_field(action)
+    if field and action.startswith("gatherpetal_"):
+        return f"Gather Petals in {field.title()} Field"
+    return action
+
+
+def formatQuestReport(completed, incomplete, unread):
+    """The Discord body. A row that was never read is reported as unread, never as work to do."""
+    body = ["**Completed Objectives:**\n" + ("\n".join(map(objectiveLabel, completed)) if completed else "None"),
+            "**Incomplete Objectives:**\n" + ("\n".join(map(objectiveLabel, incomplete)) if incomplete else "None")]
+    if unread:
+        body.append("**Unread Objectives:**\n" + "\n".join(map(objectiveLabel, unread)))
+    return "\n\n".join(body)
+
+
 def matchQuestTitle(giver, text):
     """The giver's quest title closest to the OCR text; a lone misread character at the end is read as its digit first."""
     titles = quest_data[giver]
@@ -88,11 +134,36 @@ class QuestMixin:
     def recordQuestObjectives(self, giver, title, actions, statuses, remaining=None):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
-        self.questObservations[giver] = make_quest_objectives(giver, title, actions, statuses, remaining)
+        # Rows the read never identified are not work: keep them out of the observation
+        # so gathering is not sent to a field that may not even be on the card.
+        identified = [row for row, status in enumerate(statuses) if status in ("complete", "incomplete")]
+        petalQuest = isPetalPool(actions)
+        keep = identified if petalQuest and identified else list(range(len(actions)))
+        actions = list(actions)
+        # A field-less petal total stays the only blocker while its own count is short,
+        # but once every field row is done it must keep one field row alive or the macro
+        # stops gathering at 30/470; it then reports through that field's own action.
+        totalRow = next((row for row in keep if actions[row] == "petaltotal" and statuses[row] == "incomplete"), None)
+        if totalRow is not None and not any(
+                actions[row].startswith("gatherpetal_") and statuses[row] == "incomplete" for row in keep):
+            resolved = next((actions[row] for row in keep if actions[row].startswith("gatherpetal_")
+                             and statuses[row] in ("complete", "incomplete")), None)
+            if resolved is not None:
+                actions[totalRow] = resolved
+        # Build with the full lists so every objective's catalog row index, and hence its
+        # (giver, title, row) id, stays stable for deferred/attempted/short bookkeeping.
+        observations = make_quest_objectives(giver, title, actions, statuses, remaining)
+        if petalQuest and identified:
+            observations = [observations[row] for row in identified]
+        self.questObservations[giver] = observations
         # A fresh read replaces what we counted ourselves.
         for key in [key for key in self.questItemUses if key[0] == giver]:
             del self.questItemUses[key]
-        return [action for action, status in zip(actions, statuses) if status != "complete"]
+        pending = [actions[row] for row in keep if statuses[row] != "complete"]
+        # An unread row is not a gather, but it must still stop a hand-in: the caller
+        # treats an empty list as "every objective complete".
+        return pending + [action for action, status in zip(actions, statuses)
+                          if status == "unknown" and action not in pending]
 
     def questItemsLeft(self, objective):
         """How many more of a row's item the quest asks for, counting what we used since the last read."""
@@ -447,7 +518,11 @@ class QuestMixin:
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
-        self.questObservations[questGiver] = None
+        # A captured-screen read is passive: wiping the observation here throws away
+        # the live read handleQuest just recorded, so runQuestGathers loses the quest
+        # and loops back to the hive forever.
+        if questScreens is None:
+            self.questObservations[questGiver] = None
         #map quest giver to a shorthand form for ocr searching
         questGiverShort = {
             "polar bear": "polar",
@@ -811,17 +886,46 @@ class QuestMixin:
         def ocrQuestTitleFromScreen(screen):
             bestMatch = None
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
+            observations = []
             for bbox, (text, _conf) in ocr.ocrRead(screen):
                 line = self.convertCyrillic(text.lower().strip())
                 if not line:
                     continue
+                observations.append((bbox, line))
                 titleSearch["lines"] += 1
+            # A short title can come back as two boxes on one row, e.g. "QR" and "Quest", so the
+            # row is read as a title too, without counting it as a line the search read.
+            rows = []
+            for bbox, line in sorted(observations, key=lambda item: min(point[1] for point in item[0])):
+                top = min(point[1] for point in bbox)
+                bottom = max(point[1] for point in bbox)
+                center = (top + bottom) / 2
+                for row in rows:
+                    if abs(center - row["center"]) <= 0.5 * min(bottom - top, row["height"]):
+                        row["boxes"].append((min(point[0] for point in bbox), bbox, line))
+                        break
+                else:
+                    rows.append({"center": center, "height": bottom - top, "boxes": [(min(point[0] for point in bbox), bbox, line)]})
+            lines = list(observations)
+            for row in rows:
+                if len(row["boxes"]) < 2:
+                    continue
+                row["boxes"].sort(key=lambda item: item[0])
+                mergedBbox = [point for _x, bbox, _line in row["boxes"] for point in bbox]
+                lines.append((mergedBbox, " ".join(line for _x, _bbox, line in row["boxes"])))
+            for bbox, line in lines:
                 if (questGiver in FIXED_LINE_GIVERS or questGiver == "black bear") and questGiver not in line:
-                    # Their quest titles can have no giver name on them, so a line is a title when it reads as one of this giver's.
-                    score = max(SequenceMatcher(None, line, title).ratio() for title in quest_data[questGiver])
+                    # A short title loses too much to one misread character, so it may have one.
+                    score = 0.0
+                    accepted = False
+                    for title in quest_data[questGiver]:
+                        ratio = SequenceMatcher(None, line, title).ratio()
+                        score = max(score, ratio)
+                        if ratio >= min(0.9, (len(title) - 1) / len(title)):
+                            accepted = True
                     if score > titleSearch["score"]:
                         titleSearch.update(score=score, text=line)
-                    if score >= 0.9:
+                    if accepted:
                         yPos = int(min(point[1] for point in bbox))
                         if bestMatch is None or score > bestMatch[0]:
                             bestMatch = (score, line, yPos)
@@ -903,7 +1007,11 @@ class QuestMixin:
         questGiverTemplates = []
         # The title image is only a fallback for OCR, so a giver without one just reads by OCR.
         try:
-            questGiverImg = Image.open(f"./images/quest/{questGiver}-{self.robloxWindow.display_type}.png").convert('RGBA')
+            titleFile = f"./images/quest/{questGiver}-{self.robloxWindow.display_type}.png"
+            # Windows draws some of these names larger than the macOS 1x files, so it has its own crops
+            if sys.platform == "win32" and os.path.exists(f"./images/quest/{questGiver}-windows.png"):
+                titleFile = f"./images/quest/{questGiver}-windows.png"
+            questGiverImg = Image.open(titleFile).convert('RGBA')
             questGiverTemplates.extend(buildScaledTemplates(questGiverImg, primaryScales, self.robloxWindow.display_type))
         except FileNotFoundError:
             pass
@@ -1324,6 +1432,8 @@ class QuestMixin:
         observedStatuses = ["unknown"] * len(objectives)
         observedRemaining = [None] * len(objectives)
 
+        titleScreenRows = set()  # objective rows already drawn on the title's screen
+
         def observeRow(index, text, status, fullRow=True):
             """Record a row's status and return the objective it belongs to, or None when it could not be told."""
             if not fullRow:
@@ -1331,7 +1441,18 @@ class QuestMixin:
             matches = [row for row, action in enumerate(objectives) if objective_matches_text(action, text)]
             if len(matches) == 1:
                 row = matches[0]
-            elif index is not None and len(objectivePanels) >= len(objectives):
+            elif isPetalPool(objectives) and isFieldlessPetalTotal(text):
+                # The quest's running-petal total is not in the catalog; give it its
+                # own non-gathering row so its status is neither lost nor credited
+                # to a field the card does not have.
+                if "petaltotal" not in objectives:
+                    objectives.append("petaltotal")
+                    observedStatuses.append("unknown")
+                    observedRemaining.append(None)
+                row = objectives.index("petaltotal")
+            elif not isPetalPool(objectives) and index is not None and len(objectivePanels) >= len(objectives):
+                # Keep the old positional fallback for every non-petal-pool card: one
+                # OCR misread must not leave a row unread and hold up the hand-in.
                 row = index
             else:
                 return None
@@ -1340,6 +1461,10 @@ class QuestMixin:
             if progress:
                 done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
                 observedRemaining[row] = max(0, total - done)
+            if index is not None:
+                # A call carrying the panel's position comes from the title's screen;
+                # rows read below it pass index=None.
+                titleScreenRows.add(row)
             return row
 
         def screensBelowTitle():
@@ -1377,12 +1502,16 @@ class QuestMixin:
             return min(range(1, a.shape[0] // 2), key=mismatch)
 
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
+        unidentifiedPanels = 0
+        cardEndSeen = bottomIsQuestEnd
 
         def readRowsBelow():
             """A long quest runs past the bottom of the screen: scroll on and read the rows below by their text."""
+            nonlocal cardEndSeen, unidentifiedPanels
             seen = set()
             rowsTop = questTitleYPos + endIndex  # where the quest's rows start on the title's screen
             notch = None
+            screensWithoutNewRows = 0
             for nextScreen in screensBelowTitle():
                 if notch is None:
                     notch = notchHeight(titleScreenFull, nextScreen)
@@ -1390,9 +1519,12 @@ class QuestMixin:
                 below = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)
                 # Above the rows are the quests before this one, and below them the next quest.
                 end = findQuestSectionEnd(below, rowsTop + int(60*self.robloxWindow.multi) if rowsTop > 0 else 0)
+                if end is not None:
+                    cardEndSeen = True
                 logTop = max(rowsTop, 0)
                 logEnd = findLogEnd(below[logTop:])
                 below = below[:logTop + logEnd, :] if logEnd else below
+                addedRow = False
                 for panel in detectObjectivePanels(below):
                     x, y, w, h = panel["bbox"]
                     # Rows cut off by the screen's edge are read whole on a neighbouring screen.
@@ -1412,13 +1544,26 @@ class QuestMixin:
                     if objectiveTextShowsIncompleteProgress(''.join(lines)):
                         status = "incomplete"
                     row = observeRow(None, text, status)
+                    if row is None:
+                        unidentifiedPanels += 1
                     if row is not None:
+                        if row not in rowsRead:
+                            addedRow = True
                         rowsRead[row] = (panelPixels, status)
                 if end is not None or "unknown" not in observedStatuses:
                     return
+                # A quest's rows are contiguous and its card ends right after them. Two
+                # screens past the title that add no row mean the card has ended even when
+                # the divider was not read; without this the scan scrolls every following
+                # quest in the list looking for rows that belong to this one.
+                screensWithoutNewRows = 0 if addedRow else screensWithoutNewRows + 1
+                if screensWithoutNewRows >= 2:
+                    return
 
         if objectivePanels:
-            for i, panel in enumerate(objectivePanels[:len(objectives)]):
+            # A petal card can carry one row the catalog does not (the running total),
+            # so allow one panel beyond the catalog. Identity still comes from text.
+            for i, panel in enumerate(objectivePanels[:len(objectives) + (1 if isPetalPool(objectives) else 0)]):
                 x, y, w, h = panel["bbox"]
                 textImg = Image.fromarray(screen[y:y+h, x:x+w])
                 textChunk = []
@@ -1434,7 +1579,7 @@ class QuestMixin:
                 # the position when every panel was detected).
                 matchedRows = [row for row, action in enumerate(objectives) if objective_matches_text(action, completionText)]
                 panelRow = matchedRows[0] if len(matchedRows) == 1 else (
-                    i if not matchedRows and len(objectivePanels) >= len(objectives) else None)
+                    i if not matchedRows and not isPetalPool(objectives) and len(objectivePanels) >= len(objectives) else None)
                 objectiveData = objectives[panelRow].split("_") if panelRow is not None else []
                 if objectiveData and objectiveData[0] == "feed":
                     amount = 0
@@ -1456,17 +1601,21 @@ class QuestMixin:
                 if objectiveTextShowsIncompleteProgress(textChunk):
                     panel["status"] = "incomplete"
 
-                observeRow(i, completionText, panel["status"], bottomIsQuestEnd or y + h < screen.shape[0])
+                fullRow = bottomIsQuestEnd or y + h < screen.shape[0]
+                observedRow = observeRow(i, completionText, panel["status"], fullRow)
+                if observedRow is None and fullRow:
+                    unidentifiedPanels += 1
+                label = objectives[observedRow] if observedRow is not None else completionText
                 if panel["status"] == "complete":
-                    completedObjectives.append(objectives[i])
+                    completedObjectives.append(label)
                     color = (0, 255, 0)
                 else:
-                    incompleteObjectives.append(objectives[i])
+                    incompleteObjectives.append(label)
                     color = (0, 0, 255)
 
                 drawY = y+endIndex
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
-                cv2.putText(screenOriginal, objectives[i], (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+                cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
         else:
             i = 0
             for _, contour in indexedContours:
@@ -1534,21 +1683,41 @@ class QuestMixin:
                 if i == len(objectives):
                     break
 
-        # Rows below the bottom of the quest log are off screen, so scroll on and read them.
+        # Rows below the bottom of the quest log are off screen, so scroll on and read them
+        # before deciding that an unread catalog row is not on the card at all.
         if not bottomIsQuestEnd and "unknown" in observedStatuses:
             readRowsBelow()
-            if questScreens is not None and "unknown" in observedStatuses:
-                return None  # the captured screens never showed all the rows; the caller reads this giver on its own
+
+        # Only Bucko/Riley -petals lists a pool of candidate fields while the card shows
+        # a subset; every other quest has mandatory rows that must never be absented.
+        # Require a real card-end signal, every full panel identified, a read petaltotal
+        # and at least one identified field row before dropping unread candidates.
+        petalCandidates = isPetalPool(objectives)
+        totalSeen = ("petaltotal" in objectives
+                     and observedStatuses[objectives.index("petaltotal")] in ("complete", "incomplete"))
+        fieldSeen = any(action.startswith("gatherpetal_") and status in ("complete", "incomplete")
+                        for action, status in zip(objectives, observedStatuses))
+        if cardEndSeen and not unidentifiedPanels and petalCandidates and totalSeen and fieldSeen:
+            observedStatuses = ["absent" if action.startswith("gatherpetal_") and status == "unknown" else status
+                                for action, status in zip(objectives, observedStatuses)]
+
+        if questScreens is not None and "unknown" in observedStatuses:
+            return None  # the captured screens never showed all the rows; the caller reads this giver on its own
 
         completedObjectives = [action for action, status in zip(objectives, observedStatuses) if status == "complete"]
-        incompleteObjectives = [action for action, status in zip(objectives, observedStatuses) if status != "complete"]
+        incompleteObjectives = [action for action, status in zip(objectives, observedStatuses) if status == "incomplete"]
+        unreadObjectives = [action for action, status in zip(objectives, observedStatuses) if status == "unknown"]
 
         questImgPath = "latest-quest.png"
         if logDetection:
             if rowsRead:
                 # Only the quest log of the title's screen, then each row read below it once, in order.
                 screenOriginal = screenOriginal[:findLogEnd(screenOriginal) or screenOriginal.shape[0]]
-            for _, (pixels, status) in sorted(rowsRead.items()):
+            for objectiveRow, (pixels, status) in sorted(rowsRead.items()):
+                if objectiveRow in titleScreenRows:
+                    # Already drawn on the title's screen: stacking the scrolled copy
+                    # is what duplicated this row in latest-quest.png.
+                    continue
                 color = (0, 255, 0) if status == "complete" else (0, 0, 255)
                 row = np.full((pixels.shape[0], screenOriginal.shape[1], 3), 255, np.uint8)
                 row[:, :pixels.shape[1]] = pixels[:, :screenOriginal.shape[1]]
@@ -1558,9 +1727,7 @@ class QuestMixin:
             print(completedObjectives)
             print(incompleteObjectives)
             self.logger.webhook(f"Detected {questGiver.title()} Quest: {questTitle.title()}",
-                                "**Completed Objectives:**\n{}\n\n**Incomplete Objectives:**\n{}".format(
-                                    '\n'.join(completedObjectives) if completedObjectives else "None",
-                                    '\n'.join(incompleteObjectives) if incompleteObjectives else "None"),
+                                formatQuestReport(completedObjectives, incompleteObjectives, unreadObjectives),
                                 "light blue", imagePath=questImgPath)
         if manageQuestUi and not keepQuestMenuOpen and not is_stopped():
             self.toggleQuest()

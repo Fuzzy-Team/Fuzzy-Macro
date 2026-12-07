@@ -276,6 +276,19 @@
 
       // Helper function to get category for a task
       function getTaskCategory(taskId) {
+        // Keep these in step with getCategory() in script.js.
+        if (taskId === "planters") return "planters";
+        if (taskId === "mondo_buff") return "kill";
+        if (taskId === "ant_challenge") return "collect";
+        if (
+          taskId === "collect_blue_booster" ||
+          taskId === "collect_red_booster" ||
+          taskId === "collect_mountain_booster" ||
+          taskId === "collect_sticker_stack" ||
+          taskId === "auto_field_boost"
+        ) {
+          return "boost";
+        }
         if (taskId.startsWith("gather_")) return "gather";
         if (taskId.startsWith("collect_")) return "collect";
         if (taskId.startsWith("kill_")) return "kill";
@@ -285,7 +298,7 @@
       }
 
       // Helper function to get category badge text
-      function getCategoryBadge(category) {
+      function getCategoryBadge(category, taskId) {
         const badges = {
           gather: "GATHER",
           collect: "COLLECT",
@@ -293,12 +306,24 @@
           quest: "QUEST",
           badge: "BADGE",
           special: "SPECIAL",
+          planters: "PLANTERS",
         };
+        // Same tab-word chips as the script.js copy; getTaskCategory() matches.
+        const tabBadges = {
+          collect_blue_booster: "BOOST",
+          collect_red_booster: "BOOST",
+          collect_mountain_booster: "BOOST",
+          collect_sticker_stack: "BOOST",
+          auto_field_boost: "BOOST",
+          mondo_buff: "KILL",
+          ant_challenge: "COLLECT",
+        };
+        if (tabBadges[taskId]) return tabBadges[taskId];
         return badges[category] || "";
       }
 
       // Create standard container using shared builder
-      buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order. Tasks at the top run sooner. Quests and planters are handled automatically — their order doesn't matter. Use the search box to quickly find tasks. Grayed out tasks are not in the task queue, but can still be rearranged.", []);
+      buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.", []);
 
       // Find the container we just created
       const priorityContainer = parentPriorities.querySelector('.standard-container');
@@ -338,67 +363,67 @@
         <div id="task_priority_order" class="drag-list" data-onchange="saveSetting(this, 'profile')">
           <div class="drag-list-container" id="task_priority_order-container">
             <!-- items will be enhanced by config.js -->
-            <div class="drag-item" data-id="gather_pine_tree" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Pine Tree</span></div>
-            <div class="drag-item" data-id="gather_sunflower" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Sunflower</span></div>
-            <div class="drag-item" data-id="gather_dandelion" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Dandelion</span></div>
-            <div class="drag-item" data-id="gather_mushroom" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Mushroom</span></div>
-            <div class="drag-item" data-id="gather_blue_flower" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Blue Flower</span></div>
-            <div class="drag-item" data-id="gather_clover" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Clover</span></div>
-            <div class="drag-item" data-id="gather_strawberry" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Strawberry</span></div>
-            <div class="drag-item" data-id="gather_spider" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Spider</span></div>
-            <div class="drag-item" data-id="gather_bamboo" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Bamboo</span></div>
-            <div class="drag-item" data-id="gather_cactus" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Cactus</span></div>
-            <div class="drag-item" data-id="gather_rose" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Rose</span></div>
-            <div class="drag-item" data-id="gather_pineapple" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Pineapple</span></div>
-            <div class="drag-item" data-id="gather_pumpkin" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Pumpkin</span></div>
-            <div class="drag-item" data-id="gather_coconut" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Coconut</span></div>
-            <div class="drag-item" data-id="gather_hive_hub" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Hive Hub</span></div>
-            <div class="drag-item" data-id="gather_pepper" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Pepper</span></div>
-            <div class="drag-item" data-id="gather_mountain_top" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Mountain Top</span></div>
-            <div class="drag-item" data-id="gather_stump" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gather: Stump</span></div>
-            <div class="drag-item" data-id="collect_wind_shrine" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Wind Shrine</span></div>
-            <div class="drag-item" data-id="collect_wealth_clock" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Wealth Clock</span></div>
-            <div class="drag-item" data-id="collect_honey_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Honey Dispenser</span></div>
-            <div class="drag-item" data-id="collect_blueberry_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Blueberry Dispenser</span></div>
-            <div class="drag-item" data-id="collect_strawberry_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Strawberry Dispenser</span></div>
-            <div class="drag-item" data-id="collect_coconut_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Coconut Dispenser</span></div>
-            <div class="drag-item" data-id="collect_royal_jelly_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Royal Jelly Dispenser</span></div>
-            <div class="drag-item" data-id="collect_treat_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Treat Dispenser</span></div>
-            <div class="drag-item" data-id="collect_ant_pass_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Ant Pass Dispenser</span></div>
-            <div class="drag-item" data-id="collect_buy_ant_pass" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Buy Ant Pass</span></div>
-            <div class="drag-item" data-id="collect_robo_pass_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Robo Pass Dispenser</span></div>
-            <div class="drag-item" data-id="collect_glue_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Glue Dispenser</span></div>
-            <div class="drag-item" data-id="collect_stockings" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Stockings</span></div>
-            <div class="drag-item" data-id="collect_wreath" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Wreath</span></div>
-            <div class="drag-item" data-id="collect_feast" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Feast</span></div>
-            <div class="drag-item" data-id="collect_gingerbread" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Gingerbread House</span></div>
-            <div class="drag-item" data-id="collect_samovar" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Samovar</span></div>
-            <div class="drag-item" data-id="collect_snow_machine" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Snow Machine</span></div>
-            <div class="drag-item" data-id="collect_lid_art" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Lid Art</span></div>
-            <div class="drag-item" data-id="collect_candles" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Candles</span></div>
-            <div class="drag-item" data-id="collect_gummy_beacon" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Gummy Beacon</span></div>
-            <div class="drag-item" data-id="collect_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Memory Match</span></div>
-            <div class="drag-item" data-id="collect_mega_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Mega Memory Match</span></div>
-            <div class="drag-item" data-id="collect_extreme_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Extreme Memory Match</span></div>
-            <div class="drag-item" data-id="collect_winter_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Winter Memory Match</span></div>
-            <div class="drag-item" data-id="collect_honeystorm" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Honeystorm</span></div>
-            <div class="drag-item" data-id="collect_blue_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Blue Booster</span></div>
-            <div class="drag-item" data-id="collect_red_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Red Booster</span></div>
-            <div class="drag-item" data-id="collect_mountain_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Mountain Booster</span></div>
-            <div class="drag-item" data-id="collect_sticker_stack" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sticker Stack</span></div>
-            <div class="drag-item" data-id="collect_sticker_printer" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sticker Printer</span></div>
-            <div class="drag-item" data-id="collect_sprouts" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Sprouts</span></div>
-            <div class="drag-item" data-id="kill_stump_snail" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Stump Snail</span></div>
-            <div class="drag-item" data-id="kill_king_beetle" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: King Beetle</span></div>
-            <div class="drag-item" data-id="kill_tunnel_bear" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Tunnel Bear</span></div>
-            <div class="drag-item" data-id="kill_ladybug" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Ladybug</span></div>
-            <div class="drag-item" data-id="kill_rhinobeetle" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Rhinobeetle</span></div>
-            <div class="drag-item" data-id="kill_scorpion" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Scorpion</span></div>
-            <div class="drag-item" data-id="kill_mantis" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Mantis</span></div>
-            <div class="drag-item" data-id="kill_spider" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Spider</span></div>
-            <div class="drag-item" data-id="kill_werewolf" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Werewolf</span></div>
-            <div class="drag-item" data-id="kill_coconut_crab" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Kill: Coconut Crab</span></div>
-            <div class="drag-item" data-id="mondo_buff" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Collect: Mondo Buff</span></div>
+            <div class="drag-item" data-id="gather_pine_tree" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Pine Tree</span></div>
+            <div class="drag-item" data-id="gather_sunflower" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Sunflower</span></div>
+            <div class="drag-item" data-id="gather_dandelion" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Dandelion</span></div>
+            <div class="drag-item" data-id="gather_mushroom" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mushroom</span></div>
+            <div class="drag-item" data-id="gather_blue_flower" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Blue Flower</span></div>
+            <div class="drag-item" data-id="gather_clover" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Clover</span></div>
+            <div class="drag-item" data-id="gather_strawberry" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Strawberry</span></div>
+            <div class="drag-item" data-id="gather_spider" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Spider</span></div>
+            <div class="drag-item" data-id="gather_bamboo" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Bamboo</span></div>
+            <div class="drag-item" data-id="gather_cactus" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Cactus</span></div>
+            <div class="drag-item" data-id="gather_rose" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Rose</span></div>
+            <div class="drag-item" data-id="gather_pineapple" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Pineapple</span></div>
+            <div class="drag-item" data-id="gather_pumpkin" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Pumpkin</span></div>
+            <div class="drag-item" data-id="gather_coconut" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Coconut</span></div>
+            <div class="drag-item" data-id="gather_hive_hub" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Hive Hub</span></div>
+            <div class="drag-item" data-id="gather_pepper" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Pepper</span></div>
+            <div class="drag-item" data-id="gather_mountain_top" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mountain Top</span></div>
+            <div class="drag-item" data-id="gather_stump" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Stump</span></div>
+            <div class="drag-item" data-id="collect_wind_shrine" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Wind Shrine</span></div>
+            <div class="drag-item" data-id="collect_wealth_clock" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Wealth Clock</span></div>
+            <div class="drag-item" data-id="collect_honey_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Honey Dispenser</span></div>
+            <div class="drag-item" data-id="collect_blueberry_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Blueberry Dispenser</span></div>
+            <div class="drag-item" data-id="collect_strawberry_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Strawberry Dispenser</span></div>
+            <div class="drag-item" data-id="collect_coconut_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Coconut Dispenser</span></div>
+            <div class="drag-item" data-id="collect_royal_jelly_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Royal Jelly Dispenser</span></div>
+            <div class="drag-item" data-id="collect_treat_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Treat Dispenser</span></div>
+            <div class="drag-item" data-id="collect_ant_pass_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Ant Pass Dispenser</span></div>
+            <div class="drag-item" data-id="collect_buy_ant_pass" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Buy Ant Pass</span></div>
+            <div class="drag-item" data-id="collect_robo_pass_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Robo Pass Dispenser</span></div>
+            <div class="drag-item" data-id="collect_glue_dispenser" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Glue Dispenser</span></div>
+            <div class="drag-item" data-id="collect_stockings" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Stockings</span></div>
+            <div class="drag-item" data-id="collect_wreath" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Wreath</span></div>
+            <div class="drag-item" data-id="collect_feast" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Feast</span></div>
+            <div class="drag-item" data-id="collect_gingerbread" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gingerbread House</span></div>
+            <div class="drag-item" data-id="collect_samovar" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Samovar</span></div>
+            <div class="drag-item" data-id="collect_snow_machine" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Snow Machine</span></div>
+            <div class="drag-item" data-id="collect_lid_art" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Lid Art</span></div>
+            <div class="drag-item" data-id="collect_candles" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Candles</span></div>
+            <div class="drag-item" data-id="collect_gummy_beacon" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Gummy Beacon</span></div>
+            <div class="drag-item" data-id="collect_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Memory Match</span></div>
+            <div class="drag-item" data-id="collect_mega_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mega Memory Match</span></div>
+            <div class="drag-item" data-id="collect_extreme_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Extreme Memory Match</span></div>
+            <div class="drag-item" data-id="collect_winter_memory_match" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Winter Memory Match</span></div>
+            <div class="drag-item" data-id="collect_honeystorm" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Honeystorm</span></div>
+            <div class="drag-item" data-id="collect_blue_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Blue Booster</span></div>
+            <div class="drag-item" data-id="collect_red_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Red Booster</span></div>
+            <div class="drag-item" data-id="collect_mountain_booster" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mountain Booster</span></div>
+            <div class="drag-item" data-id="collect_sticker_stack" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Sticker Stack</span></div>
+            <div class="drag-item" data-id="collect_sticker_printer" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Sticker Printer</span></div>
+            <div class="drag-item" data-id="collect_sprouts" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Sprouts</span></div>
+            <div class="drag-item" data-id="kill_stump_snail" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Stump Snail</span></div>
+            <div class="drag-item" data-id="kill_king_beetle" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">King Beetle</span></div>
+            <div class="drag-item" data-id="kill_tunnel_bear" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Tunnel Bear</span></div>
+            <div class="drag-item" data-id="kill_ladybug" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Ladybug</span></div>
+            <div class="drag-item" data-id="kill_rhinobeetle" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Rhino Beetle</span></div>
+            <div class="drag-item" data-id="kill_scorpion" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Scorpion</span></div>
+            <div class="drag-item" data-id="kill_mantis" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mantis</span></div>
+            <div class="drag-item" data-id="kill_spider" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Spider</span></div>
+            <div class="drag-item" data-id="kill_werewolf" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Werewolf</span></div>
+            <div class="drag-item" data-id="kill_coconut_crab" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Coconut Crab</span></div>
+            <div class="drag-item" data-id="mondo_buff" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Mondo</span></div>
             <div class="drag-item" data-id="stinger_hunt" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Stinger Hunt</span></div>
             <div class="drag-item" data-id="auto_field_boost" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Auto Field Boost</span></div>
             <div class="drag-item" data-id="ant_challenge" draggable="true"><span class="drag-handle">⋮⋮</span><span class="drag-text">Ant Challenge</span></div>
@@ -419,7 +444,7 @@
             if (!taskId || item.getAttribute("data-category")) return;
 
             const category = getTaskCategory(taskId);
-            const badge = getCategoryBadge(category);
+            const badge = getCategoryBadge(category, taskId);
             item.setAttribute("data-category", category);
 
             if (!item.querySelector(".category-badge")) {
@@ -630,6 +655,15 @@
         },
       ]);
       document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use 1080p virtual display");
+      buildStandardContainer(parentOther, "Detection Overlay", "", [
+        {
+          id: "ai_detection_overlay",
+          title: "Show AI detections over Roblox",
+          desc: "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.",
+          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
+      document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
       buildStandardContainer(parentOther, "Beesmas", "", [
         {
           id: "beesmas_override",
@@ -738,6 +772,15 @@
         {
           id: "auto_gifted_basic_bee_start_keybind",
           title: "Start Auto Gifted Basic Bee Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "mutation_rolling_start_keybind",
+          title: "Start Mutation Rolling Keybind",
           desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
           type: {
             name: "keybind",

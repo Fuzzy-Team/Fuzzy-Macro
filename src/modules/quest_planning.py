@@ -291,6 +291,12 @@ def quest_gather_settings(objective, field, settings, field_settings):
         resolved["goo"] = True
         resolved["goo_interval"] = 3
     if objective["kind"] == "gatherpetal":
+        # BloomsAI needs its own pattern settings. The field's turn and drift
+        # compensation belong to its normal pattern; a turned camera or disabled
+        # drift compensation breaks BloomsAI's homography and sprinkler anchor.
+        preset = (resolved.get("pattern_presets") or {}).get("blooms_ai") or {}
+        resolved.update({key: value for key, value in preset.items()
+                         if key not in ("mins", "backpack", "return")})
         resolved["shape"] = "blooms_ai"
         if settings.get("petal_quest_gather_mins", 0):
             resolved["mins"] = settings["petal_quest_gather_mins"]

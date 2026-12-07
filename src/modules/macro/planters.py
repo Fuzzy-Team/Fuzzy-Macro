@@ -3,6 +3,7 @@ import numpy as np
 import os
 import re
 import threading
+from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
@@ -23,8 +24,18 @@ def hasPlanterCountMessage(text, planter, signs):
     target = compactText(planter)
     if "planter" not in target:
         target += "planter"
-    for match in re.finditer(rf"[{re.escape(signs)}]\s*1", text):
-        if compactText(text[match.end():]).startswith(target):
+    # EasyOCR at 1x can read the sign as ~/= and the 1 as l/I, and can get one
+    # letter of the planter name wrong. Accept those without loosening the name.
+    minRatio = (len(target) - 1) / len(target)
+    for match in re.finditer(rf"[{re.escape(signs)}~=]\s*[1lI]", text):
+        after = compactText(text[match.end():])
+        #a multi-digit count ("-10") would otherwise let its last digit pose as the one allowed typo
+        if after[:1].isdigit():
+            continue
+        if after.startswith(target):
+            return True
+        candidate = after[:len(target)]
+        if candidate and SequenceMatcher(None, candidate, target).ratio() >= minRatio:
             return True
     return False
 
@@ -92,10 +103,16 @@ class PlanterMixin:
     def findPlanterInInventory(self, name, stop_event=None):
         # Always invalidate cached planter coordinates before searching
         self.planterCoords = None
+        itemName = f"{name}planter"
         for attempt in range(2):
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
                 return
-            res = self.findItemInInventory(f"{name}planter", stop_event=stop_event)
+            if attempt == 0:
+                res = self.findItemInInventory(itemName, stop_event=stop_event)
+            else:
+                # The icon template can stop matching after a game update, so the retry
+                # reads the row labels instead of repeating the same failed image scan.
+                res = self._findItemInInventoryByText(itemName, stop_event=stop_event)
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
                 return
             if res:
@@ -169,6 +186,10 @@ class PlanterMixin:
             stopInventorySearch = threading.Event()
             # Invalidate cached planter coordinates before each attempt
             self.planterCoords = None
+            # The blue text log keeps a message up for several seconds, so remember what was
+            # already there: only a max-planters message that appears after this point is
+            # about this placement.
+            blueTextBeforePlacement = self.blueTextScreen()
 
             # Search the inventory while walking to the field, but only once the cannon is
             # done: the reset and cannon walk can't share the screen with an open inventory.
@@ -260,7 +281,8 @@ class PlanterMixin:
                     break
                 # The max-planters message appears for hotbar and inventory placement,
                 # so neither path may assume the planter was placed when it shows.
-                if self.blueTextImageSearch("maxplanters", screen=blueText):
+                if (self.blueTextImageSearch("maxplanters", screen=blueText)
+                        and not self.blueTextImageSearch("maxplanters", screen=blueTextBeforePlacement)):
                     placementError = "maxplanters"
                     break
                 # Once the bar has been seen the next pass confirms it, so skip the slower text read.
@@ -273,7 +295,7 @@ class PlanterMixin:
                         placedPlanter = True
                         break
                 time.sleep(0.3)
-            if is_stopped():
+            if is_stopped() and not placedPlanter:
                 updateHourlyTime()
                 return False
             #no message or bar: the planter's own harvest prompt here also proves it was placed
@@ -282,10 +304,7 @@ class PlanterMixin:
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
                 #use glitter
-                if glitter: 
-                    if is_stopped():
-                        updateHourlyTime()
-                        return False
+                if glitter and not is_stopped():
                     self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
                 updateHourlyTime()
                 return True
@@ -589,8 +608,6 @@ class PlanterMixin:
         #set the cooldown for planters and place them
         if not self.placePlanter(planter,field, glitter): #make sure the planter was placed
             return
-        if is_stopped():
-            return
         
         if self.setdat["manual_planters_collect_full"]:
             baseGrowthTime, bonusFields, fieldGrowthBonus = planterGrowthData[planter]
@@ -607,9 +624,7 @@ class PlanterMixin:
 
         planterCompleteTime = time.time() + planterGrowthTime
 
-        if is_stopped():
-            return
-        if not (nextField and self.directPath(nextField)):
+        if not is_stopped() and not (nextField and self.directPath(nextField)):
             self.reset()
 
         return (planter, field, planterCompleteTime, gather)

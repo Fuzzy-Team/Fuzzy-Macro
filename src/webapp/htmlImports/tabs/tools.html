@@ -6,6 +6,7 @@
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
+    <div id="tools-mutation-rolling" class="tools-tab-item">Mutation Rolling (BETA)</div>
     <div id="tools-statistics" class="tools-tab-item">Statistics</div>
   </div>
 
@@ -69,6 +70,7 @@
               <span id="autoclicker_stop_hotkey" style="font-weight:600;">F3</span>.
               You can change this in Config.
             </div>
+            <div id="autoclicker_status" style="margin-top:0.65rem; font-weight:500;">Ready</div>
           </div>
         `
       );
@@ -579,6 +581,85 @@
 
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
         Requirements: stop the main macro first and keep Roblox visible. The honey limit counts what this tool spends, not your honey in-game. The tool reads each roll with OCR, so watch the first few rolls.
+      </p>
+    </div>
+  </div>
+
+  <div id="tools-mutation-rolling-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Mutation Rolling (BETA)</h2>
+      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
+        Uses Royal Jelly on a bee again and again until it gets a mutation that matches your filter or a limit is reached, then stops with the bee result left open so you can decide.
+      </p>
+      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
+        Press Start, then hover over the bee in Roblox during the 3 second countdown.
+        Start this tool with its configured hotkey:
+        <span id="mutation-rolling-start-hotkey" style="font-weight:600;">Not set</span>.
+        To stop it, use the macro stop hotkey:
+        <span id="mutation-rolling-stop-hotkey" style="font-weight:600;">F3</span>.
+        You can change this in Config.
+      </p>
+      <div class="seperator"></div>
+
+      <label>Mutations (any ticked mutation that reaches its minimum counts; blank minimum = any value; none ticked = any mutation)</label>
+      <div id="mutation-rolling-rows" style="margin-top:0.5rem; display:grid; gap:0.5rem; max-width:32rem;"></div>
+
+      <div style="margin-top:1.5rem; display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
+        <div>
+          <label for="mutation-rolling-rolls">Royal Jelly Roll Limit</label>
+          <input id="mutation-rolling-rolls" class="textbox" type="number" min="1" step="1" value="100" style="margin-top:0.5rem; width:8rem;" />
+        </div>
+        <div>
+          <label style="display:flex; align-items:center; gap:0.5rem;">
+            <input id="mutation-rolling-neon" type="checkbox" />
+            Feed Neonberries (one first, then one every 11 minutes)
+          </label>
+          <div style="margin-top:0.5rem;">
+            <label for="mutation-rolling-neon-limit">Neonberry Limit</label>
+            <input id="mutation-rolling-neon-limit" class="textbox" type="number" min="1" step="1" value="1" style="margin-top:0.5rem; width:8rem;" />
+          </div>
+        </div>
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+          <button id="mutation-rolling-start" class="purple-button" onclick="startMutationRollingTool()">Start</button>
+          <button id="mutation-rolling-stop" class="purple-button" onclick="stopMutationRollingTool()" style="display:none;">Stop</button>
+        </div>
+      </div>
+
+      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
+          <div>
+            <label>Status</label>
+            <div id="mutation-rolling-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+          </div>
+          <div>
+            <label>Bee Slot</label>
+            <div id="mutation-rolling-slot" style="margin-top:0.3rem;">Not captured</div>
+          </div>
+          <div>
+            <label>Royal Jellies Used</label>
+            <div id="mutation-rolling-count" style="margin-top:0.3rem;">0</div>
+          </div>
+          <div>
+            <label>Neonberries Fed</label>
+            <div id="mutation-rolling-neonberries" style="margin-top:0.3rem;">0</div>
+          </div>
+          <div>
+            <label>Last Mutation</label>
+            <div id="mutation-rolling-mutation" style="margin-top:0.3rem;">None</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem;">
+          <label>Message</label>
+          <div id="mutation-rolling-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+        </div>
+        <div style="margin-top:1rem;">
+          <label>Last OCR Read</label>
+          <div id="mutation-rolling-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
+        </div>
+      </div>
+
+      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
+        Requirements: stop the main macro first, keep Roblox visible, and keep Auto-Jelly disabled in-game. The tool stops if it can't read a result or the Roblox window changes. It never rolls again after an unreadable result. It reads results with OCR, so watch the first few rolls.
       </p>
     </div>
   </div>
