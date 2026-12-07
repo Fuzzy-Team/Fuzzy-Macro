@@ -424,6 +424,11 @@ async function refreshToolStopHotkey() {
       ssaRollerStopHotkey.textContent = stopKey;
     }
 
+    const serverHopStopHotkey = document.getElementById("server-hop-stop-hotkey");
+    if (serverHopStopHotkey) {
+      serverHopStopHotkey.textContent = stopKey;
+    }
+
     const mutationRollingStopHotkey = document.getElementById("mutation-rolling-stop-hotkey");
     if (mutationRollingStopHotkey) {
       mutationRollingStopHotkey.textContent = stopKey;
@@ -514,6 +519,10 @@ async function syncToolSessionState() {
 
     if (result?.status?.ssa_roller) {
       renderSsaRollerStatus(result.status.ssa_roller);
+    }
+
+    if (result?.status?.server_hop) {
+      renderServerHopStatus(result.status.server_hop);
     }
 
     if (result?.status?.mutation_rolling) {
@@ -1048,6 +1057,188 @@ function initializeMutationRollingTool() {
   refreshMutationRollingStatus();
 }
 
+const SERVER_HOP_DEFAULTS = { target: "low", auto: false, max_hops: 0, stop_at_night: true };
+//cursors of the pages before the one on screen, so Previous never depends on the API's own back cursor
+//pages already fetched stay in pages, since Roblox allows only a few list requests a minute; only Refresh asks again
+const serverHopList = { cursors: [], cursor: null, next: null, loaded: false, busy: false, pages: new Map() };
+
+function getServerHopConfig() {
+  return {
+    target: document.getElementById("server-hop-target").value,
+    auto: document.getElementById("server-hop-auto").checked,
+    max_hops: Math.max(0, Math.min(1000, parseInt(document.getElementById("server-hop-max-hops").value, 10) || 0)),
+    stop_at_night: document.getElementById("server-hop-stop-at-night").checked,
+  };
+}
+
+function saveServerHopSettings() {
+  if (!window.eel) return;
+  eel.saveProfileSetting("server_hop_settings", getServerHopConfig())().catch((error) => {
+    console.error("Failed to save Server Hop settings:", error);
+  });
+}
+
+async function restoreServerHopSettings() {
+  let saved = {};
+  try {
+    saved = (await loadAllSettings()).server_hop_settings || {};
+  } catch (error) {
+    console.error("Failed to load Server Hop settings:", error);
+  }
+  const config = { ...SERVER_HOP_DEFAULTS, ...saved };
+  document.getElementById("server-hop-target").value = config.target === "high" ? "high" : "low";
+  document.getElementById("server-hop-auto").checked = !!config.auto;
+  document.getElementById("server-hop-max-hops").value = config.max_hops;
+  document.getElementById("server-hop-stop-at-night").checked = config.stop_at_night !== false;
+  updateServerHopControls();
+}
+
+function updateServerHopControls() {
+  const auto = document.getElementById("server-hop-auto").checked;
+  document.getElementById("server-hop-start").textContent = auto ? "Start Hopping" : "Hop";
+  document.getElementById("server-hop-max-hops").disabled = !auto;
+  document.getElementById("server-hop-stop-at-night").disabled = !auto;
+}
+
+function renderServerHopStatus(status) {
+  if (!status) return;
+  const set = (id, text) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = text;
+  };
+  set("server-hop-state", status.state || "idle");
+  set("server-hop-hops", status.hops ?? 0);
+  set("server-hop-tried", status.tried ?? 0);
+  set("server-hop-message", status.message || "Ready");
+
+  const startButton = document.getElementById("server-hop-start");
+  const stopButton = document.getElementById("server-hop-stop");
+  if (startButton) startButton.style.display = status.running ? "none" : "";
+  if (stopButton) stopButton.style.display = status.running ? "" : "none";
+}
+
+async function refreshServerHopStatus() {
+  if (!window.eel || typeof eel.getServerHopStatus !== "function") return;
+  try {
+    renderServerHopStatus(await eel.getServerHopStatus()());
+  } catch (error) {
+    console.error("Failed to refresh Server Hop status:", error);
+  }
+}
+
+async function startServerHopTool() {
+  if (!window.eel || typeof eel.startServerHopTool !== "function") return;
+  try {
+    const result = await eel.startServerHopTool(getServerHopConfig())();
+    const message = document.getElementById("server-hop-message");
+    if (message && result && result.message) message.textContent = result.message;
+    await refreshServerHopStatus();
+  } catch (error) {
+    console.error("Failed to start Server Hop tool:", error);
+  }
+}
+
+async function stopServerHopTool() {
+  if (!window.eel || typeof eel.stopServerHopTool !== "function") return;
+  try {
+    await eel.stopServerHopTool()();
+    await refreshServerHopStatus();
+  } catch (error) {
+    console.error("Failed to stop Server Hop tool:", error);
+  }
+}
+
+function renderServerHopList(page) {
+  const body = document.getElementById("server-hop-list");
+  body.replaceChildren();
+  for (const server of page.servers) {
+    const row = body.insertRow();
+    row.insertCell().textContent = server.id.slice(0, 8);
+    row.insertCell().textContent = `${server.playing ?? "?"}/${server.max_players ?? "?"}`;
+    row.insertCell().textContent = server.ping == null ? "?" : `${Math.round(server.ping)} ms`;
+    row.insertCell().textContent = server.full ? "Full" : "Joinable";
+  }
+  const pageNumber = serverHopList.cursors.length + 1;
+  document.getElementById("server-hop-list-info").textContent = page.servers.length
+    ? `Page ${pageNumber}, ${page.servers.length} servers, loaded ${new Date(page.fetched_at * 1000).toLocaleTimeString()}`
+    : "No servers with room right now";
+}
+
+//cursor is the page to load; the stack of earlier pages is changed by the caller only after the page arrives
+async function loadServerHopPage(cursor, cursors, force = false) {
+  if (!window.eel || typeof eel.getServerHopPage !== "function" || serverHopList.busy) return;
+  serverHopList.busy = true;
+  const info = document.getElementById("server-hop-list-info");
+  const targetSelect = document.getElementById("server-hop-target");
+  const buttons = ["server-hop-refresh", "server-hop-prev", "server-hop-next"].map((id) => document.getElementById(id));
+  buttons.forEach((button) => (button.disabled = true));
+  targetSelect.disabled = true;
+  info.textContent = "Loading...";
+  try {
+    let page = force ? null : serverHopList.pages.get(cursor);
+    if (!page) {
+      page = await eel.getServerHopPage(targetSelect.value, cursor)();
+      if (!page.ok) {
+        info.textContent = page.message;
+        return;
+      }
+      serverHopList.pages.set(cursor, page);
+    }
+    serverHopList.cursors = cursors;
+    serverHopList.cursor = cursor;
+    serverHopList.next = page.next || null;
+    serverHopList.loaded = true;
+    renderServerHopList(page);
+  } catch (error) {
+    console.error("Failed to load the server list:", error);
+    info.textContent = "Could not load the server list.";
+  } finally {
+    serverHopList.busy = false;
+    targetSelect.disabled = false;
+    document.getElementById("server-hop-refresh").disabled = false;
+    document.getElementById("server-hop-prev").disabled = !serverHopList.cursors.length;
+    document.getElementById("server-hop-next").disabled = !serverHopList.next;
+  }
+}
+
+//Refresh reloads the page on screen, or the first page when nothing has loaded yet
+function refreshServerHopList() {
+  return loadServerHopPage(serverHopList.cursor, serverHopList.cursors, true);
+}
+
+function serverHopListPage(direction) {
+  if (direction > 0) {
+    return loadServerHopPage(serverHopList.next, [...serverHopList.cursors, serverHopList.cursor]);
+  }
+  const cursors = serverHopList.cursors.slice(0, -1);
+  return loadServerHopPage(serverHopList.cursors[serverHopList.cursors.length - 1], cursors);
+}
+
+function resetServerHopList() {
+  Object.assign(serverHopList, { cursors: [], cursor: null, next: null, loaded: false });
+  serverHopList.pages.clear();
+  document.getElementById("server-hop-list").replaceChildren();
+  return refreshServerHopList();
+}
+
+function initializeServerHopTool() {
+  const panel = document.getElementById("tools-server-hop-tab");
+  if (!panel || panel.dataset.ready) return;
+  panel.dataset.ready = "1";
+  restoreServerHopSettings();
+  panel.addEventListener("change", (event) => {
+    updateServerHopControls();
+    saveServerHopSettings();
+    //the list is ordered by the chosen target, so a new target starts at page one
+    if (event.target.id === "server-hop-target") resetServerHopList();
+  });
+  //the first look at the list waits for the tab, since Roblox limits how often it can be fetched
+  document.getElementById("tools-server-hop").addEventListener("click", () => {
+    if (!serverHopList.loaded) refreshServerHopList();
+  });
+  refreshServerHopStatus();
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
@@ -1146,6 +1337,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
   ["tools-mutation-rolling-tab", refreshMutationRollingStatus],
+  ["tools-server-hop-tab", refreshServerHopStatus],
 ];
 const toolStatusTimers = {};
 
@@ -1172,6 +1364,7 @@ async function loadTools() {
   initializeAutoGiftedBasicBeeTool();
   initializeSsaRollerTool();
   initializeMutationRollingTool();
+  initializeServerHopTool();
   initializeHotbarBuffTool();
 
   switchToolsTab(

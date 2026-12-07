@@ -22,6 +22,7 @@ import plistlib
 import platform
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
+from modules.submacros.serverHop import ServerHopRunner, fetch_server_page
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
@@ -216,6 +217,28 @@ def _handle_mutation_roller_event(event_name, payload=None):
 
 
 _mutation_roller_runner = MutationRollerRunner(event_callback=_handle_mutation_roller_event)
+
+
+def _handle_server_hop_event(event_name, payload=None):
+    payload = payload or {}
+    if event_name == "started":
+        _set_tool_presence("tool_server_hop")
+        _send_tool_webhook("Tool Started", "Server Hop started.", "purple")
+        return
+    if event_name != "finished":
+        return
+    result = payload.get("result", "")
+    message = f"Server Hop: {payload.get('message', 'Finished.')}"
+    _clear_tool_presence("tool_server_hop")
+    if result == "success":
+        _send_tool_webhook("Tool Completed", message, "bright green", "screen")
+    elif result == "stopped":
+        _send_tool_webhook("Tool Stopped", message, "orange")
+    else:
+        _send_tool_webhook("Tool Error", message, "red")
+
+
+_server_hop_runner = ServerHopRunner(event_callback=_handle_server_hop_event)
 
 
 class AutoClickerRunner:
@@ -1327,6 +1350,23 @@ def getMutationRollingStatus():
     return _mutation_roller_runner.get_status()
 
 @eel.expose
+def startServerHopTool(config=None):
+    return _server_hop_runner.start(config, getRunState())
+
+@eel.expose
+def stopServerHopTool():
+    return _server_hop_runner.stop()
+
+@eel.expose
+def getServerHopStatus():
+    return _server_hop_runner.get_status()
+
+@eel.expose
+def getServerHopPage(target="low", cursor=None):
+    """One page of the public server list. The web request runs on a thread so it can't stall the GUI."""
+    return gevent.get_hub().threadpool.apply(fetch_server_page, (target if target in ("low", "high") else "low", cursor))
+
+@eel.expose
 def startHotbarBuffTool():
     result = _hotbar_buff_runner.start(getRunState())
     if result.get("ok"):
@@ -1359,7 +1399,7 @@ def isKeybindRecording():
 
 @eel.expose
 def isAnyToolRunning():
-    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _hotbar_buff_runner.is_active()
+    return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _mutation_roller_runner.is_active() or _server_hop_runner.is_active() or _hotbar_buff_runner.is_active()
 
 @eel.expose
 def stopAllTools():
@@ -1368,6 +1408,7 @@ def stopAllTools():
         "auto_gifted_basic_bee": stopAutoGiftedBasicBeeTool(),
         "ssa_roller": stopSsaRollerTool(),
         "mutation_rolling": stopMutationRollingTool(),
+        "server_hop": stopServerHopTool(),
         "hotbar_buff": stopHotbarBuffTool(),
     }
     return {"ok": True, "results": results}
@@ -1387,6 +1428,7 @@ def syncToolSession(session_id):
                 "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
                 "ssa_roller": getSsaRollerStatus(),
                 "mutation_rolling": getMutationRollingStatus(),
+                "server_hop": getServerHopStatus(),
                 "hotbar_buff": getHotbarBuffStatus(),
             },
         }
@@ -1408,6 +1450,7 @@ def syncToolSession(session_id):
             "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
             "ssa_roller": getSsaRollerStatus(),
             "mutation_rolling": getMutationRollingStatus(),
+            "server_hop": getServerHopStatus(),
             "hotbar_buff": getHotbarBuffStatus(),
         },
     }

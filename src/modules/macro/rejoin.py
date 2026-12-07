@@ -4,6 +4,7 @@ import random
 import sys
 import threading
 import requests
+import time as systemTime
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
@@ -21,6 +22,46 @@ from modules.macro.game_data import (
 from modules.screen.color_check import percent_pixels_similar_to_color
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot
+
+
+class ServerListRateLimited(requests.RequestException):
+    """The server list API answered 429. retryAfter is how many seconds to wait."""
+
+    def __init__(self, retryAfter):
+        super().__init__(f"Roblox is rate limiting the server list; try again in {retryAfter}s")
+        self.retryAfter = retryAfter
+
+
+# The server list allows only a few requests per minute, so a 429 blocks every caller until it ends.
+_serverListBlockedUntil = 0.0
+
+
+def fetchPublicServers(placeId, sortOrder=1, cursor=None, limit=100):
+    """One page of public servers that still have room. sortOrder 1 lists the fewest players first,
+    2 the most. Returns (rows, nextCursor, previousCursor)."""
+    global _serverListBlockedUntil
+    wait = _serverListBlockedUntil - systemTime.time()
+    if wait > 0:
+        raise ServerListRateLimited(int(wait) + 1)
+    params = {"sortOrder": sortOrder, "excludeFullGames": "true", "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    response = requests.get(f"https://games.roblox.com/v1/games/{placeId}/servers/0", params=params, timeout=10)
+    if response.status_code == 429:
+        try:
+            retryAfter = max(1, int(float(response.headers.get("Retry-After", 60))))
+        except ValueError:
+            retryAfter = 60
+        _serverListBlockedUntil = systemTime.time() + retryAfter
+        raise ServerListRateLimited(retryAfter)
+    response.raise_for_status()
+    body = response.json()
+    rows = [row for row in body["data"] if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]]
+    return rows, body.get("nextPageCursor"), body.get("previousPageCursor")
+
+
+def publicServerLink(placeId, serverId):
+    return f"roblox://placeId={placeId}&gameInstanceId={serverId}"
 
 
 class RejoinMixin:
@@ -129,16 +170,9 @@ class RejoinMixin:
         if not self._publicServerIds or self._publicJoinAttempts >= 15:
             self._publicServerIds = []
             try:
-                response = requests.get(
-                    f"https://games.roblox.com/v1/games/{placeId}/servers/0?sortOrder=1&excludeFullGames=true&limit=100",
-                    timeout=10,
-                )
-                response.raise_for_status()
-                rows = response.json()["data"]
+                rows = fetchPublicServers(placeId)[0]
                 self._publicServerIds = list(dict.fromkeys(
-                    row["id"] for row in rows
-                    if isinstance(row, dict) and isinstance(row.get("id"), str)
-                    and row["id"] and row["id"] not in self._publicRecentServers
+                    row["id"] for row in rows if row["id"] not in self._publicRecentServers
                 ))
                 if not self._publicServerIds:
                     raise ValueError("No unused public servers returned")
@@ -155,7 +189,7 @@ class RejoinMixin:
         self._publicRecentServers = self._publicRecentServers[-5:]
         self._publicJoinAttempts += 1
         self._publicFetchFailures = 0
-        return f"roblox://placeId={placeId}&gameInstanceId={serverId}"
+        return publicServerLink(placeId, serverId)
 
     def _privateServerDeeplink(self, placeId, privateServerLink):
         """Convert Roblox private and share links into a Roblox deeplink."""

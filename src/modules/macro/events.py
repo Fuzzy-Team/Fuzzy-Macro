@@ -71,6 +71,20 @@ from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, loc
 from modules.screen.screenshot import mssScreenshotNP
 
 
+def skyShowsNight(win, press):
+    """Look at the sky from spawn with one PageDown and five zoom-out taps. press(key) taps a key."""
+    press("pagedown")
+    for _ in range(5):
+        press("o")
+        time.sleep(0.03)
+    sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
+    sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
+    isNight = vicious_bitmap_matches(sky, "nightvic", 25)
+    if isNight:
+        press("pageup")
+    return isNight
+
+
 # The buff row sits inside the top 100px of the window.
 # The buff must stay unseen for 16 seconds (one background tick per second) before it can ping again.
 BUFF_BAND_HEIGHT = 100
@@ -203,19 +217,8 @@ class EventDetectionMixin:
 
     def viciousSkyIsNight(self):
         """Check the sky at spawn without resetting or claiming a hive."""
-        win = self.robloxWindow
         self.ensure_shift_lock_off(reason="Vic Hop sky check")
-        # Check the sky with one PageDown and five zoom-out taps.
-        self.keyboard.press("pagedown")
-        for _ in range(5):
-            self.keyboard.press("o")
-            time.sleep(0.03)
-        sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
-        sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
-        isNight = vicious_bitmap_matches(sky, "nightvic", 25)
-        if isNight:
-            self.keyboard.press("pageup")
-        return isNight
+        return skyShowsNight(self.robloxWindow, self.keyboard.press)
 
     #ported from Natro's nm_confirmNight. Shaded grass beside a wall can look like night to detectNight,
     #so before a night task, reset and look down at the open ground in front of the hive

@@ -7,6 +7,7 @@
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
     <div id="tools-mutation-rolling" class="tools-tab-item">Mutation Rolling (BETA)</div>
+    <div id="tools-server-hop" class="tools-tab-item">Server Hop</div>
   </div>
 
   <div id="tools-autoclicker-tab" class="sub-tab-panel active">
@@ -659,6 +660,92 @@
 
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
         Requirements: stop the main macro first, keep Roblox visible, and keep Auto-Jelly disabled in-game. The tool stops if it can't read a result or the Roblox window changes. It never rolls again after an unreadable result. It reads results with OCR, so watch the first few rolls.
+      </p>
+    </div>
+  </div>
+
+  <div id="tools-server-hop-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Server Hop</h2>
+      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
+        Joins a public Bee Swarm server that still has room: the one with the fewest players, or the fullest one you can still get into.
+        Servers that are already full are never picked, and a server is only tried once per run.
+        To stop, use the macro stop hotkey:
+        <span id="server-hop-stop-hotkey" style="font-weight:600;">F3</span>.
+      </p>
+      <div class="seperator"></div>
+
+      <div style="display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
+        <div>
+          <label for="server-hop-target">Join</label>
+          <select id="server-hop-target" class="textbox bond-calc-select" style="margin-top:0.5rem;">
+            <option value="low">Low population</option>
+            <option value="high">High population (still joinable)</option>
+          </select>
+        </div>
+        <label style="display:flex; align-items:center; gap:0.5rem;">
+          <input id="server-hop-auto" type="checkbox" />
+          Keep hopping
+        </label>
+        <div>
+          <label for="server-hop-max-hops">Max Hops (0 = no limit)</label>
+          <input id="server-hop-max-hops" class="textbox" type="number" min="0" max="1000" step="1" value="0" style="margin-top:0.5rem; width:8rem;" />
+        </div>
+        <label style="display:flex; align-items:center; gap:0.5rem;">
+          <input id="server-hop-stop-at-night" type="checkbox" checked />
+          Stop at night
+        </label>
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+          <button id="server-hop-start" class="purple-button" onclick="startServerHopTool()">Hop</button>
+          <button id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;">Stop</button>
+        </div>
+      </div>
+
+      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
+          <div>
+            <label>Status</label>
+            <div id="server-hop-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+          </div>
+          <div>
+            <label>Hops</label>
+            <div id="server-hop-hops" style="margin-top:0.3rem;">0</div>
+          </div>
+          <div>
+            <label>Servers Tried</label>
+            <div id="server-hop-tried" style="margin-top:0.3rem;">0</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem;">
+          <label>Message</label>
+          <div id="server-hop-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+        </div>
+      </div>
+
+      <div style="margin-top:1.5rem; display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center;">
+        <button id="server-hop-refresh" class="purple-button" onclick="refreshServerHopList()">Refresh</button>
+        <button id="server-hop-prev" class="purple-button" onclick="serverHopListPage(-1)" disabled>Previous</button>
+        <button id="server-hop-next" class="purple-button" onclick="serverHopListPage(1)" disabled>Next</button>
+        <span id="server-hop-list-info" style="opacity:0.75;">Not loaded</span>
+      </div>
+      <div class="bond-calc-table-wrap">
+        <table class="bond-calc-table" style="min-width:0;">
+          <thead>
+            <tr>
+              <th>Server</th>
+              <th>Players</th>
+              <th>Ping</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody id="server-hop-list"></tbody>
+        </table>
+      </div>
+
+      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
+        Requirements: stop the main macro first and keep Roblox visible. Roblox only allows a few server list requests a minute, so Refresh may ask you to wait.
+        The list is a snapshot: a server can fill up before you reach it, and a join that fails is skipped.
+        Stop at night checks the sky in each server you hop to when Keep hopping is on.
       </p>
     </div>
   </div>
