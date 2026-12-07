@@ -1656,12 +1656,6 @@ select:focus {
   color: #121212;
 }
 
-/* Neither header chip colour is used by a task chip (gather/collect/kill/quest/badge/special). */
-.priority-lock-header[data-lock-group="quest"] .category-badge {
-  background: #00bcd4;
-  color: #121212;
-}
-
 .priority-lock-header[data-lock-group="planter"] .category-badge {
   background: #9b59b6;
   color: #fff;
@@ -1682,7 +1676,7 @@ select:focus {
 }
 
 .drag-item[data-category="quest"] .category-badge {
-  background: #fee75c;
+  background: #00bcd4;
 }
 
 .drag-item[data-category="badge"] .category-badge {
