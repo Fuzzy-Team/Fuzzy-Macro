@@ -48,11 +48,12 @@ def uncheckGridView(window):
     except FileNotFoundError:
         return False
     top = window.my + 120
-    res = locateImageOnScreen(box, window.mx, top, 320, 200, 0.75)
+    res = locateImageOnScreen(box, window.mx, top, 320, 200, 0.75, return_scale=True)
     if not res:
         return False
     multi = window.multi
     height, width = box.shape[:2]
+    height, width = int(height * res[2]), int(width * res[2])  # the match may be a scaled copy of the template
     mouse.moveTo(window.mx + (res[1][0] + width // 2) // multi, top + (res[1][1] + height // 2) // multi)
     time.sleep(0.1)
     mouse.moveBy(1, 1)

@@ -236,9 +236,9 @@ class AutoGiftedBasicBeeRunner:
             mouse.click()
             click_inventory_button()
             time.sleep(0.3)
-            uncheckGridView(self._roblox_window)
             self._inventory_open = True
             self._scroll_steps = None
+            uncheckGridView(self._roblox_window)
         else:
             click_inventory_button()
             self._inventory_open = False
