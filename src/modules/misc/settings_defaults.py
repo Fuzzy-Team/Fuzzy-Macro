@@ -291,6 +291,11 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'coconut_dispenser': False,
  'mondo_buff_loot': True,
  'mondo_buff_hop': False,
+ 'mondo_hop_role': 'main',
+ 'vic_hop_role': 'main',
+ 'vic_join_new_battles': True,
+ 'vic_join_in_progress_battles': True,
+ 'vic_search_while_linked': True,
  'mondo_collect_token': False,
  'mondo_loot_times': 1,
  'honeystorm': False,
@@ -788,6 +793,10 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_planter_planter_of_plenty_field_coconut': True}
 
 DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
+ 'link_mode': 'off',
+ 'link_host_address': '',
+ 'link_port': 47815,
+ 'link_key': '',
  'beesmas_override': False,
  'hive_number': 1,
  'hive_exclude_slot': [],

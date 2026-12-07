@@ -6,6 +6,7 @@
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
+    <div id="tools-macro-link" class="tools-tab-item">Macro Link</div>
   </div>
 
   <div id="tools-autoclicker-tab" class="sub-tab-panel active">
@@ -579,6 +580,94 @@
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
         Requirements: stop the main macro first and keep Roblox visible. The honey limit counts what this tool spends, not your honey in-game. The tool reads each roll with OCR, so watch the first few rolls.
       </p>
+    </div>
+  </div>
+
+  <div id="tools-macro-link-tab" class="sub-tab-panel">
+    <script>
+      const macroLinkParent = document.getElementById("tools-macro-link-tab");
+      const saveMacroLinkTriggerFunction = "saveSetting(this, 'general').then((ok) => ok && applyMacroLink())";
+      buildStandardContainer(macroLinkParent, "Macro Link", "Link macros on your local network so they can share Vic Hop and Mondo hop work. One macro hosts, the others join it with the host's address and key. Nothing is sent over the Internet.", [
+        {
+          id: "link_mode",
+          title: "Link",
+          desc: "Off keeps this macro on its own. Host lets other macros on your network join this one. Join connects to a host.",
+          type: { name: "dropdown", data: [{ label: "Off", value: "off" }, { label: "Host", value: "host" }, { label: "Join", value: "join" }], triggerFunction: saveMacroLinkTriggerFunction },
+        },
+        {
+          id: "link_host_address",
+          title: "Host Address",
+          desc: "Join only. The address shown on the host's Macro Link page, for example 192.168.1.20:47815.",
+          type: { name: "textbox", inputType: "string", length: 13, triggerFunction: saveMacroLinkTriggerFunction },
+        },
+        {
+          id: "link_key",
+          title: "Key",
+          desc: "Every linked macro must use the same key. The host makes one if this is empty; copy it to the macros that join.",
+          type: { name: "textbox", inputType: "string", length: 13, triggerFunction: saveMacroLinkTriggerFunction },
+        },
+        {
+          id: "link_port",
+          title: "Port",
+          desc: "Network port the host listens on. Only change it if another app already uses 47815.",
+          type: { name: "textbox", inputType: "int", inputLimit: 5, triggerFunction: saveMacroLinkTriggerFunction },
+        },
+      ]);
+      buildStandardContainer(macroLinkParent, "Linked Roles", "Roles only apply while this macro is linked to another running macro. On its own, each mode works as usual.", [
+        {
+          id: "vic_hop_role",
+          title: "Vic Hop Role",
+          desc: "Both roles hop servers to find Vicious Bees. A Searcher sends each bee it finds to a Main and moves on; a Main fights them.<br>A Searcher fights the bee itself when no Main is running or the server is unknown.",
+          type: { name: "dropdown", data: [{ label: "Main", value: "main" }, { label: "Searcher", value: "searcher" }], triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_search_while_linked",
+          title: "Main: Search Servers Too",
+          desc: "On: a Main claims a hive and searches servers like normal between battles. Off: it waits in its server for a Searcher to find a bee.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_join_new_battles",
+          title: "Main: Join New Battles",
+          desc: "Join a Vicious Bee a Searcher found that no linked macro is fighting yet.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_join_in_progress_battles",
+          title: "Main: Join In-Progress Battles",
+          desc: "Also join a Vicious Bee another linked macro is already fighting, to help finish it.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "mondo_hop_role",
+          title: "Mondo Hop Role",
+          desc: "Needs 'Hop Servers For More Mondos'. A Searcher tells the Mains which servers have a Mondo Chick and helps kill it, but leaves the loot. A Main joins those servers first and loots.",
+          type: { name: "dropdown", data: [{ label: "Main", value: "main" }, { label: "Searcher", value: "searcher" }], triggerFunction: saveProfileTriggerFunction },
+        },
+      ]);
+    </script>
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Linked Macros</h2>
+      <p id="macro-link-state" aria-live="polite" style="font-weight:500; font-size:1rem;">Off</p>
+      <p id="macro-link-addresses" class="d-none" style="font-size:0.95rem; opacity:0.85; margin-top:0.25rem;"></p>
+      <div class="seperator"></div>
+      <div class="macro-link-table-wrap">
+        <table class="w-100 macro-link-table" aria-label="Linked macros and their counts this session">
+          <thead><tr>
+            <th scope="col">Macro</th>
+            <th scope="col">Roles</th>
+            <th scope="col">Status</th>
+            <th scope="col">Servers</th>
+            <th scope="col">Nights</th>
+            <th scope="col">Vics found</th>
+            <th scope="col">Vics killed</th>
+            <th scope="col">Mondos killed</th>
+          </tr></thead>
+          <tbody id="macro-link-peers"></tbody>
+        </table>
+      </div>
+      <p style="font-weight:600; font-size:1rem; margin: 1rem 0 0.5rem;">Recent activity</p>
+      <ul id="macro-link-activity" style="margin:0; padding-left:1.2rem; font-size:0.95rem; opacity:0.85;"></ul>
     </div>
   </div>
 </div>

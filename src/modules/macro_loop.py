@@ -144,10 +144,10 @@ def canClaimTimedBearQuest(name):
     
 # (set_enabled moved into RichPresenceManager class)
 #controller for the macro
-def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, link=None):
     from modules.screen.virtual_display import DisplayError
     try:
-        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
+        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, link)
     except DisplayError as error:
         run.value = 0
         from modules.controls.keyboard import keyboard
@@ -170,7 +170,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         logger.webhook("1080p Display Error", str(error), "red", ping_category="ping_critical_errors")
 
 
-def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, link=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
@@ -179,7 +179,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
     import modules.macro as macroModule
-    macro = macroModule.macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, skipServer)
+    macro = macroModule.macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, skipServer, link)
     altHostAuthorized = (
         macro.setdat.get("macro_mode", "normal") != "alt"
         or bool(macro.setdat.get("alt_mode_field_pending", False))

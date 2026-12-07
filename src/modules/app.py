@@ -82,9 +82,15 @@ def runApp(macroTarget):
     standbyState.active = False
     standbyState.deadline = 0.0
     pin_requests = manager.Queue()  # Shared queue for pin requests
+    # Macro Link: the node in this process talks to the network; the macro reads and writes these queues.
+    from modules.misc.macro_link import Node as MacroLinkNode
+    linkToMacro = manager.Queue()
+    linkFromMacro = manager.Queue()
+    macroLink = MacroLinkNode(linkToMacro, linkFromMacro)
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.setMacroLink(macroLink)
 
     disconnectCooldownUntil = 0
     disconnectDetected = False
@@ -92,6 +98,7 @@ def runApp(macroTarget):
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
     settingsManager.initializeMacroProfile()
+    gui.applyMacroLink()
 
     #convert ahk pattern
     patterns_dir = settingsManager.getPatternsDir()
@@ -170,6 +177,10 @@ def runApp(macroTarget):
     def onExit():
         stopStandbyKeepAwake()
         try:
+            macroLink.stop()
+        except Exception as e:
+            print(f"Error stopping Macro Link: {e!r}")
+        try:
             # let the macro process see the stop and clean up before stopApp ends it
             run.value = 0
         except Exception:
@@ -231,7 +242,7 @@ def runApp(macroTarget):
         releaseInputsSafely()
     
     def startMacroProcess():
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, (linkToMacro, linkFromMacro)), daemon=True)
         proc.start()
         return proc
 

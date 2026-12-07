@@ -462,7 +462,10 @@ class MacroProfileStore:
         from modules.quest_planning import FIELDS, OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
 
         choices = {"quest_scheduling": ("quest giver priority", "optimize quest completion"),
-                   "quest_progress_check_mode": ("interval", "every iteration")}
+                   "quest_progress_check_mode": ("interval", "every iteration"),
+                   "link_mode": ("off", "host", "join"),
+                   "vic_hop_role": ("main", "searcher"),
+                   "mondo_hop_role": ("main", "searcher")}
         if setting in choices and value not in choices[setting]:
             raise MacroProfileValidationError(setting, "choose one of the listed options")
         if setting == "cooldown_field" and value not in ("none", *FIELDS):
@@ -497,6 +500,10 @@ class MacroProfileStore:
             if property_name == "backpack" and number > 100:
                 raise MacroProfileValidationError(setting, "must be between 1 and 100, or Auto")
 
+        if setting == "link_port":
+            port = _as_int(value, 0)
+            if not 1024 <= port <= 65535:
+                raise MacroProfileValidationError(setting, "must be between 1024 and 65535")
         if setting in ("max_cannon_attempts", "cannon_hive_resync_attempts"):
             if not isinstance(value, int) or isinstance(value, bool):
                 raise MacroProfileValidationError(setting, "expected int")

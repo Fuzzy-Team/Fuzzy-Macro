@@ -95,6 +95,8 @@ class RejoinMixin:
     def _publicServerDeeplink(self, placeId):
         """Consume random Bee Swarm instance IDs, keeping the last five out."""
         plainLink = f"roblox://placeID={placeId}"
+        # Only a server picked from the list has a known ID; a plain join's server stays unknown.
+        self.currentServerId = None
         if str(placeId) != str(MAIN_GAME_PLACE_ID):
             return plainLink
         if not hasattr(self, "_publicServerIds"):
@@ -131,6 +133,7 @@ class RejoinMixin:
         self._publicRecentServers = self._publicRecentServers[-5:]
         self._publicJoinAttempts += 1
         self._publicFetchFailures = 0
+        self.currentServerId = serverId
         return f"roblox://placeId={placeId}&gameInstanceId={serverId}"
 
     def _privateServerDeeplink(self, placeId, privateServerLink):
@@ -199,14 +202,15 @@ class RejoinMixin:
         self.clear_task_status()
         return result
 
-    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, keepOpen = False, allowPublicFallback = True):
+    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, keepOpen = False, allowPublicFallback = True, instanceId = None):
+        """instanceId joins that public server (one a linked macro reported) instead of a random one."""
         try:
-            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback)
+            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback, instanceId)
         except BaseException:
             self._finish_rejoin(False)
             raise
 
-    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback):
+    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback, instanceId=None):
         if self.skipServer is not None:
             self.skipServer.value = 0
         self.canDetectNight = False
@@ -214,6 +218,9 @@ class RejoinMixin:
         self.location = "spawn"
         self.cannonFromHive = False
         placeId = str(placeId or MAIN_GAME_PLACE_ID)
+        if instanceId:
+            usePrivateServer = False
+        self.currentServerId = None
         privateServerLinks = self._getRejoinServerLinks(usePrivateServer)
         self.logger.webhook("",rejoinMsg, "dark brown")
         self.set_task_status("rejoining", activity="rejoining")
@@ -243,7 +250,8 @@ class RejoinMixin:
             privateAttempts = 5
         attempts = [server for server in privateServerLinks for _ in range(privateAttempts)]
         if allowPublicFallback or not privateServerLinks:
-            attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
+            # A reported battle only lasts a few minutes, so a server that won't take us is given up quickly.
+            attempts.extend([("public", "")] * (2 if instanceId else 5 if privateServerLinks else 10))
         firstPublicAttempt = len(privateServerLinks) * privateAttempts
         invalidServerLinks = set()
         launchedAttempts = 0
@@ -276,6 +284,9 @@ class RejoinMixin:
                     invalidServerLinks.add(psLink)
                     self.logger.webhook("", f"Invalid {serverKey.replace('_', ' ')}; trying the next server.", "red", "screen", ping_category="ping_critical_errors")
                     continue
+            elif instanceId:
+                deeplink = f"roblox://placeId={placeId}&gameInstanceId={instanceId}"
+                self.currentServerId = instanceId
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
             if is_stopped():
@@ -488,13 +499,16 @@ class RejoinMixin:
 
             self.startDetect()
             if nightOnly:
-                self.recordVicStat("servers")
+                # A join sent by Macro Link is not a hop, so it doesn't count as a searched server.
+                if not instanceId:
+                    self.recordVicStat("servers")
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
                 if not self.viciousSkyIsNight():
                     self.logger.webhook("Vic Hop", "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
-                self.recordVicStat("nights")
+                if not instanceId:
+                    self.recordVicStat("nights")
                 self.logger.webhook("Vic Hop", "Night detected, claiming a hive", "dark brown", "screen")
             if not claimHive:
                 mouse.click()

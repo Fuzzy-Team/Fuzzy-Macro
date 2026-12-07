@@ -943,6 +943,90 @@ function switchHotbarBuffToolSlot(slot) {
   panel.classList.add("active");
 }
 
+//restart Macro Link after one of its settings is saved, then show the new state
+async function applyMacroLink() {
+  renderMacroLinkStatus(await eel.applyMacroLinkSettings()());
+  loadInputs(await loadAllSettings());
+}
+
+async function refreshMacroLinkStatus() {
+  try {
+    renderMacroLinkStatus(await eel.getMacroLinkStatus()());
+  } catch (error) {
+    console.warn("Could not refresh Macro Link status", error);
+  }
+}
+
+//servers counts Vic Hop and Mondo hop joins together
+const MACRO_LINK_COUNTERS = [
+  (c) => (c.servers || 0) + (c.mondo_servers || 0),
+  (c) => c.nights || 0,
+  (c) => c.vics_found || 0,
+  (c) => c.vics_killed || 0,
+  (c) => c.mondos_killed || 0,
+];
+const MACRO_LINK_STATES = { searching: "Searching", battling: "Fighting", waiting: "Waiting for a searcher", idle: "Running" };
+
+function macroLinkCell(row, text) {
+  const cell = document.createElement("td");
+  cell.textContent = text;
+  row.appendChild(cell);
+}
+
+function renderMacroLinkStatus(status) {
+  const state = document.getElementById("macro-link-state");
+  if (!state || !status) return;
+  const modeText = { off: "Off", host: "Hosting", join: "Joined" }[status.mode] || "Off";
+  if (status.mode === "off") state.textContent = "Off. This macro runs on its own.";
+  else if (status.error) state.textContent = `${modeText}: ${status.error}`;
+  else {
+    const others = status.peers.filter((peer) => peer.online && peer.id !== status.self).length;
+    state.textContent = status.connected ? `${modeText}, ${others} other macro${others === 1 ? "" : "s"} linked` : `${modeText}, connecting…`;
+  }
+
+  const addresses = document.getElementById("macro-link-addresses");
+  addresses.classList.toggle("d-none", !status.addresses.length);
+  addresses.textContent = status.addresses.length ? `Joining macros use: ${status.addresses.join(" or ")}` : "";
+
+  const body = document.getElementById("macro-link-peers");
+  body.replaceChildren();
+  for (const peer of status.peers) {
+    const row = document.createElement("tr");
+    macroLinkCell(row, peer.id === status.self ? `${peer.name} (this macro)` : peer.name);
+    const roles = [peer.vic_role && `Vic ${peer.vic_role}`, peer.mondo_role && `Mondo ${peer.mondo_role}`].filter(Boolean);
+    macroLinkCell(row, roles.length ? roles.join(", ") : "None");
+    macroLinkCell(row, !peer.online ? "Offline" : !peer.running ? "Stopped" : MACRO_LINK_STATES[peer.state] || "Running");
+    for (const count of MACRO_LINK_COUNTERS) macroLinkCell(row, count(peer.counters).toLocaleString());
+    body.appendChild(row);
+  }
+  if (status.peers.length > 1) {
+    const row = document.createElement("tr");
+    row.style.fontWeight = "600";
+    macroLinkCell(row, "All macros");
+    macroLinkCell(row, "");
+    macroLinkCell(row, "");
+    for (const count of MACRO_LINK_COUNTERS) macroLinkCell(row, count(status.totals).toLocaleString());
+    body.appendChild(row);
+  }
+  if (!status.peers.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 8;
+    cell.style.textAlign = "left";
+    cell.textContent = "No linked macros.";
+    row.appendChild(cell);
+    body.appendChild(row);
+  }
+
+  const activity = document.getElementById("macro-link-activity");
+  activity.replaceChildren();
+  for (const text of status.activity.length ? status.activity : ["Nothing yet."]) {
+    const item = document.createElement("li");
+    item.textContent = text;
+    activity.appendChild(item);
+  }
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -953,6 +1037,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
+  ["tools-macro-link-tab", refreshMacroLinkStatus],
 ];
 const toolStatusTimers = {};
 

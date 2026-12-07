@@ -43,6 +43,32 @@ class MobMixin:
         #mostly just to prevent the macro from going to mondo over and over again for the 10mins
         return (minute <= 10 or self.isMondoPrepWindow()) and self.hasRespawned("mondo", 20*60)
 
+    def mondoLinkRole(self):
+        """'main' or 'searcher' while Mondo hopping is linked to another running macro, else None."""
+        if not self.isMondoHopOn() or not self.link.linked_peers():
+            return None
+        return self.setdat.get("mondo_hop_role", "main")
+
+    def mondoSighted(self):
+        """A linked searcher tells the mains which server has a live Mondo Chick."""
+        if self.mondoLinkRole() == "searcher" and self.currentServerId:
+            self.link.send("mondo_found", {"server": self.currentServerId})
+
+    def mondoLinkTarget(self):
+        """Newest server a linked searcher saw a live mondo in this hour, that no linked macro
+        reported defeated and this macro hasn't joined for it yet."""
+        if self.mondoLinkRole() != "main":
+            return None
+        hour = datetime.now(timezone.utc)
+        since = time.monotonic() - (hour.minute * 60 + hour.second)
+        killed = {data.get("server") for _, _, data in self.link.events("mondo_report", since) if data.get("killed")}
+        visited = getattr(self, "_mondoLinkVisited", set())
+        for _, name, data in reversed(self.link.events("mondo_found", since)):
+            server = data.get("server")
+            if server and server not in killed and server not in visited and server != self.currentServerId:
+                return server, name
+        return None
+
     #join a new public server and stay in it until the next mondo is done
     def mondoHop(self):
         self.mondoHopped = True
@@ -52,7 +78,16 @@ class MobMixin:
             if now.minute + now.second/60 >= MONDO_HOP_UNTIL:
                 return False    #too late; the main loop takes us back to the private server
             servers += 1
+            target = self.mondoLinkTarget()
+            if target is not None:
+                server, name = target
+                self._mondoLinkVisited = getattr(self, "_mondoLinkVisited", set()) | {server}
+                if self.rejoin(rejoinMsg=f"Mondo hop: joining {name}'s server, which has a Mondo Chick", usePrivateServer=False, keepOpen=True, instanceId=server):
+                    self.link.count("mondo_servers")
+                    return True
+                continue
             if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False, keepOpen=True):
+                self.link.count("mondo_servers")
                 return True
         return False
 
@@ -135,7 +170,16 @@ class MobMixin:
             if is_stopped():
                 self.clear_task_status()
                 return False
+            linkRole = self.mondoLinkRole()
             if result == "defeated":
+                self.link.count("mondos_killed")
+                if linkRole and self.currentServerId:
+                    self.link.send("mondo_report", {"server": self.currentServerId, "killed": True})
+            if result == "defeated" and linkRole == "searcher" and self.link.linked_peers(mondo_role="main"):
+                # Linked searchers only help kill; the loot is left for the main.
+                self.hourlyReport.addHourlyStat("bosses", 1)
+                self.logger.webhook("", "Mondo hop: defeated, leaving the loot to the linked main", "light green")
+            elif result == "defeated":
                 # Damage-only Mondo runs leave without looting; only the loot path
                 # treats the confirmed defeat as a boss kill.
                 self.hourlyReport.addHourlyStat("bosses", 1)

@@ -1583,6 +1583,38 @@ def launch():
         openInDefaultBrowser()
 
 
+_macro_link = None
+
+
+def setMacroLink(node):
+    global _macro_link
+    _macro_link = node
+
+
+def applyMacroLink():
+    """Start, restart or stop Macro Link from the saved general settings."""
+    if _macro_link is None:
+        return
+    changed = _macro_link.apply(settingsManager.loadAllSettings())
+    for setting, value in changed.items():
+        settingsManager.saveGeneralSetting(setting, value)
+
+
+@eel.expose
+def applyMacroLinkSettings():
+    applyMacroLink()
+    return getMacroLinkStatus()
+
+
+@eel.expose
+def getMacroLinkStatus():
+    if _macro_link is None:
+        return {"mode": "off", "connected": False, "error": "", "addresses": [], "peers": [], "totals": {}, "activity": []}
+    snapshot = _macro_link.snapshot()
+    snapshot["key"] = settingsManager.loadAllSettings().get("link_key", "") if snapshot["mode"] == "host" else ""
+    return snapshot
+
+
 @eel.expose
 def getVicHopStats():
     """Return the last completed session alongside lifetime Vic Hop totals."""

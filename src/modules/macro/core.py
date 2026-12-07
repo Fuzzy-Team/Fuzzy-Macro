@@ -32,6 +32,7 @@ from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
 from modules.submacros.tadAltSync import TadAltSync
+from modules.misc.macro_link import MacroLinkHandle, STATUS_EVERY as LINK_STATUS_EVERY
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
@@ -74,13 +75,15 @@ class macro(
     BadgeMixin,
     AFBMixin,
 ):
-    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None):
+    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None, link=None):
         self.status = status
         self.presence = presence
         self.updateGUI = updateGUI
         self.run = run
         self.skipTask = skipTask
         self.skipServer = skipServer
+        # (inbox, outbox) queues to the app's Macro Link node; both None when started without one.
+        self.link = MacroLinkHandle(*(link or (None, None)))
         
         # Set the run state for pause-aware sleep functions
         if run is not None:
@@ -124,12 +127,20 @@ class macro(
         self.memoryMatch = MemoryMatch(self.robloxWindow, debug=True)
 
         self._applySettingsState()
+        if self.link.outbox is not None:
+            def reportLinkStatus():
+                while True:
+                    self.link.report_status(self.setdat)
+                    raw_time.sleep(LINK_STATUS_EVERY)
+            threading.Thread(target=reportLinkStatus, daemon=True, name="macro-link-status").start()
         self.canDetectNight = True
         self.night = False
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
         self.beesmas = False   # set by checkBeesmas() when the macro starts
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
+        # The public server we are in, when its ID is known (see RejoinMixin._publicServerDeeplink).
+        self.currentServerId = None
 
         self.planterCooldowns = {}
 

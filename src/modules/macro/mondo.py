@@ -145,6 +145,8 @@ class MondoMixin:
                 lookingForGreen = time.monotonic() - startedAt < RED_ONLY_AFTER
                 bar = self.mondoHealthBar(self.mondoFrame(), lookingForGreen)
                 if bar:
+                    if not self.mondoSeen:
+                        self.mondoSighted()
                     self.mondoSeen = True
                     misses = 0
                     recentered = False

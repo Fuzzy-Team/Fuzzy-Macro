@@ -2557,3 +2557,23 @@ select:focus {
     color: var(--text-dim);
   }
 }
+
+/* Macro Link peers table: scrolls sideways instead of overflowing on narrow windows */
+.macro-link-table-wrap {
+  overflow-x: auto;
+}
+.macro-link-table th,
+.macro-link-table td {
+  padding: 0.35rem 0.5rem;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.macro-link-table th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.macro-link-table th:nth-child(-n + 3),
+.macro-link-table td:nth-child(-n + 3) {
+  text-align: left;
+}
