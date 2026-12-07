@@ -884,6 +884,8 @@ class cloudflaredStream:
     def start(self, resolution=1.0):
         """Start the server and a tunnel; returns this start's _TunnelLaunch."""
         self.resolution = resolution
+        # Restore the default quality alongside the resolution.
+        self.jpeg_quality = 60
         with self._cfLock:
             # This start replaces the previous launch's claim on the stream, so a
             # waiter still watching it must not report that launch's failure.
