@@ -276,6 +276,18 @@
 
       // Helper function to get category for a task
       function getTaskCategory(taskId) {
+        // Keep these in step with getCategory() in script.js.
+        if (taskId === "mondo_buff") return "kill";
+        if (taskId === "ant_challenge") return "collect";
+        if (
+          taskId === "collect_blue_booster" ||
+          taskId === "collect_red_booster" ||
+          taskId === "collect_mountain_booster" ||
+          taskId === "collect_sticker_stack" ||
+          taskId === "auto_field_boost"
+        ) {
+          return "boost";
+        }
         if (taskId.startsWith("gather_")) return "gather";
         if (taskId.startsWith("collect_")) return "collect";
         if (taskId.startsWith("kill_")) return "kill";
@@ -294,7 +306,7 @@
           badge: "BADGE",
           special: "SPECIAL",
         };
-        // Same tab-word chips as the script.js copy; data-category is unchanged.
+        // Same tab-word chips as the script.js copy; getTaskCategory() matches.
         const tabBadges = {
           collect_blue_booster: "BOOST",
           collect_red_booster: "BOOST",

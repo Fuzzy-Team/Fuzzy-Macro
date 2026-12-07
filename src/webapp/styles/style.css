@@ -1695,6 +1695,11 @@ select:focus {
   color: #fff;
 }
 
+.drag-item[data-category="boost"] .category-badge {
+  background: #a3e635;
+  color: #121212;
+}
+
 
 /* Specific Pages */
 #home-parent {
