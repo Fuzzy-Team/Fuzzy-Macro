@@ -10,8 +10,8 @@ from modules.reports.theme import resolveReportTheme
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
 
-    def __init__(self, time_format=24, theme="brown"):
-        super().__init__(time_format=time_format, theme=theme)
+    def __init__(self, time_format=24, theme="brown", cardLayout=True):
+        super().__init__(time_format=time_format, theme=theme, cardLayout=cardLayout)
 
     def drawFinalReport(self, hourlyReportStats, sessionStats, honeyPerSec, sessionHoney, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None, configuredHourlyBuffs=None, enabled_fields=None, field_patterns=None):
         """Draw comprehensive final report with session statistics and trends"""
@@ -403,7 +403,7 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
-        self.drawer = FinalReportDrawer(theme=theme)
+        self.drawer = FinalReportDrawer(theme=theme, cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
 
         # Draw the comprehensive final report
         try:
