@@ -1616,46 +1616,22 @@ select:focus {
   opacity: 0.55;
 }
 
-.priority-lock-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.15rem 0.45rem;
-  border-radius: 3px;
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  margin-right: 0.5rem;
-  color: var(--text-main);
-  background: rgba(var(--primary-rgb), 0.18);
-  border: 1px solid rgba(var(--primary-rgb), 0.25);
-}
-
+/* Faint primary tint over the theme's row colour, so it stays readable on
+   Beesmas (#183463) as well as the default brown theme. */
 .priority-lock-header {
+  background: linear-gradient(rgba(var(--primary-rgb), 0.08), rgba(var(--primary-rgb), 0.08)), var(--drag-item-bg);
+  border: 1px dashed rgba(var(--primary-rgb), 0.55);
+  border-radius: 4px;
+  margin: 0.5rem;
+  padding: 0.8rem;
   display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  margin: 0.75rem 0.5rem 0.25rem;
-  padding: 0.65rem 0.75rem;
-  border-radius: 6px;
-  border: 1px dashed rgba(var(--primary-rgb), 0.3);
-  background: rgba(var(--primary-rgb), 0.05);
-}
-
-.priority-lock-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
+  align-items: center;
   color: var(--text-main);
-  font-size: 0.8rem;
-  line-height: 1.35;
 }
 
-.priority-lock-copy strong {
-  font-size: 0.85rem;
-}
-
-.priority-lock-copy span {
-  color: var(--text-dim);
+.priority-lock-header:hover {
+  background: var(--surface-hover);
+  border-color: var(--primary);
 }
 
 .drag-item:hover {
@@ -1678,6 +1654,17 @@ select:focus {
   margin-right: 0.5rem;
   text-transform: uppercase;
   color: #121212;
+}
+
+/* Neither header chip colour is used by a task chip (gather/collect/kill/quest/badge/special). */
+.priority-lock-header[data-lock-group="quest"] .category-badge {
+  background: #00bcd4;
+  color: #121212;
+}
+
+.priority-lock-header[data-lock-group="planter"] .category-badge {
+  background: #9b59b6;
+  color: #fff;
 }
 
 .drag-item[data-category="gather"] .category-badge {
