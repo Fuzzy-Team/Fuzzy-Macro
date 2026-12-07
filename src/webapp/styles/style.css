@@ -1652,18 +1652,44 @@ select:focus {
   color: var(--on-primary);
 }
 
+.multi-checklist-chips .multi-check-option input:checked~.multi-check-tile,
 .multi-checklist-report-buffs .multi-check-option input:checked~.multi-check-tile {
   background: color-mix(in srgb, var(--primary) 24%, var(--surface));
   border-color: var(--primary);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 70%, #ffffff 30%);
 }
 
+.multi-checklist-chips .multi-check-option:hover .multi-check-tile,
 .multi-checklist-report-buffs .multi-check-option:hover .multi-check-tile {
   border-color: color-mix(in srgb, var(--primary) 70%, #ffffff 30%);
 }
 
 .multi-checklist-compact {
   width: 100%;
+}
+
+/* Text-only multicheck: a wrapping row of short chips */
+.multi-checklist-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  max-height: none;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.multi-checklist-chips .multi-check-tile {
+  width: auto;
+  aspect-ratio: auto;
+  padding: 0.4rem 0.8rem;
+  background: var(--surface-dim);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* Drag List */
