@@ -425,7 +425,13 @@ function initializePrioritySearch() {
     items.forEach((item) => {
       const text =
         item.querySelector(".drag-text")?.textContent.toLowerCase() || "";
-      if (searchTerm === "" || text.includes(searchTerm)) {
+      const chip =
+        item.querySelector(".category-badge")?.textContent.toLowerCase() || "";
+      if (
+        searchTerm === "" ||
+        text.includes(searchTerm) ||
+        chip.includes(searchTerm)
+      ) {
           item.style.display = "";
       } else {
           item.style.display = "none";
