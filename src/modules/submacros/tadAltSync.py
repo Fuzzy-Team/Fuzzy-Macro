@@ -107,19 +107,27 @@ class TadAltSync:
                 failures.append(number)
         return failures
 
+    def _buff_state_webhooks(self):
+        """Where buff states go: the TAD alts' webhooks, and the field alt webhook when this is the main."""
+        webhooks = self._enabled_webhooks()
+        url = str(self.settings.get("field_alt_webhook", "") or "").strip()
+        if self.settings.get("account_role") == "main" and url and url not in [u for _, u in webhooks]:
+            webhooks.append(("field alts", url))
+        return webhooks
+
     def buff_states_enabled(self):
-        return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._enabled_webhooks())
+        return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._buff_state_webhooks())
 
     def sync_buff_states(self, states):
         """Tell the alts which buffs are active on the host. `states` holds only states that were actually read.
 
         Sends a state when it changes and repeats an active one every ALT_BUFF_STATE_HEARTBEAT seconds. Only Fuzzy
-        alts in Alt Mode understand `?buff`, so this is off unless the user turns it on.
+        alts (Alt Mode, or field alts of a main) understand `?buff`, so this is off unless the user turns it on.
         """
         if not self.buff_states_enabled():
             return
         now = time.monotonic()
-        webhooks = self._enabled_webhooks()
+        webhooks = self._buff_state_webhooks()
         if not self._buff_lock.acquire(blocking=False):
             return  # an earlier send is still waiting on a webhook
         try:
@@ -142,7 +150,7 @@ class TadAltSync:
         """Tell the alts every host buff state is off, e.g. when the host stops."""
         if not self.buff_states_enabled():
             return
-        webhooks = self._enabled_webhooks()
+        webhooks = self._buff_state_webhooks()
         with self._buff_lock:
             for state in ALT_BUFF_STATE_USE_WHEN.values():
                 self._send_all(webhooks, f"?buff {state} off")
@@ -215,6 +223,8 @@ class TadAltSync:
         """Schedule enabled alts to start without blocking host startup."""
         webhooks = self._enabled_webhooks()
         if not webhooks:
+            # Only field alts to tell: nothing to start, but their buff states still end with the host
+            threading.Thread(target=self.clear_buff_states, name="tad-alt-sync-clear-buffs", daemon=True).start()
             return False
         default_field = str(self.settings.get("tad_alt_default_field", "pine tree") or "pine tree").strip()
         with self._lock:

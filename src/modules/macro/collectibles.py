@@ -734,6 +734,7 @@ class CollectiblesMixin:
                         self.mainBoost = (boostedField, time.time())
                         broadcast_to_field_alts(self.setdat, f"{GO_TO}{boostedField}{GO_TO_END}")
                     else:
+                        self.mainBoost = None #the field alts are sent back, so no boost is being followed
                         broadcast_to_field_alts(self.setdat, REVERT_DISLIKED)
                     extendFieldBooster = self.setdat.get("field_booster_glitter_extend_enabled", False)
                     #on a thread because moving the alts waits over 10s, which would waste the start of the
@@ -751,6 +752,7 @@ class CollectiblesMixin:
                     if extendFieldBooster:
                         self.scheduleFieldBoosterGlitterExtension()
                 else:
+                    self.mainBoost = None
                     broadcast_to_field_alts(self.setdat, REVERT_UNSEEN)
                     self.tadAltSync.initialize_alts()
                 if is_stopped():

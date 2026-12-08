@@ -212,7 +212,7 @@ TAD_ALT_SYNC_HELP_TEXT = (
     "`?set FieldName1 <field>` - Set the alt's first configured field slot.\n"
     "`?set AltGatherSettings <json>` - Apply the host's Default Alt Field gather preset.\n"
     "`?start` - Start the alt macro after its field is updated.\n"
-    "`?buff <gummyball|boost> <on|off>` - Fuzzy hosts only: the host's buff state, used by hotbar slots set to Use When Main: Gummyball or Main: Field Boost. "
+    "`?buff <gummyball|boost> <on|off>` - Fuzzy hosts only, to alts and field alts: the host's buff state, used by hotbar slots set to Use When Main: Gummyball or Main: Field Boost. "
     "Repeated while active and dropped by the alt after 90 seconds of silence.\n"
     "`?help` - Show this TAD compatibility help.\n\n"
     "These compatibility commands are accepted only from Discord webhook messages. "
@@ -842,6 +842,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
             # A field alt follows the main's messages from the field alt webhook.
             if is_field_alt(get_cached_settings()):
+                if action == "set_buff_state":
+                    record_alt_buff_state(*value)
+                    return
                 settings = settingsManager.loadSettings()
                 update = field_alt_update(message.content, settings, time.time())
                 if update is not None:

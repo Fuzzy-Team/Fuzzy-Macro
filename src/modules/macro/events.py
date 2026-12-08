@@ -66,7 +66,7 @@ def vicious_ground_is_night(bgr):
 
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
-from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
+from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -312,7 +312,10 @@ class EventDetectionMixin:
         """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
         if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
             return
-        states = {"gummyball": self.gummyballLevel is not None, "boost": self.tadAltSync.current_field is not None}
+        #a main's boost also counts while the field alts follow it (it lasts 15 minutes from the last message to them)
+        boosted = self.tadAltSync.current_field is not None or (
+            self.setdat.get("account_role") == "main" and self.mainBoost is not None and time.time() - self.mainBoost[1] < BOOST_OVER_SECONDS)
+        states = {"gummyball": self.gummyballLevel is not None, "boost": boosted}
         #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
         threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
