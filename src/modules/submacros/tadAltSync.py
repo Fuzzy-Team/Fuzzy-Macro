@@ -193,7 +193,10 @@ class TadAltSync:
             failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
             if not self._generation_is_current(generation):
                 return None
-            gather_settings = self._default_gather_settings() if apply_default_settings else self._field_pattern_settings(field)
+            # Boost-field patterns apply to boost-triggered moves, not a manual Send To Field.
+            gather_settings = self._default_gather_settings() if apply_default_settings else (
+                {} if manual_alt is not None else self._field_pattern_settings(field)
+            )
             if gather_settings:
                 payload = json.dumps(gather_settings, separators=(",", ":"))
                 failures.extend(self._send_all(webhooks, f"?set AltGatherSettings {payload}"))
