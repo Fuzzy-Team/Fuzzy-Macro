@@ -6,6 +6,7 @@ removes the window.
 """
 import multiprocessing
 import os
+import sys
 import threading
 import time
 
@@ -28,6 +29,8 @@ ROBLOX = "Roblox"
 
 # Shared state codes, written by the overlay process and read by the GUI
 STARTING, SHOWING, NO_ROBLOX, CAPTURE_FAILED = range(4)
+MAC_ONLY_MESSAGE = "The buff magnifier is only available on macOS."
+
 STATE_MESSAGES = {
     STARTING: "Starting the magnifier.",
     SHOWING: "Magnifying the buff bar. Stop it with the macro's configured stop hotkey.",
@@ -195,9 +198,13 @@ class BuffMagnifierRunner:
             if process and process.exitcode:
                 self._process = None
                 return {"running": False, "state": "finished", "message": "The magnifier stopped unexpectedly. Check the macro log."}
+            if sys.platform != "darwin":
+                return {"running": False, "state": "idle", "message": MAC_ONLY_MESSAGE}
             return {"running": False, "state": "idle", "message": "Ready. Start it with its hotkey or the button."}
 
     def start(self, run_state=3):
+        if sys.platform != "darwin":
+            return {"ok": False, "message": MAC_ONLY_MESSAGE}
         if virtual_display.active():
             return {"ok": False, "message": "The magnifier is not available in 1080p display mode."}
         if run_state != 3:
