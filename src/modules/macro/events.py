@@ -312,7 +312,9 @@ class EventDetectionMixin:
         """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
         if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
             return
-        states = {"gummyball": self.gummyballLevel is not None, "boost": self.tadAltSync.current_field is not None}
+        # A boost the host read on the buff bar counts even on the default field, where the alts are already there.
+        boostActive = self.buffBarBoostField is not None or self.tadAltSync.current_field is not None
+        states = {"gummyball": self.gummyballLevel is not None, "boost": boostActive}
         #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
         threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
@@ -336,7 +338,10 @@ class EventDetectionMixin:
         screen = self.captureBuffBand()
         # A boost on the default field is ignored because the alts are already there.
         defaultField = str(self.setdat.get("tad_alt_default_field", "pine tree")).strip().lower()
-        field = next((f for f in BUFF_BAR_BOOST_FIELDS[color] if f != defaultField and self.boostIconVisible(screen, f)), None)
+        boosts = [f for f in BUFF_BAR_BOOST_FIELDS[color] if self.boostIconVisible(screen, f)]
+        # The field the boost is actually in, default field included, for the buff state the alts gate on.
+        self.buffBarBoostField = boosts[0] if boosts else None
+        field = next((f for f in boosts if f != defaultField), None)
         if field and field != self.tadAltSync.current_field:
             #on a thread because moving the alts waits over 10s, which would stall the rest of the background tick.
             #The time left on the boost is unknown, so no Glitter extending.

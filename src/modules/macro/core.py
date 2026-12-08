@@ -159,6 +159,7 @@ class macro(
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
         self.buffBarBoostPausedUntil = 0
+        self.buffBarBoostField = None  # field the boost on the buff bar is in, default field included
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
         self.stickerSproutInterruptRequested = False
