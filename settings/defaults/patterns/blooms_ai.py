@@ -1195,6 +1195,7 @@ if not runtime.get("ready"):
     print(f"[blooms_ai] {runtime.get('error', 'initialisation failed')}")
 else:
     try:
+        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         agc.start_scanners(
             runtime,
             _scan_tokens_once,

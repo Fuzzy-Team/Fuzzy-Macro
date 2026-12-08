@@ -988,9 +988,10 @@ def find_sprinkler(
             continue
 
         if confidence < confidence_threshold:
-            expected_x = -runtime.get("current_x", 0.0)
-            expected_y = -runtime.get("current_y", 0.0)
-            if math.hypot(tx - expected_x, ty - expected_y) > soft_radius:
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+            seen_x = runtime.get("current_x", 0.0) + tx
+            seen_y = runtime.get("current_y", 0.0) + ty
+            if math.hypot(seen_x - spot_x, seen_y - spot_y) > soft_radius:
                 continue
 
         if distance < best_any_distance:
@@ -1025,6 +1026,27 @@ def find_sprinkler(
     return best
 
 
+
+
+def sprinkler_spots(value):
+    """The pattern_sprinkler_spots setting as (right, up) tile offsets from where the pattern
+    started. Sprinklers that place more than one spread them across the field; one sprinkler
+    sits where the pattern starts."""
+    try:
+        spots = [(float(x), float(y)) for x, y in value]
+    except (TypeError, ValueError):
+        spots = []
+    return spots or [(0.0, 0.0)]
+
+
+def nearest_sprinkler_spot(runtime, tx, ty):
+    """The placed sprinkler closest to where a sprinkler seen at (tx, ty) would be,
+    judged from the tracked position. Anchoring to it keeps the position measured from
+    where the pattern started, whichever sprinkler is on screen."""
+    seen_x = runtime.get("current_x", 0.0) + tx
+    seen_y = runtime.get("current_y", 0.0) + ty
+    spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
+    return min(spots, key=lambda spot: math.hypot(seen_x - spot[0], seen_y - spot[1]))
 
 
 def sprinkler_anchor_enabled(field_drift_compensation, use_sprinkler_model):
@@ -1085,8 +1107,9 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)
-    runtime["current_x"] = -tx
-    runtime["current_y"] = -ty
+    spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+    runtime["current_x"] = spot_x - tx
+    runtime["current_y"] = spot_y - ty
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],

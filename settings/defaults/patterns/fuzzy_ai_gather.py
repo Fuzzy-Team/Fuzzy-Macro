@@ -501,7 +501,8 @@ def _execute_sprinkler_idle_square(runtime):
     runtime["last_no_target_sweep_time"] = now
     current_x = runtime.get("current_x", 0.0)
     current_y = runtime.get("current_y", 0.0)
-    current_dist = math.hypot(current_x, current_y)
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, 0.0, 0.0)
+    current_dist = math.hypot(current_x - spot_x, current_y - spot_y)
     if current_dist > SPRINKLER_ARRIVAL_THRESHOLD:
         if now - runtime.get("last_idle_return_time", 0.0) >= IDLE_RETURN_INTERVAL:
             runtime["last_idle_return_time"] = now
@@ -704,12 +705,13 @@ def _recalibrate(runtime):
         return False
 
     tx, ty, distance, _label, _confidence = result[:5]
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty)
     if distance >= SPRINKLER_ARRIVAL_THRESHOLD:
         _debug_log(f"returning to sprinkler: move=({tx:.2f},{ty:.2f}) distance={distance:.2f}")
         _execute_movement(tx, ty)
 
-    runtime["current_x"] = 0.0
-    runtime["current_y"] = 0.0
+    runtime["current_x"] = spot_x
+    runtime["current_y"] = spot_y
     runtime["movement_count"] = 0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
@@ -903,6 +905,7 @@ elif warmup_only:
     _debug_log("warmup complete; movement skipped", min_interval=0.5, key="warmup")
 else:
     try:
+        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         agc.start_scanners(
             runtime, _scan_tokens_once, CONTINUOUS_SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log
         )

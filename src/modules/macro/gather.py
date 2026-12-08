@@ -105,6 +105,8 @@ class GatherMixin:
         sprinklerSlot = str(self.setdat['sprinkler_slot'])
         sprinklerType = str(self.setdat.get("sprinkler_type", "")).strip().lower()
         times = sprinklerCount.get(sprinklerType, 1)
+        #(right, up) tiles from where the player ends up to each sprinkler, for the AI patterns' sprinkler anchor
+        self.placedSprinklerSpots = [(0.0, 0.0)]
         if is_stopped():
             return False
         if times > 1 and fieldDimensions and self.setdat.get("spread_sprinklers", True):
@@ -168,6 +170,7 @@ class GatherMixin:
                 if not placed and self.blueTextImageSearch("notinfield"):
                     return False
             placed.append((spotX, spotY))
+        self.placedSprinklerSpots = [(px - startOffset[0], py - startOffset[1]) for px, py in placed]
         #walk back to the start location, where gathering begins
         return self.walkTiles(startOffset[0] - x, startOffset[1] - y)
 
@@ -232,6 +235,7 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
