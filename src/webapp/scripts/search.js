@@ -9,7 +9,7 @@ Rows the macro has hidden because they don't apply (like a return option that is
 */
 
 const SEARCH_RESULT_LIMIT = 30;
-const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist";
+const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
 
 //where a row lives: its main tab, the sub-tab inside it, and the section heading above it
 function searchRowPath(row) {
@@ -45,10 +45,19 @@ function searchSettings(query) {
   const results = [];
   for (const label of document.querySelectorAll(".content label:not(.checkbox-container)")) {
     const title = label.textContent.trim();
-    if (!title || label.nextElementSibling?.tagName !== "P") continue;
-    const row = label.closest("form") || label.parentElement.parentElement;
-    if (!row.querySelector(SEARCH_CONTROLS) || row.querySelectorAll("label + p").length !== 1) continue;
-    const description = label.nextElementSibling.textContent.trim();
+    const next = label.nextElementSibling;
+    const hasDescription = next?.tagName === "P";
+    const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
+    if (!title || (!hasDescription && !nextIsControl)) continue;
+    const row =
+      hasDescription
+        ? label.closest("form") || label.parentElement.parentElement
+        : label.parentElement.querySelectorAll(SEARCH_CONTROLS).length > 1
+          ? next
+          : label.parentElement;
+    if (!row.matches?.(SEARCH_CONTROLS) && !row.querySelector(SEARCH_CONTROLS)) continue;
+    if (hasDescription && row.querySelectorAll("label + p").length !== 1) continue;
+    const description = hasDescription ? next.textContent.trim() : "";
     const path = searchRowPath(row);
     const lowerTitle = title.toLowerCase();
     const lowerPlace = path.names.join(" ").toLowerCase();
@@ -72,7 +81,10 @@ function showSearchResult({ row, path }) {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       row.scrollIntoView({ block: "center" });
-      row.querySelector("input:not([type=hidden]), select, textarea, button")?.focus({ preventScroll: true });
+      const focusTarget = row.matches("input:not([type=hidden]), select, textarea, button")
+        ? row
+        : row.querySelector("input:not([type=hidden]), select, textarea, button");
+      focusTarget?.focus({ preventScroll: true });
       row.classList.add("search-hit");
       setTimeout(() => row.classList.remove("search-hit"), 2000);
     })
@@ -154,8 +166,10 @@ function showSearchResult({ row, path }) {
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (list.hidden) render();
+      const wasHidden = list.hidden;
+      if (wasHidden) render();
       if (!results.length) return;
+      if (wasHidden && event.key === "ArrowDown") return;
       setActive((active + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
