@@ -87,6 +87,10 @@ _tool_presence = None
 _active_tool_presence_key = None
 _tool_session_id = None
 _model_download_lock = threading.Lock()
+# A GUI-started download runs in a thread and reports through these. The startup thread is
+# covered by modelManager.download_progress; the model folder's .download.lock covers macro downloads.
+_model_download_running = False
+_model_download_result = None
 
 
 def _refresh_tool_logger_settings():
@@ -1205,41 +1209,80 @@ def getModelDownloadProgress():
 
 
 @eel.expose
-def downloadMissingModels(model_names=None):
-    """Download all missing supported models, or the named missing models."""
-    if not _model_download_lock.acquire(blocking=False):
-        return {"ok": False, "message": "A model download is already in progress."}
+def getModelDownloadStatus():
+    """Whether a GUI-started download is running, its progress, and its last result."""
+    return {
+        "running": _model_download_running,
+        "progress": modelManager.download_progress,
+        "result": _model_download_result,
+    }
 
+
+def _download_missing_models_worker(model_names):
+    """Download in the background so the eel hub can keep answering progress polls."""
+    global _model_download_running, _model_download_result
     try:
         if model_names is None:
             result = modelManager.ensure_missing_supported_models()
         else:
-            if not isinstance(model_names, (list, tuple)):
-                return {"ok": False, "message": "Invalid model download request."}
             result = modelManager.ensure_missing_models(model_names)
 
         failures = result.get("failures", {})
         downloaded = result.get("downloaded", [])
         skipped = result.get("skipped", [])
         if failures:
-            return {
+            _model_download_result = {
                 "ok": False,
                 "message": "Some models could not be downloaded.",
                 "downloaded": downloaded,
                 "skipped": skipped,
                 "failures": failures,
             }
-        return {
-            "ok": True,
-            "message": "Downloaded missing models." if downloaded else "All supported models are already installed.",
-            "downloaded": downloaded,
-            "skipped": skipped,
-        }
+        else:
+            _model_download_result = {
+                "ok": True,
+                "message": "Downloaded missing models." if downloaded else "All supported models are already installed.",
+                "downloaded": downloaded,
+                "skipped": skipped,
+            }
     except Exception as exc:
         print(f"[models] Could not download missing models: {exc}")
-        return {"ok": False, "message": f"Could not download models: {exc}"}
+        _model_download_result = {"ok": False, "message": f"Could not download models: {exc}"}
     finally:
+        _model_download_running = False
         _model_download_lock.release()
+
+
+@eel.expose
+def downloadMissingModels(model_names=None):
+    """Start a missing-model download in the background and return immediately.
+
+    The eel hub is single-threaded, and downloading inline froze every other call,
+    including the progress poller. Poll getModelDownloadStatus for the outcome.
+    """
+    global _model_download_running, _model_download_result
+    if model_names is not None and not isinstance(model_names, (list, tuple)):
+        return {"ok": False, "message": "Invalid model download request."}
+    if modelManager.download_progress is not None:
+        return {"ok": False, "message": "A model download is already in progress."}
+    if not _model_download_lock.acquire(blocking=False):
+        return {"ok": False, "message": "A model download is already in progress."}
+
+    _model_download_running = True
+    _model_download_result = None
+    try:
+        threading.Thread(
+            target=_download_missing_models_worker,
+            args=(list(model_names) if model_names is not None else None,),
+            name="model-download",
+            daemon=True,
+        ).start()
+    except RuntimeError as exc:
+        _model_download_running = False
+        _model_download_lock.release()
+        print(f"[models] Could not start model download: {exc}")
+        return {"ok": False, "message": f"Could not start model download: {exc}"}
+    return {"ok": True, "started": True, "message": "Model download started."}
   
 @eel.expose
 def exportPlanterSettings():
