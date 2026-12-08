@@ -70,8 +70,8 @@ def overlay_rect(options, window, bar):
     """
     zoom, _, position = options
     width = crop_width(options, window[2])
+    zoom = min(zoom, (window[2] - 2 * MARGIN) / width) #shrink both sides together so the picture is not stretched
     w, h = int(round(width * zoom)), int(round(bar[3] * zoom))
-    w = min(w, window[2] - 2 * MARGIN)
     right = window[0] + window[2] - MARGIN - w
     x = {"top-center": window[0] + (window[2] - w) // 2, "top-right": right, "bottom-right": right, "bottom-left": window[0] + MARGIN}[position]
     y = window[1] + MARGIN if position.startswith("top") else window[1] + window[3] - MARGIN - h
