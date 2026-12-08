@@ -34,6 +34,20 @@ class RejoinMixin:
         )
         return None if percent is None else percent >= LOADING_SCREEN_PERCENT
 
+    def _robloxHomeShowing(self):
+        """True when the Roblox app is on its home screen instead of a game.
+
+        A failed deeplink join shows the loading splash and then drops to the
+        home screen, which looks like a finished load. The home menu sits in
+        the top-left: its house icon, or its Home / Charts / Me / Chat labels.
+        """
+        w = self.robloxWindow
+        region = (w.mx, w.my, w.mw / 2, w.mh / 2.5)
+        if locateImageOnScreen(self.adjustImage("./images/menu", "robloxhome"), *region, 0.8):
+            return True
+        text = "\n".join(x[1][0].lower() for x in ocr.ocrRead(mssScreenshot(*region)))
+        return bool(re.search(r"\b(connect|charts)", text))
+
     def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
         seen = False
@@ -511,10 +525,7 @@ class RejoinMixin:
                         rejoinSuccess = False
                         break
                     if robloxOpenTime and time.time() - robloxOpenTime > 5:
-                        robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
-                        robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
-                        if re.search(r"\bconnect", robloxScreenText):
-                            print(robloxScreenText)
+                        if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False
                             break
@@ -548,6 +559,30 @@ class RejoinMixin:
             watchFinished.set()
             if watchedLoad.is_set() and rejoinSuccess:
                 gameLoaded = True
+
+            # A failed join shows the loading screen and then the Roblox home
+            # screen, so a confirmed load is only trusted once the home screen
+            # has stayed away for a few seconds.
+            if gameLoaded and rejoinSuccess:
+                if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                    appManager.openApp("Roblox")
+                for _ in range(3):
+                    if is_stopped():
+                        break
+                    try:
+                        self.setRobloxWindowInfo(setYOffset=False)
+                        homeShowing = self._robloxHomeShowing()
+                    except InterruptRequested:
+                        raise
+                    except Exception:
+                        # A failed capture is not evidence of the home screen.
+                        homeShowing = False
+                    if homeShowing:
+                        self.logger.webhook("", "Roblox Home Page is open", "brown", "screen")
+                        gameLoaded = False
+                        rejoinSuccess = False
+                        break
+                    time.sleep(1)
 
             # Both load paths skip the loop's join-error and disconnect checks.
             # Only re-check when no hive claim follows to catch a dialog instead.
