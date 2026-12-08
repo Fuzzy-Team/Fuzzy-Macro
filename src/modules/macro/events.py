@@ -327,20 +327,28 @@ class EventDetectionMixin:
         return None
 
     def scanBuffBarBoost(self):
-        """Move the TAD alts to a field boost that shows up on the buff bar, unless they are already on that field."""
+        """Move the TAD alts to a followed field boost, and record any boost for buff-state sync."""
         color = str(self.setdat.get("tad_alt_buff_bar_boost", "off")).lower()
-        if color not in BUFF_BAR_BOOST_FIELDS or not self.tadAltSync._enabled_webhooks() or self.status.value == "rejoining":
+        follow = color in BUFF_BAR_BOOST_FIELDS
+        if not (follow or self.tadAltSync.buff_states_enabled()):
+            return
+        if not self.tadAltSync._enabled_webhooks() or self.status.value == "rejoining":
             return
         if self.setdat.get("macro_mode", "normal") == "alt":
             return #alt instances don't drive the TAD alts, same as at start
         if time.time() < self.buffBarBoostPausedUntil:
             return #the macro is claiming a booster and will move the alts itself
         screen = self.captureBuffBand()
-        # A boost on the default field is ignored because the alts are already there.
-        defaultField = str(self.setdat.get("tad_alt_default_field", "pine tree")).strip().lower()
-        boosts = [f for f in BUFF_BAR_BOOST_FIELDS[color] if self.boostIconVisible(screen, f)]
+        fields = BUFF_BAR_BOOST_FIELDS[color] if follow else [
+            field for color_fields in BUFF_BAR_BOOST_FIELDS.values() for field in color_fields
+        ]
+        boosts = [f for f in fields if self.boostIconVisible(screen, f)]
         # The field the boost is actually in, default field included, for the buff state the alts gate on.
         self.buffBarBoostField = boosts[0] if boosts else None
+        if not follow:
+            return
+        # A boost on the default field is ignored because the alts are already there.
+        defaultField = str(self.setdat.get("tad_alt_default_field", "pine tree")).strip().lower()
         field = next((f for f in boosts if f != defaultField), None)
         if field and field != self.tadAltSync.current_field:
             #on a thread because moving the alts waits over 10s, which would stall the rest of the background tick.
