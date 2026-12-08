@@ -9,6 +9,9 @@ from modules.misc.macro_profile import fileLock, readFile, replaceFile
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 
 ALT_NUMBERS = (1, 2, 3)
+# The fixed hold a command block leaves between ?set and ?start, and the part of a restart after a cancelled
+# manual send that lets the alt finish its stop cleanup before ?start.
+START_HOLD_SECONDS = 2
 # Pattern override settings for the boost fields that have one.
 FIELD_PATTERN_SETTINGS = {
     "pine tree": "tad_alt_pine_pattern",
@@ -172,10 +175,26 @@ class TadAltSync:
             time.sleep(min(0.25, remaining))
         return False
 
+    def _restart_after_abort(self, webhooks, restart_delay, stopped_at):
+        """Start alts that a cancelled manual send left stopped. The normal block sends ?start at
+        tad_alt_restart_delay + START_HOLD_SECONDS after ?stop, and the alt ignores ?start until its own stop
+        cleanup has set run.value = 3 (discordBot.py:850-856), so wait out the rest of that same span. The cancel
+        already won, so a newer generation must not cut this wait short."""
+        remaining = restart_delay + START_HOLD_SECONDS - (time.monotonic() - stopped_at)
+        if remaining > 0:
+            time.sleep(remaining)
+        failures = self._send_all(webhooks, "?start")
+        if failures:
+            self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+
     def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None, manual_alt=None, manual_held_at=None):
         """Send stop/set/start as one command block; return None if a newer generation takes over.
         The block runs under a lock shared with the other process, so a manual send and a boost or restore never
-        interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held."""
+        interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held.
+        A manual send cancelled after ?stop starts its alt again at tad_alt_restart_delay + START_HOLD_SECONDS: no
+        newer block follows it, and Alt Mode skips the initialize_alts that every other mode runs on Start or Stop.
+        The lock stays held across that wait, so no other block can put its ?stop between this one's ?stop and
+        ?start."""
         field = " ".join(str(field or "").replace("_", " ").split())
         with _lock("commands"):
             if not self._generation_is_current(generation):
@@ -184,34 +203,46 @@ class TadAltSync:
                 webhooks = self._unheld(webhooks, held_since)
                 if not webhooks:
                     return None
-            failures = self._send_all(webhooks, "?stop")
+            mode = str(self.settings.get("macro_mode", "normal") or "normal").strip().lower()
             restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
-            if not self._wait_for_command_delay(restart_delay, generation):
-                return None
-            if not self._generation_is_current(generation):
-                return None
-            failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
-            if not self._generation_is_current(generation):
-                return None
-            # Boost-field patterns apply to boost-triggered moves, not a manual Send To Field.
-            gather_settings = self._default_gather_settings() if apply_default_settings else (
-                {} if manual_alt is not None else self._field_pattern_settings(field)
-            )
-            if gather_settings:
-                payload = json.dumps(gather_settings, separators=(",", ":"))
-                failures.extend(self._send_all(webhooks, f"?set AltGatherSettings {payload}"))
+            stopped_at = None
+            restart_stopped = False
+            try:
+                failures = self._send_all(webhooks, "?stop")
+                # Only a manual send in Alt Mode is left stopped for good: a boost or restore is followed by a
+                # newer block, and every other mode starts the alts itself on Start or Stop.
+                restart_stopped = manual_alt is not None and mode == "alt"
+                stopped_at = time.monotonic()
+                if not self._wait_for_command_delay(restart_delay, generation):
+                    return None
                 if not self._generation_is_current(generation):
                     return None
-            if not self._wait_for_command_delay(2, generation):
-                return None
-            if not self._generation_is_current(generation):
-                return None
-            failures.extend(self._send_all(webhooks, "?start"))
-            failures = sorted(set(failures))
-            self._record_status(webhooks, field, failures)
-            if manual_alt is not None and manual_held_at is not None and failures:
-                self._write_status({manual_alt: {"manual_at": 0}}, expected={manual_alt: manual_held_at})
-            return failures
+                failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
+                if not self._generation_is_current(generation):
+                    return None
+                # Boost-field patterns apply to boost-triggered moves, not a manual Send To Field.
+                gather_settings = self._default_gather_settings() if apply_default_settings else (
+                    {} if manual_alt is not None else self._field_pattern_settings(field)
+                )
+                if gather_settings:
+                    payload = json.dumps(gather_settings, separators=(",", ":"))
+                    failures.extend(self._send_all(webhooks, f"?set AltGatherSettings {payload}"))
+                    if not self._generation_is_current(generation):
+                        return None
+                if not self._wait_for_command_delay(START_HOLD_SECONDS, generation):
+                    return None
+                if not self._generation_is_current(generation):
+                    return None
+                restart_stopped = False  # this block starts the alts itself
+                failures.extend(self._send_all(webhooks, "?start"))
+                failures = sorted(set(failures))
+                self._record_status(webhooks, field, failures)
+                if manual_alt is not None and manual_held_at is not None and failures:
+                    self._write_status({manual_alt: {"manual_at": 0}}, expected={manual_alt: manual_held_at})
+                return failures
+            finally:
+                if restart_stopped:
+                    self._restart_after_abort(webhooks, restart_delay, stopped_at)
 
     def initialize_alts(self):
         """Schedule enabled alts to start without blocking host startup."""
@@ -256,17 +287,23 @@ class TadAltSync:
         if not webhooks:
             return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
         held_at = time.time()
+        with self._lock:
+            generation = self._generation
         self._write_status({number: {"manual_at": held_at}})
-        threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at), name="tad-alt-sync-send", daemon=True).start()
+        threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation), name="tad-alt-sync-send", daemon=True).start()
         return None
 
-    def _send_to_field(self, webhooks, field, manual_held_at):
+    def _send_to_field(self, webhooks, field, manual_held_at, generation):
         number = webhooks[0][0]
         try:
-            failures = self._change_field(webhooks, field, manual_alt=number, manual_held_at=manual_held_at)
+            failures = self._change_field(webhooks, field, generation=generation, manual_alt=number, manual_held_at=manual_held_at)
         except Exception:
             failures = [number for number, _ in webhooks]
             self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
+        if failures is None:
+            # A newer Start took over. Release only this request's hold, and do not log a send that never happened.
+            self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
+            return
         if failures:
             self._log("TAD Alt Sync", f"Could not send TAD alt {number} to {field.title()}", "red")
         else:
