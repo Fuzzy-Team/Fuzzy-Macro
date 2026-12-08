@@ -88,66 +88,6 @@ HOURLY_BUFF_OCR_MAX_VALUES = {
 }
 
 
-# pixel-colour detection for continuous uptime buffs
-UPTIME_BUFF_COLORS = {
-    "baby_love":    [0xff8de4f3, (5, 1)],
-    "haste":        [0xfff0f0f0, (5, 1)],
-    "melody":       [0xff242424, (3, 2)],
-    "focus":        [0xff22ff06, (5, 1)],
-    "bomb_combo":   [0xff272727, (5, 1)],
-    "balloon_aura": [0xfffafd38, (5, 1)],
-    "boost":        [0xff90ff8e, (5, 1)],
-    "blue_boost":   [0xff56a4e4, (4, 2)],
-    "red_boost":    [0xffe46156, (4, 2)],
-    "inspire":      [0xfff4ef14, (5, 1)],
-    # new buffs — colors for pixel detection (added to extend detection support)
-    "reindeerfetch":[0xffcc2c2c, (5, 1)],
-    "wealth_clock": [0xffe2ac35, (5, 1)],
-    "tide_blessing":[0xff91c2fd, (5, 1)],
-    "mondo":        [0xff80ff00, (5, 1)],
-    "blessing":     [0xffc8ca3c, (5, 1)],
-    "bloat":        [0xff4880cc, (4, 1)],
-    "honey_mark":   [0xffffd119, (5, 1)],
-    "pollen_mark":  [0xffffe994, (5, 1)],
-    "jb_share":     [0xfff9ccff, (5, 1)],
-    "festive_mark": [0xffc84335, (5, 1)],
-    "popstar":      [0xff0096ff, (5, 1)],
-    "scorching_star": [0xffff3400, (5, 1)],
-    "gummy_star":   [0xfff191ff, (5, 1)],
-    "guiding":      [0xffffff80, (5, 1)],
-}
-
-# The in-game buff icons are sampled from a very small strip, and their
-# edge pixels vary with display scale, bloom, and background overlap.
-# These tolerances are tuned from the checked-in samples/ screenshots.
-UPTIME_BUFF_COLOR_VARIATIONS = {
-    "baby_love": 8,
-    "haste": 8,
-    "melody": 5,
-    "focus": 6,
-    "bomb_combo": 5,
-    "balloon_aura": 8,
-    "boost": 8,
-    "blue_boost": 8,
-    "red_boost": 8,
-    "inspire": 8,
-    "reindeerfetch": 8,
-    "wealth_clock": 10,
-    "tide_blessing": 10,
-    "mondo": 10,
-    "blessing": 10,
-    "bloat": 10,
-    "honey_mark": 8,
-    "pollen_mark": 8,
-    "jb_share": 8,
-    "festive_mark": 8,
-    "popstar": 8,
-    "scorching_star": 30,
-    "gummy_star": 30,
-    "guiding": 8,
-}
-
-
 # Grayscale matching ignores contrast, so at 1x a faded copy of the Tabby icon and dark blobs on a bright
 # background score as high as the real tile. These two have 1x icons that are matched in colour instead.
 COLOUR_MATCHED_BUFFS = ("tabby_love", "blessing")

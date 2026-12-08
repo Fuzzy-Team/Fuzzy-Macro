@@ -2,7 +2,6 @@
   <div id="tools-nav" class="sub-nav-bar">
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
-    <div id="tools-boost-tracker" class="tools-tab-item">Boost Tracker</div>
     <div id="tools-buff-magnifier" class="tools-tab-item">Buff Magnifier</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
@@ -75,37 +74,6 @@
         `
       );
     </script>
-  </div>
-
-  <div id="tools-boost-tracker-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container">
-      <h2>Boost Tracker</h2>
-      <p class="boost-tracker-note">
-        Reads the buff bar once a second while you play, with the macro running or stopped. It never presses keys.
-        It pauses while the macro is paused. Turn it off here; stopping the macro does not.
-      </p>
-      <div class="seperator"></div>
-
-      <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-        <button id="boost-tracker-start" class="purple-button" onclick="startBoostTracker()">Start</button>
-        <button id="boost-tracker-stop" class="purple-button" onclick="stopBoostTracker()" style="display:none;">Stop</button>
-        <button id="boost-tracker-popout" class="purple-button" onclick="openBoostTrackerWindow()">Pop Out</button>
-      </div>
-      <p class="boost-tracker-note">
-        The pop-out is a small window you can move anywhere. It cannot float over a fullscreen game, so use it beside Roblox or on another screen, and keep it off the buff bar.
-      </p>
-
-      <p id="boost-tracker-state" class="boost-tracker-state" role="status">Off</p>
-      <ul id="boost-tracker-list" class="boost-tracker-rows"></ul>
-
-      <div class="seperator"></div>
-      <h3>Not available</h3>
-      <ul id="boost-tracker-unavailable" class="boost-tracker-unavailable"></ul>
-      <p class="boost-tracker-note">
-        "(est.)" means a countdown from a timer the macro already uses, counted from when the tracker saw the buff start.
-        "up 1:20" is the time since the tracker saw it start; a buff already up when you turned the tracker on has no known start.
-      </p>
-    </div>
   </div>
 
   <div id="tools-hotbar-buff-tab" class="sub-tab-panel">

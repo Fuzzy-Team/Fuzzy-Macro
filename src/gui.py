@@ -1374,24 +1374,6 @@ def getBuffMagnifierStatus():
 
 _keybind_recording = False
 
-# The boost tracker is not a tool: it never blocks the macro and the macro's stop leaves it on,
-# so it can be used for manual boosting. It only pauses reading while the macro is paused.
-@eel.expose
-def startBoostTracker():
-    from modules.reports.live_buffs import live_boost_tracker
-    live_boost_tracker.paused = lambda: run is not None and run.value == 6
-    return live_boost_tracker.start()
-
-@eel.expose
-def stopBoostTracker():
-    from modules.reports.live_buffs import live_boost_tracker
-    return live_boost_tracker.stop()
-
-@eel.expose
-def getBoostTrackerStatus():
-    from modules.reports.live_buffs import live_boost_tracker
-    return live_boost_tracker.snapshot()
-
 @eel.expose
 def setKeybindRecording(recording):
     global _keybind_recording

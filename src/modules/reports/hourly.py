@@ -14,8 +14,6 @@ from modules.reports.buffs import (
     UPTIME_BUFF_COLORS,
     UPTIME_BUFF_COLOR_VARIATIONS,
     BuffDetector,
-    UPTIME_BUFF_COLORS,
-    UPTIME_BUFF_COLOR_VARIATIONS,
     expandUptimeBuffDataKeys,
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,

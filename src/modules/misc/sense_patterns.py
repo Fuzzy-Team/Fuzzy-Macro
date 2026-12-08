@@ -22,7 +22,6 @@ import numpy as np
 
 from modules.controls.sleep import is_paused
 from modules.screen.imageSearch import captureLogicalBGR, findPixelInFrame, locateImageOnScreen
-from modules.screen.template_loader import load_template_for_display
 
 TARGET = 0xFFCD6B         # token target, searched outward from the middle row
 PURPLE_TARGET = 0xCD66FF
@@ -42,29 +41,6 @@ SCORCHING_THRESHOLD = 0.5
 PRECISION_10X = "./images/buffs/precision_10x"
 PRECISION_THRESHOLD = 0.8
 ICON_BAND_HEIGHT = 100
-# The strip is thin enough that background pixels match its shape, so a match also has to be as purple
-# as the strip. Checked only against false matches (scores 0.81-0.83 on scenery and on a white tile, a
-# colour gap of 70 or more); a real Precision tile has not been captured.
-PRECISION_COLOUR_TOLERANCE = 30
-
-
-def precision_in(band, path=PRECISION_10X):
-    """True when a Precision icon is in a BGR capture of the buff bar. Display scale 1 only, like the
-    rest of the Precision checks."""
-    try:
-        icon = load_template_for_display(path)
-    except (FileNotFoundError, OSError):
-        return False
-    h, w = icon.shape[:2]
-    if icon.ndim != 3 or band.shape[0] < h or band.shape[1] < w:
-        return False
-    icon = icon[:, :, :3]
-    scores = cv2.matchTemplate(band, icon, cv2.TM_CCOEFF_NORMED)
-    colour = icon.reshape(-1, 3).mean(axis=0)
-    for y, x in np.argwhere(scores >= PRECISION_THRESHOLD)[:200]:
-        if np.abs(band[y:y + h, x:x + w].reshape(-1, 3).mean(axis=0) - colour).max() <= PRECISION_COLOUR_TOLERANCE:
-            return True
-    return False
 
 # Colours are 0xRRGGBB. A pair bounds each channel between its two colours.
 # fog: orange, violet, green, green while Scorching Star runs, purple

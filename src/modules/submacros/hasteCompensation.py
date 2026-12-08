@@ -132,13 +132,6 @@ class HasteCompensationRevamped():
             self.robloxWindow.mw, 48,
         )
 
-    def buffVariance(self):
-        return 20 if self.robloxWindow.isRetina else 4
-
-    #screen: a screenshotBuff() capture
-    def hasSuperSmoothie(self, screen):
-        return bool(bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=self.buffVariance()))
-
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -195,9 +188,10 @@ class HasteCompensationRevamped():
         speedMultiplier = 2 if hastePlus else 1
 
         #oil and super smoothie multiply movespeed on top of haste and bear morphs
-        if bitmap_matcher.find_bitmap_cython(screen, self.oilBitmap, variance=self.buffVariance()):
+        buffVariance = 20 if self.robloxWindow.isRetina else 4
+        if bitmap_matcher.find_bitmap_cython(screen, self.oilBitmap, variance=buffVariance):
             speedMultiplier *= 1.2
-        if self.hasSuperSmoothie(screen):
+        if bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=buffVariance):
             speedMultiplier *= 1.25
             
         #print(end_time-start_time)
