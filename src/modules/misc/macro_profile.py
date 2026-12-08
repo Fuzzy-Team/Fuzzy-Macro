@@ -151,7 +151,8 @@ class MacroProfileStore:
     # One-time upgrades, in order. Append new ones to the end and never reorder or remove
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
-    MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks")
+    MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
+                  "_migrate_gather_entry_settings")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -461,6 +462,45 @@ class MacroProfileStore:
         return profile_data != original_profile, False
 
     @staticmethod
+    def _migrate_gather_entry_settings(profile_data, general_data, fields_data):
+        """Gather-list entries used to share their field's settings. Give each entry a copy of
+        them so two entries in one field can differ. Entries that already have settings keep them."""
+        original = copy.deepcopy(profile_data.get("fields_settings"))
+        fields = profile_data.get("fields")
+        entries = profile_data.get("fields_settings")
+        entries = list(entries) if isinstance(entries, list) else []
+        if isinstance(fields, list):
+            for index, field in enumerate(fields):
+                if index < len(entries) and isinstance(entries[index], dict) and entries[index]:
+                    continue
+                own = copy.deepcopy(fields_data.get(str(field).replace("_", " "), {}))
+                if index < len(entries):
+                    entries[index] = own
+                else:
+                    entries.append(own)
+            del entries[len(fields):]
+        profile_data["fields_settings"] = entries
+        return entries != original, False
+
+    def save_gather_entry(self, profile, index, field, settings):
+        """Save one gather-list entry's settings. Refused if the entry is no longer in that field,
+        so a stale page can't write over an entry that was moved or removed."""
+        if not isinstance(settings, dict):
+            raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
+        with self._lock, self._file_lock(profile):
+            profile_data, _, errors, _, _ = self._read_settings(profile)
+            self._refuse_overwrite(errors, self.PROFILE_FILE)
+            fields = profile_data.get("fields", [])
+            if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != field:
+                raise MacroProfileError(f"Gather field {index + 1 if isinstance(index, int) else index} is no longer {field}")
+            entries = list(profile_data.get("fields_settings") or [])
+            entries.extend({} for _ in range(len(fields) - len(entries)))
+            entries[index] = self._normalize_field(field, settings)
+            profile_data["fields_settings"] = entries[:len(fields)]
+            self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
+                             changed=("fields_settings",))
+
+    @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):
         """Goo quests now use goo_slot (the gumdrop slot) instead of a separate quest_gumdrop_slot.
 
@@ -555,6 +595,10 @@ class MacroProfileStore:
                 raise MacroProfileValidationError(setting, "enter a number")
             if not 0 <= number <= 100:
                 raise MacroProfileValidationError(setting, "must be between 0 and 100")
+
+        if setting == "fields_settings" and (not isinstance(value, list)
+                                             or not all(isinstance(entry, dict) for entry in value)):
+            raise MacroProfileValidationError(setting, "expected a list of field settings")
 
         if setting in ("max_cannon_attempts", "cannon_hive_resync_attempts"):
             if not isinstance(value, int) or isinstance(value, bool):

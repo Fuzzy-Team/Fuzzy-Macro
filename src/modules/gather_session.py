@@ -1,5 +1,6 @@
 """Gather session pattern execution and failure policy."""
 
+import dis
 import os
 
 from modules.controls.keyboard import keyboard
@@ -63,7 +64,101 @@ def field_pattern_variables(field_setting):
         "sizeword": sizeword,
         "size": PATTERN_SIZES.get(sizeword, 1),
         "width": field_setting.get("width", 1),
+        "alignment": field_setting.get("alignment", 0),
+        "repetitions": field_setting.get("repetitions", 1),
     }
+
+
+# Gather controls and the pattern variables that use them. A control is shown only for patterns that read one of its names.
+PATTERN_CONTROL_VARIABLES = {
+    "size": ("size", "sizeword"),
+    "width": ("width",),
+    "alignment": ("alignment",),
+    "repetitions": ("repetitions",),
+}
+
+
+def pattern_controls(path):
+    """The gather controls a pattern file reads, or None when that can't be told
+    (not Python, doesn't compile, or reads the whole field settings)."""
+    if not str(path).lower().endswith(".py"):
+        return None
+    try:
+        with open(path, encoding="utf-8") as pattern_file:
+            code = compile(pattern_file.read(), path, "exec")
+    except Exception:
+        return None
+    # A name counts as read when the pattern loads it before assigning its own value.
+    names = set()
+    stored = set()
+    for instruction in dis.get_instructions(code):
+        if instruction.opname == "STORE_NAME":
+            stored.add(instruction.argval)
+        elif instruction.opname == "LOAD_NAME" and instruction.argval not in stored:
+            names.add(instruction.argval)
+    pending = [const for const in code.co_consts if hasattr(const, "co_code")]
+    while pending:
+        current = pending.pop()
+        names.update(instruction.argval for instruction in dis.get_instructions(current)
+                     if instruction.opname in ("LOAD_GLOBAL", "LOAD_NAME") and instruction.argval not in stored)
+        pending.extend(const for const in current.co_consts if hasattr(const, "co_code"))
+    if "fieldSetting" in names:
+        return None
+    return [control for control, variables in PATTERN_CONTROL_VARIABLES.items() if names.intersection(variables)]
+
+
+def gather_entries(settings, field_settings, field=None):
+    """Enabled gather-list entries as (field, settings) in list order, optionally only those in one field.
+    An entry's own settings win; keys it doesn't have come from its field's settings."""
+    fields = list(settings.get("fields", []))
+    enabled = list(settings.get("fields_enabled", []))
+    saved = settings.get("fields_settings") or []
+    entries = []
+    for index, name in enumerate(fields):
+        name = str(name).replace("_", " ")
+        if index >= len(enabled) or not enabled[index] or (field is not None and name != field):
+            continue
+        own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
+        entries.append((name, {**field_settings.get(name, {}), **own}))
+    return entries
+
+
+def _number(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def convert_due(settings, backpack, minutes_since_convert):
+    """Whether a finished gather should go back to convert.
+
+    At or above the maximum backpack % it always converts (0 means every gather). Below it,
+    it converts only after the minimum minutes, once the maximum minutes have passed since the
+    last convert (0 turns this off) and the backpack is at least the minimum %."""
+    max_backpack = _number(settings.get("convert_max_backpack", 0))
+    if backpack >= max_backpack:
+        return True
+    if minutes_since_convert < _number(settings.get("convert_min_minutes", 0)):
+        return False
+    max_minutes = _number(settings.get("convert_max_minutes", 0))
+    return 0 < max_minutes <= minutes_since_convert and backpack >= _number(settings.get("convert_min_backpack", 0))
+
+
+class HeldCondition:
+    """Reports when a condition has held, without a break, for a number of seconds (0 or less never fires)."""
+
+    def __init__(self, seconds):
+        self.seconds = _number(seconds)
+        self._since = None
+
+    def update(self, held, now):
+        if not held:
+            self._since = None
+            return False
+        if self._since is None:
+            self._since = now
+        return self.seconds > 0 and now - self._since >= self.seconds
 
 
 class GatherSession:
