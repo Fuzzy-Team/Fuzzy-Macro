@@ -61,6 +61,10 @@ class MobMixin:
         if self.mondoLinkRole() != "main":
             return None
         hour = datetime.now(timezone.utc)
+        hour_key = hour.replace(minute=0, second=0, microsecond=0)
+        if getattr(self, "_mondoLinkVisitedHour", None) != hour_key:
+            self._mondoLinkVisited = set()
+            self._mondoLinkVisitedHour = hour_key
         since = time.monotonic() - (hour.minute * 60 + hour.second)
         killed = {data.get("server") for _, _, data in self.link.events("mondo_report", since) if data.get("killed")}
         visited = getattr(self, "_mondoLinkVisited", set())
