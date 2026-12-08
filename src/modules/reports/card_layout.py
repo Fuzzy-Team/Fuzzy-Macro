@@ -204,9 +204,14 @@ class CardLayoutMixin:
             labels = self._timeLabels()
             base = self._hourBase()
             return labels, f"{labels[0]} - {labels[-1]}", f"{base:%B} {base.day}, {base.year}"
+        sessionTime = max(0, sessionTime)
         end = datetime.now()
-        start = end - timedelta(seconds=max(0, sessionTime))
-        labels = [self._clock(start + timedelta(seconds=max(0, sessionTime) * i / 6)) for i in range(7)]
+        if sessionTime < 3600:
+            # Short sessions use elapsed mm:ss, like the legacy layout.
+            labels = self._elapsedTimeLabels(sessionTime)
+        else:
+            start = end - timedelta(seconds=sessionTime)
+            labels = [self._clock(start + timedelta(seconds=sessionTime * i / 6)) for i in range(7)]
         return labels, f"{labels[0]} - {labels[-1]}", f"{end:%B} {end.day}, {end.year}"
 
     def _drawTimeAxis(self, x, w, y, labels):
@@ -349,7 +354,9 @@ class CardLayoutMixin:
             ("Runtime", _duration(sessionTime)),
             ("Peak honey/sec" if not isSession else "Avg honey/sec", millify(peak if not isSession else sessionHoney / max(sessionTime, 1), "report")),
         ]
-        actRows = self._activityRows(hourlyReportStats)
+        # A session report splits the whole session, like the legacy layout; the hourly
+        # report splits the hour it covers.
+        actRows = self._activityRows(source, hourlyReportStats) if isSession else self._activityRows(hourlyReportStats)
         st = self._statsRows(hourlyReportStats, source, planterData)
         counts = [("Bugs", st["bugs"]), ("Quests", st["quests_completed"]), ("Vicious", st["vicious_bees"]), ("Bosses", st["bosses"]), ("DCs", st["disconnects"])]
         counts = [(label, int(value or 0)) for label, value in counts]
