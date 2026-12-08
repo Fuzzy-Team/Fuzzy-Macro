@@ -106,6 +106,14 @@
   --active-img: none;
   --drag-item-bg: #262626;
   --textbox-bg: #2b2b2b;
+  /* Config > App Settings > Appearance: the window font, and text size as a multiple (themes.js sets both) */
+  --font-ui: "Poppins", sans-serif;
+  --font-scale: 1;
+}
+
+/* Everything sized in rem follows the Text Size setting */
+html {
+  font-size: calc(16px * var(--font-scale));
 }
 
 /*
@@ -213,11 +221,11 @@ body {
   padding: 0;
   background-color: var(--background);
   color: var(--text-main);
-  font-family: "Poppins", sans-serif;
+  font-family: var(--font-ui);
   height: 100vh;
   overflow: hidden;
   display: flex;
-  font-size: 14px;
+  font-size: 0.875rem;
   animation: pageFadeIn 1.0s ease-out;
 }
 
@@ -251,7 +259,7 @@ select:focus {
 
 /* The navigation is a sidebar, or a bar across the top when top-nav.css is loaded */
 .app-nav {
-  width: 240px;
+  width: 15rem;
   background-color: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
@@ -262,7 +270,7 @@ select:focus {
 
 .app-version {
   display: block;
-  font-family: "Poppins", sans-serif;
+  font-family: var(--font-ui);
   font-weight: 500;
   font-size: 0.72rem;
   color: var(--text-dim);
@@ -352,6 +360,90 @@ select:focus {
   background-color: rgba(var(--primary-rgb), 0.15);
   color: var(--primary);
   font-weight: 600;
+}
+
+/* Settings search: the box in the navigation and its floating result list (search.js) */
+.settings-search {
+  padding: 0 1rem 1rem;
+  flex-shrink: 0;
+}
+
+.settings-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* the browser's own clear button is blue; Escape and backspace clear the box already */
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.settings-search ul {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-height: min(24rem, 60vh);
+  overflow-y: auto;
+  background-color: var(--textbox-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.settings-search ul[hidden] {
+  display: none;
+}
+
+.settings-search li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.settings-search li.active {
+  background-color: rgba(var(--primary-rgb), 0.15);
+}
+
+.settings-search-title {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.settings-search-place,
+.settings-search-empty {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
+.settings-search-empty {
+  cursor: default;
+}
+
+/* The row a search result took you to; the outline fades out and the row stays outlined under reduced motion */
+.search-hit {
+  border-radius: 8px;
+  outline: 2px solid var(--primary);
+  outline-offset: 0.4rem;
+  animation: search-hit 2s ease-out;
+}
+
+@keyframes search-hit {
+  from {
+    outline-color: var(--primary);
+    background-color: rgba(var(--primary-rgb), 0.15);
+  }
+  to {
+    outline-color: transparent;
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-hit {
+    animation: none;
+  }
 }
 
 /* Sub-nav bar (tabs inside main content) */

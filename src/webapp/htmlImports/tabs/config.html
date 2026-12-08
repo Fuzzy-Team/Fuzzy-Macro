@@ -725,6 +725,27 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
+        {
+          id: "gui_font",
+          title: "Font",
+          desc: "The font used across the macro window, picked from the fonts installed on this Mac.",
+          type: {
+            name: "dropdown",
+            data: [{ label: "Default (Poppins)", value: "default" }],
+            length: 16,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "font_scale",
+          title: "Text Size",
+          desc: "Makes the text and layout in the macro window larger or smaller.",
+          type: {
+            name: "dropdown",
+            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
         ...[
           ["gui_color_background", "Background", "The page background"],
           ["gui_color_section", "Sections", "Cards and sections"],

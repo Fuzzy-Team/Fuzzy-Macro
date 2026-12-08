@@ -1552,6 +1552,15 @@ eel.expose(settingsManager.saveProfileSetting)
 eel.expose(settingsManager.saveGeneralSetting)
 eel.expose(settingsManager.saveDictProfileSettings)
 
+@eel.expose
+def getSystemFonts():
+    """Installed font families for Config > Appearance > Font, without macOS's hidden system fonts. Only macOS lists them; elsewhere the Font setting is hidden."""
+    if sys.platform != "darwin":
+        return []
+    from AppKit import NSFontManager
+    families = NSFontManager.sharedFontManager().availableFontFamilies()
+    return sorted((str(name) for name in families if not str(name).startswith(".")), key=str.casefold)
+
 # Profile management functions
 eel.expose(settingsManager.listProfiles)
 eel.expose(settingsManager.getCurrentProfile)
