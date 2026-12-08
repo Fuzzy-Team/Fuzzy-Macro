@@ -65,7 +65,20 @@ def saved_stats():
             data = pickle.load(source)
     except (OSError, EOFError, pickle.UnpicklingError):
         return {}, {}, {}
+    if not isinstance(data, dict):
+        return {}, {}, {}
     current = data.get("sessionReportStats", {})
     completed = data.get("vicCompletedTotals", {})
-    total = {key: completed.get(key, 0) + current.get(key, 0) for key, _ in METRICS}
-    return current, data.get("vicLastSession", {}), total
+    last = data.get("vicLastSession", {})
+    # A single bad section should not blank out the counters that still load.
+    if not isinstance(current, dict):
+        current = {}
+    if not isinstance(completed, dict):
+        completed = {}
+    if not isinstance(last, dict):
+        last = {}
+    # Callers read entries with .get(key, 0); a stored None must not leak through as None.
+    current = {key: (0 if value is None else value) for key, value in current.items()}
+    last = {key: (0 if value is None else value) for key, value in last.items()}
+    total = {key: (completed.get(key) or 0) + (current.get(key) or 0) for key, _ in METRICS}
+    return current, last, total

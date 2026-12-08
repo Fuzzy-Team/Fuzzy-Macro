@@ -66,6 +66,7 @@ def vicious_ground_is_night(bgr):
 
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
+from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -331,16 +332,33 @@ class EventDetectionMixin:
             #The time left on the boost is unknown, so no Glitter extending.
             threading.Thread(target=self.tadAltSync.sync_to_boost, args=(field,), kwargs={"extend_with_glitter": False}, daemon=True).start()
 
-    def boostIconVisible(self, screen, field):
-        """True if every pixel of the field's boost icon matches somewhere in the screen within the colour tolerance."""
-        icon = self.adjustImage("./images/buffs", f"boost_{field.replace(' ', '_')}")[:, :, :3].astype(np.int16)
+    def checkMainBoostEnd(self):
+        """Near the end of the main's boost, send the field alts back to their fields if the main isn't gathering there.
+        The boost lasts 15 minutes; this fires from 14 minutes, or 14.98 when Glitter extends it."""
+        if not self.mainBoost or self.setdat.get("account_role") != "main":
+            return
+        field, start = self.mainBoost
+        elapsed = time.time() - start
+        notBefore = (14.98 if self.setdat.get("field_booster_glitter_extend_enabled", False) else 14) * 60
+        if self.mainBoostEndSent == start or not notBefore <= elapsed < 15 * 60:
+            return
+        if self.isGathering and self.location == field:
+            return
+        self.mainBoostEndSent = start
+        self.logger.webhook("", f"The {field.title()} boost is ending and I won't go back, telling the field alts to go back to their fields", "light blue")
+        broadcast_to_field_alts(self.setdat, REVERT_ENDING)
+
+    def boostIconVisible(self, screen, field, kind="boost", tolerance=BUFF_BAR_BOOST_TOLERANCE):
+        """True if every pixel of the field's buff icon matches somewhere in the screen within the colour tolerance.
+        kind picks the icon set: "boost" for field boosters, "winds" for the Wind Shrine."""
+        icon = self.adjustImage("./images/buffs", f"{kind}_{field.replace(' ', '_')}")[:, :, :3].astype(np.int16)
         iconH, iconW = icon.shape[:2]
         screen = screen[:, :, :3]
         if screen.shape[0] < iconH or screen.shape[1] < iconW:
             return False
         # Start from the pixels matching the icon's first pixel, then drop positions as the other icon pixels disagree.
-        seedLower = np.maximum(icon[0, 0] - BUFF_BAR_BOOST_TOLERANCE, 0).astype(np.uint8)
-        seedUpper = np.minimum(icon[0, 0] + BUFF_BAR_BOOST_TOLERANCE, 255).astype(np.uint8)
+        seedLower = np.maximum(icon[0, 0] - tolerance, 0).astype(np.uint8)
+        seedUpper = np.minimum(icon[0, 0] + tolerance, 255).astype(np.uint8)
         seed = cv2.inRange(screen[:screen.shape[0] - iconH + 1, :screen.shape[1] - iconW + 1], seedLower, seedUpper)
         seedPoints = cv2.findNonZero(seed)
         if seedPoints is None:
@@ -351,17 +369,31 @@ class EventDetectionMixin:
                 if not len(candidates):
                     return False
                 ys, xs = candidates[:, 0] + dy, candidates[:, 1] + dx
-                candidates = candidates[np.all(np.abs(screen[ys, xs].astype(np.int16) - icon[dy, dx]) <= BUFF_BAR_BOOST_TOLERANCE, axis=1)]
+                candidates = candidates[np.all(np.abs(screen[ys, xs].astype(np.int16) - icon[dy, dx]) <= tolerance, axis=1)]
         return len(candidates) > 0
 
     def detectGuidingStarAnnouncement(self, text, now):
         if "guiding" not in text or "star" not in text:
             return
 
+        # readBlueText() joins the feed boxes with no separator, so the whole feed is one
+        # string and a later "+1 Blueberry (from Pine Tree Forest)" was the last field
+        # found. Only the newest star's own message can name the field: it ends at its
+        # Field/Forest or where the next loot line starts. A loot line always starts with
+        # a number and the star message has none, so the number is a safer end than the
+        # "+", which OCR often drops.
+        message = text[text.rfind("guiding"):]
+        amount = re.search(r"\d", message)
+        if amount:
+            message = message[:amount.start()]
+        suffix = re.search(r"(?:field|forest)s?", message)
+        if suffix:
+            message = message[:suffix.end()]
+
         allFields = list(startLocationDimensions.keys())
-        detectedFields = self._extractAFBBoostedFields(text, allFields)
+        detectedFields = self._extractAFBBoostedFields(message, allFields)
         if not detectedFields:
-            normalized = self._normalizeAFBText(text)
+            normalized = self._normalizeAFBText(message)
             detectedFields = [field for field in allFields if self._normalizeAFBText(field) in normalized]
         if not detectedFields:
             return

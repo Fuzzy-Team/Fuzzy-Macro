@@ -3,10 +3,21 @@
 VENV_NAME="fuzzy-macro-env"
 VENV_PATH="$HOME/$VENV_NAME"
 
-# Stop only an existing Fuzzy Macro launched from this virtual environment.
-# The old implementation killed every Python process on the machine.
+# Stop any Fuzzy Macro that is already running, from any copy of the macro, including
+# Python child processes left behind by a macro that died. On macOS the venv's python
+# re-launches as the framework Python, so the process shows up as ".../Python main.py"
+# rather than under the venv path. A Fuzzy process is a Python main.py or
+# multiprocessing child running in a folder next to a run_macro.command, which leaves
+# other Python apps alone.
 stop_fuzzy_macro() {
-    fuzzy_pids=$(pgrep -f "$VENV_PATH/bin/python.*main\.py" 2>/dev/null || true)
+    fuzzy_pids=""
+    for pid in $(pgrep -f "[Pp]ython[0-9.]* (main\.py|-c from multiprocessing)" 2>/dev/null); do
+        cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+        if [ -n "$cwd" ] && [ -f "$cwd/../run_macro.command" ]; then
+            fuzzy_pids="$fuzzy_pids $pid"
+        fi
+    done
+    fuzzy_pids=$(echo $fuzzy_pids)
     if [ -z "$fuzzy_pids" ]; then
         return
     fi
@@ -37,8 +48,7 @@ stop_fuzzy_macro() {
 stop_fuzzy_macro
 
 # force Python to use certifi for SSL (fixes Discord/aiohttp on macOS)
-for py_dir in python3.9 python3.8 python3.7 python3 python; do
-    cert_path="$VENV_PATH/lib/$py_dir/site-packages/certifi/cacert.pem"
+for cert_path in "$VENV_PATH"/lib/python3.*/site-packages/certifi/cacert.pem; do
     if [ -f "$cert_path" ]; then
         export SSL_CERT_FILE="$cert_path"
         break
@@ -50,7 +60,12 @@ chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
 version_at_least() {
-    [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+    # sw_vers reports ".0" releases without the patch number (10.15), which sort -V
+    # ranks below 10.15.0, so pad both versions to major.minor.patch first.
+    local have="$1" need="$2"
+    case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
+    case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
+    [ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
 }
 
 python_ver="3.9"

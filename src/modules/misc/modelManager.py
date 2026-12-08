@@ -12,6 +12,7 @@ from io import BytesIO
 
 import requests
 from modules.controls.sleep import pause_hang_watchdog
+from modules.misc.macro_profile import fileLock
 
 
 MODELS_API_URL = "https://api.github.com/repos/Fuzzy-Team/fuzzymacroaimodels/contents"
@@ -38,6 +39,7 @@ ONNX_MODELS = (
 VICIOUS_MODEL = "vicious_bee.onnx"
 # Files macOS adds to folders it has opened; never part of a model.
 MACOS_METADATA_FILES = {".DS_Store"}
+DOWNLOAD_LOCK_NAME = ".download.lock"
 
 
 def _macos_version():
@@ -202,24 +204,33 @@ def _delete_path(path):
         return False
 
 
+def _download_lock():
+    """Held while a model is added, replaced or removed. The app downloads missing models in the
+    background while the macro may fetch one it needs right away, so the two take turns."""
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    return fileLock(os.path.join(MODEL_DIR, DOWNLOAD_LOCK_NAME))
+
+
 def cleanup_unused_models():
     """Remove every local model not used by this release on this platform."""
     if os.path.islink(MODEL_DIR):
         print(f"[models] Skipping cleanup through symlinked model folder {MODEL_DIR}")
-        return []
-    try:
-        entries = list(os.scandir(MODEL_DIR))
-    except OSError as exc:
-        print(f"[models] Could not list model folder: {exc}")
         return []
     supported = set(_supported_model_names())
     if not supported:
         print("[models] Skipping cleanup: release has no supported model list")
         return []
     deleted = []
-    for entry in entries:
-        if entry.name not in supported and _delete_path(entry.path):
-            deleted.append(entry.name)
+    # Another process's download is a temporary folder here until it finishes, so hold the lock.
+    with _download_lock():
+        try:
+            entries = list(os.scandir(MODEL_DIR))
+        except OSError as exc:
+            print(f"[models] Could not list model folder: {exc}")
+            return []
+        for entry in entries:
+            if entry.name not in supported and entry.name != DOWNLOAD_LOCK_NAME and _delete_path(entry.path):
+                deleted.append(entry.name)
     deleted_models = [name for name in deleted if not _is_macos_metadata(name)]
     if deleted_models:
         print(f"[models] Deleted unused models: {', '.join(deleted_models)}")
@@ -393,22 +404,23 @@ def ensure_supported_models():
     for model_name in _supported_model_names():
         api_url = f"{MODELS_API_URL}/{model_name}"
         local_path = os.path.join(MODEL_DIR, model_name)
-        try:
-            remote_files = _remote_tree(api_url)
-            if _local_matches_remote(local_path, remote_files, model_name):
-                skipped.append(model_name)
-                continue
-            print(f"[models] Downloading {model_name}...")
-            _download_remote_tree(remote_files, model_name, local_path)
-            downloaded.append(model_name)
-        except Exception as exc:
-            if os.path.exists(local_path):
-                print(f"[models] Skipping remote hash check for {model_name}: {exc}")
-                skipped.append(model_name)
-                continue
-            print(f"[models] Downloading {model_name} from repository zip...")
-            _copy_from_repo_zip(model_name, local_path)
-            downloaded.append(model_name)
+        with _download_lock():
+            try:
+                remote_files = _remote_tree(api_url)
+                if _local_matches_remote(local_path, remote_files, model_name):
+                    skipped.append(model_name)
+                    continue
+                print(f"[models] Downloading {model_name}...")
+                _download_remote_tree(remote_files, model_name, local_path)
+                downloaded.append(model_name)
+            except Exception as exc:
+                if os.path.exists(local_path):
+                    print(f"[models] Skipping remote hash check for {model_name}: {exc}")
+                    skipped.append(model_name)
+                    continue
+                print(f"[models] Downloading {model_name} from repository zip...")
+                _copy_from_repo_zip(model_name, local_path)
+                downloaded.append(model_name)
     if downloaded:
         print(f"[models] Downloaded/updated: {', '.join(downloaded)}")
     elif skipped:
@@ -417,12 +429,20 @@ def ensure_supported_models():
     return {"downloaded": downloaded, "skipped": skipped, "model_dir": MODEL_DIR}
 
 
+# (models finished, models to download) while a download runs, else None. The GUI polls this
+# to fill its progress bar, so the download thread never has to call into the GUI.
+download_progress = None
+
+
 @contextmanager
 def _model_download_progress(total):
+    global download_progress
     width = 0
 
     def update(completed, message):
+        global download_progress
         nonlocal width
+        download_progress = (completed, total)
         filled = 24 * completed // total if total else 24
         line = f"[models] [{'#' * filled}{'-' * (24 - filled)}] {completed}/{total} {message}"
         sys.stdout.write("\r" + line.ljust(width))
@@ -432,6 +452,7 @@ def _model_download_progress(total):
     try:
         yield update
     finally:
+        download_progress = None
         if width:
             sys.stdout.write("\n")
             sys.stdout.flush()
@@ -445,17 +466,21 @@ def ensure_missing_supported_models():
     skipped = [name for name in model_names if os.path.exists(os.path.join(MODEL_DIR, name))]
     missing = [name for name in model_names if name not in skipped]
     with _model_download_progress(len(missing)) as progress:
-        for model_name in missing:
+        for index, model_name in enumerate(missing):
             local_path = os.path.join(MODEL_DIR, model_name)
-            progress(len(downloaded), f"Downloading {model_name}...")
-            try:
-                remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-                _download_remote_tree(remote_files, model_name, local_path)
-            except Exception:
-                progress(len(downloaded), f"Downloading {model_name} from repository zip...")
-                _copy_from_repo_zip(model_name, local_path)
-            downloaded.append(model_name)
-            progress(len(downloaded), "Models downloaded" if len(downloaded) == len(missing) else f"Downloaded {model_name}")
+            progress(index, f"Downloading {model_name}...")
+            with _download_lock():
+                if os.path.exists(local_path):
+                    skipped.append(model_name)  # the macro fetched it first
+                else:
+                    try:
+                        remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
+                        _download_remote_tree(remote_files, model_name, local_path)
+                    except Exception:
+                        progress(index, f"Downloading {model_name} from repository zip...")
+                        _copy_from_repo_zip(model_name, local_path)
+                    downloaded.append(model_name)
+            progress(index + 1, "Models downloaded" if index + 1 == len(missing) else f"Downloaded {model_name}")
     cleanup_unused_models()
     return {"downloaded": downloaded, "skipped": skipped, "model_dir": MODEL_DIR}
 
@@ -474,24 +499,32 @@ def ensure_missing_models(model_names):
         if os.path.exists(local_path):
             skipped.append(model_name)
             continue
-        # a large download on a slow connection can take minutes
+        # a large download on a slow connection can take minutes, as can waiting for the app's own download
         pause_hang_watchdog()
         try:
-            remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-            print(f"[models] Downloading missing {model_name}...")
-            _download_remote_tree(remote_files, model_name, local_path)
-            downloaded.append(model_name)
-        except Exception as exc:
-            print(f"[models] Remote check failed for {model_name}: {exc}")
-            try:
-                print(f"[models] Checking repository zip for {model_name}...")
-                _copy_from_repo_zip(model_name, local_path)
-                downloaded.append(model_name)
-            except Exception as zip_exc:
-                missing_remote.append(model_name)
-                failures[model_name] = (
-                    f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
-                )
+            with _download_lock():
+                if os.path.exists(local_path):
+                    skipped.append(model_name)  # the app's background download just finished it
+                    continue
+                try:
+                    remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
+                    print(f"[models] Downloading missing {model_name}...")
+                    _download_remote_tree(remote_files, model_name, local_path)
+                    downloaded.append(model_name)
+                except Exception as exc:
+                    print(f"[models] Remote check failed for {model_name}: {exc}")
+                    try:
+                        print(f"[models] Checking repository zip for {model_name}...")
+                        _copy_from_repo_zip(model_name, local_path)
+                        downloaded.append(model_name)
+                    except Exception as zip_exc:
+                        missing_remote.append(model_name)
+                        failures[model_name] = (
+                            f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
+                        )
+        except OSError as exc:
+            # without the lock another process may be mid-download, so don't download
+            failures[model_name] = f"could not lock the model folder: {exc}"
 
     # Callers can explicitly request the ONNX fallback on macOS.  Do not run
     # the platform cleanup here, as it would delete that fallback before the

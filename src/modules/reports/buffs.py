@@ -1,5 +1,6 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
+import sys
 import cv2
 import numpy as np
 import time
@@ -367,7 +368,8 @@ class BuffDetector():
         if xOffset is None:
             xOffset = -16 * scale
         cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
-        cropY = 0
+        # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
+        cropY = max(0, height - self.buffSize - 2)
         tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
         if tile.size == 0:
             return "0"
@@ -393,6 +395,41 @@ class BuffDetector():
     def getTideBlessingOcr(self, screen):
         """Detect Tide Blessing by color, then OCR the visible stack text."""
         return self.getBuffQuantityFromColorOcr(screen, 0x91c2fd, (8, 1), variation=8, buff="tide_blessing")
+
+    def findBlessingIconWindows(self, screen):
+        """Left edge of the Blessing icon in the buff strip, or None.
+
+        The unfilled part of the icon is see-through, so the scenery behind it changed the image match so
+        much that plain icons were missed, while scenery and the Blue Boost icon passed. What stays put
+        is a bright blue balloon with no blue around it, the gold plus over its lower right and a white
+        stack count."""
+        mask = cv2.imread("./images/buffs/blessingmask-windows.png")
+        balloon, surround, notch = (mask[:, :, channel] > 127 for channel in range(3))
+        # the icons sit on the bottom row of the strip
+        tiles = cv2.cvtColor(self._ensureBgrBuffScreen(screen)[-41:-3], cv2.COLOR_BGR2HSV)
+        hue, saturation, value = tiles[:, :, 0], tiles[:, :, 1], tiles[:, :, 2]
+        blue = (hue >= 100) & (hue <= 135) & (saturation >= 110) & (value >= 120)
+        yellow = (hue >= 18) & (hue <= 40) & (saturation >= 60)
+        white = (saturation <= 40) & (value >= 215)
+        onBalloon, aroundIt = (
+            cv2.matchTemplate(blue.astype(np.float32), part.astype(np.float32), cv2.TM_CCORR)[0] / part.sum()
+            for part in (balloon, surround)
+        )
+        # saved frames: Blessing covers at least 0.94 of the balloon, with at most 0.07 blue around it
+        fit = np.where((onBalloon >= 0.94) & (aroundIt <= 0.12), onBalloon - aroundIt, 0)
+        for x in np.argsort(-fit):
+            if not fit[x]:
+                return None
+            columns = slice(x, x + 38)
+            if blue[:, columns][notch].mean() > 0.9:  # the Blue Boost balloon has no plus there
+                continue
+            if white[24:36, x + 4:x + 36].mean() < 0.14:  # no stack count
+                continue
+            yellowValues = value[:, columns][surround & yellow[:, columns]]
+            if yellowValues.size > 5 and np.percentile(yellowValues, 90) > 240:  # Blue Boost is much brighter
+                continue
+            return int(x)
+        return None
 
     def getBuffsWithImage(self, buffs, save=False, screen = None, threshold=0.7):
         buffQuantity = []
@@ -420,7 +457,11 @@ class BuffDetector():
             for attempt in range(3):
                 if ownScreen and attempt > 0:
                     screen = self.screenshotBuffArea()
-                res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
+                if buff == "blessing" and colourMatch and sys.platform == "win32":
+                    iconX = self.findBlessingIconWindows(screen)
+                    res = None if iconX is None else (1.0, (iconX, 0))
+                else:
+                    res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
 
                 if not res: 
                     finalBuffValues.append(0)
@@ -594,6 +635,8 @@ class BuffDetector():
         cropY2 = min(screenH, cropY+40*self.robloxWindow.multi)
         fullBuffImg = screen[cropY:cropY2, cropX:cropX2]
         h,w, *_ = fullBuffImg.shape
+        if h <= 0 or w <= 0:
+            return 0
         #get the buff level
         fullBuffImg = cv2.cvtColor(fullBuffImg, cv2.COLOR_RGBA2BGR)
         mask = cv2.cvtColor(fullBuffImg, cv2.COLOR_BGR2HLS)
@@ -606,8 +649,39 @@ class BuffDetector():
         if not contours:
             # Avoid treating a matched icon with no colored fill as low nectar.
             return 0
-        # return the bounding with the largest area
-        _, _, _, buffH = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        # text can cut the fill into pieces, so start from the largest piece and
+        # grow the span only across fragments that overlap it horizontally
+        mainContour = max(contours, key=cv2.contourArea)
+        mainX, top, mainW, mainH = cv2.boundingRect(mainContour)
+        bottom = top + mainH
+        left = mainX
+        right = mainX + mainW
+        minWidth = max(4, w // 5)
+        minHeight = max(2, h // 20)
+        minArea = max(6, (w * h) // 120)
+        maxGap = max(8, (h * 3) // 10)
+        fragments = []
+        for contour in contours:
+            rx, ry, rw, rh = cv2.boundingRect(contour)
+            if rw < minWidth or rh < minHeight:
+                continue
+            if cv2.contourArea(contour) < minArea:
+                continue
+            fragments.append((rx, ry, rw, rh))
+        expanded = True
+        while expanded:
+            expanded = False
+            for rx, ry, rw, rh in fragments:
+                if ry >= top and ry + rh <= bottom:
+                    continue
+                overlap = min(right, rx + rw) - max(left, rx)
+                if overlap < minWidth:
+                    continue
+                if ry <= bottom + maxGap and ry + rh >= top - maxGap:
+                    top = min(top, ry)
+                    bottom = max(bottom, ry + rh)
+                    expanded = True
+        buffH = bottom - top
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity
 
