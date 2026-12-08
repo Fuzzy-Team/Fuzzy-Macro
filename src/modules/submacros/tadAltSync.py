@@ -59,11 +59,17 @@ class TadAltSync:
             self.current_field = None
 
     @staticmethod
-    def _write_status(changes):
-        """Merge {alt number: {key: value}} into the status file the app and the macro process share."""
+    def _write_status(changes, expected=None):
+        """Merge {alt number: {key: value}} into the status file the app and the macro process share.
+        With expected, apply only while each alt's manual_at still equals the timestamp this send wrote."""
         try:
             with _lock("status"):
                 data = read_status()
+                if expected:
+                    for number, held_at in expected.items():
+                        entry = data.get(str(number))
+                        if not isinstance(entry, dict) or entry.get("manual_at") != held_at:
+                            return
                 for number, change in changes.items():
                     entry = data.get(str(number))
                     data[str(number)] = {**(entry if isinstance(entry, dict) else {}), **change}
@@ -166,7 +172,7 @@ class TadAltSync:
             time.sleep(min(0.25, remaining))
         return False
 
-    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None):
+    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None, manual_alt=None, manual_held_at=None):
         """Send stop/set/start as one command block; return None if a newer generation takes over.
         The block runs under a lock shared with the other process, so a manual send and a boost or restore never
         interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held."""
@@ -200,6 +206,8 @@ class TadAltSync:
             failures.extend(self._send_all(webhooks, "?start"))
             failures = sorted(set(failures))
             self._record_status(webhooks, field, failures)
+            if manual_alt is not None and manual_held_at is not None and failures:
+                self._write_status({manual_alt: {"manual_at": 0}}, expected={manual_alt: manual_held_at})
             return failures
 
     def initialize_alts(self):
@@ -244,16 +252,18 @@ class TadAltSync:
         webhooks = [entry for entry in self._enabled_webhooks() if entry[0] == number]
         if not webhooks:
             return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
-        self._write_status({number: {"manual_at": time.time()}})
-        threading.Thread(target=self._send_to_field, args=(webhooks, field), name="tad-alt-sync-send", daemon=True).start()
+        held_at = time.time()
+        self._write_status({number: {"manual_at": held_at}})
+        threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at), name="tad-alt-sync-send", daemon=True).start()
         return None
 
-    def _send_to_field(self, webhooks, field):
+    def _send_to_field(self, webhooks, field, manual_held_at):
+        number = webhooks[0][0]
         try:
-            failures = self._change_field(webhooks, field)
+            failures = self._change_field(webhooks, field, manual_alt=number, manual_held_at=manual_held_at)
         except Exception:
             failures = [number for number, _ in webhooks]
-        number = webhooks[0][0]
+            self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
         if failures:
             self._log("TAD Alt Sync", f"Could not send TAD alt {number} to {field.title()}", "red")
         else:
