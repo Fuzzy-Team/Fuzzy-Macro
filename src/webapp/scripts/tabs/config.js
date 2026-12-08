@@ -32,6 +32,7 @@ async function loadConfig() {
   loadInputs(settings);
   updateDiscordUniversalRouteText();
   await loadModelStatus();
+  resumeModelDownload();
 
   // Restore active subtab
   // a remembered sub-tab that no longer exists (the old Stream tab) opens the first one
@@ -157,7 +158,10 @@ async function loadModelStatus() {
     const statusMessage = missingCount
       ? `${missingCount} model${missingCount === 1 ? "" : "s"} missing.`
       : "All supported models are installed.";
-    setModelDownloadStatus(statusMessage);
+    // A download owns the status line and must not have its per-model buttons
+    // re-enabled by a list refresh (for example when the profile switches).
+    const inFlight = modelDownloadInFlight;
+    if (!inFlight) setModelDownloadStatus(statusMessage);
     setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
@@ -204,33 +208,98 @@ async function loadModelStatus() {
       });
       list.appendChild(section);
     });
+    if (inFlight) setModelDownloadButtonsDisabled(true);
   } catch (error) {
     console.error("Could not load model status:", error);
-    setModelDownloadStatus("Could not check installed models.", true);
-    setModelDownloadSummary("Unavailable");
+    if (!modelDownloadInFlight) {
+      setModelDownloadStatus("Could not check installed models.", true);
+      setModelDownloadSummary("Unavailable");
+    }
   }
+}
+
+let modelDownloadInFlight = false;
+
+async function waitForModelDownload() {
+  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
+  while (true) {
+    let status = null;
+    try {
+      status = await eel.getModelDownloadStatus()();
+    } catch (error) {
+      console.error("Could not read model download status:", error);
+      return null;
+    }
+    if (!status) return null;
+    if (!status.running) return status.result;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+async function applyModelDownloadResult(result) {
+  if (!result) {
+    setModelDownloadStatus("The model download stopped before it reported a result.", true);
+    return;
+  }
+  if (!result.ok) {
+    setModelDownloadStatus(
+      result.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result.message || "Could not download models."),
+      true
+    );
+    return;
+  }
+  setModelDownloadStatus(result.message || "Model download complete.");
+  await loadModelStatus();
 }
 
 async function downloadMissingModels(modelNames = null) {
   if (!window.eel || typeof eel.downloadMissingModels !== "function") return;
+  if (modelDownloadInFlight) return;
+  modelDownloadInFlight = true;
   setModelDownloadButtonsDisabled(true);
-  setModelDownloadStatus("Downloading models… This can take a few minutes.");
+  setModelDownloadStatus("Starting model download…");
 
   try {
-    const result = await eel.downloadMissingModels(modelNames)();
-    if (!result?.ok) {
-      setModelDownloadStatus(
-        result?.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result?.message || "Could not download models."),
-        true
-      );
+    const start = await eel.downloadMissingModels(modelNames)();
+    if (!start?.ok) {
+      setModelDownloadStatus(start?.message || "Could not start the model download.", true);
       return;
     }
-    setModelDownloadStatus(result.message || "Model download complete.");
-    await loadModelStatus();
+    setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    const result = await waitForModelDownload();
+    await applyModelDownloadResult(result);
   } catch (error) {
     console.error("Could not download models:", error);
     setModelDownloadStatus(`Could not download models: ${error}`, true);
   } finally {
+    modelDownloadInFlight = false;
+    setModelDownloadButtonsDisabled(false);
+  }
+}
+
+async function resumeModelDownload() {
+  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return;
+  if (modelDownloadInFlight) return;
+
+  modelDownloadInFlight = true;
+  let status = null;
+  try {
+    status = await eel.getModelDownloadStatus()();
+  } catch (error) {
+    console.error("Could not read model download status:", error);
+  }
+  if (!status?.running) {
+    modelDownloadInFlight = false;
+    setModelDownloadButtonsDisabled(false);
+    return;
+  }
+
+  try {
+    setModelDownloadButtonsDisabled(true);
+    setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    await applyModelDownloadResult(await waitForModelDownload());
+  } finally {
+    modelDownloadInFlight = false;
     setModelDownloadButtonsDisabled(false);
   }
 }
