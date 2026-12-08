@@ -1058,6 +1058,11 @@ function initializeMutationRollingTool() {
 }
 
 const SERVER_HOP_DEFAULTS = { target: "low", auto: false, max_hops: 0, stop_at_night: true };
+const SERVER_HOP_MACRO_RUNNING_MESSAGE = "Stop the macro before starting this tool.";
+//keep the macro-running refusal on screen while the one-second status poll refreshes state and buttons
+let serverHopRefusalHeld = false;
+//last real status received, so a tab switch can drop the refusal without waiting for the next read
+let serverHopLastStatus = null;
 //cursors of the pages before the one on screen, so Previous never depends on the API's own back cursor
 //pages already fetched stay in pages, since Roblox allows only a few list requests a minute; only Refresh asks again
 const serverHopList = { cursors: [], cursor: null, next: null, loaded: false, busy: false, pages: new Map() };
@@ -1102,8 +1107,9 @@ function updateServerHopControls() {
   document.getElementById("server-hop-stop-at-night").disabled = !auto;
 }
 
-function renderServerHopStatus(status) {
+function renderServerHopStatus(status, preserveMessage = false) {
   if (!status) return;
+  serverHopLastStatus = status;
   const set = (id, text) => {
     const element = document.getElementById(id);
     if (element) element.textContent = text;
@@ -1111,7 +1117,7 @@ function renderServerHopStatus(status) {
   set("server-hop-state", status.state || "idle");
   set("server-hop-hops", status.hops ?? 0);
   set("server-hop-tried", status.tried ?? 0);
-  set("server-hop-message", status.message || "Ready");
+  if (!preserveMessage) set("server-hop-message", status.message || "Ready");
 
   const startButton = document.getElementById("server-hop-start");
   const stopButton = document.getElementById("server-hop-stop");
@@ -1122,16 +1128,34 @@ function renderServerHopStatus(status) {
 async function refreshServerHopStatus() {
   if (!window.eel || typeof eel.getServerHopStatus !== "function") return;
   try {
-    renderServerHopStatus(await eel.getServerHopStatus()());
+    const status = await eel.getServerHopStatus()();
+    if (serverHopRefusalHeld && typeof eel.getRunState === "function") {
+      try {
+        if ((await eel.getRunState()()) === 3) serverHopRefusalHeld = false;
+      } catch (error) {
+        //keep the refusal if the macro state cannot be read
+      }
+    }
+    renderServerHopStatus(status, serverHopRefusalHeld);
   } catch (error) {
     console.error("Failed to refresh Server Hop status:", error);
   }
 }
 
+//a tab switch ends the refusal and restores the last real status at once;
+//the refresh below then replaces it with the current status
+function clearServerHopRefusal() {
+  serverHopRefusalHeld = false;
+  if (serverHopLastStatus) renderServerHopStatus(serverHopLastStatus);
+}
+
 async function startServerHopTool() {
   if (!window.eel || typeof eel.startServerHopTool !== "function") return;
+  //a new attempt replaces any refusal from the previous attempt
+  serverHopRefusalHeld = false;
   try {
     const result = await eel.startServerHopTool(getServerHopConfig())();
+    serverHopRefusalHeld = !!result && result.ok === false && result.message === SERVER_HOP_MACRO_RUNNING_MESSAGE;
     const message = document.getElementById("server-hop-message");
     if (message && result && result.message) message.textContent = result.message;
     await refreshServerHopStatus();
@@ -1229,10 +1253,12 @@ async function initializeServerHopTool() {
   panel.dataset.ready = "1";
   await restoreServerHopSettings();
   panel.addEventListener("change", (event) => {
+    serverHopRefusalHeld = false;
     updateServerHopControls();
     saveServerHopSettings();
     //the list is ordered by the chosen target, so a new target starts at page one
     if (event.target.id === "server-hop-target") resetServerHopList();
+    refreshServerHopStatus();
   });
   //the first look at the list waits for the tab, since Roblox limits how often it can be fetched
   document.getElementById("tools-server-hop")?.addEventListener("click", () => {
@@ -1347,6 +1373,7 @@ const toolStatusTimers = {};
 function syncToolStatusPollers() {
   for (const [panelId, refresh] of TOOL_STATUS_POLLERS) {
     const visible = !!document.getElementById(panelId)?.offsetParent;
+    if (!visible && panelId === "tools-server-hop-tab") serverHopRefusalHeld = false;
     if (visible && !toolStatusTimers[panelId]) {
       refresh();
       toolStatusTimers[panelId] = setInterval(refresh, 1000);
@@ -1386,7 +1413,16 @@ $("#tools-placeholder")
   .load("../htmlImports/tabs/tools.html", loadTools)
   .on("click", ".tools-tab-item", (event) => {
     switchToolsTab(event.currentTarget);
+    clearServerHopRefusal();
     syncToolStatusPollers();
+    if (event.currentTarget.id === "tools-server-hop") refreshServerHopStatus();
   });
 //runs after the sidebar's own switchTab handler, which tab.js registers first
-$("#tabs-placeholder").on("click", ".sidebar-item", syncToolStatusPollers);
+$("#tabs-placeholder").on("click", ".sidebar-item", () => {
+  clearServerHopRefusal();
+  syncToolStatusPollers();
+  //the tab is shown by switchTab; refresh after it has run even if this handler ran first
+  setTimeout(() => {
+    if (document.getElementById("tools-server-hop-tab")?.offsetParent) refreshServerHopStatus();
+  }, 0);
+});
