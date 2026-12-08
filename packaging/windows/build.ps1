@@ -92,7 +92,9 @@ try {
     Pop-Location
 }
 Invoke-Checked tar -xf "$Out\macro.tar" -C "$Res\macro"
-Set-Content -NoNewline "$Res\build.txt" $Build
+[IO.File]::WriteAllText("$Res\build.txt", $Build)
+# Without it the app never copies a newer build's files over the old ones
+if (-not (Get-Content "$Res\build.txt" -Raw)) { throw "build.txt was not written" }
 Remove-Item "$Out\macro.tar", "$Out\files.txt", "$Out\compile.bat", "$Out\app.rc", "$Out\app.res", "$Out\launcher.obj"
 
 $Version = (Get-Content "$Root\src\webapp\version.txt" -Raw).Trim()

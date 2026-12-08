@@ -92,6 +92,10 @@ jobs:
             Get-CimInstance Win32_Process | Where-Object { $_.Name -in "Fuzzy Macro.exe", "msedgewebview2.exe" } | Format-Table ProcessId, ParentProcessId, Name -AutoSize
             throw "The macro kept running after its window closed"
           }
+          # The installed macro files carry the app's build id, so a newer app replaces them
+          $build = Get-Content "$env:LOCALAPPDATA\Programs\Fuzzy Macro\app\build.txt" -Raw -ErrorAction SilentlyContinue
+          $installed = Get-Content "$env:LOCALAPPDATA\Fuzzy Macro\macro\.app_build" -Raw -ErrorAction SilentlyContinue
+          if (-not $build -or $build -ne $installed) { throw "The macro files have build '$installed', the app has '$build'" }
       - uses: actions/upload-artifact@v4
         with:
           name: Fuzzy-Macro-Windows-x64
