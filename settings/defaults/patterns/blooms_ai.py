@@ -402,6 +402,7 @@ def _token_metrics():
 def _leash_distance(x, y):
     """Distance from the sprinkler with each axis scaled by the field's half size on that axis,
     so the narrow side counts one-for-one and a long field lets the character roam along its length.
+    Fields are rectangles, so the larger axis decides and the corners stay reachable.
     FIELD_DIMENSIONS is the (forward, right) half size."""
     try:
         forward, right = (float(value) for value in FIELD_DIMENSIONS)
@@ -410,7 +411,7 @@ def _leash_distance(x, y):
             raise ValueError
     except (TypeError, ValueError):
         return math.hypot(x, y)
-    return math.hypot(x * narrow / right, y * narrow / forward)
+    return max(abs(x) * narrow / right, abs(y) * narrow / forward)
 
 
 def _find_best_token(runtime, detections):
@@ -461,7 +462,9 @@ def _find_best_token(runtime, detections):
 
         future_dist = _leash_distance(future_x, future_y)
         # Walks run long under haste, so skip blooms the approach could carry off the field.
-        if future_dist > metrics["hard_leash"] - min(BLOOM_EDGE_MARGIN, 0.2 * metrics["hard_leash"]):
+        # A field-bounded leash already holds back a fifth of the field for that.
+        edge_margin = 0.0 if metrics["field_bounded"] else min(BLOOM_EDGE_MARGIN, 0.2 * metrics["hard_leash"])
+        if future_dist > metrics["hard_leash"] - edge_margin:
             rejected.append({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
         proximity = 1.0 / (0.3 + distance) ** metrics["proximity_exp"]
