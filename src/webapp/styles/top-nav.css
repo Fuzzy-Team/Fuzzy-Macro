@@ -7,7 +7,7 @@
 .app-nav {
   flex-direction: row;
   align-items: center;
-  gap: 1.5rem;
+  gap: 1rem;
   width: auto;
   height: 3.75rem;
   padding: 0 1.25rem;
@@ -23,6 +23,18 @@
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+}
+
+/* The bar is full, so the box stays small and grows while it has focus; the tab strip shrinks (and scrolls) to make room. */
+.settings-search {
+  order: 1;
+  flex-shrink: 0;
+  width: 5.5rem;
+  padding: 0;
+}
+
+.settings-search:focus-within {
+  width: 14rem;
 }
 
 #tabs-placeholder {
@@ -77,6 +89,7 @@
 }
 
 .run-controls {
+  order: 2;
   flex-direction: row;
   align-items: center;
   gap: 0.6rem;

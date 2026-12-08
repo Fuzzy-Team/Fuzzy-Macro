@@ -1,12 +1,13 @@
 # Builds the Mac and Windows apps and their installers, installs each, then checks the installed
-# app starts, opens its window and quits when the window closes. It runs when the packaging
-# changes, or from the Actions tab; the zips and installers are attached to the run.
+# app starts, opens its window and quits when the window closes. It runs when the macro or its
+# packaging changes, or from the Actions tab; the zips and installers are attached to the run.
 name: Desktop apps
 
 on:
   workflow_dispatch:
   push:
     paths:
+      - "src/**"
       - "packaging/**"
       - ".github/workflows/desktop-apps.yml"
 

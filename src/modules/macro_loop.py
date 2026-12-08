@@ -5,6 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.gather_session import gather_entries
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
@@ -206,6 +207,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     
     taskCompleted = True
     questCache = {}
+    # Givers whose priority task left a non-empty quest cache entry that the next wipe keeps.
+    freshQuestReads = set()
     emptyHandIns = {}
     warnedBeeLocked = set()
     questScanScreens = None
@@ -381,6 +384,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             interrupted_status = status.value.replace('_', ' ').title() if status.value else "Current Task"
             macro.clear_task_status()
             taskCompleted = True
+            freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
                 if func == macro.gather and len(args) > 4 and args[4]:
                     macro.badgeGatherSkipped = True
@@ -455,9 +459,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskWatchKey:
                 questWatchContext = macro.startQuestTaskWatch(taskWatchKey)
                 if questWatchContext and questWatchContext.get("skip_task"):
+                    # The watch just re-read the quest, so no cached read is still fresh.
+                    freshQuestReads.clear()
                     questWatchContext = None
                     return None
             #execute the task
+            # A task can change quest progress, so no read is reused past it.
+            freshQuestReads.clear()
             if func:
                 returnVal = func(*args)
                 taskCompleted = True
@@ -548,13 +556,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def isBackpackReadyForWreath():
         try:
             current_backpack = macro.getBackpack()
-            fields = list(macro.setdat.get("fields", []))
-            fields_enabled = list(macro.setdat.get("fields_enabled", []))
-            for index, enabled in enumerate(fields_enabled):
-                if not enabled or index >= len(fields):
-                    continue
-                field_name = str(fields[index]).replace("_", " ").strip()
-                field_settings = macro.fieldSettings.get(field_name, {})
+            for _, field_settings in gather_entries(macro.setdat, macro.fieldSettings):
                 threshold = field_settings.get("backpack", 100)
                 try:
                     threshold = float(threshold)
@@ -610,6 +612,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if executeQuest and (objectives is None or not objectives) and canClaimTimedBearQuest(questGiver):
             submitting = objectives == []
             taskCompleted = True
+            freshQuestReads.clear()
             objectives = macro.getNewQuest(questGiver, submitting)
             if objectives is False:
                 # Stop or an unreachable giver aborted before the hand-in; keep
@@ -847,6 +850,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         keepMenuOpen = macro.setdat.get("quest_progress_watch", False)
         # Support tasks and quest claims may have changed progress since the first scan.
         questCache.clear()
+        freshQuestReads.clear()
         questScanScreens = None
         taskCompleted = False
         def scanQuestProgress():
@@ -918,6 +922,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if affected:
                 runTask(refreshQuestProgress, resetAfter=False, allowAFB=False)
             questCache.clear()
+            freshQuestReads.clear()
             questScanScreens = None
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
@@ -1092,9 +1097,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
             taskFailures.clear()  # a changed planter or field is a different task
-        if taskCompleted or settingsChanged:
+        if settingsChanged:
             questCache.clear()
             macro.questObservations = {}
+            freshQuestReads.clear()
+        elif taskCompleted:
+            # Keep only the givers read live since the last task; drop every other cached read.
+            keptCache = {giver: questCache[giver] for giver in freshQuestReads
+                         if questCache.get(giver)}
+            keptObservations = {giver: macro.questObservations[giver] for giver in keptCache
+                                if giver in macro.questObservations}
+            questCache.clear()
+            questCache.update(keptCache)
+            macro.questObservations = keptObservations
+            freshQuestReads.clear()
         questScanScreens = None
         taskCompleted = False
         macro.questGatherInterruptMobs.clear()
@@ -1174,7 +1190,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
                     if taskId not in executedTasks:
                         mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        runTask(macro.gather, args=(mainField or fieldName,), resetAfter=False)
+                        if mainField:
+                            runTask(macro.gather, args=(mainField,), resetAfter=False)
+                        else:
+                            # every entry in this field runs, each with its own settings
+                            for entryNumber, (entryField, entrySettings) in enumerate(gather_entries(macro.setdat, macro.fieldSettings, fieldName)):
+                                # the main may have moved on while the previous entry gathered
+                                mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                                if mainField:
+                                    runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                    break
+                                runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
                         executedTasks.add(taskId)
 
             # Skip to next iteration
@@ -1361,9 +1387,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))
-                claimed = [handleQuest(claimGiver) for claimGiver in givers]
+                claimed = []
                 for claimGiver in givers:
+                    # A cache hit adds no read, so only a live read can be kept.
+                    wasCached = questCache.get(claimGiver) is not None and not taskCompleted
+                    claimed.append(handleQuest(claimGiver))
                     executedTasks.add("quest_" + claimGiver.replace(" ", "_"))
+                    # Keep a giver's cached read across the next pass only if it was read live
+                    # after the last task and no task, interrupt or claim has run since;
+                    # a later giver's claim clears it.
+                    if not wasCached and questCache.get(claimGiver):
+                        freshQuestReads.add(claimGiver)
                 for requiredTasks, feeds in claimed:
                     for task in requiredTasks:
                         macro.setdat[task] = True
@@ -1515,18 +1549,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 
                 # Check if this field is enabled in gather tab
-                for i in range(len(macro.setdat["fields_enabled"])):
-                    if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                        # A field alt gathers in the main's field while the main has one. Otherwise a
-                        # field boosted by the Wind Shrine takes the place of the planned field,
-                        # unless a quest has it reserved.
-                        mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        windField = macro.windGatherField()
-                        if windField in questFields:
-                            windField = None
-                        runTask(macro.gather, args=(mainField or windField or fieldName,), resetAfter=False)
-                        executedTasks.add(taskId)
-                        return True
+                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                if entries:
+                    # A field alt gathers in the main's field while the main has one. Otherwise a
+                    # field boosted by the Wind Shrine takes the place of the planned field,
+                    # unless a quest has it reserved. Either replaces the entries with that field's settings.
+                    mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
+                    windField = macro.windGatherField()
+                    if windField in questFields:
+                        windField = None
+                    if mainField or windField:
+                        runTask(macro.gather, args=(mainField or windField,), resetAfter=False)
+                    else:
+                        # each enabled entry in this field, each with its own settings
+                        for entryNumber, (entryField, entrySettings) in enumerate(entries):
+                            # the main may have moved on while the previous entry gathered
+                            mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                            if mainField:
+                                runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                break
+                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                    executedTasks.add(taskId)
+                    return True
                 
                 return False
 
@@ -2349,17 +2393,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return False
         
         # Execute tasks in priority order
+        # A stop requested earlier in this pass must not begin a pass of tasks.
+        if run.value == 0:
+            break
         if priorityOrder and len(priorityOrder) > 0:
             # Keep executing tasks until no more tasks can be executed
             # This ensures mobs check all fields before moving to next task
             maxIterations = len(priorityOrder) * 10  # Safety limit to prevent infinite loops
             iteration = 0
-            while iteration < maxIterations:
+            while iteration < maxIterations and run.value != 0:
                 iteration += 1
                 anyTaskExecuted = False
                 # Track which regular mob tasks we've checked in this iteration to prevent infinite loops
                 regularMobTasksChecked = set()
                 for taskId in priorityOrder:
+                    if run.value == 0:
+                        break
                     # Skip if already executed (for non-mob tasks)
                     if taskId in executedTasks:
                         continue
@@ -2407,6 +2456,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 blenderData = loadBlenderData()
                 if blenderData["collectTime"] > -1 and time.time() > blenderData["collectTime"]:
                     runTask(macro.blender, args=(blenderData,))
+
+        # A stop in the priority loop must not start the gathers and idle work below.
+        if run.value == 0:
+            break
 
         if taskTypeMode:
             if taskCompleted:

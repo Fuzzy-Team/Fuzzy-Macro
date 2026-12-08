@@ -5,7 +5,7 @@ import threading
 import time as raw_time
 from contextlib import contextmanager
 from types import SimpleNamespace
-from modules.misc.imageManipulation import average_hash
+from modules.misc.imageManipulation import adjustImage, average_hash
 from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
@@ -37,6 +37,30 @@ def _normalizeItemOCRText(text, stripPlanter=False):
     if len(text) > 8 and text[-8:].startswith("p") and SequenceMatcher(None, text[-8:], planter).ratio() >= 7 / 8:
         return text[:-8]
     return text
+
+
+def uncheckGridView(window):
+    """The newer inventory and badge menus have a Grid View box. Grid view drops the item names and
+    badge titles the macro reads, so click it off when it is ticked. The older menus have no ticked
+    box, so there this finds nothing and does nothing."""
+    try:
+        box = adjustImage("./images/menu", "gridviewon", window.display_type)
+    except FileNotFoundError:
+        return False
+    top = window.my + 120
+    res = locateImageOnScreen(box, window.mx, top, 320, 200, 0.75, return_scale=True)
+    if not res:
+        return False
+    multi = window.multi
+    height, width = box.shape[:2]
+    height, width = int(height * res[2]), int(width * res[2])  # the match may be a scaled copy of the template
+    mouse.moveTo(window.mx + (res[1][0] + width // 2) // multi, top + (res[1][1] + height // 2) // multi)
+    time.sleep(0.1)
+    mouse.moveBy(1, 1)
+    time.sleep(0.1)
+    mouse.click()
+    time.sleep(0.3)
+    return True
 
 
 class InventoryMixin:
@@ -147,6 +171,9 @@ class InventoryMixin:
                 return
         if self.checkPauseAndWait():
             return
+        if mode == "open":
+            time.sleep(0.2)
+            uncheckGridView(self.robloxWindow)
         self.moveMouseToDefault()
         time.sleep(0.3)
         if self.checkPauseAndWait():

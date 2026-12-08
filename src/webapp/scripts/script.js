@@ -463,245 +463,11 @@ async function saveSetting(ele, type) {
   return true;
 }
 
-function isPriorityLockedTask(taskId) {
-  return !!taskId && (String(taskId).startsWith("quest_") || taskId === "planters");
-}
-
-function normalizePriorityOrderGrouping(orderArray) {
-  if (!Array.isArray(orderArray)) return [];
-  const order = orderArray.slice();
-  const quests = order.filter((id) => String(id).startsWith("quest_"));
-  if (!quests.length) return order;
-  const firstQuestIdx = order.findIndex((id) => String(id).startsWith("quest_"));
-  const insertAt = order
-    .slice(0, firstQuestIdx)
-    .filter((id) => !String(id).startsWith("quest_")).length;
-  const withoutQuests = order.filter((id) => !String(id).startsWith("quest_"));
-  withoutQuests.splice(insertAt, 0, ...quests);
-  return withoutQuests;
-}
-
-function getPriorityLockAnchors(orderArray) {
-  const order = normalizePriorityOrderGrouping(orderArray);
-  let unlockedCount = 0;
-  let questAnchor = null;
-  let planterAnchor = null;
-  let questBeforePlanter = true;
-  let seenQuest = false;
-  let seenPlanter = false;
-
-  for (const id of order) {
-    if (String(id).startsWith("quest_")) {
-      if (questAnchor === null) {
-        questAnchor = unlockedCount;
-        if (seenPlanter) questBeforePlanter = false;
-      }
-      seenQuest = true;
-      continue;
-    }
-    if (id === "planters") {
-      if (planterAnchor === null) {
-        planterAnchor = unlockedCount;
-        if (!seenQuest) questBeforePlanter = false;
-      }
-      seenPlanter = true;
-      continue;
-    }
-    unlockedCount += 1;
-  }
-
-  return { order, questAnchor, planterAnchor, questBeforePlanter };
-}
-
-function createPriorityLockHeader(group, title, detail) {
-  const header = document.createElement("div");
-  header.className = "priority-lock-header";
-  header.dataset.lockGroup = group;
-  header.innerHTML = `
-    <span class="priority-lock-badge">LOCKED</span>
-    <div class="priority-lock-copy">
-      <strong>${title}</strong>
-      <span>${detail}</span>
-    </div>
-  `;
-  return header;
-}
-
-function storePriorityLockAnchors(container, orderArray) {
-  if (!container) return getPriorityLockAnchors(orderArray);
-  const anchors = getPriorityLockAnchors(orderArray);
-  const questIds = anchors.order.filter((id) => String(id).startsWith("quest_"));
-  container.dataset.questAnchor =
-    anchors.questAnchor === null || anchors.questAnchor === undefined
-      ? ""
-      : String(anchors.questAnchor);
-  container.dataset.planterAnchor =
-    anchors.planterAnchor === null || anchors.planterAnchor === undefined
-      ? ""
-      : String(anchors.planterAnchor);
-  container.dataset.questBeforePlanter = anchors.questBeforePlanter ? "true" : "false";
-  container.dataset.lockedQuestIds = JSON.stringify(questIds);
-  container.dataset.hasPlanters = anchors.order.includes("planters") ? "true" : "false";
-  return anchors;
-}
-
-function getPriorityLockAnchorValues(container) {
-  const questAnchor =
-    container.dataset.questAnchor === "" || container.dataset.questAnchor == null
-      ? null
-      : Number(container.dataset.questAnchor);
-  const planterAnchor =
-    container.dataset.planterAnchor === "" || container.dataset.planterAnchor == null
-      ? null
-      : Number(container.dataset.planterAnchor);
-  const questBeforePlanter = container.dataset.questBeforePlanter !== "false";
-  let questIds = [];
-  try {
-    questIds = JSON.parse(container.dataset.lockedQuestIds || "[]");
-  } catch (e) {
-    questIds = [];
-  }
-  if (!Array.isArray(questIds)) questIds = [];
-  const hasPlanters = container.dataset.hasPlanters === "true";
-  return { questAnchor, planterAnchor, questBeforePlanter, questIds, hasPlanters };
-}
-
-function mergePriorityOrderWithLocks(unlockedIds, lockState) {
-  const {
-    questAnchor,
-    planterAnchor,
-    questBeforePlanter,
-    questIds,
-    hasPlanters,
-  } = lockState;
-  const order = [];
-  let unlockedIndex = 0;
-  let questsInserted = !questIds.length;
-  let planterInserted = !hasPlanters;
-
-  const insertQuests = () => {
-    order.push(...questIds);
-    questsInserted = true;
-  };
-  const insertPlanter = () => {
-    order.push("planters");
-    planterInserted = true;
-  };
-  const maybeInsertLocked = () => {
-    const atQuest =
-      !questsInserted && questAnchor !== null && unlockedIndex === questAnchor;
-    const atPlanter =
-      !planterInserted &&
-      planterAnchor !== null &&
-      unlockedIndex === planterAnchor;
-    if (atQuest && atPlanter) {
-      if (questBeforePlanter) {
-        insertQuests();
-        insertPlanter();
-      } else {
-        insertPlanter();
-        insertQuests();
-      }
-    } else if (atQuest) {
-      insertQuests();
-    } else if (atPlanter) {
-      insertPlanter();
-    }
-  };
-
-  while (unlockedIndex < unlockedIds.length) {
-    maybeInsertLocked();
-    order.push(unlockedIds[unlockedIndex]);
-    unlockedIndex += 1;
-  }
-  maybeInsertLocked();
-  if (!questsInserted) insertQuests();
-  if (!planterInserted) insertPlanter();
-  return order;
-}
-
-function reapplyPriorityLockedPositions(container) {
-  if (!container || container.id !== "task_priority_order-container") return;
-
-  const {
-    questAnchor,
-    planterAnchor,
-    questBeforePlanter,
-    questIds,
-    hasPlanters,
-  } = getPriorityLockAnchorValues(container);
-
-  const unlocked = [
-    ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-  ];
-  const questHeader = container.querySelector(
-    '.priority-lock-header[data-lock-group="quest"]'
-  );
-  const planterHeader = container.querySelector(
-    '.priority-lock-header[data-lock-group="planter"]'
-  );
-
-  const fragment = document.createDocumentFragment();
-  let questsInserted = !questIds.length || !questHeader;
-  let planterInserted = !hasPlanters || !planterHeader;
-  let unlockedIndex = 0;
-
-  const insertQuests = () => {
-    if (questHeader) fragment.appendChild(questHeader);
-    questsInserted = true;
-  };
-  const insertPlanter = () => {
-    if (planterHeader) fragment.appendChild(planterHeader);
-    planterInserted = true;
-  };
-  const maybeInsertLocked = () => {
-    const atQuest =
-      !questsInserted && questAnchor !== null && unlockedIndex === questAnchor;
-    const atPlanter =
-      !planterInserted &&
-      planterAnchor !== null &&
-      unlockedIndex === planterAnchor;
-    if (atQuest && atPlanter) {
-      if (questBeforePlanter) {
-        insertQuests();
-        insertPlanter();
-      } else {
-        insertPlanter();
-        insertQuests();
-      }
-    } else if (atQuest) {
-      insertQuests();
-    } else if (atPlanter) {
-      insertPlanter();
-    }
-  };
-
-  while (unlockedIndex < unlocked.length) {
-    maybeInsertLocked();
-    fragment.appendChild(unlocked[unlockedIndex]);
-    unlockedIndex += 1;
-  }
-  maybeInsertLocked();
-  if (!questsInserted) insertQuests();
-  if (!planterInserted) insertPlanter();
-
-  container.appendChild(fragment);
-}
-
 function buildPriorityOrderFromContainer(container) {
   if (!container) return [];
-  if (typeof reapplyPriorityLockedPositions === "function") {
-    reapplyPriorityLockedPositions(container);
-  }
-  const unlockedIds = [
-    ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-  ]
+  return [...container.querySelectorAll(".drag-item[data-id]")]
     .map((item) => item.dataset.id)
     .filter(Boolean);
-  return mergePriorityOrderWithLocks(
-    unlockedIds,
-    getPriorityLockAnchorValues(container)
-  );
 }
 
 // Update enabled/disabled state for all drag items based on settings
@@ -752,11 +518,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   // Clear existing items
   container.innerHTML = "";
 
-  const isPriorityList = dragListElement.id === "task_priority_order";
-  const lockAnchors = isPriorityList
-    ? storePriorityLockAnchors(container, orderArray)
-    : { order: orderArray.slice() };
-  const renderOrder = lockAnchors.order;
+  const renderOrder = orderArray.slice();
 
   // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
@@ -832,6 +594,19 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
 
   // Helper function to get category
   function getCategory(taskId) {
+    // Chip colour follows the chip word: config.html mirrors this mapping.
+    if (taskId === "planters") return "planters";
+    if (taskId === "mondo_buff") return "kill";
+    if (taskId === "ant_challenge") return "collect";
+    if (
+      taskId === "collect_blue_booster" ||
+      taskId === "collect_red_booster" ||
+      taskId === "collect_mountain_booster" ||
+      taskId === "collect_sticker_stack" ||
+      taskId === "auto_field_boost"
+    ) {
+      return "boost";
+    }
     if (taskId.startsWith("gather_")) return "gather";
     if (taskId.startsWith("collect_")) return "collect";
     if (taskId.startsWith("kill_")) return "kill";
@@ -841,7 +616,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   }
 
   // Helper function to get category badge
-  function getCategoryBadge(category) {
+  function getCategoryBadge(category, taskId) {
     const badges = {
       gather: "GATHER",
       collect: "COLLECT",
@@ -849,7 +624,20 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       quest: "QUEST",
       badge: "BADGE",
       special: "SPECIAL",
+      planters: "PLANTERS",
     };
+    // For these tasks the chip text follows the settings tab they live under.
+    // getCategory() returns a matching category so the colour follows too.
+    const tabBadges = {
+      collect_blue_booster: "BOOST",
+      collect_red_booster: "BOOST",
+      collect_mountain_booster: "BOOST",
+      collect_sticker_stack: "BOOST",
+      auto_field_boost: "BOOST",
+      mondo_buff: "KILL",
+      ant_challenge: "COLLECT",
+    };
+    if (tabBadges[taskId]) return tabBadges[taskId];
     return badges[category] || "";
   }
 
@@ -858,110 +646,115 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
 
   // Create items in the specified order
-  let questHeaderInserted = false;
-  let planterHeaderInserted = false;
+  let plantersRendered = false;
 
   renderOrder.forEach((taskId) => {
+    // A saved order can list planters more than once; render the row only once.
+    if (taskId === "planters") {
+      if (plantersRendered) return;
+      plantersRendered = true;
+    }
+
     let taskName = taskId; // Default to taskId if not found in map
 
     // Convert task ID to display name
     const displayNames = {
-      gather_pine_tree: "Gather: Pine Tree",
-      gather_sunflower: "Gather: Sunflower",
-      gather_dandelion: "Gather: Dandelion",
-      gather_mushroom: "Gather: Mushroom",
-      gather_blue_flower: "Gather: Blue Flower",
-      gather_clover: "Gather: Clover",
-      gather_strawberry: "Gather: Strawberry",
-      gather_spider: "Gather: Spider",
-      gather_bamboo: "Gather: Bamboo",
-      gather_cactus: "Gather: Cactus",
-      gather_rose: "Gather: Rose",
-      gather_pineapple: "Gather: Pineapple",
-      gather_pumpkin: "Gather: Pumpkin",
-      gather_coconut: "Gather: Coconut",
-      gather_hive_hub: "Gather: Hive Hub",
-      gather_pepper: "Gather: Pepper",
-      gather_mountain_top: "Gather: Mountain Top",
-      gather_stump: "Gather: Stump",
-      collect_wealth_clock: "Collect: Wealth Clock",
-      collect_blueberry_dispenser: "Collect: Blueberry Dispenser",
-      collect_strawberry_dispenser: "Collect: Strawberry Dispenser",
-      collect_coconut_dispenser: "Collect: Coconut Dispenser",
-      collect_royal_jelly_dispenser: "Collect: Royal Jelly Dispenser",
-      collect_treat_dispenser: "Collect: Treat Dispenser",
-      collect_ant_pass_dispenser: "Collect: Ant Pass Dispenser",
-      collect_buy_ant_pass: "Collect: Buy Ant Pass",
-      collect_glue_dispenser: "Collect: Glue Dispenser",
-      collect_stockings: "Collect: Stockings",
-      collect_wreath: "Collect: Wreath",
-      collect_feast: "Collect: Feast",
-      collect_samovar: "Collect: Samovar",
-      collect_snow_machine: "Collect: Snow Machine",
-      collect_lid_art: "Collect: Lid Art",
-      collect_candles: "Collect: Candles",
-      collect_memory_match: "Collect: Memory Match",
-      collect_mega_memory_match: "Collect: Mega Memory Match",
-      collect_extreme_memory_match: "Collect: Extreme Memory Match",
-      collect_winter_memory_match: "Collect: Winter Memory Match",
-      collect_honeystorm: "Collect: Honeystorm",
-      collect_wind_shrine: "Collect: Wind Shrine",
-      collect_honey_dispenser: "Collect: Honey Dispenser",
-      collect_robo_pass_dispenser: "Collect: Robo Pass Dispenser",
-      collect_gummy_beacon: "Collect: Gummy Beacon",
-      collect_gingerbread: "Collect: Gingerbread House",
-      collect_blue_booster: "Collect: Blue Booster",
-      collect_red_booster: "Collect: Red Booster",
-      collect_mountain_booster: "Collect: Mountain Booster",
-      collect_sticker_stack: "Collect: Sticker Stack",
-      collect_sticker_printer: "Collect: Sticker Printer",
-      collect_sprouts: "Collect: Sprouts",
-      collect_sticker_sprout: "Collect: Sticker Sprout",
-      kill_stump_snail: "Kill: Stump Snail",
-      kill_ladybug: "Kill: Ladybug",
-      kill_rhinobeetle: "Kill: Rhinobeetle",
-      kill_scorpion: "Kill: Scorpion",
-      kill_mantis: "Kill: Mantis",
-      kill_spider: "Kill: Spider",
-      kill_werewolf: "Kill: Werewolf",
-      kill_coconut_crab: "Kill: Coconut Crab",
-      kill_king_beetle: "Kill: King Beetle",
-      kill_tunnel_bear: "Kill: Tunnel Bear",
-      mondo_buff: "Collect: Mondo Buff",
+      gather_pine_tree: "Pine Tree",
+      gather_sunflower: "Sunflower",
+      gather_dandelion: "Dandelion",
+      gather_mushroom: "Mushroom",
+      gather_blue_flower: "Blue Flower",
+      gather_clover: "Clover",
+      gather_strawberry: "Strawberry",
+      gather_spider: "Spider",
+      gather_bamboo: "Bamboo",
+      gather_cactus: "Cactus",
+      gather_rose: "Rose",
+      gather_pineapple: "Pineapple",
+      gather_pumpkin: "Pumpkin",
+      gather_coconut: "Coconut",
+      gather_hive_hub: "Hive Hub",
+      gather_pepper: "Pepper",
+      gather_mountain_top: "Mountain Top",
+      gather_stump: "Stump",
+      collect_wealth_clock: "Wealth Clock",
+      collect_blueberry_dispenser: "Blueberry Dispenser",
+      collect_strawberry_dispenser: "Strawberry Dispenser",
+      collect_coconut_dispenser: "Coconut Dispenser",
+      collect_royal_jelly_dispenser: "Royal Jelly Dispenser",
+      collect_treat_dispenser: "Treat Dispenser",
+      collect_ant_pass_dispenser: "Ant Pass Dispenser",
+      collect_buy_ant_pass: "Buy Ant Pass",
+      collect_glue_dispenser: "Glue Dispenser",
+      collect_stockings: "Stockings",
+      collect_wreath: "Wreath",
+      collect_feast: "Feast",
+      collect_samovar: "Samovar",
+      collect_snow_machine: "Snow Machine",
+      collect_lid_art: "Lid Art",
+      collect_candles: "Candles",
+      collect_memory_match: "Memory Match",
+      collect_mega_memory_match: "Mega Memory Match",
+      collect_extreme_memory_match: "Extreme Memory Match",
+      collect_winter_memory_match: "Winter Memory Match",
+      collect_honeystorm: "Honeystorm",
+      collect_wind_shrine: "Wind Shrine",
+      collect_honey_dispenser: "Honey Dispenser",
+      collect_robo_pass_dispenser: "Robo Pass Dispenser",
+      collect_gummy_beacon: "Gummy Beacon",
+      collect_gingerbread: "Gingerbread House",
+      collect_blue_booster: "Blue Booster",
+      collect_red_booster: "Red Booster",
+      collect_mountain_booster: "Mountain Booster",
+      collect_sticker_stack: "Sticker Stack",
+      collect_sticker_printer: "Sticker Printer",
+      collect_sprouts: "Sprouts",
+      collect_sticker_sprout: "Sticker Sprout",
+      kill_stump_snail: "Stump Snail",
+      kill_ladybug: "Ladybug",
+      kill_rhinobeetle: "Rhino Beetle",
+      kill_scorpion: "Scorpion",
+      kill_mantis: "Mantis",
+      kill_spider: "Spider",
+      kill_werewolf: "Werewolf",
+      kill_coconut_crab: "Coconut Crab",
+      kill_king_beetle: "King Beetle",
+      kill_tunnel_bear: "Tunnel Bear",
+      mondo_buff: "Mondo",
       stinger_hunt: "Stinger Hunt",
       auto_field_boost: "Auto Field Boost",
       ant_challenge: "Ant Challenge",
-      quest_polar_bear: "Quest: Polar Bear",
-      quest_brown_bear: "Quest: Brown Bear",
-      quest_black_bear: "Quest: Black Bear",
-      quest_honey_bee: "Quest: Honey Bee",
-      quest_bucko_bee: "Quest: Bucko Bee",
-      quest_riley_bee: "Quest: Riley Bee",
-      badge_sunflower: "Badge: Sunflower",
-      badge_dandelion: "Badge: Dandelion",
-      badge_mushroom: "Badge: Mushroom",
-      badge_blue_flower: "Badge: Blue Flower",
-      badge_clover: "Badge: Clover",
-      badge_spider: "Badge: Spider",
-      badge_strawberry: "Badge: Strawberry",
-      badge_bamboo: "Badge: Bamboo",
-      badge_pineapple: "Badge: Pineapple",
-      badge_pumpkin: "Badge: Pumpkin",
-      badge_cactus: "Badge: Cactus",
-      badge_rose: "Badge: Rose",
-      badge_pine_tree: "Badge: Pine Tree",
-      badge_stump: "Badge: Stump",
-      badge_coconut: "Badge: Coconut",
-      badge_pepper: "Badge: Pepper",
-      badge_hive_hub: "Badge: Hive Hub",
-      badge_mountain_top: "Badge: Mountain Top",
-      badge_goo: "Badge: Goo",
-      badge_honey: "Badge: Honey",
-      quest_panda_bear: "Quest: Panda Bear",
-      quest_science_bear: "Quest: Science Bear",
-      quest_mother_bear: "Quest: Mother Bear",
-      quest_onett: "Quest: Onett",
-      quest_spirit_bear: "Quest: Spirit Bear",
+      quest_polar_bear: "Polar Bear",
+      quest_brown_bear: "Brown Bear",
+      quest_black_bear: "Black Bear",
+      quest_honey_bee: "Honey Bee",
+      quest_bucko_bee: "Bucko Bee",
+      quest_riley_bee: "Riley Bee",
+      badge_sunflower: "Sunflower",
+      badge_dandelion: "Dandelion",
+      badge_mushroom: "Mushroom",
+      badge_blue_flower: "Blue Flower",
+      badge_clover: "Clover",
+      badge_spider: "Spider",
+      badge_strawberry: "Strawberry",
+      badge_bamboo: "Bamboo",
+      badge_pineapple: "Pineapple",
+      badge_pumpkin: "Pumpkin",
+      badge_cactus: "Cactus",
+      badge_rose: "Rose",
+      badge_pine_tree: "Pine Tree",
+      badge_stump: "Stump",
+      badge_coconut: "Coconut",
+      badge_pepper: "Pepper",
+      badge_hive_hub: "Hive Hub",
+      badge_mountain_top: "Mountain Top",
+      badge_goo: "Goo",
+      badge_honey: "Honey",
+      quest_panda_bear: "Panda Bear",
+      quest_science_bear: "Science Bear",
+      quest_mother_bear: "Mother Bear",
+      quest_onett: "Onett",
+      quest_spirit_bear: "Spirit Bear",
       blender: "Blender",
       planters: "Planters",
     };
@@ -971,35 +764,8 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     }
 
     const category = getCategory(taskId);
-    const badge = getCategoryBadge(category);
+    const badge = getCategoryBadge(category, taskId);
     const enabled = isTaskEnabled(taskId, settings);
-    const locked = isPriorityList && isPriorityLockedTask(taskId);
-
-    if (isPriorityList && taskId.startsWith("quest_") && !questHeaderInserted) {
-      container.appendChild(
-        createPriorityLockHeader(
-          "quest",
-          "Quests",
-          "Handled automatically — order doesn't matter."
-        )
-      );
-      questHeaderInserted = true;
-    }
-    if (isPriorityList && taskId === "planters" && !planterHeaderInserted) {
-      container.appendChild(
-        createPriorityLockHeader(
-          "planter",
-          "Planters",
-          "Handled automatically — order doesn't matter."
-        )
-      );
-      planterHeaderInserted = true;
-    }
-
-    // Quests/planters are represented only by the locked summary blocks above.
-    if (isPriorityList && locked) {
-      return;
-    }
 
     const itemElement = document.createElement("div");
     itemElement.className = `drag-item${enabled ? "" : " disabled"}`;
@@ -1060,6 +826,10 @@ function loadInputs(obj, save = "") {
     // Specific logic for theme switching
     if (k === "gui_theme") {
       applyTheme(v);
+    } else if (k === "font_scale") {
+      applyFontScale(v);
+    } else if (k === "gui_font") {
+      applyFont(v);
     }
     const ele = document.getElementById(k);
     if (ele) setInputElementValue(ele, v);
@@ -1645,6 +1415,10 @@ function dropdownClicked(event) {
     if (parentEle.id === "gui_theme") {
       applyTheme(getDropdownValue(parentEle));
       showThemeColors();
+    } else if (parentEle.id === "font_scale") {
+      applyFontScale(getDropdownValue(parentEle));
+    } else if (parentEle.id === "gui_font") {
+      applyFont(getDropdownValue(parentEle));
     }
     let funcParams = parentEle.dataset.onchange.replace("this", "parentEle");
     eval(funcParams);

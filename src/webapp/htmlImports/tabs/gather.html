@@ -85,6 +85,28 @@
           },
         },
         {
+          id: "alignment",
+          title: "Alignment",
+          desc: "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: triggerFunction,
+          },
+        },
+        {
+          id: "repetitions",
+          title: "Repetitions",
+          desc: "Times the pattern repeats before it aligns. Only for patterns that align",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 2,
+            triggerFunction: triggerFunction,
+          },
+        },
+        {
           id: "invert_lr",
           title: "Invert Left/Right",
           desc: "Invert left and right of the pattern. Instead of going left, it will go right and vice versa",
@@ -105,8 +127,8 @@
       ]);
       buildStandardContainer(
         parentElement,
-        "Rotate Camera",
-        "Rotate camera before gathering",
+        "Camera",
+        "How to set the camera before gathering. Tilt and zoom are undone when the gather ends",
         [
           {
             id: "turn",
@@ -125,6 +147,29 @@
             type: {
               name: "dropdown",
               data: [1, 2, 3, 4],
+              triggerFunction: triggerFunction,
+            },
+          },
+          {
+            id: "camera_tilt",
+            title: "Tilt",
+            desc: "Steps to tilt the camera up or down from where it is",
+            type: {
+              name: "dropdown",
+              data: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
+                value: step,
+                label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
+              })),
+              triggerFunction: triggerFunction,
+            },
+          },
+          {
+            id: "camera_zoom",
+            title: "Zoom In",
+            desc: "Steps to zoom the camera in from where it is",
+            type: {
+              name: "dropdown",
+              data: [0, 1, 2, 3, 4, 5].map((step) => ({ value: step, label: step === 0 ? "None" : String(step) })),
               triggerFunction: triggerFunction,
             },
           },
@@ -362,8 +407,11 @@
         <button id="import-field-button" class="import-export-button">
           Import Settings
         </button>
+        <button id="save-field-defaults-button" class="import-export-button">
+          Save as Field Defaults
+        </button>
         <button id="reset-field-button" class="import-export-button">
-          Reset Field to Default
+          Reset to Default
         </button>
       `;
       parentElement.appendChild(buttonContainer);

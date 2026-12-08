@@ -190,8 +190,9 @@ def watch_for_hotkeys(run):
                     if debounced("pause"):
                         return
                     if run.value == 2:
-                        release_inputs()
+                        #pause first so a walk stops counting distance straight away
                         set_run_state(6, 6)
+                        release_inputs()
                     elif run.value == 6:
                         run.value = 2
             except Exception as e:

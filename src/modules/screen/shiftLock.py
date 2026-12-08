@@ -107,6 +107,9 @@ def detect_shift_lock(roblox_window):
     # mssScreenshotNP returns 1x pixels on the virtual display and physical pixels
     # otherwise (2x on Retina), so match offsets must use the same scale.
     capture_scale = 1 if virtual_display.active() else roblox_window.multi
+    # The button is drawn at the display's pixel scale, so nothing smaller than that is the
+    # button; the small scales also match white shapes in the scene, such as flower petals.
+    scales = [s for s in scales if s >= capture_scale * 0.8]
 
     best_match = None
     for search_x, search_y, search_w, search_h in search_regions:

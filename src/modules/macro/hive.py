@@ -358,6 +358,8 @@ class HiveMixin:
             if self.enableNightDetection:
                 self.keyboard.press(".")
             self.converting = False
+            if not timedOut:
+                self.lastConvertTime = time.time()
             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
             return True
         finally:
@@ -418,7 +420,17 @@ class HiveMixin:
             self.clickdialog(mustFindDialog=True)
             print(f"checked dialog: {time.time()-st}")
 
-            keepOld = self.keepOldCheck()
+            # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
+            # keepOldCheck() is untouched; its other callers still search the full height.
+            keepOldImg = self.adjustImage("./images/menu", "keep") #keep old / replace popup
+            x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            h = max(1, int(self.robloxWindow.mh*0.45))
+            res = locateImageOnScreen(keepOldImg, x, y, 650, h, 0.8)
+            keepOld = None
+            if res:
+                ix, iy = [j//self.robloxWindow.multi for j in res[1]]
+                keepOld = (x+ix+5, y+iy+5)
             if keepOld is not None:
                 time.sleep(0.1)
                 mouse.moveTo(*keepOld)
@@ -427,8 +439,8 @@ class HiveMixin:
 
             noImg = self.adjustImage("./images/menu", "no") #yes/no popup
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
-            y = self.robloxWindow.my
-            res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+            res = locateImageOnScreen(noImg, x, y, 650, h, 0.8)
             print(f"checked yes/no popup: {time.time()-st}")
             if res:
                 x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
@@ -441,8 +453,8 @@ class HiveMixin:
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
-            # on Windows the close button reaches 90 pixels below the top of this area
-            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100 if sys.platform == "win32" else 80, 0.8)
+            # the close button reaches 90 pixels below the top of this area (the Sticker Book opened from the inventory sits lower)
+            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100, 0.8)
             if res:
                 if is_stopped():
                     return _finish_reset(False)
@@ -613,7 +625,29 @@ class HiveMixin:
         # On Windows the walk ends no more than about 4 studs inside the front of the pad, so this step
         # often took the player off it, where the convert that follows can't start.
         if sys.platform != "win32":
-            self.walkStuds("s", 4)
+            # convert(bypass=True) skips its makehoney template gate and presses E blind, so
+            # step off only when the make-honey text prompt is not showing.
+            promptVisible = False
+            stopped = False
+            for attempt in range(3):
+                if self._hiveAcquisitionControlStatus() == "stopped":
+                    stopped = True
+                    break
+                try:
+                    promptVisible = bool(self.isBesideE(["make"], ["stop"]))
+                except (InterruptRequested, virtual_display.DisplayError):
+                    raise
+                except Exception:
+                    promptVisible = False
+                if promptVisible:
+                    break
+                if attempt < 2:
+                    time.sleep(0.2)
+            if not promptVisible and not stopped:
+                stopped = self._hiveAcquisitionControlStatus() == "stopped"
+            print(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
+            if not promptVisible and not stopped:
+                self.walkStuds("s", 4)
 
     def walkStudsAsyncThen(self, async_key, async_studs, sync_key, sync_studs):
         """Walk two keys at once for the shorter leg, then finish the longer leg alone."""
