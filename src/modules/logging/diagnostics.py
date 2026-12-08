@@ -174,4 +174,3 @@ def report():
                            'capture_tracing': bool(running and _trace_enabled),
                            'seconds_remaining': max(0, round(_started + DURATION_SECONDS - time.monotonic())) if running else 0,
                            'samples': list(_samples), 'captures': list(_captures)}, indent=2)
-
