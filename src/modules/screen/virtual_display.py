@@ -190,8 +190,8 @@ class DisplaySession:
                 self.close()
         if self.directory is not None:
             self.close()
-        version = platform.mac_ver()[0].split(".")[0]
-        if platform.system() != "Darwin" or not version.isdigit() or int(version) < 13:
+        version = platform.mac_ver()[0].split(".")[0] if platform.system() == "Darwin" else ""
+        if not version.isdigit() or int(version) < 13:
             raise DisplayError("1080p virtual display mode requires macOS 13 or later.")
         manifest = json.loads((ASSETS / "manifest.json").read_text())
         archive = ASSETS / "FuzzyDisplay.tar.gz"

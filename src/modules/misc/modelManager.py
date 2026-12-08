@@ -43,6 +43,10 @@ DOWNLOAD_LOCK_NAME = ".download.lock"
 
 
 def _macos_version():
+    # Windows programs under Wine (CrossOver) can see the Mac's own version file, so
+    # mac_ver() would report the Mac's version and then fail on os.uname
+    if sys.platform != "darwin":
+        return (0, 0)
     version = platform.mac_ver()[0]
     parts = []
     for part in version.split("."):

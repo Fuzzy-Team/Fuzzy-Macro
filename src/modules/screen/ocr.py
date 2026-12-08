@@ -13,7 +13,9 @@ useLangPref = False
 _ocrDispatch = None
 _engineLoaded = False
 _engineLoadLock = threading.Lock()
-mac_version = tuple(int(part) for part in platform.mac_ver()[0].split(".")[:2] if part.isdigit())
+# Only on macOS: Windows programs under Wine (CrossOver) can see the Mac's version file, and
+# mac_ver() then fails on os.uname
+mac_version = tuple(int(part) for part in platform.mac_ver()[0].split(".")[:2] if part.isdigit()) if platform.system() == "Darwin" else ()
 
 
 def loadOcrEngine():
