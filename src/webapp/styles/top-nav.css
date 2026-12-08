@@ -20,21 +20,63 @@
   margin: 0;
   font-size: 1.25rem;
   white-space: nowrap;
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
+  text-align: left;
+  line-height: 1.1;
 }
 
-/* The bar is full, so the box stays small and grows while it has focus; the tab strip shrinks (and scrolls) to make room. */
+.app-version {
+  margin-top: 0.15rem;
+}
+
+/* The bar is full, so search is just an icon until it is clicked (or Cmd+K); the box then opens
+   and the tab strip shrinks (and scrolls) to make room. It stays open while it holds text. */
 .settings-search {
+  position: relative;
   order: 1;
   flex-shrink: 0;
-  width: 5.5rem;
+  width: 2.25rem;
   padding: 0;
 }
 
 .settings-search:focus-within {
   width: 14rem;
+}
+
+/* its own rule, so a browser without :has() still opens the box on focus */
+.settings-search:has(input:not(:placeholder-shown)) {
+  width: 14rem;
+}
+
+.settings-search::before {
+  content: "";
+  position: absolute;
+  left: 0.625rem;
+  top: 50%;
+  width: 1rem;
+  height: 1rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+  background-color: var(--text-dim);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.settings-search input {
+  padding-left: 2.1rem;
+  padding-right: 0;
+  cursor: pointer;
+}
+
+.settings-search:focus-within input {
+  cursor: text;
+}
+
+.settings-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input {
+  color: transparent;
+}
+
+.settings-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input::placeholder {
+  color: transparent;
 }
 
 #tabs-placeholder {
@@ -245,16 +287,6 @@
 
 @media (max-width: 1360px) {
   .sidebar-item img {
-    display: none;
-  }
-}
-
-@media (max-width: 1180px) {
-  .app-nav {
-    gap: 1rem;
-  }
-
-  .app-version {
     display: none;
   }
 }
