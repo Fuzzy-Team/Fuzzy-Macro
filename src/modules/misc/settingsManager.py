@@ -883,11 +883,61 @@ def saveField(field, settings):
     mergedSettings = _applyFieldPatternPresets(existingSettings, normalizedSettings)
     _getMacroProfileStore().save_field(profileName, field, mergedSettings)
 
-def exportFieldSettings(field_name):
-    """Export field settings as JSON string with metadata"""
+def loadGatherEntry(index):
+    """One gather-list entry's settings (index from 0), over its field's settings for keys it lacks."""
+    loadCurrentProfile()
+    profile = _getMacroProfileStore().load(profileName)
+    settings = profile["profile_settings"]
+    if not isinstance(index, int) or not 0 <= index < len(settings["fields"]):
+        raise MacroProfileError(f"Gather field {index + 1 if isinstance(index, int) else index} no longer exists")
+    field = settings["fields"][index]
+    saved = settings.get("fields_settings") or []
+    own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
+    return {**profile["fields"].get(field, {}), **own}
+
+def saveGatherEntry(index, field, settings):
+    loadCurrentProfile()
+    existing = loadGatherEntry(index)
+    merged = _applyFieldPatternPresets(existing, normalizeFieldSettings(field, settings))
+    _getMacroProfileStore().save_gather_entry(profileName, index, field, merged)
+
+def resetGatherEntry(index, field, settings):
+    """Replace a gather-list entry's settings outright, dropping its saved pattern presets."""
+    loadCurrentProfile()
+    _getMacroProfileStore().save_gather_entry(profileName, index, field, normalizeFieldSettings(field, settings))
+
+def setGatherEntryField(index, field):
+    """Point a gather-list entry at another field. It starts from that field's settings."""
+    loadCurrentProfile()
+    profile = _getMacroProfileStore().load(profileName)
+    if field not in profile["fields"]:
+        raise MacroProfileValidationError("fields", f"unknown field {field}")
+    settings = profile["profile_settings"]
+    fields = list(settings["fields"])
+    entries = list(settings.get("fields_settings") or [])
+    entries.extend({} for _ in range(len(fields) - len(entries)))
+    fields[index] = field
+    entries[index] = profile["fields"][field]
+    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields": fields, "fields_settings": entries[:len(fields)]})
+
+def updateGatherEntries(field, changes):
+    """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
+    loadCurrentProfile()
+    profile = _getMacroProfileStore().load(profileName)
+    settings = profile["profile_settings"]
+    entries = list(settings.get("fields_settings") or [])
+    for index, name in enumerate(settings["fields"]):
+        if name == field and index < len(entries) and entries[index]:
+            entries[index] = {**entries[index], **changes}
+    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields_settings": entries})
+    saveField(field, {**profile["fields"][field], **changes})
+
+def exportFieldSettings(field_name, entry_index=None):
+    """Export field settings (or one gather-list entry's) as JSON string with metadata"""
     fields_data = loadFields()
     if field_name in fields_data:
-        field_settings = _fieldSettingsWithCurrentPatternPreset(fields_data[field_name])
+        source = fields_data[field_name] if entry_index is None else loadGatherEntry(entry_index)
+        field_settings = _fieldSettingsWithCurrentPatternPreset(source)
         # Create export data with metadata
         export_data = {
             "metadata": {
@@ -901,8 +951,8 @@ def exportFieldSettings(field_name):
     else:
         raise ValueError(f"Field '{field_name}' not found in current profile")
 
-def importFieldSettings(field_name, json_settings):
-    """Import field settings from JSON string with backward compatibility"""
+def importFieldSettings(field_name, json_settings, entry_index=None):
+    """Import field settings (or one gather-list entry's) from JSON string with backward compatibility"""
     try:
         data = json.loads(json_settings)
         
@@ -983,7 +1033,10 @@ def importFieldSettings(field_name, json_settings):
                 warnings.append("Missing sprinkler model: src/data/models/sprinkler_detection_standard.mlmodelc or src/data/models/sprinkler_detection_standard.onnx")
 
         # Save the imported settings
-        saveField(field_name, settings)
+        if entry_index is None:
+            saveField(field_name, settings)
+        else:
+            saveGatherEntry(entry_index, field_name, settings)
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 

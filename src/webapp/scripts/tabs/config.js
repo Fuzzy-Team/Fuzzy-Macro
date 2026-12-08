@@ -83,6 +83,12 @@ function hotbarItemSettings() {
       type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
     },
     {
+      id: "sprinkler_spacing",
+      title: "Sprinkler Spacing (studs)",
+      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
+      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+    },
+    {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
       desc: "The hotbar slot of the sprinkler",
