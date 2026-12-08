@@ -165,16 +165,9 @@ def customThemeSpec(setdat):
 
 
 def resolveReportTheme(guiTheme, setdat=None):
-    """Map a macro gui_theme value to its matching report theme key. The Custom theme is built from setdat.
-
-    A report_theme setting that names a theme replaces the GUI theme for reports; "match" or anything else follows it."""
-    def themeKey(name):
-        key = str(name or "").strip().lower().replace(" ", "_")
-        return _THEME_ALIASES.get(key, key)
-
-    key = themeKey(setdat.get("report_theme") if isinstance(setdat, dict) else None)
-    if key != "custom" and key not in THEMES:
-        key = themeKey(guiTheme)
+    """Map a macro gui_theme value to its matching report theme key. The Custom theme is built from setdat."""
+    key = str(guiTheme or "").strip().lower().replace(" ", "_")
+    key = _THEME_ALIASES.get(key, key)
     if key == "custom":
         THEMES[key] = buildReportTheme(customThemeSpec(setdat if isinstance(setdat, dict) else {}))
     return key if key in THEMES else DEFAULT_THEME

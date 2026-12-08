@@ -174,5 +174,6 @@ function showSearchResult({ row, path }) {
     event.preventDefault();
     input.focus();
     input.select();
+    render();
   });
 })();

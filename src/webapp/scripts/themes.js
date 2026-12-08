@@ -143,7 +143,7 @@ applyTheme(localStorage.getItem("gui_theme"));
 function applyFontScale(value) {
   if (value) localStorage.setItem("font_scale", value);
   const percent = Number(value);
-  const scale = percent >= 50 && percent <= 200 ? percent / 100 : 1;
+  const scale = percent >= 80 && percent <= 150 ? percent / 100 : 1;
   document.documentElement.style.setProperty("--font-scale", scale);
 }
 
