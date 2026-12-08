@@ -48,13 +48,16 @@ function searchSettings(query) {
     const next = label.nextElementSibling;
     const hasDescription = next?.tagName === "P";
     const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
-    if (!title || (!hasDescription && !nextIsControl)) continue;
+    const allowedForm = label.closest("#auto-allowed-fields") && label.closest("form");
+    if (!title || (!hasDescription && !nextIsControl && !allowedForm)) continue;
     const row =
       hasDescription
         ? label.closest("form") || label.parentElement.parentElement
-        : label.parentElement.querySelectorAll(SEARCH_CONTROLS).length > 1
-          ? next
-          : label.parentElement;
+        : allowedForm
+          ? allowedForm
+          : label.parentElement.querySelectorAll(SEARCH_CONTROLS).length > 1
+            ? next
+            : label.parentElement;
     if (!row.matches?.(SEARCH_CONTROLS) && !row.querySelector(SEARCH_CONTROLS)) continue;
     if (hasDescription && row.querySelectorAll("label + p").length !== 1) continue;
     const description = hasDescription ? next.textContent.trim() : "";
