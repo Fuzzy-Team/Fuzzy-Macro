@@ -279,6 +279,7 @@ def runApp(macroTarget):
 
     #setup and launch gui
     gui.run = run
+    settingsManager.setAppRunState(run)
     gui.launch()
     # Ensure GUI loads current settings immediately on open (adds Brown Bear if missing)
     try:
@@ -815,7 +816,7 @@ def runApp(macroTarget):
                     try:
                         logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
                         if setdat.get("macro_mode", "normal") != "alt":
-                            host_sync(setdat, logger).initialize_alts()
+                            host_sync(setdat, logger).initialize_alts(stop_pending=True)
                     except Exception:
                         pass  # logging or alt sync must not keep the macro running
                 try:

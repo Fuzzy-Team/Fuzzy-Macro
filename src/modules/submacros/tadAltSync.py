@@ -41,6 +41,20 @@ def read_status():
         return {}
 
 
+def enabled_alt_webhooks(settings):
+    """The alts a profile has switched on and given a webhook, as (number, url)."""
+    if not settings.get("tad_alt_sync_enabled", False):
+        return []
+    webhooks = []
+    for number in ALT_NUMBERS:
+        if not settings.get(f"tad_alt_{number}_enabled", False):
+            continue
+        url = str(settings.get(f"tad_alt_{number}_webhook", "") or "").strip()
+        if url:
+            webhooks.append((number, url))
+    return webhooks
+
+
 class TadAltSync:
     """Synchronize Discord-remote-controlled TAD alt macros with field boosts."""
 
@@ -51,15 +65,32 @@ class TadAltSync:
         self._generation = 0
         self.current_field = None  # boosted field the alts were last sent to; None once they are back on the default field
         self._lock = threading.Lock()
+        self._stop_init_pending = False
+        self._manual_sends = set()
 
     def update_settings(self, settings):
         self.settings = settings
 
     def cancel(self):
-        """Drop every delayed command and boost-restore timer that is still waiting."""
+        """Drop every delayed command, restart timer and pending app sync."""
         with self._lock:
             self._generation += 1
             self.current_field = None
+            self._stop_init_pending = False
+            self._manual_sends.clear()
+
+    @property
+    def stop_init_pending(self):
+        """True while an app restart of the alts is still running: the Stop restart, or the
+        profile switch that replaced it."""
+        with self._lock:
+            return self._stop_init_pending
+
+    @property
+    def manual_send_pending(self):
+        """True while a non-Alt manual Send To Field is still running."""
+        with self._lock:
+            return bool(self._manual_sends)
 
     @staticmethod
     def _write_status(changes, expected=None):
@@ -103,16 +134,7 @@ class TadAltSync:
         ]
 
     def _enabled_webhooks(self):
-        if not self.settings.get("tad_alt_sync_enabled", False):
-            return []
-        webhooks = []
-        for number in ALT_NUMBERS:
-            if not self.settings.get(f"tad_alt_{number}_enabled", False):
-                continue
-            url = str(self.settings.get(f"tad_alt_{number}_webhook", "") or "").strip()
-            if url:
-                webhooks.append((number, url))
-        return webhooks
+        return enabled_alt_webhooks(self.settings)
 
     @staticmethod
     def _post_command(url, command):
@@ -246,22 +268,36 @@ class TadAltSync:
                 if restart_stopped:
                     self._restart_after_abort(webhooks, restart_delay, stopped_at)
 
-    def initialize_alts(self):
-        """Schedule enabled alts to start without blocking host startup."""
-        self.cancel()
+    def initialize_alts(self, stop_pending=False):
+        """Schedule enabled alts to start without blocking host startup. stop_pending marks an app
+        restart (the Stop restart or the switch that replaced it) so a profile switch during its
+        delay can replace it with the newly selected profile's settings."""
+        with self._lock:
+            self._generation += 1
+            self.current_field = None
+            self._stop_init_pending = bool(stop_pending)
+            self._manual_sends.clear()
+            generation = self._generation
         webhooks = self._enabled_webhooks()
         if not webhooks:
+            with self._lock:
+                if generation == self._generation:
+                    self._stop_init_pending = False
             return False
         default_field = str(self.settings.get("tad_alt_default_field", "pine tree") or "pine tree").strip()
-        with self._lock:
-            generation = self._generation
         thread = threading.Thread(
             target=self._initialize_alts,
             args=(webhooks, default_field, generation),
             name="tad-alt-sync-initialize",
             daemon=True,
         )
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:
+            with self._lock:
+                if generation == self._generation:
+                    self._stop_init_pending = False
+            raise
         return True
 
     def _initialize_alts(self, webhooks, default_field, generation):
@@ -277,6 +313,10 @@ class TadAltSync:
                 self._log("TAD Alt Sync", f"TAD alt(s) started in {default_field.title()}", "bright green")
         except Exception:
             self._log("TAD Alt Sync", "Could not initialize TAD alt(s)", "red")
+        finally:
+            with self._lock:
+                if generation == self._generation:
+                    self._stop_init_pending = False
 
     def send_to_field(self, number, field):
         """Send one alt to a field now. Returns an error message, or None once the commands are on their way.
@@ -289,20 +329,37 @@ class TadAltSync:
         if not webhooks:
             return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
         held_at = time.time()
+        manual_token = None
         with self._lock:
             generation = self._generation
+            if str(self.settings.get("macro_mode", "normal") or "normal").strip().lower() != "alt":
+                manual_token = object()
+                self._manual_sends.add(manual_token)
         if not self._write_status({number: {"manual_at": held_at}}):
+            if manual_token is not None:
+                with self._lock:
+                    self._manual_sends.discard(manual_token)
             return f"Could not save the TAD alt {number} hold, so nothing was sent."
-        threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation), name="tad-alt-sync-send", daemon=True).start()
+        try:
+            threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation, manual_token), name="tad-alt-sync-send", daemon=True).start()
+        except RuntimeError:
+            if manual_token is not None:
+                with self._lock:
+                    self._manual_sends.discard(manual_token)
+            raise
         return None
 
-    def _send_to_field(self, webhooks, field, manual_held_at, generation):
+    def _send_to_field(self, webhooks, field, manual_held_at, generation, manual_token=None):
         number = webhooks[0][0]
         try:
             failures = self._change_field(webhooks, field, generation=generation, manual_alt=number, manual_held_at=manual_held_at)
         except Exception:
             failures = [number for number, _ in webhooks]
             self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
+        finally:
+            if manual_token is not None:
+                with self._lock:
+                    self._manual_sends.discard(manual_token)
         if failures is None:
             # A newer Start took over. Release only this request's hold, and do not log a send that never happened.
             self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
@@ -499,6 +556,11 @@ def field_alt_leave_reason(settings, field, since, now):
     return None
 
 _host = None
+
+
+def app_sync():
+    """The app process's instance if a Stop restart or a manual send created it, else None."""
+    return _host
 
 
 def host_sync(settings, logger=None):

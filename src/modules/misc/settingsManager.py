@@ -36,6 +36,7 @@ from .settings_defaults import (
 #returns a dictionary containing the settings
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
+_app_run_state = None
 
 # File to store current profile persistence (defined after getProjectRoot)
 CURRENT_PROFILE_FILE = None
@@ -641,6 +642,11 @@ def getCurrentProfile():
     """Get the current profile name"""
     return profileName
 
+def setAppRunState(run_state):
+    """Give switchProfile the app process's run value; other processes leave it unset."""
+    global _app_run_state
+    _app_run_state = run_state
+
 def switchProfile(name):
     """Switch to a different profile"""
     global profileName
@@ -660,6 +666,25 @@ def switchProfile(name):
     saveCurrentProfile()
     # Switching is the explicit repair/migration point for the selected profile.
     _getMacroProfileStore().initialize(name)
+    settings = loadAllSettings()
+    from modules.submacros.tadAltSync import app_sync, enabled_alt_webhooks, host_sync
+    sync = app_sync()
+    run_value = _app_run_state.value if _app_run_state is not None else None
+    pending = sync is not None and (sync.stop_init_pending or sync.manual_send_pending)
+    replace = (
+        run_value in (0, 3)
+        and pending
+        and str(settings.get("macro_mode", "normal") or "normal").strip().lower() != "alt"
+    )
+    if replace and not enabled_alt_webhooks(settings):
+        # The new profile has no alt webhook to start, so let the init already running finish
+        # instead of cancelling it and leaving the alts stopped.
+        return True, f"Switched to profile: {name}"
+    sync = host_sync(settings)
+    sync.cancel()
+    if replace:
+        # Mark the replacement so a further switch during its delay can replace it again.
+        sync.initialize_alts(stop_pending=True)
 
     return True, f"Switched to profile: {name}"
 
