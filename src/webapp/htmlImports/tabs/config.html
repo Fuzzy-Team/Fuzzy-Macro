@@ -831,6 +831,24 @@
         },
       ]);
 
+      buildStandardContainer(parentOther, "Local diagnostics", "Off by default. Collects CPU and memory once per second for up to five minutes. Capture tracing samples timing, dimensions and failures from existing captures, at most once per second per process. No screen contents, settings or log text are retained. Starting a new session replaces the previous report.", [
+        {id: "diagnostics_start", desc: "", title: "Performance collection", type: {name: "button", text: "Start performance", triggerFunction: "localDiagnosticsAction('start')"}},
+        {id: "diagnostics_trace", desc: "", title: "Performance and capture tracing", type: {name: "button", text: "Start tracing", triggerFunction: "localDiagnosticsAction('trace')"}},
+        {id: "diagnostics_stop", desc: "", title: "Stop collection", type: {name: "button", text: "Stop", triggerFunction: "localDiagnosticsAction('stop')"}},
+        {id: "diagnostics_export", desc: "", title: "Review and export", type: {name: "button", text: "Review JSON", triggerFunction: "localDiagnosticsAction('review')"}},
+        {id: "diagnostics_clear", desc: "", title: "Discard local measurements", type: {name: "button", text: "Clear report", triggerFunction: "localDiagnosticsAction('clear')"}},
+      ]);
+      parentOther.insertAdjacentHTML("beforeend", `
+        <p id="diagnostics-status" role="status" aria-live="polite" style="margin:1rem 0 0.5rem;">Local diagnostics are off.</p>
+        <div id="diagnostics-review" hidden style="margin-bottom:1rem;">
+          <label for="diagnostics-json" style="display:block;margin-bottom:0.5rem;">Review local measurements before saving or sharing</label>
+          <textarea id="diagnostics-json" class="modal-textarea" readonly spellcheck="false" style="width:100%;box-sizing:border-box;height:16rem;"></textarea>
+          <div style="display:flex;gap:0.5rem;margin-top:0.75rem;">
+            <button type="button" class="purple-button" onclick="copyLocalDiagnostics()">Copy reviewed JSON</button>
+            <button type="button" class="purple-button" onclick="saveLocalDiagnostics()">Save reviewed JSON</button>
+          </div>
+        </div>
+      `);
       // Standalone Export Debug container
       buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version and chip info.", [
         {

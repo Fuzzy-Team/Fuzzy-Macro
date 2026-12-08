@@ -74,7 +74,11 @@ def runApp(macroTarget):
     #2: already running (do nothing)
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
+    from modules.logging import diagnostics
+    captureDeadline = multiprocessing.Value("d", 0, lock=False)
     manager = multiprocessing.Manager()
+    captureQueue = manager.Queue(maxsize=diagnostics.MAX_SAMPLES)
+    diagnostics.configure_capture(captureDeadline, captureQueue)
     run = manager.Value('i', 3)
     gui.setRunState(3)  # Initialize the global run state
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
@@ -191,6 +195,7 @@ def runApp(macroTarget):
             print(f"Failed to release mouse during shutdown: {e}")
 
     def onExit():
+        diagnostics.stop()
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -254,7 +259,7 @@ def runApp(macroTarget):
         releaseInputsSafely()
     
     def startMacroProcess():
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"capture_state": (captureDeadline, captureQueue)}, daemon=True)
         proc.start()
         return proc
 

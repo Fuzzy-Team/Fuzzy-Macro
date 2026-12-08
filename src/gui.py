@@ -1657,3 +1657,15 @@ def getVicHopStats():
     from modules.reports.vicious import rows, saved_stats
     current, last, total = saved_stats()
     return rows(last, total)
+
+
+@eel.expose
+def localDiagnostics(action):
+    from modules.logging import diagnostics
+    if action in ("start", "trace"):
+        diagnostics.start(trace=action == "trace")
+    elif action == "stop":
+        diagnostics.stop()
+    elif action == "clear":
+        diagnostics.clear()
+    return diagnostics.report()

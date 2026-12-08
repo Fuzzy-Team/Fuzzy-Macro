@@ -1037,3 +1037,62 @@ async function exportDebugFolder() {
     alert("Failed to export debug folder: " + e);
   }
 }
+
+let localDiagnosticsTimer = null;
+let localDiagnosticsBusy = false;
+
+async function localDiagnosticsAction(action) {
+  if (localDiagnosticsBusy) return;
+  localDiagnosticsBusy = true;
+  const status = document.getElementById("diagnostics-status");
+  try {
+    const report = await eel.localDiagnostics(action)();
+    const data = JSON.parse(report);
+    status.textContent = data.collection_failed
+      ? "Collection stopped after a measurement error. You can review the samples collected."
+      : data.running
+        ? `Collecting${data.capture_tracing ? " with capture tracing" : ""}. ${data.seconds_remaining}s remaining. ${data.samples.length} performance samples, ${data.captures.length} capture samples.`
+        : `Stopped. ${data.samples.length} performance samples, ${data.captures.length} capture samples.`;
+    document.querySelectorAll("#diagnostics_start, #diagnostics_trace").forEach(button => { button.disabled = data.running; });
+    if (["start", "trace", "clear"].includes(action)) {
+      document.getElementById("diagnostics-json").value = "";
+      document.getElementById("diagnostics-review").hidden = true;
+    }
+    if (action === "review") {
+      document.getElementById("diagnostics-json").value = report;
+      document.getElementById("diagnostics-review").hidden = false;
+      document.getElementById("diagnostics-json").focus();
+    }
+    clearTimeout(localDiagnosticsTimer);
+    if (data.running) localDiagnosticsTimer = setTimeout(() => localDiagnosticsAction("status"), 2000);
+  } catch (error) {
+    status.textContent = "Could not collect diagnostics. Try stopping collection and starting again.";
+  } finally {
+    localDiagnosticsBusy = false;
+  }
+}
+
+async function copyLocalDiagnostics() {
+  const text = document.getElementById("diagnostics-json");
+  text.focus();
+  text.select();
+  try {
+    await navigator.clipboard.writeText(text.value);
+    document.getElementById("diagnostics-status").textContent = "Reviewed JSON copied.";
+  } catch (error) {
+    document.getElementById("diagnostics-status").textContent = "JSON selected. Press Command+C to copy it.";
+  }
+}
+
+function saveLocalDiagnostics() {
+  const text = document.getElementById("diagnostics-json").value;
+  if (!text) return;
+  const url = URL.createObjectURL(new Blob([text], {type: "application/json"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "fuzzy-local-diagnostics.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

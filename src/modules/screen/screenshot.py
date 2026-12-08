@@ -1,3 +1,4 @@
+from modules.logging.diagnostics import trace_capture
 import mss
 import sys
 if sys.platform == "darwin":
@@ -53,6 +54,7 @@ def pillowGrab(x,y,w,h):
             pass
 
 #returns an NP array, useful for cv2
+@trace_capture
 def mssScreenshotNP(x,y,w,h, save = False):
     heartbeat()
     x, y = virtual_display.to_global(x, y)
@@ -77,6 +79,7 @@ def mssScreenshotNP(x,y,w,h, save = False):
             return np.asarray(sct_img)
 
 
+@trace_capture
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
     heartbeat()
     default_w, default_h = virtual_display.screen_size() if virtual_display.active() else (mw, mh)
@@ -140,6 +143,7 @@ def benchmarkMSS():
     return False
 
 #returns a rgba pillow screenshot
+@trace_capture
 def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     heartbeat()
     if virtual_display.active() or usePillow:
