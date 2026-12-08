@@ -407,7 +407,7 @@ class HiveMixin:
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8):
                 self.canDetectNight = False
                 try:
-                    self.memoryMatch.solveMemoryMatch(self.latestMM, self.memoryMatchRewards())
+                    self.memoryMatch.solveMemoryMatch(self.latestMM, *self.memoryMatchRewards(self.latestMM))
                 finally:
                     self.canDetectNight = True
             print(f"checked memory match popup: {time.time()-st}")

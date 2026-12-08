@@ -198,9 +198,16 @@ class QuestMixin:
         if not self.setdat.get(name, False) and self.hasRespawned(name, self.collectCooldowns[name]):
             self.questCollectBackoff[name] = time.time()
 
-    def memoryMatchRewards(self):
-        """Preferred rewards for the solver; none while a quest needs pairs, so it just matches as many as it can."""
-        return [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+    def memoryMatchRewards(self, mmType):
+        """(high-priority, disabled) rewards for the solver on one board.
+
+        Disabled is the global list plus the board's own list, and always applies, quest pairs included.
+        High-priority only ranks what is not disabled, and is empty while a quest needs pairs so the solver
+        matches as many as it can.
+        """
+        disabled = list(self.setdat.get("memory_match_disabled_rewards", [])) + list(self.setdat.get(f"memory_match_disabled_rewards_{mmType}", []))
+        priority = [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+        return priority, disabled
 
     def useQuestItems(self, moment):
         """Use the inventory items quests still need at this point of a run ('gather' or 'convert')."""

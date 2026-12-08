@@ -225,7 +225,19 @@ function getInputValueFromElement(ele) {
   } else if (ele.tagName == "SELECT") {
     return ele.value;
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
-    return Array.from(ele.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value);
+    const inverted = ele.dataset.inverted === "true";
+    const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
+    if (inverted && ele.id.startsWith("memory_match_disabled_rewards_")) {
+      // A reward disabled for all boards is shown off here, but that is not this board's own
+      // choice: keep it out of the saved list unless this board already had it off.
+      const saved = Array.isArray(cachedSettings[ele.id]) ? cachedSettings[ele.id] : [];
+      const globalList = document.getElementById("memory_match_disabled_rewards");
+      const globallyDisabled = new Set(
+        globalList ? Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value) : []
+      );
+      return values.filter((value) => saved.includes(value) || !globallyDisabled.has(value));
+    }
+    return values;
   } else if (ele.tagName == "INPUT" && ele.type == "range") {
     return ele.dataset.inputType == "float" ? parseFloat(ele.value) : parseInt(ele.value, 10);
   } else if (ele.tagName == "DIV" && ele.className.includes("keybind-input")) {
@@ -252,6 +264,23 @@ let cachedSettings = {};
 async function loadAllSettings() {
   cachedSettings = await eel.loadAllSettings()();
   return cachedSettings;
+}
+
+// A reward disabled for all boards stays off in every board's reward list. The board lists are
+// inverted (a lit tile means the board may claim it), so only the display is changed here: the
+// saved board list is left alone and the tile comes back if the reward is enabled globally again.
+function syncMemoryMatchBoardRewardTiles() {
+  const globalList = document.getElementById("memory_match_disabled_rewards");
+  if (!globalList) return;
+  const globallyDisabled = new Set(
+    Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((input) => input.value)
+  );
+  document.querySelectorAll("[id^='memory_match_disabled_rewards_']").forEach((boardList) => {
+    const saved = Array.isArray(cachedSettings[boardList.id]) ? cachedSettings[boardList.id] : [];
+    boardList.querySelectorAll("input[type='checkbox']").forEach((input) => {
+      input.checked = !saved.includes(input.value) && !globallyDisabled.has(input.value);
+    });
+  });
 }
 
 // Refresh the currently visible tab content after backend-triggered profile swaps
@@ -435,6 +464,12 @@ async function saveSetting(ele, type) {
 
   if ((type == "profile" || type == "general") && !(await saveSettingValue(type, id, valueToSave))) {
     return false;
+  }
+
+  if (id === "memory_match_disabled_rewards" || id.startsWith("memory_match_disabled_rewards_")) {
+    // Keep the saved-list cache in step, then re-derive the board tiles from it and the global list.
+    cachedSettings[id] = valueToSave;
+    syncMemoryMatchBoardRewardTiles();
   }
 
   if (type == "profile") {
@@ -814,8 +849,9 @@ function loadInputs(obj, save = "") {
           selected = v.split(",").map((value) => value.trim()).filter(Boolean);
         }
       }
+      const inverted = ele.dataset.inverted === "true";
       Array.from(ele.querySelectorAll("input[type='checkbox']")).forEach((input) => {
-        input.checked = selected.includes(input.value);
+        input.checked = selected.includes(input.value) !== inverted;
       });
     } else {
       ele.value = v;
@@ -843,6 +879,20 @@ function loadInputs(obj, save = "") {
       continue;
     }
   }
+  // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
+  // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
+  // save filter see the profile being loaded; partial obj objects never wipe absent lists.
+  if (obj && typeof obj === "object") {
+    for (const [key, value] of Object.entries(obj)) {
+      if (
+        value !== undefined &&
+        (key === "memory_match_disabled_rewards" || key.startsWith("memory_match_disabled_rewards_"))
+      ) {
+        cachedSettings[key] = value;
+      }
+    }
+  }
+  syncMemoryMatchBoardRewardTiles();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }

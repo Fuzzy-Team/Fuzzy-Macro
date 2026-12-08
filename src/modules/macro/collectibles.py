@@ -710,7 +710,7 @@ class CollectiblesMixin:
                 self.logger.webhook("", f"Solving: {displayName}", "dark brown", "screen")
                 self.canDetectNight = False
                 try:
-                    self.memoryMatch.solveMemoryMatch(mmType, self.memoryMatchRewards())
+                    self.memoryMatch.solveMemoryMatch(mmType, *self.memoryMatchRewards(mmType))
                 finally:
                     self.canDetectNight = True
                 time.sleep(2)
