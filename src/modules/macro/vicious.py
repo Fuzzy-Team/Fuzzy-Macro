@@ -135,7 +135,8 @@ class ViciousMixin:
     def detectViciousAnnouncement(self, text, now):
         """Remember a live attack notification, never old chat history."""
         import re
-        match = re.search(r"\bvicious bee is attacking\s+[^:]+?\s+in the\s+(pepper|mountain top|spider|cactus|rose|clover)\s+(?:field|patch)\b", text.lower())
+        # The popup wraps after "attacking" and the lines are joined with no space.
+        match = re.search(r"\bvicious bee is attacking\s*[^:]+?\s+in the\s+(pepper|mountain top|spider|cactus|rose|clover)\s+(?:field|patch)\b", text.lower())
         announcement = match.group(0) if match else None
         if announcement is not None and announcement != getattr(self, "_viciousLastAttack", None):
             field = match.group(1)
@@ -394,7 +395,8 @@ class ViciousMixin:
             frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
             frame = cv2.resize(frame, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
         height, width = frame.shape[:2]
-        region = frame[:height // 2, width // 2:, :3]
+        # The popups sit at the right edge, between 48% and 67% of the window height.
+        region = frame[:height * 7 // 10, width // 2:, :3]
         readable = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
         counts = {"vicsummon": 0, "vicdead": 0}
@@ -403,8 +405,13 @@ class ViciousMixin:
         kill_ys = []
         rewards = []
         field = getattr(self, "viciousField", None)
-        for item in ocrRead(image):
+        # An empty read comes back as a placeholder row with no box, so skip rows without text.
+        items = sorted((item for item in ocrRead(image) if item[1][0]), key=lambda item: (min(point[1] for point in item[0]), min(point[0] for point in item[0])))
+        for index, item in enumerate(items):
             text = " ".join(item[1][0].lower().split())
+            # The attack popup wraps onto a second line holding the player and field.
+            if re.search(r"vicious bee is attacking\b", text) and not re.search(r"\b(?:field|patch)\b", text) and index + 1 < len(items):
+                text += " " + " ".join(items[index + 1][1][0].lower().split())
             # Warning icons can OCR as L, TA, or other short prefixes.
             # Colons identify player chat rather than a system announcement.
             if re.match(r"^(?!.*:).{0,3}(?:gifted\s+)?vicious bee is attacking\b", text):

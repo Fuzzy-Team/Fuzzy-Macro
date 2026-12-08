@@ -482,7 +482,8 @@ class EventDetectionMixin:
         )
 
     def detectWindyBeeAnnouncement(self, text, now):
-        match = re.search(r"\bfound\s+windy\s+bee\s+in\s+the\s+(.+?)\s+field\b", text)
+        # The popup wraps onto two lines and the lines are joined with no space ("windy beein the").
+        match = re.search(r"\bfound\s*windy\s*bee\s*in\s*the\s*(.+?)\s*field\b", text)
         if not match:
             return
 
