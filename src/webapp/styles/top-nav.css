@@ -38,7 +38,11 @@
   padding: 0;
 }
 
-.settings-search:focus-within,
+.settings-search:focus-within {
+  width: 14rem;
+}
+
+/* its own rule, so a browser without :has() still opens the box on focus */
 .settings-search:has(input:not(:placeholder-shown)) {
   width: 14rem;
 }
@@ -63,8 +67,7 @@
   cursor: pointer;
 }
 
-.settings-search:focus-within input,
-.settings-search:has(input:not(:placeholder-shown)) input {
+.settings-search:focus-within input {
   cursor: text;
 }
 
