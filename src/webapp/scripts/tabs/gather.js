@@ -10,10 +10,14 @@ const gatherFieldProperties = [
   "shape",
   "size",
   "width",
+  "alignment",
+  "repetitions",
   "invert_lr",
   "invert_fb",
   "turn",
   "turn_times",
+  "camera_tilt",
+  "camera_zoom",
   "mins",
   "backpack",
   "infinite_gather",
@@ -457,9 +461,25 @@ function updateInfiniteGatherUI() {
   });
 }
 
+//settings rows are flex forms, so they hide with display none and show with flex
+function showGatherRow(id, show) {
+  const row = document.getElementById(id)?.closest("form");
+  if (row) row.style.display = show ? "flex" : "none";
+}
+
+//rows for gather controls the selected pattern doesn't read are hidden; null controls means the macro can't tell, so all show
+function updateGatherPatternControls(pattern) {
+  const controls = gatherPatternMetadata[pattern]?.controls;
+  ["size", "width", "alignment", "repetitions"].forEach((id) => showGatherRow(id, controls == null || controls.includes(id)));
+  //AI patterns set up their own camera
+  const aiPattern = Boolean(DEFAULT_AI_PATTERN_PRESETS[pattern]);
+  ["camera_tilt", "camera_zoom"].forEach((id) => showGatherRow(id, !aiPattern));
+}
+
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
+  updateGatherPatternControls(pattern);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";
@@ -481,17 +501,29 @@ function updateGatherPatternUI() {
   updateInfiniteGatherUI();
 }
 
-//save the selected field's settings; if that fails, tell the user and show the saved ones again
+//show this gather-list entry's saved settings
+async function loadGatherEntryInputs() {
+  const entry = fieldNo;
+  const data = normalizeGatherFieldData(await eel.loadGatherEntry(entry - 1)());
+  //another entry was selected while this one loaded; its own load will fill the page
+  if (entry !== fieldNo) return;
+  setActiveGatherFieldData(data);
+  showGatherPatternOptions(data.shape);
+  loadInputs(data);
+  updateGatherPatternUI();
+}
+
+//save this gather-list entry's settings; if that fails, tell the user and show the saved ones again
+//the form still shows the previous entry while a newly selected one loads, so edits in that gap are not saved
+let gatherEntryLoading = false;
 async function persistGatherField(fieldData) {
+  if (gatherEntryLoading) return;
   const field = getInputValue("field");
   try {
-    await eel.saveField(field, fieldData)();
+    await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
   } catch (error) {
-    alert(`${field} settings were not saved: ${error?.errorText || error}`);
-    const saved = normalizeGatherFieldData((await eel.loadFields()())[field]);
-    setActiveGatherFieldData(saved);
-    loadInputs(saved);
-    updateGatherPatternUI();
+    alert(`Field ${fieldNo} settings were not saved: ${error?.errorText || error}`);
+    await loadGatherEntryInputs();
   }
 }
 
@@ -551,17 +583,15 @@ async function updateFieldEnable(ele) {
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
 }
 
-//load the field selected in the dropdown
+//point this entry at the field selected in the dropdown; it starts from that field's default settings
 async function loadAndSaveField(ele) {
-  const data = normalizeGatherFieldData((await eel.loadFields()())[getDropdownValue(ele)]);
-  setActiveGatherFieldData(data);
-  showGatherPatternOptions(data.shape);
-  loadInputs(data);
-  updateGatherPatternUI();
-  //save
-  const fields = (await loadSettings()).fields;
-  fields[fieldNo - 1] = getDropdownValue(ele);
-  await saveSettingValue("profile", "fields", fields);
+  try {
+    await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
+  } catch (error) {
+    await rejectSettingChange("field", String(error?.errorText || error));
+    setDropdownValue(ele, (await loadSettings()).fields[fieldNo - 1]);
+  }
+  await loadGatherEntryInputs();
 }
 
 const MIN_GATHER_FIELD_COUNT = 3;
@@ -581,10 +611,10 @@ function renderGatherTabs(count) {
   addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
 }
 
-//both lists are saved in one write so a running macro never reads them with different lengths
-async function saveGatherFields(fields, fields_enabled) {
+//the lists are saved in one write so a running macro never reads them with different lengths
+async function saveGatherFields(fields, fields_enabled, fields_settings) {
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled })();
+    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings })();
     return true;
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
@@ -596,8 +626,9 @@ async function removeGatherField(number) {
   const settings = await loadSettings();
   const fields = settings.fields.filter((_, i) => i !== number - 1);
   const fields_enabled = settings.fields_enabled.filter((_, i) => i !== number - 1);
+  const fields_settings = (settings.fields_settings || []).filter((_, i) => i !== number - 1);
   if (fields.length < MIN_GATHER_FIELD_COUNT) return;
-  if (!(await saveGatherFields(fields, fields_enabled))) return;
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
   const current = Number(fieldNo);
   const next = number < current ? current - 1 : Math.min(current, fields.length);
   await switchGatherTab(document.getElementById(`field-${next}`));
@@ -607,7 +638,10 @@ async function addGatherField() {
   const settings = await loadSettings();
   const fields = [...settings.fields, "pine tree"];
   const fields_enabled = [...settings.fields_enabled, false];
-  if (!(await saveGatherFields(fields, fields_enabled))) return;
+  //the new entry starts from its field's default settings
+  const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
+  fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
   renderGatherTabs(fields.length);
   await switchGatherTab(document.getElementById(`field-${fields.length}`));
 }
@@ -618,21 +652,26 @@ async function switchGatherTab(target) {
   if (!target.isConnected) target = document.getElementById("field-1");
   setActiveSubtab("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
-  Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
-    x.classList.remove("active")
-  );
-  target.classList.add("active");
-  document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-  //scroll back to top
-  document.getElementById("gather").scrollTo(0, 0);
-  //load the fields
-  const fieldDropdown = document.getElementById("field");
-  setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
-  document.getElementById("field_enable").checked =
-    settings.fields_enabled[fieldNo - 1];
-  await loadGatherPatterns();
-  //load the inputs
-  loadAndSaveField(fieldDropdown);
+  gatherEntryLoading = true;
+  try {
+    Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
+      x.classList.remove("active")
+    );
+    target.classList.add("active");
+    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
+    //scroll back to top
+    document.getElementById("gather").scrollTo(0, 0);
+    //load the fields
+    const fieldDropdown = document.getElementById("field");
+    setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
+    document.getElementById("field_enable").checked =
+      settings.fields_enabled[fieldNo - 1];
+    await loadGatherPatterns();
+    await loadGatherEntryInputs();
+  } finally {
+    //a newer switch keeps its own load going; only the latest one reopens saving
+    if (target.id.split("-")[1] === fieldNo) gatherEntryLoading = false;
+  }
 }
 
 //a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes
@@ -720,9 +759,8 @@ $("#gather-placeholder")
       return;
     }
 
-    // Show confirmation dialog
     const confirmReset = confirm(
-      `Are you sure you want to reset "${currentFieldName}" field settings to default values? This action cannot be undone.`
+      `Reset Field ${fieldNo} (${currentFieldName}) to the macro's default settings? This can't be undone.`
     );
 
     if (!confirmReset) {
@@ -730,17 +768,12 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the reset function
-      const success = await eel.resetFieldToDefault(currentFieldName)();
+      const success = await eel.resetFieldToDefault(currentFieldName, fieldNo - 1)();
 
       if (success) {
-        // Reload the field data and update the UI
-        const data = normalizeGatherFieldData((await eel.loadFields()())[currentFieldName]);
-        setActiveGatherFieldData(data);
-        loadInputs(data);
-        updateGatherPatternUI();
+        await loadGatherEntryInputs();
         alert(
-          `Successfully reset "${currentFieldName}" field settings to defaults.`
+          `Reset Field ${fieldNo} (${currentFieldName}) to the default settings.`
         );
       } else {
         alert(
@@ -750,6 +783,18 @@ $("#gather-placeholder")
     } catch (error) {
       console.error("Error resetting field:", error);
       alert("An error occurred while resetting field settings.");
+    }
+  })
+  .on("click", "#save-field-defaults-button", async (event) => {
+    event.preventDefault();
+    const currentFieldName = getSelectedGatherField();
+    if (!currentFieldName) return;
+    if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
+    try {
+      await eel.saveField(currentFieldName, getGatherFieldDataFromInputs())();
+      alert(`Saved as the defaults for ${currentFieldName}.`);
+    } catch (error) {
+      alert(`The defaults for ${currentFieldName} were not saved: ${error?.errorText || error}`);
     }
   })
   .on("click", "#export-field-button", async (event) => {
@@ -766,7 +811,7 @@ $("#gather-placeholder")
 
     try {
       // Call the export function
-      const jsonSettings = await eel.exportFieldSettings(currentFieldName)();
+      const jsonSettings = await eel.exportFieldSettings(currentFieldName, fieldNo - 1)();
 
       if (jsonSettings) {
         // Parse JSON to extract metadata
@@ -837,14 +882,10 @@ $("#gather-placeholder")
 
     try {
       // Call the import function
-      const result = await eel.importFieldSettings(currentFieldName, jsonSettings)();
+      const result = await eel.importFieldSettings(currentFieldName, jsonSettings, fieldNo - 1)();
 
       if (result && result.success) {
-        // Reload the field data and update the UI
-        const data = (await eel.loadFields()())[currentFieldName];
-        setActiveGatherFieldData(data);
-        loadInputs(data);
-        updateGatherPatternUI();
+        await loadGatherEntryInputs();
         // Hide the modal
         document.getElementById("import-modal").style.display = "none";
 
