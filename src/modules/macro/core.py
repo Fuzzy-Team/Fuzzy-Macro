@@ -129,6 +129,8 @@ class macro(
         self.logger = logModule.log(logQueue, logModule.delivery_uses_webhook(self.setdat), logModule.get_default_delivery_route(self.setdat), self.setdat.get("send_screenshot", True), hourlyReportOnly=self.setdat.get("only_send_hourly_report", False), robloxWindow=self.robloxWindow, enableDiscordPing=True, discordUserID=self.setdat.get("discord_user_id", ""), pingSettings=pingSettings, webhookTimeFormat=self.setdat.get("webhook_time_format", 24), enableDiscordBot=logModule.delivery_uses_bot_messages(self.setdat), discordMessageQueue=discordMessageQueue, routeSettings=logModule.build_route_settings(self.setdat))
         # Balloon age counts from the last finished balloon conversion, or from macro start, so an old session doesn't ping on launch.
         self.balloonConvertedAt = time.time()
+        # the gather conversion rules time their minimum/maximum minutes from here
+        self.lastConvertTime = time.time()
         self.balloonPingedFor = None
         self.tadAltSync = TadAltSync(
             self.setdat,

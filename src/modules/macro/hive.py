@@ -358,6 +358,8 @@ class HiveMixin:
             if self.enableNightDetection:
                 self.keyboard.press(".")
             self.converting = False
+            if not timedOut:
+                self.lastConvertTime = time.time()
             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
             return True
         finally:
