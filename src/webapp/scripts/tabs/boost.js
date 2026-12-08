@@ -99,7 +99,7 @@ async function loadBoost(){
         setDropdownData("tad_alt_gather_shape", patterns);
         const patternDropdown = document.getElementById("tad_alt_gather_shape");
         if (patternDropdown) setDropdownValue(patternDropdown, settings.tad_alt_gather_shape || "e_lol");
-        const boostPatterns = [{ label: "Alt's own", value: "default" }, ...patterns];
+        const boostPatterns = [{ label: "Alt's own", value: "default" }, ...(await eel.getPatterns()())];
         for (const id of ["tad_alt_pine_pattern", "tad_alt_bamboo_pattern", "tad_alt_blue_flower_pattern"]) {
             setDropdownData(id, boostPatterns);
             const dropdown = document.getElementById(id);
