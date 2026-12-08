@@ -585,7 +585,9 @@ class HiveMixin:
             #failed to detect, spin
             for _ in range(4):
                 self.keyboard.press(".")
-            time.sleep(0.1)
+            # A half turn takes a moment to finish. Checking sooner reads the old view, so a correct turn
+            # looks like a miss and the next spin undoes it.
+            time.sleep(0.35)
         return False
 
     def walkHiveSlots(self, direction, slots):
