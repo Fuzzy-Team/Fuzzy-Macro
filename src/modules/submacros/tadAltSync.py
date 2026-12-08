@@ -64,7 +64,8 @@ class TadAltSync:
     @staticmethod
     def _write_status(changes, expected=None):
         """Merge {alt number: {key: value}} into the status file the app and the macro process share.
-        With expected, apply only while each alt's manual_at still equals the timestamp this send wrote."""
+        With expected, apply only while each alt's manual_at still equals the timestamp this send wrote.
+        Returns False if the status file could not be written."""
         try:
             with _lock("status"):
                 data = read_status()
@@ -72,7 +73,7 @@ class TadAltSync:
                     for number, held_at in expected.items():
                         entry = data.get(str(number))
                         if not isinstance(entry, dict) or entry.get("manual_at") != held_at:
-                            return
+                            return True
                 for number, change in changes.items():
                     entry = data.get(str(number))
                     data[str(number)] = {**(entry if isinstance(entry, dict) else {}), **change}
@@ -83,7 +84,8 @@ class TadAltSync:
                     json.dump(data, file)
                 replaceFile(temp, path)
         except OSError:
-            pass
+            return False
+        return True
 
     def _record_status(self, webhooks, field, failures):
         """Remember what each alt was last sent. Discord accepting the message is all this can confirm;
@@ -289,7 +291,8 @@ class TadAltSync:
         held_at = time.time()
         with self._lock:
             generation = self._generation
-        self._write_status({number: {"manual_at": held_at}})
+        if not self._write_status({number: {"manual_at": held_at}}):
+            return f"Could not save the TAD alt {number} hold, so nothing was sent."
         threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation), name="tad-alt-sync-send", daemon=True).start()
         return None
 
