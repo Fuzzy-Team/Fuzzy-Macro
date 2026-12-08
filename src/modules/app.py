@@ -19,7 +19,7 @@ from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros.tadAltSync import host_sync
 
 
 CRASH_RESTART_DELAYS = (2, 5, 15, 30, 60)
@@ -763,6 +763,7 @@ def runApp(macroTarget):
                 # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
+            host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
             #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
@@ -814,7 +815,7 @@ def runApp(macroTarget):
                     try:
                         logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
                         if setdat.get("macro_mode", "normal") != "alt":
-                            TadAltSync(setdat, logger).initialize_alts()
+                            host_sync(setdat, logger).initialize_alts()
                     except Exception:
                         pass  # logging or alt sync must not keep the macro running
                 try:

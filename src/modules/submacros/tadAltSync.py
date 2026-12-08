@@ -1,9 +1,41 @@
 import json
+import os
 import threading
 import time
 import urllib.request
 
+from modules.misc import settingsManager
+from modules.misc.macro_profile import fileLock, readFile, replaceFile
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+
+ALT_NUMBERS = (1, 2, 3)
+# Pattern override settings for the boost fields that have one.
+FIELD_PATTERN_SETTINGS = {
+    "pine tree": "tad_alt_pine_pattern",
+    "bamboo": "tad_alt_bamboo_pattern",
+    "blue flower": "tad_alt_blue_flower_pattern",
+}
+
+
+def status_path():
+    return os.path.join(settingsManager.getProjectRoot(), "src", "data", "user", "tad_alt_status.json")
+
+
+def _lock(name):
+    """A lock shared by the app, the macro and every thread. "status" guards the status file and
+    "commands" makes one stop/set/start block finish before another process's block begins."""
+    path = f"{status_path()}.{name}.lock"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return fileLock(path)
+
+
+def read_status():
+    """Last command batch sent to each alt: {"1": {"field", "sent", "at"}}. Empty if none was recorded."""
+    try:
+        data = json.loads(readFile(status_path()))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 class TadAltSync:
@@ -16,16 +48,54 @@ class TadAltSync:
         self._generation = 0
         self.current_field = None  # boosted field the alts were last sent to; None once they are back on the default field
         self._lock = threading.Lock()
-        self._command_lock = threading.Lock()
 
     def update_settings(self, settings):
         self.settings = settings
+
+    def cancel(self):
+        """Drop every delayed command and boost-restore timer that is still waiting."""
+        with self._lock:
+            self._generation += 1
+            self.current_field = None
+
+    @staticmethod
+    def _write_status(changes):
+        """Merge {alt number: {key: value}} into the status file the app and the macro process share."""
+        try:
+            with _lock("status"):
+                data = read_status()
+                for number, change in changes.items():
+                    entry = data.get(str(number))
+                    data[str(number)] = {**(entry if isinstance(entry, dict) else {}), **change}
+                path = status_path()
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                temp = f"{path}.{os.getpid()}.tmp"
+                with open(temp, "w", encoding="utf-8") as file:
+                    json.dump(data, file)
+                replaceFile(temp, path)
+        except OSError:
+            pass
+
+    def _record_status(self, webhooks, field, failures):
+        """Remember what each alt was last sent. Discord accepting the message is all this can confirm;
+        the alt never reports back over a webhook."""
+        now = time.time()
+        self._write_status({number: {"field": field, "sent": number not in failures, "at": now} for number, _ in webhooks})
+
+    @staticmethod
+    def _unheld(webhooks, since):
+        """The alts a pending restore may still move: those not sent to a field by hand since `since`."""
+        status = read_status()
+        return [
+            (number, url) for number, url in webhooks
+            if not (isinstance(status.get(str(number)), dict) and status[str(number)].get("manual_at", 0) > since)
+        ]
 
     def _enabled_webhooks(self):
         if not self.settings.get("tad_alt_sync_enabled", False):
             return []
         webhooks = []
-        for number in (1, 2):
+        for number in ALT_NUMBERS:
             if not self.settings.get(f"tad_alt_{number}_enabled", False):
                 continue
             url = str(self.settings.get(f"tad_alt_{number}_webhook", "") or "").strip()
@@ -75,6 +145,12 @@ class TadAltSync:
             "goo_interval": int(self.settings.get("tad_alt_gather_goo_interval", 3) or 3),
         }
 
+    def _field_pattern_settings(self, field):
+        """The pattern chosen for a boost field, or nothing when the alt keeps its own pattern."""
+        key = FIELD_PATTERN_SETTINGS.get(" ".join(str(field).lower().split()))
+        pattern = str(self.settings.get(key, "default") or "default").strip() if key else "default"
+        return {} if pattern.lower() == "default" else {"shape": pattern}
+
     def _generation_is_current(self, generation):
         if generation is None:
             return True
@@ -90,12 +166,18 @@ class TadAltSync:
             time.sleep(min(0.25, remaining))
         return False
 
-    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None):
-        """Send stop/set/start as one command block; return None if a newer generation takes over."""
+    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None):
+        """Send stop/set/start as one command block; return None if a newer generation takes over.
+        The block runs under a lock shared with the other process, so a manual send and a boost or restore never
+        interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held."""
         field = " ".join(str(field or "").replace("_", " ").split())
-        with self._command_lock:
+        with _lock("commands"):
             if not self._generation_is_current(generation):
                 return None
+            if held_since is not None:
+                webhooks = self._unheld(webhooks, held_since)
+                if not webhooks:
+                    return None
             failures = self._send_all(webhooks, "?stop")
             restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
             if not self._wait_for_command_delay(restart_delay, generation):
@@ -105,8 +187,9 @@ class TadAltSync:
             failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
             if not self._generation_is_current(generation):
                 return None
-            if apply_default_settings:
-                payload = json.dumps(self._default_gather_settings(), separators=(",", ":"))
+            gather_settings = self._default_gather_settings() if apply_default_settings else self._field_pattern_settings(field)
+            if gather_settings:
+                payload = json.dumps(gather_settings, separators=(",", ":"))
                 failures.extend(self._send_all(webhooks, f"?set AltGatherSettings {payload}"))
                 if not self._generation_is_current(generation):
                     return None
@@ -115,10 +198,13 @@ class TadAltSync:
             if not self._generation_is_current(generation):
                 return None
             failures.extend(self._send_all(webhooks, "?start"))
-            return sorted(set(failures))
+            failures = sorted(set(failures))
+            self._record_status(webhooks, field, failures)
+            return failures
 
     def initialize_alts(self):
         """Schedule enabled alts to start without blocking host startup."""
+        self.cancel()
         webhooks = self._enabled_webhooks()
         if not webhooks:
             return False
@@ -148,6 +234,31 @@ class TadAltSync:
         except Exception:
             self._log("TAD Alt Sync", "Could not initialize TAD alt(s)", "red")
 
+    def send_to_field(self, number, field):
+        """Send one alt to a field now. Returns an error message, or None once the commands are on their way.
+        The alt keeps the field until the next boost. This runs in the app process, so the macro's pending restore
+        can't be cancelled from here; the hold written below makes it skip this alt."""
+        field = " ".join(str(field or "").lower().replace("_", " ").split())
+        if field not in settingsManager.loadFields():
+            return f"Unknown field: {field or 'none'}"
+        webhooks = [entry for entry in self._enabled_webhooks() if entry[0] == number]
+        if not webhooks:
+            return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
+        self._write_status({number: {"manual_at": time.time()}})
+        threading.Thread(target=self._send_to_field, args=(webhooks, field), name="tad-alt-sync-send", daemon=True).start()
+        return None
+
+    def _send_to_field(self, webhooks, field):
+        try:
+            failures = self._change_field(webhooks, field)
+        except Exception:
+            failures = [number for number, _ in webhooks]
+        number = webhooks[0][0]
+        if failures:
+            self._log("TAD Alt Sync", f"Could not send TAD alt {number} to {field.title()}", "red")
+        else:
+            self._log("TAD Alt Sync", f"TAD alt {number} sent to {field.title()}", "bright green")
+
     def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0):
         webhooks = self._enabled_webhooks()
         field = str(field or "").strip().lower()
@@ -158,6 +269,7 @@ class TadAltSync:
             self._generation += 1
             generation = self._generation
             self.current_field = field
+        boost_at = time.time()
 
         failures = self._change_field(webhooks, field, generation=generation)
         if failures is None:
@@ -171,35 +283,42 @@ class TadAltSync:
         if extend_with_glitter is None:
             extend_with_glitter = bool(self.settings.get("tad_alt_glitter_extend_enabled", False))
         slot = glitter_slot(self.settings, "tad_alt_glitter_slot")
+        glitter_fields = [" ".join(str(name).lower().replace("_", " ").split()) for name in self.settings.get("tad_alt_glitter_fields", []) or []]
+        if glitter_fields and field not in glitter_fields:
+            extend_with_glitter = False  # this boost field is not one the user wants extended
+        lead = max(0.0, float(self.settings.get("tad_alt_glitter_lead_seconds", 5) or 0))
         thread = threading.Thread(
             target=self._restore_after_boost,
-            args=(generation, duration, extend_with_glitter, slot, extension_duration),
+            args=(generation, duration, extend_with_glitter, slot, extension_duration, lead, boost_at),
             name="tad-alt-sync-restore",
             daemon=True,
         )
         thread.start()
         return True
 
-    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0):
+    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0, lead=5, boost_at=0):
         glitter_used = False
         if extend_with_glitter and self.use_glitter is not None:
-            time.sleep(max(0, duration - 5))
-            with self._lock:
-                if generation != self._generation:
-                    return
-            try:
-                self.use_glitter(glitter_slot)
-                glitter_used = True
-                self._log(
-                    "TAD Alt Sync",
-                    f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
-                    "bright green",
-                )
-            except Exception:
-                self._log("TAD Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
-            time.sleep(duration + 5 if glitter_used else min(5, duration))
-        else:
-            time.sleep(duration + max(0, extension_duration))
+            # Glitter goes on `lead` seconds before the boost ends and restarts the boost, so the alts stay for a second duration.
+            lead = min(lead, duration)
+            if not self._wait_for_command_delay(duration - lead, generation):
+                return
+            # an alt boost nobody is on is not worth a Glitter, so skip it when every alt was moved by hand
+            if self._unheld(self._enabled_webhooks(), boost_at):
+                try:
+                    self.use_glitter(glitter_slot)
+                    glitter_used = True
+                    self._log(
+                        "TAD Alt Sync",
+                        f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
+                        "bright green",
+                    )
+                except Exception:
+                    self._log("TAD Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
+            if not self._wait_for_command_delay(duration + lead if glitter_used else lead, generation):
+                return
+        elif not self._wait_for_command_delay(duration + max(0, extension_duration), generation):
+            return
         with self._lock:
             if generation != self._generation:
                 return
@@ -209,8 +328,9 @@ class TadAltSync:
         if not webhooks:
             return
         default_field = str(self.settings.get("tad_alt_default_field", "pine tree") or "pine tree").strip()
+        # An alt sent to a field by hand since the boost began stays there until the next boost.
         failures = self._change_field(
-            webhooks, default_field, apply_default_settings=True, generation=generation
+            webhooks, default_field, apply_default_settings=True, generation=generation, held_since=boost_at
         )
         if failures is None:
             return
@@ -324,3 +444,18 @@ def field_alt_leave_reason(settings, field, since, now):
             and now > float(settings.get("main_boosted_field_time", 0) or 0) + BOOST_OVER_SECONDS):
         return "Boost over"
     return None
+
+_host = None
+
+
+def host_sync(settings, logger=None):
+    """The app process's own instance. The Stop restart, manual sends and the macro start share it,
+    so a new Start cancels a restart that is still waiting."""
+    global _host
+    if _host is None:
+        _host = TadAltSync(settings, logger)
+    else:
+        _host.update_settings(settings)
+        if logger is not None:
+            _host.logger = logger
+    return _host

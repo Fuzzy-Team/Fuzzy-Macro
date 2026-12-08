@@ -26,6 +26,7 @@ from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
+from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these two scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
@@ -1649,6 +1650,20 @@ def launch():
     except EnvironmentError:
         print("Chrome/Chromium could not be found. Opening in default browser...")
         openInDefaultBrowser()
+
+
+@eel.expose
+def sendTadAltToField(number, field):
+    """Send one TAD alt to a field now."""
+    sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
+    error = sync.send_to_field(int(number), field)
+    return {"ok": error is None, "message": error or ""}
+
+
+@eel.expose
+def getTadAltStatus():
+    """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
+    return tadAltSync.read_status()
 
 
 @eel.expose
