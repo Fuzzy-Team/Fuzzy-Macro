@@ -342,7 +342,8 @@ def build_capture(viewport, capture_backend="auto"):
     from modules.screen import virtual_display
     if virtual_display.active():
         virtual_display.state(require_window=True)
-        return {"backend": "fuzzy", "viewport": viewport, "width": 1920, "height": 1080}
+        width, height = virtual_display.size()
+        return {"backend": "fuzzy", "viewport": viewport, "width": width, "height": height}
     if viewport is not None:
         left = int(getattr(viewport, "mx", 0))
         top = int(getattr(viewport, "my", 0))
@@ -414,7 +415,7 @@ def grab_frame(runtime):
     capture = runtime["capture"]
     if capture["backend"] == "fuzzy":
         from modules.screen.screenshot import mssScreenshotNP
-        return mssScreenshotNP(0, 0, 1920, 1080)
+        return mssScreenshotNP(0, 0, capture["width"], capture["height"])
     if capture["backend"] == "mss":
         monitor = capture["monitor"]
         return mss_grab_to_array(capture["session"], monitor, capture=capture)
