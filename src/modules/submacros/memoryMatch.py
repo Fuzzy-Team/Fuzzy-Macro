@@ -244,12 +244,15 @@ class MemoryMatch:
         return self.DEFAULT_ATTEMPTS
 
     def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None,
-                         disabled_rewards: Optional[List[str]] = None) -> None:
+                         disabled_rewards: Optional[List[str]] = None) -> bool:
         """Solve the memory match game.
 
         Disabled rewards come first: a known pair of one is never claimed, not even on
         the last chance or when every tile is flipped. Preferred rewards only rank the
         pairs that are left. A reward the templates cannot name is never disabled.
+
+        Returns True when the board finished (the result was seen or the board was
+        confirmed closed), False when it was left open.
         """
         # Get grid configuration
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
@@ -272,11 +275,11 @@ class MemoryMatch:
         middle_x = self.robloxWindow.mx + self.robloxWindow.mw // 2
         middle_y = self.robloxWindow.my + self.robloxWindow.mh // 2
         if wait_while_paused() or is_stopped():
-            return
+            return False
         attempts = self._get_attempts_count(middle_x, middle_y, offset_x)
         used_default_attempts = self.used_default_attempts
         if is_stopped():
-            return
+            return False
 
         # Base attempts are guaranteed (5 for extreme/winter, 3 otherwise). When OCR
         # cannot read the count we fall back to DEFAULT_ATTEMPTS, so the board must be
@@ -285,6 +288,8 @@ class MemoryMatch:
         min_attempts = 5 if self._normalize_mm_type(mm_type) in ("extreme", "winter") else 3
         
         # Game loop
+        won = False
+        finished = False
         current_attempt = 0
         while current_attempt < attempts and not is_stopped():
             print(f"Attempt {current_attempt}")
@@ -335,6 +340,33 @@ class MemoryMatch:
             )
             
             if first_tile_index is None:
+                # Every tile is checked. If only disabled pairs are left, spend the
+                # remaining chances on two different rewards: the mismatch ends the
+                # board without claiming a disabled pair, instead of leaving it open
+                # for the reset path to re-solve with a guessed attempt count. Only
+                # known rewards are used: None means "not classified", so it can be
+                # the disabled tile's mate.
+                left = [i for i in range(len(grid_coords)) if i not in claimed_coords]
+                known = [i for i in left if tile_rewards[i] is not None]
+                first = known[0] if known else None
+                other = next((i for i in known if tile_rewards[i] != tile_rewards[first]), None) if first is not None else None
+                if other is not None and not is_stopped():
+                    x1, y1 = grid_coords[first]
+                    x2, y2 = grid_coords[other]
+                    while current_attempt < attempts and not is_stopped():
+                        self._click_tile(x1 - offset_x, y1 - offset_y)
+                        time.sleep(self.TURN_DELAY)
+                        if is_stopped():
+                            break
+                        self._click_tile(x2 - offset_x, y2 - offset_y)
+                        current_attempt += 1
+                        time.sleep(self.TURN_DELAY)
+                        # A single false board check can be a transient miss while the
+                        # board is still open. Keep burning unless two checks agree it
+                        # closed; a count that read low leaves the board open here.
+                        if self._board_confirmed_closed():
+                            finished = True
+                            break
                 break
                 
             time.sleep(self.TURN_DELAY)
@@ -361,16 +393,23 @@ class MemoryMatch:
             if won:
                 break
 
+        finished = won or finished
         if not is_stopped():
-            self._wait_for_winnings_text()
+            finished = self._wait_for_winnings_text() or finished
+        # A win whose result text was missed still closes the board, and the caller
+        # logged "Completed" for it before this returned a bool. Only a board that
+        # is confirmed closed returns True; an open board returns False.
+        if not finished and not is_stopped():
+            finished = self._board_confirmed_closed()
+        return finished
 
-    def _wait_for_winnings_text(self) -> None:
-        """Wait for winnings text or payout background to appear."""
+    def _wait_for_winnings_text(self) -> bool:
+        """Wait for the board's result text or payout background to appear."""
         bluetexts = ""
         found = False
         for _ in range(6):
             if wait_while_paused() or is_stopped():
-                return
+                return False
             try:
                 txt = readBlueText().lower()
             except Exception:
@@ -398,9 +437,10 @@ class MemoryMatch:
                 pass
             time.sleep(0.4)
             if is_stopped():
-                return
+                return False
         if not is_stopped():
             time.sleep(0.2)
+        return found
 
     def _check_for_winnings(self) -> bool:
         """Quick non-blocking check for winnings/payout UI.
@@ -444,6 +484,18 @@ class MemoryMatch:
             self.robloxWindow.mh / 3.5, 
             0.8
         ))
+
+    def _board_confirmed_closed(self) -> bool:
+        """Return True only when two board checks, a short wait apart, both see no board.
+
+        One false read can be a transient miss while the board is still open, so a
+        single false must not end the game. The caller reads this as "the board
+        finished"; a low OCR chance count leaves the board open and returns False.
+        """
+        if is_stopped() or self._check_game_active():
+            return False
+        time.sleep(self.TURN_DELAY)
+        return not is_stopped() and not self._check_game_active()
 
     def _click_first_tile(self, grid_coords: List[Tuple[int, int]], checked_coords: Set[Tuple[int, int]], 
                           mm_data: List[Optional[ImageHash]], tile_rewards: List[Optional[str]],

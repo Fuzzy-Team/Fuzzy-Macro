@@ -710,11 +710,12 @@ class CollectiblesMixin:
                 self.logger.webhook("", f"Solving: {displayName}", "dark brown", "screen")
                 self.canDetectNight = False
                 try:
-                    self.memoryMatch.solveMemoryMatch(mmType, *self.memoryMatchRewards(mmType))
+                    completed = self.memoryMatch.solveMemoryMatch(mmType, *self.memoryMatchRewards(mmType))
                 finally:
                     self.canDetectNight = True
                 time.sleep(2)
-                self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
+                if completed:
+                    self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
             elif objective in fieldBoosterData:
                 sleep(3)
                 bluetexts = ""
