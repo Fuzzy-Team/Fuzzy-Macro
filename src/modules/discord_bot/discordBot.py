@@ -862,10 +862,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     return
                 settings = settingsManager.loadSettings()
                 fields = list(settings.get("fields", []))
-                while len(fields) < 3:
-                    fields.append("sunflower")
-                fields[0] = value
-                settingsManager.saveProfileSetting("fields", fields)
+                if len(fields) < 3:
+                    settingsManager.saveProfileSetting("fields", fields + ["sunflower"] * (3 - len(fields)))
+                # the entry takes the new field's settings, not the ones it had for the old field
+                settingsManager.setGatherEntryField(0, value)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
                 settingsManager.saveProfileSetting("alt_mode_field_pending", True)
                 clear_settings_cache()
@@ -3081,25 +3081,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def disable_goo(interaction: discord.Interaction, field: str):
         print("disablegoo command called")
         try:
-            # Import the settings functions
-            from modules.misc.settingsManager import loadFields, saveField
+            from modules.misc.settingsManager import loadFields, updateGatherEntries
             
-            # Load current field settings
             fieldSettings = loadFields()
-            
-            # Normalize field name (lowercase, handle spaces)
             fieldKey = field.lower().strip()
-            
-            # Check if field exists
             if fieldKey not in fieldSettings:
                 await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
                 return
             
-            # Disable goo for the field
-            fieldSettings[fieldKey]["goo"] = False
-            
-            # Save the updated settings
-            saveField(fieldKey, fieldSettings[fieldKey])
+            # the field's settings and every gather-list entry in it
+            updateGatherEntries(fieldKey, {"goo": False})
             
             await interaction.response.send_message(f"✅ Goo disabled for field: {fieldKey.title()}")
             
@@ -3111,25 +3102,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def enable_goo(interaction: discord.Interaction, field: str):
         print("enablegoo command called")
         try:
-            # Import the settings functions
-            from modules.misc.settingsManager import loadFields, saveField
+            from modules.misc.settingsManager import loadFields, updateGatherEntries
             
-            # Load current field settings
             fieldSettings = loadFields()
-            
-            # Normalize field name (lowercase, handle spaces)
             fieldKey = field.lower().strip()
-            
-            # Check if field exists
             if fieldKey not in fieldSettings:
                 await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
                 return
             
-            # Enable goo for the field
-            fieldSettings[fieldKey]["goo"] = True
-            
-            # Save the updated settings
-            saveField(fieldKey, fieldSettings[fieldKey])
+            # the field's settings and every gather-list entry in it
+            updateGatherEntries(fieldKey, {"goo": True})
             
             await interaction.response.send_message(f"✅ Goo enabled for field: {fieldKey.title()}")
             

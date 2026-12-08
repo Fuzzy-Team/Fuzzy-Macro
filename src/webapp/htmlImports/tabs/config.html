@@ -179,6 +179,30 @@
           },
         },
         {
+          id: "convert_max_backpack",
+          title: "Always Convert At Backpack %",
+          desc: "After a gather, always go back to convert when the backpack is at least this full. Set to 0 to convert after every gather",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_min_backpack",
+          title: "Min Backpack % To Convert",
+          desc: "Below the always-convert %, the backpack must be at least this full before the macro converts on the timer",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_min_minutes",
+          title: "Min Mins Between Converts",
+          desc: "Below the always-convert %, wait at least this many minutes after the last convert before converting again",
+          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_max_minutes",
+          title: "Max Mins Between Converts",
+          desc: "Below the always-convert %, convert once this many minutes have passed since the last convert and the backpack is at the minimum %. Set to 0 to turn this timer off",
+          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
           id: "convert_wait",
           title: "Wait X secs after converting",
           desc: "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen",
@@ -609,6 +633,18 @@
             name: "checkbox",
             triggerFunction: saveGeneralTriggerFunction,
           },
+        },
+        {
+          id: "inactive_honey_timeout",
+          title: "Inactive Honey Timeout (secs)",
+          desc: "With Inactive Honey Reset on, how long a gather can go without making honey before it stops",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+        },
+        {
+          id: "full_bag_timeout",
+          title: "Full Bag Timeout (secs)",
+          desc: "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveGeneralTriggerFunction },
         },
         {
           id: "auto_stop_after",

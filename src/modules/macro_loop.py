@@ -5,6 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.gather_session import gather_entries
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
@@ -555,13 +556,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def isBackpackReadyForWreath():
         try:
             current_backpack = macro.getBackpack()
-            fields = list(macro.setdat.get("fields", []))
-            fields_enabled = list(macro.setdat.get("fields_enabled", []))
-            for index, enabled in enumerate(fields_enabled):
-                if not enabled or index >= len(fields):
-                    continue
-                field_name = str(fields[index]).replace("_", " ").strip()
-                field_settings = macro.fieldSettings.get(field_name, {})
+            for _, field_settings in gather_entries(macro.setdat, macro.fieldSettings):
                 threshold = field_settings.get("backpack", 100)
                 try:
                     threshold = float(threshold)
@@ -1195,7 +1190,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
                     if taskId not in executedTasks:
                         mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        runTask(macro.gather, args=(mainField or fieldName,), resetAfter=False)
+                        if mainField:
+                            runTask(macro.gather, args=(mainField,), resetAfter=False)
+                        else:
+                            # every entry in this field runs, each with its own settings
+                            for entryField, entrySettings in gather_entries(macro.setdat, macro.fieldSettings, fieldName):
+                                runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
                         executedTasks.add(taskId)
 
             # Skip to next iteration
@@ -1544,18 +1544,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 
                 # Check if this field is enabled in gather tab
-                for i in range(len(macro.setdat["fields_enabled"])):
-                    if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                        # A field alt gathers in the main's field while the main has one. Otherwise a
-                        # field boosted by the Wind Shrine takes the place of the planned field,
-                        # unless a quest has it reserved.
-                        mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        windField = macro.windGatherField()
-                        if windField in questFields:
-                            windField = None
-                        runTask(macro.gather, args=(mainField or windField or fieldName,), resetAfter=False)
-                        executedTasks.add(taskId)
-                        return True
+                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                if entries:
+                    # A field alt gathers in the main's field while the main has one. Otherwise a
+                    # field boosted by the Wind Shrine takes the place of the planned field,
+                    # unless a quest has it reserved. Either replaces the entries with that field's settings.
+                    mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
+                    windField = macro.windGatherField()
+                    if windField in questFields:
+                        windField = None
+                    if mainField or windField:
+                        runTask(macro.gather, args=(mainField or windField,), resetAfter=False)
+                    else:
+                        # each enabled entry in this field, each with its own settings
+                        for entryField, entrySettings in entries:
+                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                    executedTasks.add(taskId)
+                    return True
                 
                 return False
 

@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from modules.gather_session import PATTERN_FIELDS, pattern_controls
 import eel.chrome
 import gevent
 import gevent.lock
@@ -674,6 +674,7 @@ def getPatterns():
                     "requires_models": metadata.get("requires_models", False),
                     "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "controls": pattern_controls(os.path.join(settingsManager.getPatternsDir(), x)),
                 }
             )
     except Exception:
@@ -1018,16 +1019,18 @@ def clearAFB():
     settingsManager.saveUserSettingsFile("AFB.txt", AFBData)
 
 @eel.expose
-def resetFieldToDefault(field_name):
-    """Reset a field's settings to the default values"""
+def resetFieldToDefault(field_name, entry_index=None):
+    """Reset a field's settings, or one gather-list entry's, to the default values"""
     try:
         default_fields = settingsManager.loadDefaultFields()
 
         # Get the default settings for the specified field
         if field_name in default_fields:
             default_settings = settingsManager.normalizeFieldSettings(field_name, default_fields[field_name], default_fields)
-            # Save the default settings for this field
-            settingsManager.saveField(field_name, default_settings)
+            if entry_index is None:
+                settingsManager.saveField(field_name, default_settings)
+            else:
+                settingsManager.resetGatherEntry(entry_index, field_name, default_settings)
             return True
         else:
             print(f"Warning: Field '{field_name}' not found in default settings")
@@ -1052,10 +1055,10 @@ def resetTaskPrioritiesToDefault():
         return False
 
 @eel.expose
-def exportFieldSettings(field_name):
-    """Export field settings as JSON string"""
+def exportFieldSettings(field_name, entry_index=None):
+    """Export field settings (or one gather-list entry's) as JSON string"""
     try:
-        return settingsManager.exportFieldSettings(field_name)
+        return settingsManager.exportFieldSettings(field_name, entry_index)
     except Exception as e:
         print(f"Error exporting field settings: {e}")
         return None
@@ -1150,10 +1153,10 @@ def exportDebugZip(profile_name=None):
         return False, str(e)
 
 @eel.expose
-def importFieldSettings(field_name, json_settings):
-    """Import field settings from JSON string"""
+def importFieldSettings(field_name, json_settings, entry_index=None):
+    """Import field settings (or one gather-list entry's) from JSON string"""
     try:
-        return settingsManager.importFieldSettings(field_name, json_settings)
+        return settingsManager.importFieldSettings(field_name, json_settings, entry_index)
     except Exception as e:
         print(f"Error importing field settings: {e}")
         return False
@@ -1496,6 +1499,9 @@ def log(time = "", msg = "", color = ""):
 
 eel.expose(settingsManager.loadFields)
 eel.expose(settingsManager.saveField) 
+eel.expose(settingsManager.loadGatherEntry)
+eel.expose(settingsManager.saveGatherEntry)
+eel.expose(settingsManager.setGatherEntryField)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)

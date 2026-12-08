@@ -8,6 +8,8 @@ BLENDER_ITEM_SLOTS = 20
 
 DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False],
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
+ # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
+ 'fields_settings': [],
  'wealth_clock': False,
  'honey_dispenser': False,
  'blueberry_dispenser': False,
@@ -299,6 +301,11 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'convert_balloon_min_blessing': 0,
  'convert_balloon_always_after': 50,
  'convert_balloon': 'always',
+ # when to go back to the hive after a gather; with max backpack 0 the macro always converts
+ 'convert_min_minutes': 0,
+ 'convert_max_minutes': 0,
+ 'convert_min_backpack': 0,
+ 'convert_max_backpack': 0,
  'polar_bear_quest': False,
  'brown_bear_quest': False,
  'black_bear_quest': False,
@@ -815,6 +822,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'movespeed': 29,
  'sprinkler_type': 'saturator',
  'spread_sprinklers': True,
+ 'sprinkler_spacing': 0,
  'use_sprinkler_model_for_drift_compensation': True,
  'ai_gather_model': 'Standard',
  'blooms_ai_model': 'Standard',
@@ -830,6 +838,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'rejoin_timezone': 'local',
  'auto_stop_after': 0,
  'inactive_honey_reset': True,
+ 'inactive_honey_timeout': 30,
+ 'full_bag_timeout': 0,
  'cannon_hive_resync_attempts': 0,
  'webhook_link': '',
  'discord_channel_id': '',
@@ -1769,6 +1779,10 @@ for _field_defaults in DEFAULT_FIELDS.values():
     _field_defaults.setdefault('pine_dupe_detection', 'Pixel')
     _field_defaults.setdefault('sprinkler_offset_x', 0)
     _field_defaults.setdefault('sprinkler_offset_y', 0)
+    _field_defaults.setdefault('alignment', 0)
+    _field_defaults.setdefault('repetitions', 1)
+    _field_defaults.setdefault('camera_tilt', 0)
+    _field_defaults.setdefault('camera_zoom', 0)
 del _field_defaults
 
 DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {'sunflower': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
