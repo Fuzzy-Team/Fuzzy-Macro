@@ -1194,7 +1194,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             runTask(macro.gather, args=(mainField,), resetAfter=False)
                         else:
                             # every entry in this field runs, each with its own settings
-                            for entryField, entrySettings in gather_entries(macro.setdat, macro.fieldSettings, fieldName):
+                            for entryNumber, (entryField, entrySettings) in enumerate(gather_entries(macro.setdat, macro.fieldSettings, fieldName)):
+                                # the main may have moved on while the previous entry gathered
+                                mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                                if mainField:
+                                    runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                    break
                                 runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
                         executedTasks.add(taskId)
 
@@ -1557,7 +1562,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         runTask(macro.gather, args=(mainField or windField,), resetAfter=False)
                     else:
                         # each enabled entry in this field, each with its own settings
-                        for entryField, entrySettings in entries:
+                        for entryNumber, (entryField, entrySettings) in enumerate(entries):
+                            # the main may have moved on while the previous entry gathered
+                            mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                            if mainField:
+                                runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                break
                             runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
                     executedTasks.add(taskId)
                     return True

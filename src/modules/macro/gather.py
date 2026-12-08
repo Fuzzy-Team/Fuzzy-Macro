@@ -113,7 +113,11 @@ class GatherMixin:
                 spacing = max(0.0, float(self.setdat.get("sprinkler_spacing", 0) or 0))
             except (TypeError, ValueError):
                 spacing = 0.0
-            spots = [(x + sprinklerOffset[0], y + sprinklerOffset[1]) for x, y in sprinklerSpots(times, fieldDimensions, base, spacing)]
+            if spacing > 0:
+                #startOffset already includes the sprinkler offset; the grid is kept inside the field around it
+                spots = sprinklerSpots(times, fieldDimensions, startOffset, spacing)
+            else:
+                spots = [(x + sprinklerOffset[0], y + sprinklerOffset[1]) for x, y in sprinklerSpots(times, fieldDimensions, base, 0)]
             return self.placeSprinklersSpread(sprinklerSlot, spots, startOffset)
         #place one sprinkler and check if its in field
         self.keyboard.press(sprinklerSlot)
@@ -1163,7 +1167,10 @@ class GatherMixin:
             return True
 
         #the conversion rules can send a gather that isn't full enough back to the hive without converting
-        if not (is_stopped() or honeyWreathPending or endedForBalloon or endedForFullBag or isHiveHubField or isSproutGather):
+        #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
+        balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+        balloonDecides = balloonSetting in ("every_gather", "balloon_blessing") or endedForBalloon or self.isBalloonEveryDue()
+        if not (is_stopped() or honeyWreathPending or balloonDecides or endedForFullBag or isHiveHubField or isSproutGather):
             minutesSinceConvert = (time.time() - self.lastConvertTime) / 60
             due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
             if not due:
@@ -1172,7 +1179,12 @@ class GatherMixin:
                 due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
             if not due:
                 self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
-                self.reset(convert=False)
+                if returnType == "walk":
+                    #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
+                    if walkToHive(convertAtHive=False):
+                        self.location = "spawn"
+                else:
+                    self.reset(convert=False)
                 gooTimerActive = False
                 return
 

@@ -503,7 +503,10 @@ function updateGatherPatternUI() {
 
 //show this gather-list entry's saved settings
 async function loadGatherEntryInputs() {
-  const data = normalizeGatherFieldData(await eel.loadGatherEntry(fieldNo - 1)());
+  const entry = fieldNo;
+  const data = normalizeGatherFieldData(await eel.loadGatherEntry(entry - 1)());
+  //another entry was selected while this one loaded; its own load will fill the page
+  if (entry !== fieldNo) return;
   setActiveGatherFieldData(data);
   showGatherPatternOptions(data.shape);
   loadInputs(data);
@@ -511,7 +514,10 @@ async function loadGatherEntryInputs() {
 }
 
 //save this gather-list entry's settings; if that fails, tell the user and show the saved ones again
+//the form still shows the previous entry while a newly selected one loads, so edits in that gap are not saved
+let gatherEntryLoading = false;
 async function persistGatherField(fieldData) {
+  if (gatherEntryLoading) return;
   const field = getInputValue("field");
   try {
     await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
@@ -646,20 +652,26 @@ async function switchGatherTab(target) {
   if (!target.isConnected) target = document.getElementById("field-1");
   setActiveSubtab("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
-  Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
-    x.classList.remove("active")
-  );
-  target.classList.add("active");
-  document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-  //scroll back to top
-  document.getElementById("gather").scrollTo(0, 0);
-  //load the fields
-  const fieldDropdown = document.getElementById("field");
-  setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
-  document.getElementById("field_enable").checked =
-    settings.fields_enabled[fieldNo - 1];
-  await loadGatherPatterns();
-  await loadGatherEntryInputs();
+  gatherEntryLoading = true;
+  try {
+    Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
+      x.classList.remove("active")
+    );
+    target.classList.add("active");
+    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
+    //scroll back to top
+    document.getElementById("gather").scrollTo(0, 0);
+    //load the fields
+    const fieldDropdown = document.getElementById("field");
+    setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
+    document.getElementById("field_enable").checked =
+      settings.fields_enabled[fieldNo - 1];
+    await loadGatherPatterns();
+    await loadGatherEntryInputs();
+  } finally {
+    //a newer switch keeps its own load going; only the latest one reopens saving
+    if (target.id.split("-")[1] === fieldNo) gatherEntryLoading = false;
+  }
 }
 
 //a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes
