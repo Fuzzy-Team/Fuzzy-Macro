@@ -84,6 +84,19 @@ ITEM_BY_NAME = {_compact(meta["display"]): key for key, meta in ITEM_META.items(
 TOAST_RE = re.compile(r"\+\s*(\d[\d,]*)\s*([A-Za-z][A-Za-z \-]*)")
 
 
+def _item_key(name: str):
+    """ITEM_META key for a toast name. The live toast pluralizes: "Sunflower Seeds", "Blueberries", "Soft Waxes"."""
+    compact = _compact(name)
+    singulars = [compact]
+    if compact.endswith("ies"):
+        singulars.append(compact[:-3] + "y")
+    if compact.endswith("xes"):
+        singulars.append(compact[:-2])
+    if compact.endswith("s"):
+        singulars.append(compact[:-1])
+    return next((ITEM_BY_NAME[s] for s in singulars if s in ITEM_BY_NAME), None)
+
+
 class ItemMonitor:
     def __init__(self, robloxWindow):
         self.robloxWindow = robloxWindow
@@ -273,10 +286,7 @@ class ItemMonitor:
         text = " ".join(t for _box, (t, _conf) in ocr.ocrRead(banner.convert("RGB")))
         self._last_ocr_banner = (digest, None, time.time() * 1000)
         for amount, name in TOAST_RE.findall(text):
-            compact = _compact(name)
-            key = ITEM_BY_NAME.get(compact)
-            if key is None and compact.endswith("s"):
-                key = ITEM_BY_NAME.get(compact[:-1])  # the live toast pluralizes: "Sunflower Seeds"
+            key = _item_key(name)
             if key and key != "Battle Points":  # Battle Points are counted from the whole feed
                 n = int(amount.replace(",", ""))
                 self._last_ocr_banner = (digest, (key, n), time.time() * 1000)
