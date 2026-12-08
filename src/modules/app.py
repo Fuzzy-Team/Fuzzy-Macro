@@ -13,6 +13,7 @@ import modules.controls.mouse as mouse
 from modules.controls.hotkeys import watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, INTERRUPT_NONE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
+from modules.gather_session import gather_entries
 from modules.misc import messageBox
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, missingPermissions
@@ -752,8 +753,7 @@ def runApp(macroTarget):
             fieldSettings = settingsManager.loadFields()
             useAiDriftComp = setdat.get("use_sprinkler_model_for_drift_compensation", False)
             if not useAiDriftComp:
-                for field in setdat.get("fields", []):
-                    fs = fieldSettings.get(field, {})
+                for field, fs in gather_entries(setdat, fieldSettings):
                     if fs.get("field_drift_compensation", False) and setdat.get("sprinkler_type") != "saturator":
                         showMessageBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
                                         but you do not have Supreme Saturator as your sprinkler type in configs.\n\
