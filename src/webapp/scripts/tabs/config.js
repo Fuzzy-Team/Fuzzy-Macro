@@ -736,6 +736,10 @@ async function refreshAllSettings() {
     if (typeof restoreMutationRollingSettings === "function") {
       await restoreMutationRollingSettings();
     }
+    // Server Hop settings are profile data outside loadInputs; refresh its form too.
+    if (typeof restoreServerHopSettings === "function") {
+      await restoreServerHopSettings();
+    }
 
     console.log("All settings refreshed for new profile");
   } catch (error) {

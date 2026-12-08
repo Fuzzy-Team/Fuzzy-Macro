@@ -265,6 +265,9 @@ window.refreshCurrentTabContent = async function () {
     if (typeof restoreMutationRollingSettings === "function") {
       await restoreMutationRollingSettings();
     }
+    if (typeof restoreServerHopSettings === "function") {
+      await restoreServerHopSettings();
+    }
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab

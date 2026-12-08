@@ -1079,6 +1079,8 @@ function saveServerHopSettings() {
 }
 
 async function restoreServerHopSettings() {
+  //the Tools tab HTML may not have loaded yet (profile switch right after launch)
+  if (!document.getElementById("server-hop-target")) return;
   let saved = {};
   try {
     saved = (await loadAllSettings()).server_hop_settings || {};
@@ -1221,11 +1223,11 @@ function resetServerHopList() {
   return refreshServerHopList();
 }
 
-function initializeServerHopTool() {
+async function initializeServerHopTool() {
   const panel = document.getElementById("tools-server-hop-tab");
   if (!panel || panel.dataset.ready) return;
   panel.dataset.ready = "1";
-  restoreServerHopSettings();
+  await restoreServerHopSettings();
   panel.addEventListener("change", (event) => {
     updateServerHopControls();
     saveServerHopSettings();
@@ -1233,7 +1235,7 @@ function initializeServerHopTool() {
     if (event.target.id === "server-hop-target") resetServerHopList();
   });
   //the first look at the list waits for the tab, since Roblox limits how often it can be fetched
-  document.getElementById("tools-server-hop").addEventListener("click", () => {
+  document.getElementById("tools-server-hop")?.addEventListener("click", () => {
     if (!serverHopList.loaded) refreshServerHopList();
   });
   refreshServerHopStatus();
@@ -1364,12 +1366,17 @@ async function loadTools() {
   initializeAutoGiftedBasicBeeTool();
   initializeSsaRollerTool();
   initializeMutationRollingTool();
-  initializeServerHopTool();
+  await initializeServerHopTool();
   initializeHotbarBuffTool();
 
   switchToolsTab(
     document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))
   );
+  //the saved subtab can be Server Hop, whose first page otherwise waits for a nav click
+  const hopNav = document.getElementById("tools-server-hop");
+  if (hopNav && hopNav.classList.contains("active") && !serverHopList.loaded) {
+    refreshServerHopList();
+  }
   syncToolStatusPollers();
   //last, so a failed settings read leaves the tools working
   loadInputs(await loadAllSettings());

@@ -668,30 +668,31 @@
     <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
       <h2>Server Hop</h2>
       <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        Joins a public Bee Swarm server that still has room: the one with the fewest players, or the fullest one you can still get into.
-        Servers that are already full are never picked, and a server is only tried once per run.
-        To stop, use the macro stop hotkey:
-        <span id="server-hop-stop-hotkey" style="font-weight:600;">F3</span>.
+        Joins a public Bee Swarm server, prioritizing the least or most populated available server.
+      </p>
+      <p style="font-size:0.9rem; opacity:0.75; margin-top:0.5rem;">
+        <strong>Requirements:</strong> Stop the main macro first and keep Roblox visible. Use
+        <span id="server-hop-stop-hotkey" style="font-weight:600;">F3</span> to stop hopping.
       </p>
       <div class="seperator"></div>
 
       <div style="display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
-        <div>
+        <div style="display:flex; flex-direction:column; gap:0.4rem;">
           <label for="server-hop-target">Join</label>
-          <select id="server-hop-target" class="textbox bond-calc-select" style="margin-top:0.5rem;">
+          <select id="server-hop-target" class="textbox bond-calc-select" style="height:2.5rem;">
             <option value="low">Low population</option>
             <option value="high">High population (still joinable)</option>
           </select>
         </div>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
+        <label style="display:flex; align-items:center; gap:0.5rem; height:2.5rem;">
           <input id="server-hop-auto" type="checkbox" />
           Keep hopping
         </label>
-        <div>
-          <label for="server-hop-max-hops">Max Hops (0 = no limit)</label>
-          <input id="server-hop-max-hops" class="textbox" type="number" min="0" max="1000" step="1" value="0" style="margin-top:0.5rem; width:8rem;" />
+        <div style="display:flex; flex-direction:column; gap:0.4rem;">
+          <label for="server-hop-max-hops" style="white-space:nowrap;">Max Hops (0 = no limit)</label>
+          <input id="server-hop-max-hops" class="textbox" type="number" min="0" max="1000" step="1" value="0" style="width:8rem; height:2.5rem; box-sizing:border-box;" />
         </div>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
+        <label style="display:flex; align-items:center; gap:0.5rem; height:2.5rem;">
           <input id="server-hop-stop-at-night" type="checkbox" checked />
           Stop at night
         </label>
@@ -742,11 +743,6 @@
         </table>
       </div>
 
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first and keep Roblox visible. Roblox only allows a few server list requests a minute, so Refresh may ask you to wait.
-        The list is a snapshot: a server can fill up before you reach it, and a join that fails is skipped.
-        Stop at night checks the sky in each server you hop to when Keep hopping is on.
-      </p>
     </div>
   </div>
 </div>

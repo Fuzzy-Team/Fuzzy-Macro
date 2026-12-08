@@ -195,6 +195,9 @@ class ServerHopRunner(RejoinMixin):
                     raise
                 except Exception:
                     pass
+                # a text read takes a while and cannot be cut short, so never start one after a stop
+                if self._stop_event.is_set():
+                    break
                 if time.time() >= error_scan_after and time.time() - last_error_scan >= 2:
                     last_error_scan = time.time()
                     try:
@@ -223,6 +226,9 @@ class ServerHopRunner(RejoinMixin):
     def _is_night(self):
         from modules.macro.events import skyShowsNight
         appManager.openApp("Roblox")
+        # opening Roblox can take a while; skip the fullscreen switch and the sky read once stopped
+        if self._stop_event.is_set():
+            return False
         self.robloxWindow.setRobloxWindowBounds(setYOffset=True)
         if self._wait(1):
             return False
