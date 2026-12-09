@@ -93,6 +93,14 @@ def _send_line(sock, message):
     sock.sendall(data)
 
 
+def _queue_received(now, queued_at):
+    """The instant a message was queued, on this process's monotonic clock. The stamp is
+    wall-clock because it crosses a process boundary; the wait is measured here and clamped,
+    so a clock adjustment can never date a message in the future."""
+    wait = time.time() - queued_at if isinstance(queued_at, (int, float)) else 0.0
+    return now - max(0.0, wait)
+
+
 class _LineReader:
     def __init__(self, sock):
         self.sock = sock
@@ -612,7 +620,7 @@ class Node:
 
     def _tell_macro(self, message):
         try:
-            self.to_macro.put_nowait(message)
+            self.to_macro.put_nowait(dict(message, queued_at=time.time()))
         except Exception:
             pass
 
@@ -685,6 +693,7 @@ class MacroLinkHandle:
             if not isinstance(message, dict):
                 continue
             now = time.monotonic()
+            received = _queue_received(now, message.get("queued_at"))
             kind = message.get("t")
             if kind == "peers":
                 self.peers = message.get("peers", [])
@@ -692,9 +701,9 @@ class MacroLinkHandle:
                 data = message.get("data") or {}
                 if data.get("server"):
                     self.assignments.append({"server": data["server"], "field": str(data.get("field") or ""),
-                                             "at": now - float(data.get("age") or 0)})
+                                             "at": received - float(data.get("age") or 0)})
             elif kind == "event":
-                self.received = (self.received + [(now, message.get("name", ""), message.get("kind"), message.get("data") or {})])[-200:]
+                self.received = (self.received + [(received, message.get("name", ""), message.get("kind"), message.get("data") or {})])[-200:]
 
     def _put(self, message):
         if self.outbox is None:
