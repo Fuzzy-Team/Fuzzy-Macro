@@ -19,6 +19,10 @@ _capture_deadline = None
 _capture_queue = None
 _next_capture = 0.0
 _started = 0.0
+_started_wall = 0.0
+_session_id = 0.0
+_armed_session = None
+_armed_at = 0.0
 _trace_enabled = False
 _failed = False
 
@@ -37,14 +41,22 @@ def trace_capture(function):
             return function(*args, **kwargs)
         started = time.monotonic()
         deadline = _capture_deadline.value
-        global _next_capture
+        if not deadline:
+            return function(*args, **kwargs)
+        started_wall = time.time()
+        global _next_capture, _armed_session, _armed_at
+        if deadline != _armed_session:
+            # A spawned process has its own monotonic origin, so the session budget starts
+            # from this process's own clock rather than from an absolute shared deadline.
+            _armed_session = deadline
+            _armed_at = started
         with _lock:
-            sampled = started < deadline and started >= _next_capture
+            sampled = started - _armed_at < DURATION_SECONDS and started >= _next_capture
             if sampled:
                 _next_capture = started + 1
         if not sampled:
             return function(*args, **kwargs)
-        record = {'session': deadline, 'api': function.__name__,
+        record = {'session': deadline, 'at_wall': started_wall, 'api': function.__name__,
                   'backend': 'pillow' if function.__globals__.get('usePillow') else 'mss',
                   'ok': False, 'width': None, 'height': None}
         try:
@@ -57,7 +69,6 @@ def trace_capture(function):
             return result
         finally:
             record['duration_ms'] = round((time.monotonic() - started) * 1000, 3)
-            record['at_monotonic'] = started
             try:
                 if _capture_deadline.value == deadline:
                     _capture_queue.put_nowait(record)
@@ -74,13 +85,16 @@ def _drain_captures():
             record = _capture_queue.get_nowait()
         except (queue.Empty, OSError, EOFError):
             break
-        if record.pop('session') == _started + DURATION_SECONDS:
-            record['elapsed_seconds'] = round(record.pop('at_monotonic') - _started, 3)
+        if record.pop('session') == _session_id:
+            # The stamp is wall clock from another process, so a clock step can move it
+            # outside the session; keep the field inside [0, DURATION_SECONDS].
+            elapsed = record.pop('at_wall') - _started_wall
+            record['elapsed_seconds'] = round(max(0.0, min(elapsed, float(DURATION_SECONDS))), 3)
             _captures.append(record)
 
 
 def start(trace=False):
-    global _worker, _started, _trace_enabled, _failed
+    global _worker, _started, _started_wall, _session_id, _trace_enabled, _failed
     import psutil
     with _lifecycle:
         if _worker is not None and _worker.is_alive():
@@ -92,12 +106,16 @@ def start(trace=False):
             _samples.clear()
             _captures.clear()
             _started = 0
+            _started_wall = 0.0
+            _session_id = 0.0
             _drain_captures()
             _started = time.monotonic()
+            _started_wall = time.time()
+            _session_id = _started_wall + DURATION_SECONDS
             _trace_enabled = bool(trace)
             _failed = False
             if _capture_deadline is not None:
-                _capture_deadline.value = _started + DURATION_SECONDS if trace else 0
+                _capture_deadline.value = _session_id if trace else 0
             _stop.clear()
             _worker = threading.Thread(target=_collect, args=(process,), daemon=True)
             _worker.start()
@@ -112,7 +130,7 @@ def _collect(process):
         deadline = _started + DURATION_SECONDS
         while not _stop.wait(1):
             now = time.monotonic()
-            if now >= deadline:
+            if time.monotonic() >= deadline:
                 break
             processes = [process] + process.children(recursive=True)
             cpu, memory = 0.0, 0
@@ -151,10 +169,12 @@ def stop():
 
 
 def clear():
-    global _started, _trace_enabled, _failed
+    global _started, _started_wall, _session_id, _trace_enabled, _failed
     stop()
     with _lock:
         _started = 0
+        _started_wall = 0.0
+        _session_id = 0.0
         _trace_enabled = False
         _failed = False
         _samples.clear()
