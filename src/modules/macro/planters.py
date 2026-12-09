@@ -285,13 +285,20 @@ class PlanterMixin:
                         and not self.blueTextImageSearch("maxplanters", screen=blueTextBeforePlacement)):
                     placementError = "maxplanters"
                     break
-                # Once the bar has been seen the next pass confirms it, so skip the slower text read.
-                if growthBarSightings == 0 and hasPlanterCountMessage(self.readBlueText(), planter, "-\u2013\u2014\u2212"):
-                    placedPlanter = True
-                    break
+                # The bar check is cheap, so it goes first: on a Mac where reading text takes
+                # seconds, the window could end after one sighting and never see the second.
                 if self.planterGrowthBarVisible():
                     growthBarSightings += 1
                     if growthBarSightings >= 2:
+                        placedPlanter = True
+                        break
+                # Once the bar has been seen the next pass confirms it, so skip the slower text read.
+                if growthBarSightings == 0:
+                    readStart = time.time()
+                    messageFound = hasPlanterCountMessage(self.readBlueText(), planter, "-\u2013\u2014\u2212")
+                    # Time spent reading text doesn't count against the 6 s wait
+                    deadline += time.time() - readStart
+                    if messageFound:
                         placedPlanter = True
                         break
                 time.sleep(0.3)
