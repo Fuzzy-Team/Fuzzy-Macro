@@ -156,9 +156,19 @@ class macro(
         self._applySettingsState()
         if self.link.outbox is not None:
             def reportLinkStatus():
-                while True:
-                    self.link.report_status(self.setdat)
-                    raw_time.sleep(LINK_STATUS_EVERY)
+                reported_running = None
+                last_report = 0.0
+                while not is_stopped():
+                    # Poll in short raw slices: a pause-aware sleep blocks for the whole pause, and the
+                    # hub must see running=False within seconds of the pause starting.
+                    running = not is_paused()
+                    now = raw_time.monotonic()
+                    if running != reported_running or now - last_report >= LINK_STATUS_EVERY:
+                        self.link.report_status(self.setdat, running=running)
+                        reported_running = running
+                        last_report = now
+                    # A short poll tick, not a wait: the pause and stop checks rerun on the next loop.
+                    raw_time.sleep(0.25)
             threading.Thread(target=reportLinkStatus, daemon=True, name="macro-link-status").start()
         self.canDetectNight = True
         self.night = False
