@@ -322,8 +322,13 @@ class Hub:
                 self._log(f"{name} left the Vicious Bee battle in {battle['field'].title()} without a confirmed defeat")
 
     def _release(self, peer_id):
-        """A peer that left can no longer be fighting or about to fight; its battles open up again."""
+        """A peer that left can no longer be fighting or about to fight; its battles open up again.
+        A battle it was sent but never started is offered to it again after it rejoins."""
         for battle in self.battles.values():
+            was_offered = peer_id in battle["assigned"]
+            was_fighting = peer_id in battle["fighters"]
+            if was_offered and not was_fighting:
+                battle["tried"].discard(peer_id)
             battle["fighters"].discard(peer_id)
             battle["assigned"].discard(peer_id)
 
@@ -368,9 +373,11 @@ class Hub:
                 battle["assigned"].add(peer_id)
                 battle["tried"].add(peer_id)
                 peer["assigned"][server] = now
-                self._log(f"Sent {peer['name']} to the Vicious Bee in {battle['field'].title()}")
                 self._send(peer, {"t": "assign", "kind": "vic_battle",
                                   "data": {"server": server, "field": battle["field"], "age": now - battle["found"]}})
+                # _send closes the peer when the write fails, so only a live socket gets a Sent line.
+                if peer["online"]:
+                    self._log(f"Sent {peer['name']} to the Vicious Bee in {battle['field'].title()}")
 
     def _send(self, peer, message):
         sock = peer.get("sock")
