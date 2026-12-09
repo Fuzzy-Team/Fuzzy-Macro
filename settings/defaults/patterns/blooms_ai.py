@@ -1,7 +1,7 @@
 """
 Pattern: BloomsAI
-Description: Uses blooms to spawn petals, then prioritizes currently visible petals.
-Best for: Petal-focused gathering that collects live petals spawned by blooms.
+Description: Finds blooms, waits for them to pop, then sweeps around them to collect petals.
+Best for: Petal-focused gathering using bloom detection.
 Width: Expands the leash radius and target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
@@ -10,7 +10,7 @@ Requirements:
 - opencv-python
 - numpy
 - mss or Pillow
-- blooms-and-petals-standard.mlmodelc/.onnx, Blooms-and-petals-light.mlmodelc/.onnx, or Blooms-and-petals-mini.mlmodelc/.onnx
+- bloom_detection_standard.mlmodelc/.onnx, bloom_detection_light.mlmodelc/.onnx, or bloom_detection_mini.mlmodelc/.onnx
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 
 - Version 2.3
@@ -32,8 +32,7 @@ INPUT_HEIGHT = agc.INPUT_HEIGHT
 MODEL_DIR = agc.MODEL_DIR
 SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
 SPRINKLER_SOFT_CONFIDENCE_THRESHOLD = 0.35
-PETAL_CONFIDENCE_THRESHOLD = 0.50
-RUNTIME_VERSION = 44
+RUNTIME_VERSION = 45
 MIN_TOKEN_DISTANCE = 0.3
 MAX_SPRINKLER_DISTANCE = 10.0
 TARGET_SPRINKLER_LABEL = None
@@ -56,8 +55,9 @@ ANCHOR_REFRESH_INTERVAL = 0.35
 ANCHOR_MAX_PASSIVE_DISTANCE = 8.0
 LEASH_HARD_MARGIN = 2.5
 BLOOM_LABEL = "Bloom"
-PETAL_LABEL = "Petal"
-PETAL_COLLECTION_DURATION = 5.0
+PETAL_ORBIT_RADIUS = 3.5
+PETAL_ORBIT_DURATION = 5.0
+PETAL_ORBIT_CORNERS = 6
 BLOOM_MAX_DISTANCE = 20.0
 BLOOM_EDGE_MARGIN = 1.0
 BLOOM_SETTLE_DISTANCE = 0.25
@@ -79,30 +79,30 @@ IDLE_SPRINKLER_MAX_AGE = 1.25
 BLOOM_MODEL_VARIANTS = {
     "standard": (
         "Standard",
-        "blooms-and-petals-standard.mlmodelc",
-        "blooms-and-petals-standard.onnx",
+        "bloom_detection_standard.mlmodelc",
+        "bloom_detection_standard.onnx",
         960,
-        "var_1444",
+        "var_1555",
     ),
     "light": (
         "Light",
-        "Blooms-and-petals-light.mlmodelc",
-        "Blooms-and-petals-light.onnx",
+        "bloom_detection_light.mlmodelc",
+        "bloom_detection_light.onnx",
         768,
-        "var_1440",
+        "var_1444",
     ),
     "mini": (
         "Mini",
-        "Blooms-and-petals-mini.mlmodelc",
-        "Blooms-and-petals-mini.onnx",
+        "bloom_detection_mini.mlmodelc",
+        "bloom_detection_mini.onnx",
         512,
         "var_1440",
     ),
 }
 
+# The Bloom-only model emits class 0.
 LABELS_BLOOMS = {
     0: BLOOM_LABEL,
-    1: PETAL_LABEL,
 }
 
 IGNORED_TOKENS = set()
@@ -250,21 +250,18 @@ def _record_debug_frame(runtime, frame, detections, target):
 
     bloom_detections = _bloom_detections(detections)
     now = time.time()
-    petal_detection_age = now - float(runtime.get("latest_petal_detection_time", 0.0))
-    petal_detections = runtime.get("latest_petal_detections", [])
-    if petal_detection_age > 1.0:
-        petal_detections = []
     overlay = agc.recording_overlay_base(
         runtime, target, TARGET_SPRINKLER_LABEL, FIELD_DRIFT_COMPENSATION, USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION
     )
     overlay.update({
         "detections": bloom_detections,
-        "petal_detections": [dict(detection) for detection in petal_detections],
-        "petal_detection_ms": runtime.get("last_petal_detection_ms"),
         "raw_detection_count": len(detections),
         "bloom_mode": runtime.get("bloom_mode", "patrol"),
         "active_bloom": dict(runtime.get("active_bloom", {})) if isinstance(runtime.get("active_bloom"), dict) else None,
         "bloom_contact_distance": runtime.get("bloom_contact_distance", 0.0),
+        "petal_orbit_center": tuple(runtime["petal_orbit_center"]) if isinstance(runtime.get("petal_orbit_center"), (tuple, list)) else None,
+        "petal_orbit_deadline": runtime.get("petal_orbit_deadline", 0.0),
+        "petal_orbit_index": runtime.get("petal_orbit_index"),
         "petal_counts": dict(runtime.get("petal_counts") or {}),
         "updated_at": now,
     })
@@ -273,29 +270,16 @@ def _record_debug_frame(runtime, frame, detections, target):
 
 def _annotate_recording_frame(runtime, frame):
     annotated = agc.bgr_frame(frame)
-    frame_h, frame_w = annotated.shape[:2]
 
     overlay = runtime.get("latest_recording_overlay", {})
     detections = overlay.get("detections", [])
     agc.draw_detection_boxes(annotated, runtime, detections, overlay.get("target"), LABELS_BLOOMS, IGNORED_TOKENS)
 
-    petal_detections = overlay.get("petal_detections", [])
-    for detection in petal_detections:
-        x1, y1, x2, y2 = detection.get("box", (0, 0, 0, 0))
-        left = max(0, min(frame_w - 1, int(round(x1))))
-        top = max(0, min(frame_h - 1, int(round(y1))))
-        right = max(0, min(frame_w - 1, int(round(x2))))
-        bottom = max(0, min(frame_h - 1, int(round(y2))))
-        color = (255, 120, 40)
-        cv2.rectangle(annotated, (left, top), (right, bottom), color, 2)
-        label = f"Petal {detection.get('confidence', 0.0):.2f}"
-        agc.draw_label(annotated, label, left, top - 4, color)
-
     agc.draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})
 
     status_lines = agc.base_status_lines(
         overlay,
-        f"mode={overlay.get('bloom_mode', 'patrol')} blooms={len(detections)} petals={len(petal_detections)} candidates={overlay.get('candidate_count', 0)} pos=({overlay.get('current_x', 0.0):.2f},{overlay.get('current_y', 0.0):.2f}) moves={overlay.get('movement_count', 0)}",
+        f"mode={overlay.get('bloom_mode', 'patrol')} blooms={len(detections)} candidates={overlay.get('candidate_count', 0)} pos=({overlay.get('current_x', 0.0):.2f},{overlay.get('current_y', 0.0):.2f}) moves={overlay.get('movement_count', 0)}",
     )
     active_bloom = overlay.get("active_bloom") or {}
     if active_bloom:
@@ -304,13 +288,13 @@ def _annotate_recording_frame(runtime, frame):
         )
     petal_counts = overlay.get("petal_counts") or {}
     status_lines.append(f"petal blooms={petal_counts.get('blooms', 0)} petals={petal_counts.get('petals', 0)}")
+    orbit_center = overlay.get("petal_orbit_center")
+    if isinstance(orbit_center, (tuple, list)) and len(orbit_center) == 2:
+        seconds_left = max(0.0, float(overlay.get("petal_orbit_deadline", 0.0)) - time.time())
+        status_lines.append(
+            f"petal_orbit=({orbit_center[0]:.2f},{orbit_center[1]:.2f}) corner={int(overlay.get('petal_orbit_index') or 0) + 1} left={seconds_left:.1f}s"
+        )
     agc.draw_status_and_timing(annotated, status_lines, overlay)
-    petal_detection_ms = overlay.get("petal_detection_ms")
-    if petal_detection_ms is not None:
-        petal_timing_text = f"petal infer {petal_detection_ms:.0f}ms"
-        (petal_w, _petal_h), _petal_baseline = cv2.getTextSize(petal_timing_text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-        agc.draw_label(annotated, petal_timing_text, max(10, frame_w - petal_w - 18), 72, (255, 120, 40))
-
     return annotated
 
 
@@ -321,36 +305,34 @@ def _scan_tokens_once(runtime):
     frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
     screenshot_elapsed = time.time() - screenshot_start
     preprocess_start = time.time()
-    if runtime.get("combined_model_kind") == "opencv_onnx":
+    if runtime.get("bloom_model_kind") == "opencv_onnx":
         image, transform = agc.preprocess_petal_onnx_image(
             frame,
-            runtime["combined_input_width"],
-            runtime["combined_input_height"],
+            runtime["bloom_input_width"],
+            runtime["bloom_input_height"],
         )
     else:
         image, transform = agc.preprocess_petal_image(
             frame,
-            runtime["combined_input_width"],
-            runtime["combined_input_height"],
+            runtime["bloom_input_width"],
+            runtime["bloom_input_height"],
         )
     preprocess_elapsed = time.time() - preprocess_start
     inference_start = time.time()
-    output = agc.run_model(runtime, "combined", image)
+    output = agc.run_model(runtime, "bloom", image)
     inference_elapsed = time.time() - inference_start
     postprocess_start = time.time()
-    # Patrol keeps walking while scanning, so publish targets during patrol movement
-    # to let the square stop as soon as a bloom or petal appears.
+    # Idle sprinkler patrol keeps walking while watching for blooms, so allow
+    # bloom publishes during that movement so the square can abort instantly.
     idle_patrol = bool(runtime.get("idle_patrol_active"))
     scan_stale = (not idle_patrol) and (
         runtime.get("movement_active")
         or int(runtime.get("movement_revision", 0)) != movement_revision
     )
-    detections = _process_combined_detections(
+    detections = _process_bloom_detections(
         runtime,
         output,
         transform,
-        inference_elapsed * 1000.0,
-        publish_petals=not scan_stale,
     )
     postprocess_elapsed = time.time() - postprocess_start
     scoring_start = time.time()
@@ -363,12 +345,10 @@ def _scan_tokens_once(runtime):
         postprocess_elapsed, scoring_elapsed, total_elapsed,
     )
     _record_debug_frame(runtime, frame, detections, target)
-    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_BLOOMS, IGNORED_TOKENS)
+    agc.publish_live_overlay(runtime, LIVE_OVERLAY, _bloom_detections(detections), target, LABELS_BLOOMS, IGNORED_TOKENS)
 
     if scan_stale:
         runtime["latest_bloom_candidates"] = []
-        runtime["latest_petal_detections"] = []
-        runtime["latest_petal_detection_time"] = 0.0
         return runtime.get("latest_detections", []), runtime.get("latest_target")
 
     now = time.time()
@@ -416,8 +396,10 @@ def _find_best_token(runtime, detections):
         if not token_name:
             rejected.append({"class_id": class_id, "reason": "unknown", "confidence": confidence})
             continue
-        min_confidence = PETAL_CONFIDENCE_THRESHOLD if token_name == PETAL_LABEL else BLOOM_MIN_CONFIDENCE
-        if confidence < min_confidence:
+        if token_name != BLOOM_LABEL:
+            rejected.append({"name": token_name, "reason": "not_bloom", "confidence": confidence})
+            continue
+        if confidence < BLOOM_MIN_CONFIDENCE:
             rejected.append({"name": token_name, "reason": "low_confidence", "confidence": confidence})
             continue
 
@@ -427,18 +409,17 @@ def _find_best_token(runtime, detections):
         distance = math.hypot(tx, ty)
         future_x = current_x + tx
         future_y = current_y + ty
-        if token_name == BLOOM_LABEL:
-            visible_blooms.append({
-                "name": token_name,
-                "box": box,
-                "tx": tx,
-                "ty": ty,
-                "future_x": future_x,
-                "future_y": future_y,
-                "score": 0.0,
-                "confidence": confidence,
-                "seen_at": scan_time,
-            })
+        visible_blooms.append({
+            "name": token_name,
+            "box": box,
+            "tx": tx,
+            "ty": ty,
+            "future_x": future_x,
+            "future_y": future_y,
+            "score": 0.0,
+            "confidence": confidence,
+            "seen_at": scan_time,
+        })
 
         if distance < MIN_TOKEN_DISTANCE:
             rejected.append({"name": token_name, "reason": "too_close", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
@@ -481,7 +462,7 @@ def _find_best_token(runtime, detections):
         runtime["latest_bloom_candidates"] = visible_blooms
         return None
 
-    candidates.sort(key=lambda item: (item["name"] == PETAL_LABEL, item["score"]), reverse=True)
+    candidates.sort(key=lambda item: item["score"], reverse=True)
     runtime["last_candidate_count"] = len(candidates)
     runtime["last_rejected_tokens"] = rejected[:8]
     runtime["latest_bloom_candidates"] = visible_blooms
@@ -502,7 +483,6 @@ def _execute_movement(tx, ty):
         with agc.scan_lock_for(runtime):
             runtime["latest_target"] = None
             runtime["latest_bloom_candidates"] = []
-            runtime["latest_petal_detection_time"] = 0.0
             runtime["latest_scan_time"] = 0.0
             runtime["movement_requires_fresh_scan"] = True
 
@@ -527,9 +507,9 @@ def _idle_square_sides(side):
     )
 
 
-def _target_seen_for_patrol(runtime):
+def _bloom_seen_for_patrol(runtime):
     target = agc.latest_target(runtime)
-    return isinstance(target, dict) and target.get("name") in (BLOOM_LABEL, PETAL_LABEL)
+    return isinstance(target, dict) and target.get("name") == BLOOM_LABEL
 
 
 def _latest_sprinkler_offset(runtime):
@@ -567,7 +547,7 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
             afcfbkey,
             tclrkey,
             afclrkey,
-            should_stop=lambda: _target_seen_for_patrol(runtime),
+            should_stop=lambda: _bloom_seen_for_patrol(runtime),
             chunk_tiles=IDLE_WALK_CHUNK,
         )
         if abs(moved_x) > 1e-9 or abs(moved_y) > 1e-9:
@@ -581,12 +561,11 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
     if abs(moved_x) > 1e-9 or abs(moved_y) > 1e-9:
         with agc.scan_lock_for(runtime):
             if interrupted:
-                # Keep target detections so the next tick can chase immediately.
+                # Keep bloom detections so the next tick can chase immediately.
                 runtime["movement_requires_fresh_scan"] = False
             else:
                 runtime["latest_target"] = None
                 runtime["latest_bloom_candidates"] = []
-                runtime["latest_petal_detection_time"] = 0.0
                 runtime["latest_scan_time"] = 0.0
                 runtime["movement_requires_fresh_scan"] = True
 
@@ -638,7 +617,7 @@ def _execute_sprinkler_patrol(runtime):
     runtime["idle_patrol_active"] = True
     moved_any = False
     try:
-        if _target_seen_for_patrol(runtime):
+        if _bloom_seen_for_patrol(runtime):
             return False
 
         handled, result = _walk_toward_sprinkler_if_far(runtime, side)
@@ -647,15 +626,15 @@ def _execute_sprinkler_patrol(runtime):
 
         square_index = int(runtime.get("idle_square_index", 0)) % len(sides)
         for _ in range(IDLE_PATROL_MAX_SIDES):
-            if _target_seen_for_patrol(runtime):
-                _debug_log("sprinkler patrol interrupted by target", min_interval=0.1, key="idle_interrupt")
+            if _bloom_seen_for_patrol(runtime):
+                _debug_log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
                 return True
 
             # If we drift away mid-lap, walk back toward the sprinkler before continuing.
             handled, result = _walk_toward_sprinkler_if_far(runtime, side)
             if handled:
                 moved_any = moved_any or result
-                if _target_seen_for_patrol(runtime):
+                if _bloom_seen_for_patrol(runtime):
                     return True
                 continue
 
@@ -669,7 +648,7 @@ def _execute_sprinkler_patrol(runtime):
             moved, interrupted = _execute_interruptible_patrol_move(runtime, tx, ty)
             moved_any = moved_any or moved
             if interrupted:
-                _debug_log("sprinkler patrol interrupted by target", min_interval=0.1, key="idle_interrupt")
+                _debug_log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
                 runtime["idle_square_index"] = square_index
                 return True
 
@@ -709,24 +688,106 @@ def _start_bloom_work(runtime, target):
     agc.clear_locked_target(runtime)
 
 
-def _start_petal_collection(runtime):
-    _debug_log("bloom gone; collecting visible petals")
-    runtime["bloom_mode"] = "collect"
-    runtime["petal_collection_deadline"] = time.time() + PETAL_COLLECTION_DURATION
+def _resync_anchor(runtime):
+    """Re-measure the position from the sprinkler once the character has stopped."""
+    time.sleep(0.1)
+    return agc.refresh_sprinkler_anchor(runtime, force=True, **_anchor_kwargs())
+
+
+def _start_petal_orbit(runtime):
+    active_bloom = runtime.get("active_bloom")
+    if not isinstance(active_bloom, dict):
+        return False
+    # The character is on the bloom, so its freshly measured position is the
+    # most accurate orbit centre (the bloom's stored coordinates may have drifted).
+    _resync_anchor(runtime)
+    runtime["bloom_mode"] = "orbit"
+    runtime["petal_orbit_center"] = (
+        float(runtime.get("current_x", 0.0)),
+        float(runtime.get("current_y", 0.0)),
+    )
+    runtime["petal_orbit_deadline"] = time.time() + PETAL_ORBIT_DURATION
+    runtime["petal_orbit_index"] = None
     runtime["active_bloom"] = None
     agc.clear_locked_target(runtime)
+    return True
 
 
-def _execute_petal_collection(runtime):
-    if time.time() >= float(runtime.get("petal_collection_deadline", 0.0)):
-        _debug_log("petal collection window ended")
-        runtime["bloom_mode"] = "patrol"
+def _finish_petal_orbit(runtime):
+    runtime["bloom_mode"] = "patrol"
+    runtime["active_bloom"] = None
+    runtime["petal_orbit_center"] = None
+    runtime["petal_orbit_deadline"] = 0.0
+    runtime["petal_orbit_index"] = None
+    agc.clear_locked_target(runtime)
+    agc.refresh_sprinkler_anchor(runtime, force=True, **_anchor_kwargs())
+
+
+def _execute_petal_orbit(runtime):
+    if time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
+        _finish_petal_orbit(runtime)
         return True
-    if runtime.get("movement_requires_fresh_scan"):
+
+    center = runtime.get("petal_orbit_center")
+    if not isinstance(center, (tuple, list)) or len(center) != 2:
+        _finish_petal_orbit(runtime)
         return True
-    target = agc.latest_target(runtime)
-    if target and target.get("name") == PETAL_LABEL:
-        _execute_planned_movement(runtime)
+
+    # Use the same reserved field boundary as the approach. Clip each axis so
+    # a bloom near one edge can still be swept along the other axis.
+    max_radius = _token_metrics()["hard_leash"]
+    try:
+        forward, right = (float(value) for value in FIELD_DIMENSIONS)
+        narrow = min(forward, right)
+        if narrow <= 0:
+            raise ValueError
+        max_x, max_y = max_radius * right / narrow, max_radius * forward / narrow
+    except (TypeError, ValueError):
+        max_x = max_y = None
+    corners = PETAL_ORBIT_CORNERS
+    while time.time() < float(runtime.get("petal_orbit_deadline", 0.0)):
+        points = []
+        for index in range(corners):
+            angle = 2.0 * math.pi * index / corners
+            point_x = float(center[0]) + PETAL_ORBIT_RADIUS * math.cos(angle)
+            point_y = float(center[1]) + PETAL_ORBIT_RADIUS * math.sin(angle)
+            if max_x is not None:
+                point_x = max(-max_x, min(max_x, point_x))
+                point_y = max(-max_y, min(max_y, point_y))
+            else:
+                point_radius = _leash_distance(point_x, point_y)
+                if point_radius > max_radius:
+                    point_x *= max_radius / point_radius
+                    point_y *= max_radius / point_radius
+            points.append((point_x, point_y))
+        start = min(
+            range(corners),
+            key=lambda index: math.hypot(
+                points[index][0] - float(runtime.get("current_x", 0.0)),
+                points[index][1] - float(runtime.get("current_y", 0.0)),
+            ),
+        )
+        for step in range(corners):
+            if time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
+                break
+            orbit_index = (start + step) % corners
+            target_x, target_y = points[orbit_index]
+            move_x = target_x - float(runtime.get("current_x", 0.0))
+            move_y = target_y - float(runtime.get("current_y", 0.0))
+            if math.hypot(move_x, move_y) <= 0.001:
+                continue
+            runtime["petal_orbit_index"] = orbit_index
+            _debug_log(
+                f"orbiting popped bloom corner={orbit_index + 1}/{corners} move=({move_x:.2f},{move_y:.2f})",
+                min_interval=0.25,
+                key="petal_orbit",
+            )
+            if not _execute_movement(move_x, move_y):
+                _finish_petal_orbit(runtime)
+                return True
+            _resync_anchor(runtime)
+
+    _finish_petal_orbit(runtime)
     return True
 
 
@@ -791,11 +852,13 @@ def _execute_bloom_sequence(runtime):
             runtime["bloom_contact_distance"] += move_distance
             return _execute_movement(filtered_tx * scale, filtered_ty * scale)
 
-        _start_petal_collection(runtime)
-        mode = "collect"
+        if now - runtime.get("bloom_last_visible_time", now) < TARGET_LOCK_LOST_TIMEOUT:
+            return True
+        _start_petal_orbit(runtime)
+        mode = "orbit"
 
-    if mode == "collect":
-        return _execute_petal_collection(runtime)
+    if mode == "orbit":
+        return _execute_petal_orbit(runtime)
     return False
 
 
@@ -806,10 +869,6 @@ def _select_movement_target(runtime):
     latest = agc.latest_target(runtime)
     locked = agc.locked_target(runtime)
     now = time.time()
-
-    if latest and latest.get("name") == PETAL_LABEL:
-        agc.clear_locked_target(runtime)
-        return latest
 
     if locked:
         remaining_x = float(locked.get("future_x", runtime["current_x"])) - runtime["current_x"]
@@ -884,48 +943,25 @@ def _execute_planned_movement(runtime):
     return _execute_movement_to_target(remaining_x, remaining_y)
 
 
-def _process_combined_detections(runtime, output, transform, inference_ms, publish_petals=True):
-    detections = agc.decode_detections(
-        runtime,
-        "combined",
-        output,
-        min(BLOOM_MIN_CONFIDENCE, PETAL_CONFIDENCE_THRESHOLD),
-    )
-    targets = []
-    petal_overlays = []
+def _process_bloom_detections(runtime, output, transform):
+    detections = agc.decode_detections(runtime, "bloom", output, BLOOM_MIN_CONFIDENCE)
+    blooms = []
     scale = float(transform["scale"])
     pad_x = float(transform["pad_x"])
     pad_y = float(transform["pad_y"])
     capture_width = float(runtime["capture"]["width"])
     capture_height = float(runtime["capture"]["height"])
-
     for (x1, y1, x2, y2), class_id, confidence in detections:
+        if class_id != 0 or confidence < BLOOM_MIN_CONFIDENCE:
+            continue
         capture_box = (
             max(0.0, min(capture_width, (x1 - pad_x) / scale)),
             max(0.0, min(capture_height, (y1 - pad_y) / scale)),
             max(0.0, min(capture_width, (x2 - pad_x) / scale)),
             max(0.0, min(capture_height, (y2 - pad_y) / scale)),
         )
-        if class_id == 0 and confidence >= BLOOM_MIN_CONFIDENCE:
-            targets.append((agc.capture_box_to_model(runtime, capture_box), 0, confidence))
-            continue
-        if class_id != 1 or confidence < PETAL_CONFIDENCE_THRESHOLD:
-            continue
-
-        targets.append((agc.capture_box_to_model(runtime, capture_box), 1, confidence))
-        petal_overlays.append({
-            "box": capture_box,
-            "confidence": float(confidence),
-        })
-
-    now = time.time()
-    if not publish_petals:
-        return targets
-
-    runtime["latest_petal_detections"] = petal_overlays
-    runtime["latest_petal_detection_time"] = now
-    runtime["last_petal_detection_ms"] = inference_ms
-    return targets
+        blooms.append((agc.capture_box_to_model(runtime, capture_box), 0, confidence))
+    return blooms
 
 
 def _apply_bloom_sprinkler_result(runtime, result):
@@ -978,28 +1014,28 @@ def _initialise_runtime():
     agc.require_vision_deps()
 
     model_label, model_coreml, model_onnx, model_size, model_output = BLOOM_MODEL_VARIANTS[BLOOM_MODEL_SELECTION]
-    combined_candidates = [
+    bloom_candidates = [
         (MODEL_DIR / model_coreml, "coreml"),
         (MODEL_DIR / model_onnx, "opencv_onnx"),
     ]
-    combined_candidates = [candidate for candidate in combined_candidates if candidate[0].exists()]
+    bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
     download_result = {}
-    if not combined_candidates:
+    if not bloom_candidates:
         download_result = agc.check_missing_models("blooms_ai", [model_coreml, model_onnx])
-        combined_candidates = [
+        bloom_candidates = [
             (MODEL_DIR / model_coreml, "coreml"),
             (MODEL_DIR / model_onnx, "opencv_onnx"),
         ]
-        combined_candidates = [candidate for candidate in combined_candidates if candidate[0].exists()]
-    if not combined_candidates:
+        bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
+    if not bloom_candidates:
         failures = download_result.get("failures", {})
         detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
         raise FileNotFoundError(
-            f"No bloom-and-petal AI model was found for {model_label} "
+            f"No Bloom-only AI model was found for {model_label} "
             f"({model_coreml} or {model_onnx}).{detail}"
         )
-    combined_path, combined_model_kind = combined_candidates[0]
-    if combined_model_kind == "coreml":
+    bloom_path, bloom_model_kind = bloom_candidates[0]
+    if bloom_model_kind == "coreml":
         agc.require_coreml_or_raise()
 
     sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="blooms_ai")
@@ -1007,18 +1043,18 @@ def _initialise_runtime():
     capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
     token_crop_info = agc.token_crop_for_capture(capture)
     _debug_log(
-        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} combined_model={combined_path} sprinkler_model={sprinkler_path or 'missing'}"
+        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} bloom_model={bloom_path} sprinkler_model={sprinkler_path or 'missing'}"
     )
 
     homography = agc.compute_homography(capture["width"], capture["height"])
     if homography is None:
         raise RuntimeError("Could not compute BloomsAI homography.")
 
-    if combined_model_kind == "opencv_onnx":
-        combined_session, combined_input, combined_output = agc.load_onnx_model(combined_path)
+    if bloom_model_kind == "opencv_onnx":
+        bloom_session, bloom_input, bloom_output = agc.load_onnx_model(bloom_path)
     else:
-        combined_session, combined_input, combined_output = agc.load_coreml_model(
-            combined_path,
+        bloom_session, bloom_input, bloom_output = agc.load_coreml_model(
+            bloom_path,
             compiled_output_name=model_output,
         )
 
@@ -1032,14 +1068,14 @@ def _initialise_runtime():
         "runtime_version": RUNTIME_VERSION,
         "capture": capture,
         "token_crop": token_crop_info["rect"],
-        "combined_session": combined_session,
-        "combined_input": combined_input,
-        "combined_output": combined_output,
-        "combined_model_kind": combined_model_kind,
-        "combined_model_selection": BLOOM_MODEL_SELECTION,
-        "combined_model_label": model_label,
-        "combined_input_width": model_size,
-        "combined_input_height": model_size,
+        "bloom_session": bloom_session,
+        "bloom_input": bloom_input,
+        "bloom_output": bloom_output,
+        "bloom_model_kind": bloom_model_kind,
+        "bloom_model_selection": BLOOM_MODEL_SELECTION,
+        "bloom_model_label": model_label,
+        "bloom_input_width": model_size,
+        "bloom_input_height": model_size,
         "sprinkler_session": sprinkler_session,
         "sprinkler_input": sprinkler_input,
         "sprinkler_output": sprinkler_output,
@@ -1073,9 +1109,6 @@ def _initialise_runtime():
         "sprinkler_infer_lock": threading.Lock(),
         "scanner_stop_event": None,
         "scanner_thread": None,
-        "latest_petal_detections": [],
-        "latest_petal_detection_time": 0.0,
-        "last_petal_detection_ms": None,
         "bloom_mode": "patrol",
         "active_bloom": None,
         "bloom_last_visible_time": 0.0,
@@ -1084,7 +1117,9 @@ def _initialise_runtime():
         "bloom_contact_last_seen_at": 0.0,
         "bloom_contact_last_move_time": 0.0,
         "bloom_contact_distance": 0.0,
-        "petal_collection_deadline": 0.0,
+        "petal_orbit_center": None,
+        "petal_orbit_deadline": 0.0,
+        "petal_orbit_index": None,
         "annotate_recording_frame": _annotate_recording_frame,
     }
 
@@ -1092,7 +1127,7 @@ def _initialise_runtime():
 runtime = _runtime_state()
 if (
     runtime.get("runtime_version") != RUNTIME_VERSION
-    or runtime.get("combined_model_selection") != BLOOM_MODEL_SELECTION
+    or runtime.get("bloom_model_selection") != BLOOM_MODEL_SELECTION
 ):
     _stop_petal_feed(runtime)
     agc.shutdown_runtime(runtime, _debug_log)
@@ -1103,7 +1138,7 @@ if not runtime.get("ready"):
         runtime,
         _initialise_runtime,
         _debug_log,
-        lambda: f"runtime ready combined_model={runtime['combined_model_label']} kind={runtime['combined_model_kind']} input={runtime['combined_input']} output={runtime['combined_output']} bloom_confidence={BLOOM_MIN_CONFIDENCE} petal_confidence={PETAL_CONFIDENCE_THRESHOLD} record={RECORD_VIDEO}",
+        lambda: f"runtime ready bloom_model={runtime['bloom_model_label']} kind={runtime['bloom_model_kind']} input={runtime['bloom_input']} output={runtime['bloom_output']} bloom_confidence={BLOOM_MIN_CONFIDENCE} record={RECORD_VIDEO}",
     )
 
 
@@ -1124,11 +1159,9 @@ else:
         _refresh_bloom_sprinkler_anchor(runtime)
         _ensure_petal_counter(runtime)
 
-        target = agc.latest_target(runtime)
-        if not target or target.get("name") != PETAL_LABEL:
-            target = agc.locked_target(runtime) or target
+        target = agc.locked_target(runtime) or agc.latest_target(runtime)
         bloom_mode = runtime.get("bloom_mode", "patrol")
-        if bloom_mode in ("work", "collect"):
+        if bloom_mode in ("work", "orbit"):
             _execute_bloom_sequence(runtime)
         elif target:
             _debug_log(
