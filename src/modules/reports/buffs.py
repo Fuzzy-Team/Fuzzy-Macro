@@ -239,7 +239,7 @@ UPTIME_BUFF_COLOR_VARIATIONS = {
 
 
 # Buffs a hotbar slot can wait for before it is used. Each is read by its colour on the buff bar.
-HOTBAR_BUFF_CONDITIONS = ("scorching_star", "gummy_star")
+HOTBAR_BUFF_CONDITIONS = ("scorching_star", "gummy_star", "popstar")
 
 
 def normalizeHotbarBuffConditions(raw):

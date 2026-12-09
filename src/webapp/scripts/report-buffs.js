@@ -39,8 +39,8 @@ window.hourlyReportSideBuffOptions = [
   { label: "Mondo Chick", value: "mondo", image: `${reportBuffAssetPath}mondo_buff.png` },
 ];
 
-// The buffs a hotbar slot can wait for. The macro and the Hotbar Buff tool read these two off the buff bar.
-window.hotbarBuffConditionOptions = ["scorching_star", "gummy_star"].map((value) =>
+// The buffs a hotbar slot can wait for. The macro and the Hotbar Buff tool read these three off the buff bar.
+window.hotbarBuffConditionOptions = ["scorching_star", "gummy_star", "popstar"].map((value) =>
   hourlyReportUptimeBuffOptions.find((option) => option.value === value)
 );
 
