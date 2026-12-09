@@ -1229,7 +1229,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Notification Routes",
-        "Optional category-specific destinations. Paste a Discord webhook URL or a Discord channel ID.",
+        "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...) or a numeric Discord channel ID. A channel link will not work.",
         discordRouteCategories.map(([routeId, title, desc]) => ({
           id: routeId,
           title,

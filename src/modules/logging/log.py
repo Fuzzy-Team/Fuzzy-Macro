@@ -138,7 +138,8 @@ def normalize_route_category(category):
 
 def route_type(route):
     route = str(route or "").strip()
-    if route.startswith("https://"):
+    # A channel link (discord.com/channels/...) is not a webhook and Discord rejects it.
+    if route.startswith("https://") and "/api/webhooks/" in route:
         return "webhook"
     if route.isdigit():
         return "bot"
@@ -225,7 +226,7 @@ def resolve_route(route_settings, category, legacy_webhook_url=""):
     candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
     for candidate in candidates:
         route = str(route_settings.get(candidate, "") or "").strip()
-        if route:
+        if route_type(route):
             return route, candidate, route_type(route)
     legacy = str(legacy_webhook_url or "").strip()
     if legacy:
