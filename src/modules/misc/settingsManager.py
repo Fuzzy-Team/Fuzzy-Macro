@@ -676,10 +676,6 @@ def switchProfile(name):
         and pending
         and str(settings.get("macro_mode", "normal") or "normal").strip().lower() != "alt"
     )
-    if replace and not enabled_alt_webhooks(settings):
-        # The new profile has no alt webhook to start, so let the init already running finish
-        # instead of cancelling it and leaving the alts stopped.
-        return True, f"Switched to profile: {name}"
     # A Stop restart that already sent ?stop must not be left stopped when nothing will start those
     # targets again: Alt Mode never runs initialize_alts, and a replacement only commands the new
     # profile's webhooks. Start the old targets again, restart-only so they keep their field.
