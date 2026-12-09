@@ -835,7 +835,10 @@ def _execute_petal_orbit(runtime):
             # can sit over a tile away; keep the clipped ring there.
             if bloom_x is None or _ring_contains(bloom_x, bloom_y, fitted_x, fitted_y, fit_radius, corners):
                 radius, orbit_x, orbit_y = fit_radius, fitted_x, fitted_y
-    while time.time() < float(runtime.get("petal_orbit_deadline", 0.0)):
+    # The first lap must reach all six corners even if a slow walk pushes it
+    # past the deadline; later laps keep the original time guard.
+    lap = 0
+    while lap == 0 or time.time() < float(runtime.get("petal_orbit_deadline", 0.0)):
         points = []
         for index in range(corners):
             angle = 2.0 * math.pi * index / corners
@@ -858,8 +861,9 @@ def _execute_petal_orbit(runtime):
             ),
         )
         executed = 0
+        first_lap = lap == 0
         for step in range(corners):
-            if time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
+            if not first_lap and time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
                 break
             orbit_index = (start + step) % corners
             target_x = points[orbit_index][0] + field_center_x
@@ -884,6 +888,7 @@ def _execute_petal_orbit(runtime):
         if executed == 0:
             # Nothing in this lap is executable, so stop instead of spinning.
             break
+        lap += 1
 
     _finish_petal_orbit(runtime)
     return True
