@@ -1621,6 +1621,8 @@ def parse_size_and_width(size, sizeword, width):
 
 def shutdown_runtime(runtime, debug_log_fn):
     stop_all_scanner_threads(runtime)
+    # The next gather starts back at the field's start spot, so its tracked position starts at zero.
+    runtime["current_x"] = runtime["current_y"] = 0.0
     release_video_writer(runtime, debug_log_fn=debug_log_fn)
 
 
