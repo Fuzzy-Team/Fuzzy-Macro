@@ -2431,15 +2431,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if queueTaskBlocked(taskId):
                 return False
             lastTaskInterrupted = False
+            # A collect that left its cooldown unsaved did not happen (see backOffFailedQuestCollect).
+            collectName = taskId[len("collect_"):] if taskId.startswith("collect_") else None
+            timingBefore = macro.getTiming(collectName) if collectName in baseCollectCooldowns else 0
+            if not isinstance(timingBefore, (int, float)):
+                timingBefore = 0
             taskExecuted = executeTask(taskId)
             if not taskExecuted or is_stopped():
                 return taskExecuted
             succeeded = True
-            # A collect that left its cooldown unsaved did not happen (see backOffFailedQuestCollect).
-            collectName = taskId[len("collect_"):] if taskId.startswith("collect_") else None
             if (collectName in baseCollectCooldowns and collectName not in ("sticker_stack", "sticker_sprout")
                     and not lastTaskInterrupted):
-                succeeded = not macro.hasRespawned(collectName, collectCooldown(collectName))
+                cooldown = collectCooldown(collectName)
+                if cooldown <= 0:
+                    # hasRespawned is always true at 0, so the timing the collect saves is the signal
+                    succeeded = macro.getTiming(collectName) > timingBefore
+                else:
+                    succeeded = not macro.hasRespawned(collectName, cooldown)
                 if queueSchedule.record_result(macro.setdat, taskId, succeeded):
                     macro.logger.webhook("", f"{collectName.replace('_', ' ').title()} ran out of retries, waiting for its next cooldown", "orange")
                     macro.saveTiming(collectName)
