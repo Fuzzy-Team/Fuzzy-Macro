@@ -628,6 +628,9 @@ class MobMixin:
                 fatal_exceptions=(InterruptRequested,),
             )
             self._fuzzy_ai_gather_state = {}  # the pattern tracks its position from this new sprinkler
+            # no gather() ran here: the pattern starts at this sprinkler, not at a field start walk,
+            # so an offset left by the previous gather would anchor the bounds check to the wrong point
+            self.gatherStartTiles = None
             nameSpace = {
                 "self": self,
                 "setPatternYaw": lambda targetYaw: None,

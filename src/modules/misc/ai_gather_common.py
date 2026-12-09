@@ -45,6 +45,8 @@ INPUT_HEIGHT = ROBLOX_VIEWPORT_HEIGHT - AT_CROP[1] - AT_CROP[3]
 SPRINKLER_INPUT_WIDTH = 736
 SPRINKLER_INPUT_HEIGHT = 736
 NMS_THRESHOLD = 0.5
+# Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
+FIELD_BOUND_MARGIN = 2.5
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -969,6 +971,28 @@ def find_sprinkler(
     scale_x = runtime["capture"]["width"] / float(SPRINKLER_INPUT_WIDTH)
     scale_y = runtime["capture"]["height"] / float(SPRINKLER_INPUT_HEIGHT)
 
+    field_bounds = runtime.get("field_dimensions")
+    if isinstance(field_bounds, (list, tuple)) and len(field_bounds) >= 2:
+        forward = coerce_float(field_bounds[0], 0.0)
+        right = coerce_float(field_bounds[1], 0.0)
+        if forward > 0 and right > 0:
+            field_bounds = (forward * 18.0 / 4000.0, right * 18.0 / 4000.0)
+        else:
+            field_bounds = None
+    else:
+        field_bounds = None
+
+    # Offset of the field centre from where the pattern started, (right, up) tiles.
+    # Missing or malformed means the start was not placed (for example skip_travel),
+    # so the bounds check is skipped rather than anchored to the wrong point.
+    field_center = runtime.get("field_center")
+    if isinstance(field_center, (list, tuple)) and len(field_center) >= 2:
+        center_x = coerce_float(field_center[0], float("nan"))
+        center_y = coerce_float(field_center[1], float("nan"))
+        field_center = (center_x, center_y) if math.isfinite(center_x) and math.isfinite(center_y) else None
+    else:
+        field_center = None
+
     best = None
     best_distance = float("inf")
     best_any = None
@@ -986,6 +1010,14 @@ def find_sprinkler(
 
         if distance > max_distance:
             continue
+
+        if field_bounds is not None and field_center is not None:
+            half_forward, half_right = field_bounds
+            if (
+                abs(runtime.get("current_x", 0.0) + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
+                or abs(runtime.get("current_y", 0.0) + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
+            ):
+                continue
 
         if confidence < confidence_threshold:
             spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)

@@ -1153,6 +1153,8 @@ if not runtime.get("ready"):
 else:
     try:
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
+        runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
+        runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
         agc.start_scanners(
             runtime,
             _scan_tokens_once,

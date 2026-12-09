@@ -205,7 +205,7 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists and its sprinkler."""
+        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
         defaults = settingsManager.FUZZY_AI_RUNTIME_DEFAULTS
         ranking = settingsManager.loadFuzzyAITokenRanking(field)
         sprinklerLabels = {
@@ -236,6 +236,11 @@ class GatherMixin:
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
+            "pattern_field_center": (
+                [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
+                if getattr(self, "gatherStartTiles", None) is not None
+                else None
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
@@ -247,6 +252,7 @@ class GatherMixin:
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
+        self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False
         if not ((questObjective and self.setdat.get("quest_progress_watch", False))
                 or (badgeName and self.setdat.get("badge_progress_watch", False))):
@@ -391,6 +397,7 @@ class GatherMixin:
                 if is_stopped():
                     return
                 startTiles = (startRight*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[0], startUp*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[1])
+                self.gatherStartTiles = startTiles
                 if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset):
                     landedInField = True
                     break
