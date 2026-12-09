@@ -957,7 +957,7 @@
         {
           id: "discord_channel_id",
           title: "Channel ID",
-          desc: "Default Discord channel ID used for bot-sent notifications.",
+          desc: "Default Discord channel ID (or channel link) used for bot-sent notifications.",
           type: {
             name: "textbox",
             inputType: "string",
@@ -1229,7 +1229,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Notification Routes",
-        "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...) or a numeric Discord channel ID. A channel link will not work.",
+        "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...), a numeric Discord channel ID, or a channel link (right-click a channel, Copy Link).",
         discordRouteCategories.map(([routeId, title, desc]) => ({
           id: routeId,
           title,

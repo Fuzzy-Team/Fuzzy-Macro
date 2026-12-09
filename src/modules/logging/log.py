@@ -1,4 +1,5 @@
 import os
+import re
 import signal
 import sys
 import time as timeModule
@@ -136,9 +137,18 @@ def normalize_route_category(category):
     return category.replace("-", "_").replace(" ", "_")
 
 
+CHANNEL_LINK = re.compile(r"^https://(?:\w+\.)?discord(?:app)?\.com/channels/(?:\d+|@me)/(\d+)(?:/\d+)?/?$")
+
+
+def normalize_route(route):
+    """Turn a pasted Discord channel link into its channel ID; anything else is returned trimmed."""
+    route = str(route or "").strip()
+    match = CHANNEL_LINK.match(route)
+    return match.group(1) if match else route
+
+
 def route_type(route):
     route = str(route or "").strip()
-    # A channel link (discord.com/channels/...) is not a webhook and Discord rejects it.
     if route.startswith("https://") and "/api/webhooks/" in route:
         return "webhook"
     if route.isdigit():
@@ -175,13 +185,13 @@ def infer_route_category(title, desc=""):
 
 def build_route_settings(settings):
     settings = settings or {}
-    route_settings = {category: settings.get(f"route_{category}", "") for category in ROUTE_CATEGORIES}
+    route_settings = {category: normalize_route(settings.get(f"route_{category}", "")) for category in ROUTE_CATEGORIES}
     # "both" mode keeps webhook delivery as the default, but a per-category channel ID
     # still needs the bot queue. Carry the mode, bot availability and fallback channel
     # with the routes so _deliver can resolve either route type.
     route_settings["_delivery_mode"] = get_delivery_mode(settings)
     route_settings["_bot_available"] = bool(str(settings.get("discord_bot_token", "") or "").strip())
-    route_settings["_default_channel_id"] = str(settings.get("discord_channel_id", "") or "").strip()
+    route_settings["_default_channel_id"] = normalize_route(settings.get("discord_channel_id", ""))
     return route_settings
 
 
@@ -216,7 +226,7 @@ def delivery_uses_bot_messages(settings):
 def get_default_delivery_route(settings):
     settings = settings or {}
     if delivery_uses_bot_messages(settings):
-        return settings.get("discord_channel_id", "")
+        return normalize_route(settings.get("discord_channel_id", ""))
     return settings.get("webhook_link", "")
 
 
