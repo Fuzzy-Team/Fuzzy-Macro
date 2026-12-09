@@ -1109,10 +1109,20 @@ async function exportDebugFolder() {
 
 let localDiagnosticsTimer = null;
 let localDiagnosticsBusy = false;
+let localDiagnosticsCurrent = null;
+let localDiagnosticsPending = [];
 
 async function localDiagnosticsAction(action) {
-  if (localDiagnosticsBusy) return;
+  if (localDiagnosticsBusy) {
+    if (action === "status") return;
+    if (action === localDiagnosticsCurrent && !localDiagnosticsPending.length) return;
+    const earlier = localDiagnosticsPending.indexOf(action);
+    if (earlier >= 0) localDiagnosticsPending.splice(earlier, 1);
+    localDiagnosticsPending.push(action);
+    return;
+  }
   localDiagnosticsBusy = true;
+  localDiagnosticsCurrent = action;
   const status = document.getElementById("diagnostics-status");
   try {
     const report = await eel.localDiagnostics(action)();
@@ -1138,6 +1148,9 @@ async function localDiagnosticsAction(action) {
     status.textContent = "Could not collect diagnostics. Try stopping collection and starting again.";
   } finally {
     localDiagnosticsBusy = false;
+    localDiagnosticsCurrent = null;
+    const next = localDiagnosticsPending.shift();
+    if (next) localDiagnosticsAction(next).catch(() => {});
   }
 }
 
