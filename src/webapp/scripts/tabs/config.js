@@ -49,6 +49,9 @@ async function loadConfig() {
 
   // Initialize quick action buttons
   initializeQuickActions();
+
+  // The window reloads when Top Navigation changes; restore a session that kept running
+  if (document.getElementById("diagnostics-status")) localDiagnosticsAction("status", true);
 }
 
 async function saveHiddenPatterns(ele) {
@@ -1112,7 +1115,7 @@ let localDiagnosticsBusy = false;
 let localDiagnosticsCurrent = null;
 let localDiagnosticsPending = [];
 
-async function localDiagnosticsAction(action) {
+async function localDiagnosticsAction(action, restore = false) {
   if (localDiagnosticsBusy) {
     if (action === "status") return;
     if (action === localDiagnosticsCurrent && !localDiagnosticsPending.length) return;
@@ -1127,6 +1130,8 @@ async function localDiagnosticsAction(action) {
   try {
     const report = await eel.localDiagnostics(action)();
     const data = JSON.parse(report);
+    // A load-time restore while nothing is collecting must leave the page untouched.
+    if (restore && !data.running) return;
     status.textContent = data.collection_failed
       ? "Collection stopped after a measurement error. You can review the samples collected."
       : data.running
