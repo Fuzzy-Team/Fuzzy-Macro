@@ -1166,12 +1166,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         return False
 
 @eel.expose
-def loadFuzzyAITokenRanking(field_name, model="standard"):
-    return settingsManager.loadFuzzyAITokenRanking(field_name, model)
+def loadFuzzyAITokenRanking(field_name):
+    return settingsManager.loadFuzzyAITokenRanking(field_name)
 
 @eel.expose
-def saveFuzzyAITokenRanking(field_name, ranking, model="standard"):
-    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking, model)
+def saveFuzzyAITokenRanking(field_name, ranking):
+    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking)
 
 
 @eel.expose

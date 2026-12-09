@@ -242,41 +242,6 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-const fuzzyAITokenNamesByModel = {
-  Standard: fuzzyAITokenNames,
-  Light: [
-    "Baby Love", "Bear Morph", "Bomb", "Boost", "Festive Gift Token",
-    "Focus", "Summon Frog Token", "Fuzz Bombs Token", "Haste", "Honey Token",
-    "Inflate Balloons", "Inspire Token", "Loot", "Mark", "Melody",
-    "Party Balloons", "Tabby Love", "Token Link",
-  ],
-  Mini: [
-    "Balloon", "Bear Morph", "Bomb", "Boost", "Summon Frog Token", "Haste",
-    "Inspire Token", "Long Buff", "Loot", "Mark", "Token Link",
-  ],
-};
-let fuzzyAISelectedModel = "Standard";
-
-function getFuzzyAITokenNames() {
-  return fuzzyAITokenNamesByModel[fuzzyAISelectedModel] || fuzzyAITokenNamesByModel.Standard;
-}
-
-async function refreshFuzzyAISelectedModel() {
-  try {
-    const settings = await loadAllSettings();
-    const configuredModel = String(settings.ai_gather_model || "Standard").trim().toLowerCase();
-    fuzzyAISelectedModel = Object.keys(fuzzyAITokenNamesByModel).find(
-      (model) => model.toLowerCase() === configuredModel
-    ) || "Standard";
-  } catch (_error) {
-    fuzzyAISelectedModel = "Standard";
-  }
-  const note = document.getElementById("fuzzy-ai-token-model-note");
-  if (note) {
-    note.textContent = `Selected model: ${fuzzyAISelectedModel}. Only tokens detected by this model are shown.`;
-  }
-}
-
 const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames.filter((token) =>
   token.startsWith("Duped ")
 ).concat(["Bloom", "Honey Token", "Blueberry"]);
@@ -296,7 +261,7 @@ function getFuzzyAITokenState() {
   const ignored = new Set(
     parseFuzzyAITokenList(document.getElementById("fuzzy_ai_ignored_tokens")?.value || "")
   );
-  const tokenNames = getFuzzyAITokenNames();
+  const tokenNames = fuzzyAITokenNames;
   const ordered = [];
   preferred.forEach((token) => {
     if (tokenNames.includes(token) && !ordered.includes(token)) {
@@ -385,15 +350,14 @@ async function saveFuzzyAITokenPopup() {
   await eel.saveFuzzyAITokenRanking(fieldName, {
     preferred_tokens: preferred.join(","),
     ignored_tokens: ignored.join(","),
-  }, fuzzyAISelectedModel)();
+  })();
 }
 
 async function openFuzzyAITokenPopup() {
-  await refreshFuzzyAISelectedModel();
   const fieldDropdown = document.getElementById("field");
   const fieldName = fieldDropdown ? getDropdownValue(fieldDropdown) : "";
   if (fieldName) {
-    const ranking = await eel.loadFuzzyAITokenRanking(fieldName, fuzzyAISelectedModel)();
+    const ranking = await eel.loadFuzzyAITokenRanking(fieldName)();
     const preferredInput = document.getElementById("fuzzy_ai_preferred_tokens");
     const ignoredInput = document.getElementById("fuzzy_ai_ignored_tokens");
     if (preferredInput) preferredInput.value = ranking.preferred_tokens || "";

@@ -648,22 +648,6 @@
           },
         },
         {
-          id: "sprouts_ai_model",
-          title: "AI Model",
-          desc: "Model used to search for sprout drops. Loot models chase loot drops; token models use the token priority list.",
-          type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Loot Light (macOS 12+)", value: "loot_light" },
-              { label: "Token Light (macOS 12+)", value: "token_light" },
-              { label: "Loot Mini (macOS 12+)", value: "loot_mini" },
-              { label: "Token Mini (macOS 12+)", value: "token_mini" },
-            ],
-            triggerFunction: "saveSetting(this, 'profile'); refreshSproutAIModelOptions();",
-          },
-        },
-        {
           id: "configure-sprout-ai-tokens-button",
           title: "Token Priority",
           desc: "Choose which sprout drop tokens the AI should chase after the sprout pops, then sort them from highest to lowest priority.",

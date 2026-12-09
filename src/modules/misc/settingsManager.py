@@ -564,23 +564,18 @@ def saveFuzzyAITokenRankings(data):
     os.makedirs(os.path.dirname(FUZZY_AI_TOKEN_RANKINGS_FILE), exist_ok=True)
     _writeAtomic(FUZZY_AI_TOKEN_RANKINGS_FILE, json.dumps(data, indent=2))
 
-def _normalizeFuzzyAIModel(model):
-    value = str(model or "standard").strip().lower()
-    return value if value in ("standard", "light", "mini") else "standard"
-
-def loadFuzzyAITokenRanking(field_name, model="standard"):
+def loadFuzzyAITokenRanking(field_name):
     rankings = loadFuzzyAITokenRankings()
     field_rankings = rankings.get(field_name, {})
-    model = _normalizeFuzzyAIModel(model)
     defaults = _tokenRankingDefaults()
     if not isinstance(field_rankings, dict):
         field_rankings = {}
 
-    # Existing files stored one flat ranking per field. Preserve it as Standard.
+    # Existing files stored one flat ranking per field.
     if "preferred_tokens" in field_rankings or "ignored_tokens" in field_rankings:
-        ranking = field_rankings if model == "standard" else {}
+        ranking = field_rankings
     else:
-        ranking = field_rankings.get(model, {})
+        ranking = field_rankings.get("standard", {})
     if not isinstance(ranking, dict):
         ranking = {}
     preferred_tokens = ranking.get("preferred_tokens")
@@ -598,20 +593,19 @@ def loadFuzzyAITokenRanking(field_name, model="standard"):
         "ignored_tokens": ignored_tokens,
     }
 
-def saveFuzzyAITokenRanking(field_name, ranking, model="standard"):
+def saveFuzzyAITokenRanking(field_name, ranking):
     rankings = loadFuzzyAITokenRankings()
-    model = _normalizeFuzzyAIModel(model)
     field_rankings = rankings.get(field_name, {})
     if not isinstance(field_rankings, dict):
         field_rankings = {}
     if "preferred_tokens" in field_rankings or "ignored_tokens" in field_rankings:
         field_rankings = {"standard": field_rankings}
 
-    current = loadFuzzyAITokenRanking(field_name, model)
+    current = loadFuzzyAITokenRanking(field_name)
     if isinstance(ranking, dict):
         current["preferred_tokens"] = str(ranking.get("preferred_tokens", current["preferred_tokens"]))
         current["ignored_tokens"] = str(ranking.get("ignored_tokens", current["ignored_tokens"]))
-    field_rankings[model] = current
+    field_rankings["standard"] = current
     rankings[field_name] = field_rankings
     saveFuzzyAITokenRankings(rankings)
     return current

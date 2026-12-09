@@ -204,8 +204,7 @@ class GatherMixin:
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists and its sprinkler."""
         defaults = settingsManager.FUZZY_AI_RUNTIME_DEFAULTS
-        model = str(fieldSetting.get("ai_gather_model", self.setdat.get("ai_gather_model", "Standard")))
-        ranking = settingsManager.loadFuzzyAITokenRanking(field, model)
+        ranking = settingsManager.loadFuzzyAITokenRanking(field)
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -216,7 +215,6 @@ class GatherMixin:
             "supreme": "Supreme",
         }
         return {
-            "pattern_ai_gather_model": model,
             "pattern_capture_backend": defaults["fuzzy_ai_capture_backend"],
             "pattern_confidence_threshold": defaults["fuzzy_ai_confidence_threshold"],
             "pattern_sprinkler_confidence_threshold": defaults["fuzzy_ai_sprinkler_confidence_threshold"],
@@ -232,7 +230,6 @@ class GatherMixin:
             "pattern_record_video": defaults["fuzzy_ai_record_video"],
             "pattern_record_video_fps": defaults["fuzzy_ai_record_video_fps"],
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
-            "pattern_ai_gather_model_file": str(fieldSetting.get("ai_gather_model_file", "")),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
