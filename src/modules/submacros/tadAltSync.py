@@ -252,6 +252,15 @@ class TadAltSync:
             if not targets:
                 return
             with _lock("commands"):
+                # A stop POST can outlast the poll above: the cancelled block released the lock as soon
+                # as ?stop finished. The alt ignores ?start until its cleanup has had the full delay, so
+                # wait the rest of it here, from when ?stop actually finished.
+                with self._lock:
+                    stopped_at = self._last_stop_at
+                if stopped_at is not None:
+                    remaining = stopped_at + wait - time.monotonic()
+                    if remaining > 0:
+                        time.sleep(remaining)
                 failures = self._send_all(targets, "?start")
             if failures:
                 self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
