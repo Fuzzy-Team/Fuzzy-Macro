@@ -376,7 +376,9 @@
   <div id="boost-tad-alt-sync-tab" class="sub-tab-panel">
     <script>
       const tadAltSyncParent = document.getElementById("boost-tad-alt-sync-tab");
-      buildStandardContainer(tadAltSyncParent, "TAD Alt Sync", "Start up to two Alt Mode accounts in the default field, then move them with detected field boosts.", [
+      // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
+      const tadAltFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
+      buildStandardContainer(tadAltSyncParent, "TAD Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
         {
           id: "tad_alt_sync_enabled",
           title: "Enable TAD Alt Sync",
@@ -408,16 +410,68 @@
           type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
         },
         {
+          id: "tad_alt_3_enabled",
+          title: "TAD Alt 3",
+          desc: "Enable the third alt.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_3_webhook",
+          title: "Alt 3 Remote-Control Webhook",
+          desc: "A webhook in a channel visible to the third alt's Fuzzy Discord bot.",
+          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
           id: "tad_alt_default_field",
           title: "Default Alt Field",
           desc: "Field restored after the boost expires.",
-          type: { name: "dropdown", data: fields, length: 13, triggerFunction: saveProfileTriggerFunction },
+          type: { name: "dropdown", data: tadAltFields, length: 13, triggerFunction: saveProfileTriggerFunction },
         },
         {
           id: "tad_alt_copy_field_settings",
           title: "Use My Field Settings For This Field",
           desc: "Copy the host's current settings for the selected Default Alt Field into the Alt Gather preset.",
           type: { name: "button", text: "Copy Settings", triggerFunction: "copyHostFieldSettingsToTadAlt(this)" },
+        },
+      ]);
+      buildStandardContainer(tadAltSyncParent, "Send To Field", "Move an alt right now. It stays in that field until the next boost, and the restore after the current boost skips it. Alts cannot reply over a webhook, so the status only shows what the host last sent.", [
+        {
+          id: "tad_alt_send_field",
+          title: "Field",
+          desc: "Field to send the alt to.",
+          type: { name: "dropdown", data: tadAltFields, length: 13, triggerFunction: "" },
+        },
+        {
+          id: "tad_alt_1_send",
+          title: "Alt 1",
+          desc: '<span id="tad_alt_1_status">Nothing sent yet</span>',
+          type: { name: "button", text: "Send", triggerFunction: "sendTadAlt(1, this)" },
+        },
+        {
+          id: "tad_alt_2_send",
+          title: "Alt 2",
+          desc: '<span id="tad_alt_2_status">Nothing sent yet</span>',
+          type: { name: "button", text: "Send", triggerFunction: "sendTadAlt(2, this)" },
+        },
+        {
+          id: "tad_alt_3_send",
+          title: "Alt 3",
+          desc: '<span id="tad_alt_3_status">Nothing sent yet</span>',
+          type: { name: "button", text: "Send", triggerFunction: "sendTadAlt(3, this)" },
+        },
+      ]);
+      buildStandardContainer(tadAltSyncParent, "Boost Field Alt Patterns", "Pattern the alts use when a boost sends them to one of these fields. Alt's own keeps whatever pattern each alt has for the field. Custom patterns must also exist on each alt.", [
+        {
+          id: "tad_alt_pine_pattern", title: "Pine Tree Pattern", desc: "Pattern for alts in Pine Tree.",
+          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_bamboo_pattern", title: "Bamboo Pattern", desc: "Pattern for alts in Bamboo.",
+          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_blue_flower_pattern", title: "Blue Flower Pattern", desc: "Pattern for alts in Blue Flower.",
+          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
         },
       ]);
       buildStandardContainer(tadAltSyncParent, "Default Alt Gather Pattern", "Settings used while the alt gathers indefinitely in the Default Alt Field.", [
@@ -496,7 +550,7 @@
         {
           id: "tad_alt_glitter_extend_enabled",
           title: "Glitter Extending",
-          desc: "Have the host use Glitter five seconds before the TAD alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900).",
+          desc: "Have the host use Glitter shortly before the TAD alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900).",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
         {
@@ -504,6 +558,18 @@
           title: "Glitter Hotbar Slot",
           desc: "The hotbar slot of the Glitter used for TAD alt extending. Set to 0 to find Glitter in the inventory.",
           type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_glitter_lead_seconds",
+          title: "Glitter Lead Time",
+          desc: "Seconds before the alt boost ends that the host uses Glitter. Leave room for the host to find Glitter in the inventory.",
+          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "tad_alt_glitter_fields",
+          title: "Glitter Fields",
+          desc: "Only extend boosts in these fields. Leave empty to extend a boost in any field.",
+          type: { name: "multicheck", data: tadAltFields, triggerFunction: saveProfileTriggerFunction },
         },
       ]);
     </script>

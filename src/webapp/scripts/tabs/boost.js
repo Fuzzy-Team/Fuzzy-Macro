@@ -99,8 +99,75 @@ async function loadBoost(){
         setDropdownData("tad_alt_gather_shape", patterns);
         const patternDropdown = document.getElementById("tad_alt_gather_shape");
         if (patternDropdown) setDropdownValue(patternDropdown, settings.tad_alt_gather_shape || "e_lol");
+        const boostPatterns = [{ label: "Alt's own", value: "default" }, ...(await eel.getPatterns()())];
+        for (const id of ["tad_alt_pine_pattern", "tad_alt_bamboo_pattern", "tad_alt_blue_flower_pattern"]) {
+            setDropdownData(id, boostPatterns);
+            const dropdown = document.getElementById(id);
+            if (dropdown) setDropdownValue(dropdown, settings[id] || "default");
+        }
     } catch (error) {
         console.error("Could not load TAD Alt patterns", error);
+    }
+    const sendField = document.getElementById("tad_alt_send_field");
+    if (sendField && getDropdownValue(sendField) === "none") setDropdownValue(sendField, "pine tree");
+    refreshTadAltStatus();
+    clearInterval(tadAltStatusTimer);
+    tadAltStatusTimer = setInterval(refreshTadAltStatus, 3000);
+}
+
+let tadAltStatusTimer = null;
+const tadAltSendStarted = {}; //alt number -> when its Send was pressed, in seconds
+
+//Alts cannot answer over a webhook, so this shows what the host last sent: "sent" means Discord accepted the commands.
+async function refreshTadAltStatus() {
+    if (!document.getElementById("tad_alt_1_status")) {
+        clearInterval(tadAltStatusTimer);
+        return;
+    }
+    try {
+        const status = await eel.getTadAltStatus()();
+        for (const number of [1, 2, 3]) {
+            const entry = status[number]?.at ? status[number] : null; //a hold written before the first send finishes has no time yet
+            const ele = document.getElementById(`tad_alt_${number}_status`);
+            if (!ele) continue;
+            const sendStarted = tadAltSendStarted[number];
+            if (sendStarted && (!entry || entry.at < sendStarted) && Date.now() / 1000 - sendStarted < 60) {
+                ele.textContent = "Sending...";
+                continue;
+            }
+            delete tadAltSendStarted[number];
+            if (!entry) {
+                ele.textContent = "Nothing sent yet";
+                continue;
+            }
+            const field = String(entry.field).replace(/\b\w/g, (c) => c.toUpperCase());
+            const time = new Date(entry.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+            ele.textContent = entry.sent
+                ? `Sent to ${field} at ${time}. Alt status unknown.`
+                : `Could not send ${field} at ${time}.`;
+        }
+    } catch (error) {
+        console.error("Could not read TAD Alt status", error);
+    }
+}
+
+async function sendTadAlt(number, button) {
+    if (button.classList.contains("active")) return;
+    button.classList.add("active");
+    const field = getDropdownValue(document.getElementById("tad_alt_send_field"));
+    const statusEle = document.getElementById(`tad_alt_${number}_status`);
+    try {
+        const result = await eel.sendTadAltToField(number, field)();
+        if (result.ok) {
+            tadAltSendStarted[number] = Date.now() / 1000;
+            statusEle.textContent = "Sending...";
+        } else {
+            statusEle.textContent = result.message;
+        }
+    } catch (error) {
+        statusEle.textContent = "Could not send";
+    } finally {
+        button.classList.remove("active");
     }
 }
 

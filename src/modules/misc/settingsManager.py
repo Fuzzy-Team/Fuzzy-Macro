@@ -36,6 +36,7 @@ from .settings_defaults import (
 #returns a dictionary containing the settings
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
+_app_run_state = None
 
 # File to store current profile persistence (defined after getProjectRoot)
 CURRENT_PROFILE_FILE = None
@@ -635,6 +636,11 @@ def getCurrentProfile():
     """Get the current profile name"""
     return profileName
 
+def setAppRunState(run_state):
+    """Give switchProfile the app process's run value; other processes leave it unset."""
+    global _app_run_state
+    _app_run_state = run_state
+
 def switchProfile(name):
     """Switch to a different profile"""
     global profileName
@@ -654,6 +660,47 @@ def switchProfile(name):
     saveCurrentProfile()
     # Switching is the explicit repair/migration point for the selected profile.
     _getMacroProfileStore().initialize(name)
+    settings = loadAllSettings()
+    from modules.submacros.tadAltSync import app_sync, enabled_alt_webhooks, host_sync
+    sync = app_sync()
+    run_value = _app_run_state.value if _app_run_state is not None else None
+    pending = sync is not None and (sync.stop_init_pending or sync.manual_send_pending)
+    replace = (
+        run_value in (0, 3)
+        and pending
+        and str(settings.get("macro_mode", "normal") or "normal").strip().lower() != "alt"
+    )
+    # A Stop restart that already sent ?stop must not be left stopped when nothing will start those
+    # targets again: Alt Mode never runs initialize_alts, and a replacement only commands the new
+    # profile's webhooks. Start the old targets again, restart-only so they keep their field.
+    # A webhook URL identifies the alt: a reused alt number with a new URL is a different target, and
+    # two numbers on one URL are the same alt and must not be started twice.
+    stranded = []
+    restart_delay = 0.0
+    stopped_targets = []
+    if sync is not None:
+        if sync.stop_init_pending:
+            stopped_targets.extend(enabled_alt_webhooks(sync.settings))
+        if sync.manual_send_pending:
+            # A normal-mode manual send that already sent ?stop is stranded too: the worker skips its own
+            # recovery for that mode, and Alt Mode startup never initializes the alts.
+            stopped_targets.extend(sync.manual_stopped_targets)
+    if stopped_targets:
+        restart_delay = max(0.0, float(sync.settings.get("tad_alt_restart_delay", 10) or 0))
+        # Only a replacement starts the new profile's targets; Alt Mode runs no replacement at all.
+        new_urls = {url for _, url in enabled_alt_webhooks(settings)} if replace else set()
+        seen = set()
+        for number, url in stopped_targets:
+            if url in new_urls or url in seen:
+                continue
+            seen.add(url)
+            stranded.append((number, url))
+    sync = host_sync(settings)
+    sync.cancel()
+    if replace:
+        # Mark the replacement so a further switch during its delay can replace it again.
+        sync.initialize_alts(stop_pending=True)
+    sync.restart_after_cancel(stranded, restart_delay)
 
     return True, f"Switched to profile: {name}"
 

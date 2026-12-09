@@ -248,6 +248,11 @@ class macro(
                 with self._fieldBoosterGlitterLock:
                     self._fieldBoosterGlitterGeneration += 1
             self.tadAltSync.update_settings(self.setdat)
+            if profileChanged:
+                # Queued alt commands and the boost restore timer belong to the old profile's alts.
+                self.tadAltSync.cancel()
+                if self.setdat.get("macro_mode", "normal") != "alt":
+                    self.tadAltSync.initialize_alts()
             self.fieldSettings = copy.deepcopy(profile["fields"])
             # Update logger with new webhook settings
             pingSettings = {key: self.setdat.get(key, False) for key in PING_SETTING_KEYS}
