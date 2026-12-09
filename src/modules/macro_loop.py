@@ -450,13 +450,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         questWatchContext = None
         taskWatchKey = watchedTaskKey()
         if taskWatchKey and taskWatchKey in macro.completedQuestWatchTasks:
-            return None
+            return False
         watchers = macro.questTaskWatchers.get(taskWatchKey, [])
         if watchers:
             watchedRows = [row for giver, action in watchers for row in (macro.questObservations.get(giver) or [])
                            if row["action"] == action and row["status"] != "complete"]
             if watchedRows and all(row["id"] in macro.deferredQuestObjectives for row in watchedRows):
-                return None
+                return False
 
         # Only this task is interruptible. Rejoin, startup and menu scanning run
         # outside here with no handler, so they must not be handed an interrupt.
@@ -471,7 +471,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # The watch just re-read the quest, so no cached read is still fresh.
                     freshQuestReads.clear()
                     questWatchContext = None
-                    return None
+                    return False
             #execute the task
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -1521,7 +1521,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if collectName == "wreath" and not isBackpackReadyForWreath():
                             macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                             return False
-                        runTask(macro.collect, args=(collectName,))
+                        collected = runTask(macro.collect, args=(collectName,))
+                        # A watched collect returns False when the watch skips it: nothing ran, so no failure.
+                        if collected is False:
+                            return False
                         macro.backOffFailedQuestCollect(collectName)
                         executedTasks.add(taskId)
                         return True
