@@ -1048,16 +1048,16 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if settings.get("shape") == "blooms_ai":
                 blooms_model_names = {
                     "standard": (
-                        "bloom_detection_standard.mlmodelc",
-                        "bloom_detection_standard.onnx",
+                        "blooms-and-petals-standard.mlmodelc",
+                        "blooms-and-petals-standard.onnx",
                     ),
                     "light": (
-                        "bloom_detection_light.mlmodelc",
-                        "bloom_detection_light.onnx",
+                        "Blooms-and-petals-light.mlmodelc",
+                        "Blooms-and-petals-light.onnx",
                     ),
                     "mini": (
-                        "bloom_detection_mini.mlmodelc",
-                        "bloom_detection_mini.onnx",
+                        "Blooms-and-petals-mini.mlmodelc",
+                        "Blooms-and-petals-mini.onnx",
                     ),
                 }
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
