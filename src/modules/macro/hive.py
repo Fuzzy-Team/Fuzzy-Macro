@@ -104,7 +104,6 @@ class HiveMixin:
         st = time.time()
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
-        self.lastConvertAt = time.time()
         self.converting = True
         liveGatherReport = None
         try:
@@ -360,6 +359,8 @@ class HiveMixin:
                 self.keyboard.press(".")
             self.converting = False
             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
+            # Stamp completion, not the start: Only When Converting waits for a finished convert.
+            self.lastConvertAt = time.time()
             return True
         finally:
             if liveGatherReport:
