@@ -1461,6 +1461,15 @@ def sprinkler_scanner_loop(
             if not sprinkler_detect_should_run(runtime):
                 time.sleep(max(interval, 0.05))
                 continue
+            # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
+            if apply_fn is None and not sprinkler_anchor_should_run(
+                runtime,
+                field_drift_compensation=anchor_kwargs["field_drift_compensation"],
+                use_sprinkler_model=anchor_kwargs["use_sprinkler_model"],
+                anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
+            ):
+                time.sleep(max(interval, 0.05))
+                continue
 
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
             frame, frame_id, _ = wait_for_latest_frame(
