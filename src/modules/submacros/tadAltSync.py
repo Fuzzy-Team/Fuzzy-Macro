@@ -67,6 +67,7 @@ class TadAltSync:
         self._lock = threading.Lock()
         self._stop_init_pending = False
         self._manual_sends = set()
+        self._manual_stopped = {}  # url -> alt number of a normal-mode manual send that has sent ?stop
         self._last_init = (0, set())  # generation and webhook urls of the newest initialize_alts
         self._last_stop_at = None  # when the newest ?stop finished sending
 
@@ -93,6 +94,16 @@ class TadAltSync:
         """True while a non-Alt manual Send To Field is still running."""
         with self._lock:
             return bool(self._manual_sends)
+
+    @property
+    def manual_stopped_targets(self):
+        """Normal-mode manual sends that have already sent ?stop, as (number, url). Taking them hands them
+        to the caller: the target is restarted once, and the record cannot outlive the switch that read it."""
+        enabled = {url for _, url in self._enabled_webhooks()}
+        with self._lock:
+            recorded = self._manual_stopped
+            self._manual_stopped = {}
+        return [(number, url) for url, number in recorded.items() if url in enabled]
 
     @staticmethod
     def _write_status(changes, expected=None):
@@ -289,6 +300,12 @@ class TadAltSync:
             restart_stopped = False
             try:
                 self._last_stop_at = None  # a stop in flight has no finish time to wait from yet
+                if manual_alt is not None and mode != "alt":
+                    # A normal-mode manual send cancelled after this ?stop is not restarted by the worker or by
+                    # Alt Mode startup; a profile switch reads these targets and starts them again.
+                    with self._lock:
+                        for number, url in webhooks:
+                            self._manual_stopped[url] = number
                 failures = self._send_all(webhooks, "?stop")
                 # Only a manual send in Alt Mode is left stopped for good: a boost or restore is followed by a
                 # newer block, and every other mode starts the alts itself on Start or Stop.
@@ -317,12 +334,22 @@ class TadAltSync:
                     return None
                 restart_stopped = False  # this block starts the alts itself
                 failures.extend(self._send_all(webhooks, "?start"))
+                if manual_alt is not None:
+                    with self._lock:
+                        for _, url in webhooks:
+                            self._manual_stopped.pop(url, None)
                 failures = sorted(set(failures))
                 self._record_status(webhooks, field, failures)
                 if manual_alt is not None and manual_held_at is not None and failures:
                     self._write_status({manual_alt: {"manual_at": 0}}, expected={manual_alt: manual_held_at})
                 return failures
             finally:
+                if manual_alt is not None and mode != "alt":
+                    # The switch takes these when it reads them; anything still here was not consumed
+                    # (a Start, a boost, an exception), so it must not outlive this block.
+                    with self._lock:
+                        for _, url in webhooks:
+                            self._manual_stopped.pop(url, None)
                 if restart_stopped:
                     self._restart_after_abort(webhooks, restart_delay, stopped_at)
 

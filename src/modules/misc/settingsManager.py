@@ -687,13 +687,20 @@ def switchProfile(name):
     # two numbers on one URL are the same alt and must not be started twice.
     stranded = []
     restart_delay = 0.0
-    if sync is not None and sync.stop_init_pending:
-        old_settings = sync.settings
-        restart_delay = max(0.0, float(old_settings.get("tad_alt_restart_delay", 10) or 0))
+    stopped_targets = []
+    if sync is not None:
+        if sync.stop_init_pending:
+            stopped_targets.extend(enabled_alt_webhooks(sync.settings))
+        if sync.manual_send_pending:
+            # A normal-mode manual send that already sent ?stop is stranded too: the worker skips its own
+            # recovery for that mode, and Alt Mode startup never initializes the alts.
+            stopped_targets.extend(sync.manual_stopped_targets)
+    if stopped_targets:
+        restart_delay = max(0.0, float(sync.settings.get("tad_alt_restart_delay", 10) or 0))
         # Only a replacement starts the new profile's targets; Alt Mode runs no replacement at all.
         new_urls = {url for _, url in enabled_alt_webhooks(settings)} if replace else set()
         seen = set()
-        for number, url in enabled_alt_webhooks(old_settings):
+        for number, url in stopped_targets:
             if url in new_urls or url in seen:
                 continue
             seen.add(url)
