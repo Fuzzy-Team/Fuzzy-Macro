@@ -1137,8 +1137,13 @@ function switchHotbarBuffToolSlot(slot) {
 
 //restart Macro Link after one of its settings is saved, then show the new state
 async function applyMacroLink() {
+  const keyInput = document.getElementById("link_key");
+  const keyAtStart = keyInput ? keyInput.value : null;
   renderMacroLinkStatus(await eel.applyMacroLinkSettings()());
+  // The apply can generate or save a key; keep anything typed while it was in flight.
+  const typed = keyInput ? keyInput.value : null;
   loadInputs(await loadAllSettings());
+  if (keyInput && typed !== keyAtStart) keyInput.value = typed;
 }
 
 async function refreshMacroLinkStatus() {
