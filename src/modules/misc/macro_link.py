@@ -319,6 +319,13 @@ class Hub:
             battle["fighters"].discard(peer_id)
             battle["assigned"].discard(peer_id)
 
+    def _release_peer(self, peer):
+        """The same for a peer closed outside _serve, where only its dict is at hand."""
+        for peer_id, known in self.peers.items():
+            if known is peer:
+                self._release(peer_id)
+                return
+
     def _free_main(self, peer):
         status = peer["status"]
         now = time.monotonic()
@@ -365,6 +372,7 @@ class Hub:
             _send_line(sock, message)
         except (OSError, ValueError):
             self._close(peer)
+            self._release_peer(peer)
 
     def _peer_rows(self):
         now = time.monotonic()
@@ -393,9 +401,10 @@ class Hub:
         while not self.stopped.wait(STATUS_EVERY):
             changed = False
             with self.lock:
-                for peer in self.peers.values():
+                for peer_id, peer in self.peers.items():
                     if peer["online"] and time.monotonic() - peer["seen"] > PEER_TIMEOUT:
                         self._close(peer)
+                        self._release(peer_id)
                         self._log(f"{peer['name']} stopped responding")
                         changed = True
                 before = len(self.battles)
