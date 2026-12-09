@@ -247,20 +247,6 @@
           },
         },
         {
-          id: "ai_gather_model",
-          title: "AI Gather Model",
-          desc: "Choose the token detection model used by AI Gathering. Light and Mini automatically fall back to Standard if they cannot load.",
-          type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Light (macOS 12+)", value: "Light" },
-              { label: "Mini (macOS 12+)", value: "Mini" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
           id: "blooms_ai_model",
           title: "BloomsAI Model",
           desc: "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.",

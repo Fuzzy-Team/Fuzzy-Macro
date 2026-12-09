@@ -24,10 +24,6 @@ COREML_MODELS = (
     "bloom_detection_light.mlmodelc",
     "bloom_detection_mini.mlmodelc",
     "sprinkler_detection_standard.mlmodelc",
-    "token_detection_small.mlmodelc",
-    "token_detection_mini.mlmodelc",
-    "loot_detection_small.mlmodelc",
-    "loot_detection_mini.mlmodelc",
 )
 ONNX_MODELS = (
     "token_detection_standard.onnx",
@@ -37,6 +33,20 @@ ONNX_MODELS = (
     "bloom_detection_mini.onnx",
 )
 VICIOUS_MODEL = "vicious_bee.onnx"
+# Models removed from the model repo. Deleted outright if still on disk.
+RETIRED_MODELS = (
+    "token_detection.mlmodelc",
+    "token_detection_eco.mlmodelc",
+    "loot_detection.mlmodelc",
+    "loot_detection_eco.mlmodelc",
+    "sprinkler.mlmodelc",
+    "sprinkler.onnx",
+    "vic_detection.mlmodelc",
+    "token_detection_small.mlmodelc",
+    "token_detection_mini.mlmodelc",
+    "loot_detection_small.mlmodelc",
+    "loot_detection_mini.mlmodelc",
+)
 # Files macOS adds to folders it has opened; never part of a model.
 MACOS_METADATA_FILES = {".DS_Store"}
 DOWNLOAD_LOCK_NAME = ".download.lock"
@@ -223,6 +233,18 @@ def cleanup_unused_models():
     deleted = []
     # Another process's download is a temporary folder here until it finishes, so hold the lock.
     with _download_lock():
+        for name in RETIRED_MODELS:
+            path = os.path.join(MODEL_DIR, name)
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                elif os.path.lexists(path):
+                    os.remove(path)
+                else:
+                    continue
+                deleted.append(name)
+            except OSError as exc:
+                print(f"[models] Could not delete retired model {path}: {exc}")
         try:
             entries = list(os.scandir(MODEL_DIR))
         except OSError as exc:

@@ -140,10 +140,6 @@ function isHiddenSproutAIToken(token) {
 }
 
 function getAllSproutAITokenNames() {
-    const modelName = getSelectedSproutTokenModelName()
-    if (typeof fuzzyAITokenNamesByModel !== "undefined" && fuzzyAITokenNamesByModel[modelName]) {
-        return fuzzyAITokenNamesByModel[modelName]
-    }
     if (typeof fuzzyAITokenNames !== "undefined" && Array.isArray(fuzzyAITokenNames)) {
         return fuzzyAITokenNames
     }
@@ -219,31 +215,6 @@ function getSelectedSproutField() {
     return fieldDropdown ? getDropdownValue(fieldDropdown) : "sunflower"
 }
 
-function getSelectedSproutAIModel() {
-    const modelDropdown = document.getElementById("sprouts_ai_model")
-    return String(modelDropdown ? getDropdownValue(modelDropdown) : "standard").trim().toLowerCase()
-}
-
-function normalizeSproutAIModel(value) {
-    return String(value || "standard").trim().toLowerCase().replace(/\s+/g, "_").replace(/-/g, "_")
-}
-
-function getSelectedSproutTokenModelName() {
-    const model = normalizeSproutAIModel(getSelectedSproutAIModel())
-    if (model === "token_light" || model === "loot_light" || model === "light") return "Light"
-    if (model === "token_mini" || model === "loot_mini" || model === "mini") return "Mini"
-    return "Standard"
-}
-
-function refreshSproutAIModelOptions() {
-    const tokenButton = document.getElementById("configure-sprout-ai-tokens-button")
-    const tokenPriorityRow = tokenButton?.closest("form")
-    if (!tokenPriorityRow) return
-    const model = normalizeSproutAIModel(getSelectedSproutAIModel())
-    const isLootModel = model === "loot_light" || model === "loot_mini" || model === "light" || model === "mini"
-    tokenPriorityRow.style.display = isLootModel ? "none" : "flex"
-}
-
 function applySproutAITokenPreset(presetName) {
     const allTokenNames = getAllSproutAITokenNames()
     const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
@@ -310,7 +281,6 @@ async function loadCollect(){
     const settings = await loadAllSettings()
     setBlenderSlots(settings.blender_slots)
     loadInputs(settings)
-    refreshSproutAIModelOptions()
     switchCollectTab(document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
 }
 

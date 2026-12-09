@@ -105,37 +105,6 @@ LABELS_TOKENS = {
     128: "Unactivated Target", 129: "White Boost",
 }
 
-LABELS_TOKENS_LIGHT = {
-    0: "Baby Love", 1: "Bear Morph", 2: "Bomb", 3: "Boost",
-    4: "Festive Gift Token", 5: "Focus", 6: "Summon Frog Token",
-    7: "Fuzz Bombs Token", 8: "Haste", 9: "Honey Token",
-    10: "Inflate Balloons", 11: "Inspire Token", 12: "Loot",
-    13: "Mark", 14: "Melody", 15: "Party Balloons",
-    16: "Tabby Love", 17: "Token Link",
-}
-
-LABELS_TOKENS_MINI = {
-    0: "Balloon", 1: "Bear Morph", 2: "Bomb", 3: "Boost",
-    4: "Summon Frog Token", 5: "Haste", 6: "Inspire Token",
-    7: "Long Buff", 8: "Loot", 9: "Mark", 10: "Token Link",
-}
-
-LABELS_LOOT_LIGHT = {
-    0: "Beans", 1: "Berry", 2: "Buffs", 3: "Consumables",
-    4: "Eggs", 5: "Fruits", 6: "Passes", 7: "Rare Items",
-    8: "Tickets", 9: "Token Link", 10: "Waxes",
-}
-
-LABELS_LOOT_MINI = {
-    0: "Token Link", 1: "Loot",
-}
-
-TOKEN_MODEL_OPTIONS = {
-    "standard": ("Standard", None, LABELS_TOKENS, INPUT_WIDTH, INPUT_HEIGHT),
-    "light": ("Light", "token_detection_small.mlmodelc", LABELS_TOKENS_LIGHT, 768, 416),
-    "mini": ("Mini", "token_detection_mini.mlmodelc", LABELS_TOKENS_MINI, 768, 416),
-}
-
 
 (
     SPRINKLER_CONFIDENCE_THRESHOLD,
@@ -773,22 +742,6 @@ def _fallback_pattern():
 def _initialise_runtime():
     agc.require_vision_deps()
 
-    requested_model = agc.coerce_text(globals().get("pattern_ai_gather_model"), "Standard").strip().lower()
-    requested_label, requested_filename, requested_labels, requested_width, requested_height = TOKEN_MODEL_OPTIONS.get(
-        requested_model, TOKEN_MODEL_OPTIONS["standard"]
-    )
-    requested_filename_override = agc.coerce_text(globals().get("pattern_ai_gather_model_file"), "")
-    if requested_filename_override:
-        requested_filename = requested_filename_override
-        if requested_filename_override == "loot_detection_small.mlmodelc":
-            requested_label = "Light Loot"
-            requested_labels = LABELS_LOOT_LIGHT
-        elif requested_filename_override == "loot_detection_mini.mlmodelc":
-            requested_label = "Mini Loot"
-            requested_labels = LABELS_LOOT_MINI
-        elif requested_filename_override.startswith("loot_detection_"):
-            requested_label = f"{requested_label} Loot"
-            requested_labels = {0: "Loot"}
     coreml_ok = agc.coreml_available()
     standard_candidates = [
         (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
@@ -796,31 +749,20 @@ def _initialise_runtime():
     ]
     if not coreml_ok:
         standard_candidates.reverse()
-    token_candidates = []
-    if requested_filename is not None and coreml_ok:
-        token_candidates.append((MODEL_DIR / requested_filename, "coreml", requested_labels, requested_label, requested_width, requested_height))
-    token_candidates.extend(standard_candidates)
-    token_candidates = [candidate for candidate in token_candidates if candidate[0].exists()]
+    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     download_result = {}
     if not token_candidates:
-        missing_model_names = []
-        if requested_filename is not None and coreml_ok:
-            missing_model_names.append(requested_filename)
-        missing_model_names.append("token_detection_standard.onnx")
+        missing_model_names = ["token_detection_standard.onnx"]
         if coreml_ok:
             missing_model_names.append("token_detection_standard.mlmodelc")
         download_result = agc.check_missing_models("fuzzy_ai_gather", missing_model_names)
-        token_candidates = []
-        if requested_filename is not None and coreml_ok:
-            token_candidates.append((MODEL_DIR / requested_filename, "coreml", requested_labels, requested_label, requested_width, requested_height))
-        token_candidates.extend(standard_candidates)
-        token_candidates = [candidate for candidate in token_candidates if candidate[0].exists()]
+        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     if not token_candidates:
         failures = download_result.get("failures", {})
         detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
         raise FileNotFoundError(
             f"No usable token AI model was found after attempting to download it. "
-            f"Checked selected {requested_label} model and Standard models in {MODEL_DIR}.{detail}"
+            f"Checked Standard models in {MODEL_DIR}.{detail}"
         )
     token_path, token_model_kind, token_labels, token_model_label, token_input_width, token_input_height = token_candidates[0]
     if token_model_kind == "coreml":
@@ -865,10 +807,6 @@ def _initialise_runtime():
                 token_session, token_input, token_output = agc.load_onnx_model(candidate_path)
             else:
                 token_session, token_input, token_output = agc.load_coreml_model(candidate_path)
-            if candidate_label != requested_label:
-                print(
-                    f"[fuzzy_ai_gather] {requested_label} model failed or was unavailable; falling back to Standard ({candidate_path.name})"
-                )
             token_path = candidate_path
             token_model_kind = candidate_kind
             token_labels = candidate_labels
