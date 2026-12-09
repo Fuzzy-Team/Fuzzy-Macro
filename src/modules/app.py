@@ -1043,6 +1043,7 @@ def runApp(macroTarget):
         #detect if the gui needs to be updated
         if updateGUI.value:
             gui.updateGUI()
+            gui.applyMacroLink()
             updateGUI.value = 0
         
         # Only read the screen once a macro process is actually running; during a

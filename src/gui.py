@@ -1555,7 +1555,14 @@ eel.expose(settingsManager.saveDictProfileSettings)
 # Profile management functions
 eel.expose(settingsManager.listProfiles)
 eel.expose(settingsManager.getCurrentProfile)
-eel.expose(settingsManager.switchProfile)
+def switchProfile(name):
+    """Switch profiles, then apply the new profile's Macro Link settings."""
+    success, message = settingsManager.switchProfile(name)
+    if success:
+        applyMacroLink(force=True)
+    return success, message
+
+eel.expose(switchProfile)
 eel.expose(settingsManager.createProfile)
 eel.expose(settingsManager.deleteProfile)
 eel.expose(settingsManager.duplicateProfile)
@@ -1701,6 +1708,10 @@ def launch():
 
 
 _macro_link = None
+_applyMacroLinkConfig = None
+_applyMacroLinkLock = threading.Lock()
+_applyMacroLinkRetryAt = 0.0
+_APPLY_RETRY_EVERY = 30.0
 
 
 def setMacroLink(node):
@@ -1708,18 +1719,40 @@ def setMacroLink(node):
     _macro_link = node
 
 
-def applyMacroLink():
-    """Start, restart or stop Macro Link from the saved general settings."""
+def applyMacroLink(force=False):
+    """Start, restart or stop Macro Link from the saved general settings.
+
+    Unchanged link settings are not applied again, so a failed host bind (the port is taken)
+    is not retried on every GUI tick. force is for an explicit apply or a profile switch.
+    The lock spans the settings read, the apply and the cache write, so a tick and a forced
+    apply cannot interleave and the last apply always uses the last saved settings.
+    """
+    global _applyMacroLinkConfig, _applyMacroLinkRetryAt
     if _macro_link is None:
         return
-    changed = _macro_link.apply(settingsManager.loadAllSettings())
-    for setting, value in changed.items():
-        settingsManager.saveGeneralSetting(setting, value)
+    with _applyMacroLinkLock:
+        settings = settingsManager.loadAllSettings()
+        config = (
+            str(settings.get("link_mode", "off") or "off"),
+            str(settings.get("link_port", "") or ""),
+            str(settings.get("link_key", "") or "").strip(),
+            str(settings.get("link_host_address", "") or "").strip(),
+        )
+        if not force and config == _applyMacroLinkConfig:
+            # Retry a failed apply at most once every 30 s, so freeing a busy port recovers
+            # without an edit; a working link is never restarted just because time passed.
+            if time.monotonic() < _applyMacroLinkRetryAt or not _macro_link.snapshot().get("error"):
+                return
+        _applyMacroLinkConfig = config
+        _applyMacroLinkRetryAt = time.monotonic() + _APPLY_RETRY_EVERY
+        changed = _macro_link.apply(settings)
+        for setting, value in changed.items():
+            settingsManager.saveGeneralSetting(setting, value)
 
 
 @eel.expose
 def applyMacroLinkSettings():
-    applyMacroLink()
+    applyMacroLink(force=True)
     return getMacroLinkStatus()
 
 

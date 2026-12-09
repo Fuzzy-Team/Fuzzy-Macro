@@ -482,8 +482,9 @@ class Client:
         while not self.stopped.is_set():
             try:
                 sock = socket.create_connection((self.host, self.port), timeout=10)
-            except OSError as exc:
-                self.error = f"Could not reach {self.host}:{self.port} ({exc.strerror or exc})"
+            except (OSError, UnicodeError) as exc:
+                reason = getattr(exc, "strerror", None) or exc
+                self.error = f"Could not reach {self.host}:{self.port} ({reason})"
                 self.stopped.wait(RECONNECT_EVERY)
                 continue
             try:
@@ -568,6 +569,9 @@ class Node:
             self.config = config
             self.error = ""
             if mode == "host":
+                if not 1 <= port <= 65535:
+                    self.error = f"Could not host on port {port} (the port must be between 1 and 65535)"
+                    return changed
                 try:
                     self.hub = Hub(key, port)
                     self.hub.start()
@@ -588,6 +592,9 @@ class Node:
                         target_port = int(explicit) if explicit else port
                     except ValueError:
                         host, target_port = address, port
+                    if not 1 <= target_port <= 65535:
+                        self.error = f"Enter a port between 1 and 65535 (got {target_port})"
+                        return changed
                     self._connect(host, target_port, key)
         return changed
 
