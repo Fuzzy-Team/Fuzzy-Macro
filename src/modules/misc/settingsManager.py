@@ -680,11 +680,30 @@ def switchProfile(name):
         # The new profile has no alt webhook to start, so let the init already running finish
         # instead of cancelling it and leaving the alts stopped.
         return True, f"Switched to profile: {name}"
+    # A Stop restart that already sent ?stop must not be left stopped when nothing will start those
+    # targets again: Alt Mode never runs initialize_alts, and a replacement only commands the new
+    # profile's webhooks. Start the old targets again, restart-only so they keep their field.
+    # A webhook URL identifies the alt: a reused alt number with a new URL is a different target, and
+    # two numbers on one URL are the same alt and must not be started twice.
+    stranded = []
+    restart_delay = 0.0
+    if sync is not None and sync.stop_init_pending:
+        old_settings = sync.settings
+        restart_delay = max(0.0, float(old_settings.get("tad_alt_restart_delay", 10) or 0))
+        # Only a replacement starts the new profile's targets; Alt Mode runs no replacement at all.
+        new_urls = {url for _, url in enabled_alt_webhooks(settings)} if replace else set()
+        seen = set()
+        for number, url in enabled_alt_webhooks(old_settings):
+            if url in new_urls or url in seen:
+                continue
+            seen.add(url)
+            stranded.append((number, url))
     sync = host_sync(settings)
     sync.cancel()
     if replace:
         # Mark the replacement so a further switch during its delay can replace it again.
         sync.initialize_alts(stop_pending=True)
+    sync.restart_after_cancel(stranded, restart_delay)
 
     return True, f"Switched to profile: {name}"
 

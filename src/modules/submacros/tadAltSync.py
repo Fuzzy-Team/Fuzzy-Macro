@@ -67,6 +67,8 @@ class TadAltSync:
         self._lock = threading.Lock()
         self._stop_init_pending = False
         self._manual_sends = set()
+        self._last_init = (0, set())  # generation and webhook urls of the newest initialize_alts
+        self._last_stop_at = None  # when the newest ?stop finished sending
 
     def update_settings(self, settings):
         self.settings = settings
@@ -211,6 +213,51 @@ class TadAltSync:
         if failures:
             self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
 
+    def restart_after_cancel(self, webhooks, restart_delay=None):
+        """Start alts a cancelled Stop restart left stopped, without sending them to a field.
+
+        Alt Mode never runs the initialize_alts that every other mode runs on Stop, and a replacement
+        only commands the new profile's webhooks, so the old targets need their own ?start. The wait
+        covers the alt's stop cleanup: it ignores ?start until that has finished, so measure it from
+        when the ?stop POST finished, not from the switch, which a slow POST can outlast.
+        """
+        if not webhooks:
+            return
+        if restart_delay is None:
+            restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
+        wait = max(0.0, float(restart_delay)) + START_HOLD_SECONDS
+        with self._lock:
+            scheduled = self._generation
+
+        def start():
+            # Wait from when ?stop actually finished: a slow POST can outlast the switch, and a stop
+            # still in flight has no finish time yet.
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                with self._lock:
+                    stopped_at = self._last_stop_at
+                if stopped_at is not None:
+                    deadline = stopped_at + wait
+                    break
+                time.sleep(0.05)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            with self._lock:
+                init_generation, init_urls = self._last_init
+            # A later replacement already starts the URLs it commands; do not start them twice.
+            targets = webhooks if init_generation <= scheduled else [
+                (number, url) for number, url in webhooks if url not in init_urls
+            ]
+            if not targets:
+                return
+            with _lock("commands"):
+                failures = self._send_all(targets, "?start")
+            if failures:
+                self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+
+        threading.Thread(target=start, name="tad-alt-sync-recover", daemon=True).start()
+
     def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None, manual_alt=None, manual_held_at=None):
         """Send stop/set/start as one command block; return None if a newer generation takes over.
         The block runs under a lock shared with the other process, so a manual send and a boost or restore never
@@ -232,11 +279,13 @@ class TadAltSync:
             stopped_at = None
             restart_stopped = False
             try:
+                self._last_stop_at = None  # a stop in flight has no finish time to wait from yet
                 failures = self._send_all(webhooks, "?stop")
                 # Only a manual send in Alt Mode is left stopped for good: a boost or restore is followed by a
                 # newer block, and every other mode starts the alts itself on Start or Stop.
                 restart_stopped = manual_alt is not None and mode == "alt"
                 stopped_at = time.monotonic()
+                self._last_stop_at = stopped_at
                 if not self._wait_for_command_delay(restart_delay, generation):
                     return None
                 if not self._generation_is_current(generation):
@@ -284,6 +333,8 @@ class TadAltSync:
                 if generation == self._generation:
                     self._stop_init_pending = False
             return False
+        with self._lock:
+            self._last_init = (generation, {url for _, url in webhooks})
         default_field = str(self.settings.get("tad_alt_default_field", "pine tree") or "pine tree").strip()
         thread = threading.Thread(
             target=self._initialize_alts,
