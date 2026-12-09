@@ -42,6 +42,8 @@ RECONNECT_EVERY = 5
 BATTLE_TTL = 180
 # An assigned main that hasn't started the battle by then can be passed over.
 ASSIGN_TIMEOUT = 60
+# A main whose join failed gets one more try at that battle, then leaves it to the hub.
+MAX_ASSIGN_RETRIES = 1
 MACRO_STATUS_TIMEOUT = 15
 MAX_TEXT = 64
 MAX_PENDING = 2 * MAX_PEERS
@@ -706,6 +708,13 @@ class MacroLinkHandle:
             fresh = [a for a in self.assignments if now - a["at"] <= BATTLE_TTL]
             self.assignments = []
             return fresh[-1] if fresh else None
+
+    def retry_assignment(self, assignment):
+        """Put a battle back after a join that failed, once, so the next hop tries it again."""
+        with self.lock:
+            retries = assignment.get("retries", 0) + 1
+            if retries <= MAX_ASSIGN_RETRIES:
+                self.assignments.append(dict(assignment, retries=retries))
 
     def has_assignment(self):
         with self.lock:

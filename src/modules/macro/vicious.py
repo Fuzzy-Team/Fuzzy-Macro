@@ -576,6 +576,7 @@ class ViciousMixin:
             field = assignment["field"]
             self.logger.webhook("Vic Hop", f"A linked searcher found a Vicious Bee in {field.title()}, joining that server", "yellow", ping_category="ping_vicious_bee")
             if not self.rejoin(rejoinMsg="Vic Hop: joining a linked searcher's server", usePrivateServer=False, nightOnly=True, instanceId=assignment["server"]):
+                self.link.retry_assignment(assignment)
                 return
             # The route starts with the announced-field fight, so the bee is fought before any search.
             self._viciousAttackTarget = (field, time.time() - (time.monotonic() - assignment["at"]))
