@@ -1269,6 +1269,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         # Check if bug-run-only mode is enabled
         if macro.setdat.get("macro_mode", "normal") == "bug":
+            queueSchedule.new_cycle()
             # Bug-only mode: skip all tasks except kill tasks (including bosses)
             priorityOrder = order_tasks(macro.setdat, get_task_list_order(macro.setdat))
             executedTasks = set()
