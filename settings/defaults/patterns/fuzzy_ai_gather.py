@@ -273,6 +273,7 @@ def _annotate_recording_frame(runtime, frame):
 
 
 def _scan_tokens_once(runtime):
+    stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
     screenshot_start = time.time()
     full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
@@ -296,6 +297,9 @@ def _scan_tokens_once(runtime):
             for box, class_id, confidence in detections
         ]
     postprocess_elapsed = time.time() - postprocess_start
+    # A scan that outlived its scanner being stopped must not store a target for the next gather.
+    if agc.scan_stopped(stop_event):
+        return detections, None
     scoring_start = time.time()
     target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
     scoring_elapsed = time.time() - scoring_start
@@ -310,6 +314,8 @@ def _scan_tokens_once(runtime):
 
     now = time.time()
     with agc.scan_lock_for(runtime):
+        if agc.scan_stopped(stop_event):
+            return detections, target
         runtime["latest_detections"] = detections
         runtime["latest_target"] = target
         runtime["latest_scan_time"] = now

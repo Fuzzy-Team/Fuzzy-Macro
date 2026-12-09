@@ -1623,6 +1623,36 @@ def shutdown_runtime(runtime, debug_log_fn):
     stop_all_scanner_threads(runtime)
     # The next gather starts back at the field's start spot, so its tracked position starts at zero.
     runtime["current_x"] = runtime["current_y"] = 0.0
+    # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
+    # Held under the scan lock so a scanner still publishing cannot write between these values; scans that
+    # outlive the stop are dropped by scan_stopped() at their publish.
+    with scan_lock_for(runtime):
+        runtime.update({
+            "latest_target": None,
+            "latest_targets": [],
+            "locked_target": None,
+            "latest_scan_time": 0.0,
+            "latest_detections": [],
+            "latest_bloom_candidates": [],
+            "movement_requires_fresh_scan": False,
+            "bloom_mode": "patrol",
+            "active_bloom": None,
+            "petal_orbit_center": None,
+            "petal_orbit_deadline": 0.0,
+            "petal_orbit_index": None,
+            "movement_count": 0,
+            "last_anchor_time": 0.0,
+            "last_move_end": 0.0,
+            "movement_active": False,
+            "idle_patrol_active": False,
+            "last_token_time": time.time(),
+            "last_no_target_sweep_time": time.time(),
+            "sweep_index": 0,
+            "last_idle_return_time": time.time(),
+            "idle_square_index": 0,
+            "last_sprinkler_detection": {},
+            "last_rejected_tokens": [],
+        })
     release_video_writer(runtime, debug_log_fn=debug_log_fn)
 
 
@@ -1651,6 +1681,10 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
     """Start the capture, token and sprinkler threads, running one scan first if none has happened."""
     ensure_capture_thread(runtime, interval=0.04, debug_log_fn=debug_log_fn)
     wait_for_capture_ready(runtime, timeout=1.0)
+    # The previous gather left its stop event set; the first scan must not read that as a stop.
+    stop_event = runtime.get("scanner_stop_event")
+    if stop_event is None or stop_event.is_set():
+        runtime["scanner_stop_event"] = threading.Event()
     if not runtime.get("latest_scan_time"):
         scan_fn(runtime)
     ensure_scanner_thread(
@@ -1738,6 +1772,11 @@ def scan_lock_for(runtime):
         scan_lock = threading.Lock()
         runtime["scan_lock"] = scan_lock
     return scan_lock
+
+
+def scan_stopped(stop_event):
+    """True when the scanner that began a scan was stopped while that scan ran."""
+    return stop_event is not None and stop_event.is_set()
 
 
 def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin):
