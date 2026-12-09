@@ -81,6 +81,8 @@ def _clean_status(status):
         "mondo_role": status.get("mondo_role") if status.get("mondo_role") in ROLES else "",
         "join_new": status.get("join_new") is True,
         "join_in_progress": status.get("join_in_progress") is True,
+        # a main can take a Mondo loot trip only while this is true
+        "mondo_loot": status.get("mondo_loot") is True,
         "counters": {key: max(0, min(counters[key], 10**9)) for key in COUNTERS
                      if isinstance(counters.get(key), int) and not isinstance(counters.get(key), bool)},
     }
@@ -398,7 +400,8 @@ class Hub:
             rows.append({
                 "id": peer_id, "name": peer["name"], "online": peer["online"], "running": running,
                 "state": status.get("state", "") if running else "", "vic_role": status.get("vic_role", ""),
-                "mondo_role": status.get("mondo_role", ""), "join_new": bool(status.get("join_new")),
+                "mondo_role": status.get("mondo_role", ""), "mondo_loot": bool(status.get("mondo_loot")),
+                "join_new": bool(status.get("join_new")),
                 "join_in_progress": bool(status.get("join_in_progress")),
                 "counters": {key: int(status.get("counters", {}).get(key, 0) or 0) for key in COUNTERS},
                 "seen": round(now - peer["seen"], 1),
@@ -643,7 +646,8 @@ class Node:
         if kind == "peers":
             self.peers = [p for p in message.get("peers", []) if isinstance(p, dict)]
             self.activity = [a for a in message.get("activity", []) if isinstance(a, dict)]
-            self._tell_macro({"t": "peers", "peers": [p for p in self.peers if p.get("id") != self.peer_id]})
+            self._tell_macro({"t": "peers", "self": self.peer_id,
+                              "peers": [p for p in self.peers if p.get("id") != self.peer_id]})
         elif kind in ("event", "assign"):
             self._tell_macro(message)
 
@@ -688,6 +692,7 @@ class MacroLinkHandle:
         self.inbox = inbox
         self.outbox = outbox
         self.peers = []
+        self.peer_id = None        # this macro's own hub id, so an election can include it
         self.assignments = []      # [{"server", "field", "at"}] with at in local monotonic time
         self.received = []         # [(monotonic, from_name, kind, data)]
         self.counters = dict.fromkeys(COUNTERS, 0)
@@ -711,6 +716,7 @@ class MacroLinkHandle:
             kind = message.get("t")
             if kind == "peers":
                 self.peers = message.get("peers", [])
+                self.peer_id = message.get("self", self.peer_id)
             elif kind == "assign" and message.get("kind") == "vic_battle":
                 data = message.get("data") or {}
                 if data.get("server"):
@@ -773,6 +779,8 @@ class MacroLinkHandle:
             "running": running, "state": self.state,
             "vic_role": settings.get("vic_hop_role", "main") if settings.get("macro_mode") == "vic" else "",
             "mondo_role": settings.get("mondo_hop_role", "main") if settings.get("mondo_buff_hop") else "",
+            "mondo_loot": bool(settings.get("mondo_buff_loot")) and not settings.get("mondo_buff_damage")
+                          and settings.get("macro_mode", "normal") not in ("quest", "alt", "vic"),
             "join_new": bool(settings.get("vic_join_new_battles", True)),
             "join_in_progress": bool(settings.get("vic_join_in_progress_battles", True)),
             "counters": dict(self.counters),

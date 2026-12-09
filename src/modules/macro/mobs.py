@@ -4,6 +4,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.misc.macro_link import BATTLE_TTL
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
@@ -55,9 +56,16 @@ class MobMixin:
         if self.mondoLinkRole() == "searcher" and self.currentServerId:
             self.link.send("mondo_found", {"server": self.currentServerId})
 
+    def mondoHourSince(self):
+        """Monotonic instant this UTC hour started, for the per-hour link events."""
+        now = datetime.now(timezone.utc)
+        return time.monotonic() - (now.minute * 60 + now.second)
+
     def mondoLinkTarget(self):
         """Newest server a linked searcher saw a live mondo in this hour, that no linked macro
-        reported defeated and this macro hasn't joined for it yet."""
+        reported defeated and this macro hasn't joined for it yet, or a server whose mondo a
+        searcher killed and left for a main to loot while the loot is still fresh.
+        Returns (server, name, lootOnly)."""
         if self.mondoLinkRole() != "main":
             return None
         hour = datetime.now(timezone.utc)
@@ -65,14 +73,41 @@ class MobMixin:
         if getattr(self, "_mondoLinkVisitedHour", None) != hour_key:
             self._mondoLinkVisited = set()
             self._mondoLinkVisitedHour = hour_key
-        since = time.monotonic() - (hour.minute * 60 + hour.second)
-        killed = {data.get("server") for _, _, data in self.link.events("mondo_report", since) if data.get("killed")}
+        since = self.mondoHourSince()
+        reports = self.link.events("mondo_report", since)
+        killed = {data.get("server") for _, _, data in reports if data.get("killed") and not data.get("loot_left")}
+        loot = {}
+        looted = set()
+        for at, name, data in reports:
+            server = data.get("server")
+            if not server:
+                continue
+            if data.get("looted"):
+                looted.add(server)
+                loot.pop(server, None)
+            elif data.get("killed") and data.get("loot_left") and server not in looted and server not in loot:
+                loot[server] = (at, name)     # the first report sets the trip's age, a repeat can't extend it
         visited = getattr(self, "_mondoLinkVisited", set())
+        now = time.monotonic()
+        looter = self.mondoLooter()
+        for server, (at, name) in sorted(loot.items(), key=lambda item: item[1][0], reverse=True):
+            if now - at <= BATTLE_TTL and server not in visited and server != self.currentServerId and looter:
+                return server, name, True
         for _, name, data in reversed(self.link.events("mondo_found", since)):
             server = data.get("server")
-            if server and server not in killed and server not in visited and server != self.currentServerId:
-                return server, name
+            if (server and server not in killed and server not in loot and server not in looted
+                    and server not in visited and server != self.currentServerId):
+                return server, name, False
         return None
+
+    def mondoLooter(self):
+        """The one linked main that takes loot trips: the lowest hub id among the mains that can
+        loot, so two mains never both go. The macro process learns its own id from the app link."""
+        mine = self.link.peer_id
+        if not mine:
+            return False
+        others = [p["id"] for p in self.link.linked_peers(mondo_role="main", mondo_loot=True) if p.get("id")]
+        return mine == min([mine] + others)
 
     #join a new public server and stay in it until the next mondo is done
     def mondoHop(self):
@@ -85,10 +120,14 @@ class MobMixin:
             servers += 1
             target = self.mondoLinkTarget()
             if target is not None:
-                server, name = target
+                server, name, lootOnly = target
                 self._mondoLinkVisited = getattr(self, "_mondoLinkVisited", set()) | {server}
-                if self.rejoin(rejoinMsg=f"Mondo hop: joining {name}'s server, which has a Mondo Chick", usePrivateServer=False, keepOpen=True, instanceId=server):
+                rejoinMsg = (f"Mondo hop: joining {name}'s server to loot the Mondo Chick" if lootOnly
+                             else f"Mondo hop: joining {name}'s server, which has a Mondo Chick")
+                if self.rejoin(rejoinMsg=rejoinMsg, usePrivateServer=False, keepOpen=True, instanceId=server):
                     self.link.count("mondo_servers")
+                    if lootOnly:
+                        self._mondoLootTarget = (server, time.monotonic())
                     return True
                 continue
             if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False, keepOpen=True):
@@ -108,6 +147,12 @@ class MobMixin:
         return True
 
     def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
+        #a loot trip set by mondoHop is for this server and only while the loot is still fresh
+        lootTrip = getattr(self, "_mondoLootTarget", None)
+        self._mondoLootTarget = None
+        if lootTrip is not None and (not self.isMondoHopOn() or lootTrip[0] != self.currentServerId
+                                     or time.monotonic() - lootTrip[1] > BATTLE_TTL):
+            lootTrip = None
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
         #go to mondo buff
@@ -128,6 +173,9 @@ class MobMixin:
         if is_stopped():
             self.clear_task_status()
             return False
+        if lootTrip is not None:
+            #a linked searcher killed this Mondo; there is no fight to wait for, only the loot
+            return self.lootMondoTrip(lootTrip)
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
@@ -186,11 +234,18 @@ class MobMixin:
                 self.clear_task_status()
                 return False
             linkRole = self.mondoLinkRole()
+            #a searcher that leaves the kill to a linked main says so in the report, so the main
+            #can still go there after the fight instead of the killed server being dropped
+            leavesLoot = (result == "defeated" and linkRole == "searcher"
+                          and bool(self.link.linked_peers(mondo_role="main", mondo_loot=True)))
             if result == "defeated":
                 self.link.count("mondos_killed")
                 if linkRole and self.currentServerId:
-                    self.link.send("mondo_report", {"server": self.currentServerId, "killed": True})
-            if result == "defeated" and linkRole == "searcher" and self.link.linked_peers(mondo_role="main"):
+                    report = {"server": self.currentServerId, "killed": True}
+                    if leavesLoot:
+                        report["loot_left"] = True
+                    self.link.send("mondo_report", report)
+            if leavesLoot:
                 # Linked searchers only help kill; the loot is left for the main.
                 self.hourlyReport.addHourlyStat("bosses", 1)
                 self.logger.webhook("", "Mondo hop: defeated, leaving the loot to the linked main", "light green")
@@ -201,37 +256,7 @@ class MobMixin:
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
                 #loot
-                mondo_loot_times = self.setdat["mondo_loot_times"] #how many loops based on what the user inputted
-                time.sleep(0.1)
-                self.keyboard.walk("d",1,False)
-                time.sleep(0.1)
-                self.keyboard.press("shift")
-                self.keyboard.walk("s",3.15,False)
-                self.logger.webhook("", "Looting: Mondo Chick", "yellow", "screen")
-                if mondo_loot_times == 1:
-                    self.logger.webhook("", "Looping 1 time", "light green")
-                else:
-                    self.logger.webhook("", f"Looping {mondo_loot_times} times", "light green")
-                self.keyboard.walk("a",3.55)
-                for loops in range(mondo_loot_times):
-                    if is_stopped():
-                        break
-                    for looting in range(6):
-                        if is_stopped():
-                            break
-                        self.keyboard.walk("w",0.20)
-                        self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("w",0.20)
-                        self.keyboard.walk("a",2.65)
-                    if is_stopped():
-                        break
-                    for looting in range(6):
-                        if is_stopped():
-                            break
-                        self.keyboard.walk("s",0.20)
-                        self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("s",0.20)
-                        self.keyboard.walk("a",2.65)
+                self.lootMondo()
             else:
                 self.disableShiftLock()
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")
@@ -277,6 +302,66 @@ class MobMixin:
             self.clear_task_status()
             return False
         return True
+
+    def lootMondo(self):
+        """The blind Mondo loot route, shared by the machine that confirmed the defeat and a main
+        that arrives for a Mondo a linked searcher already killed."""
+        mondo_loot_times = self.setdat["mondo_loot_times"] #how many loops based on what the user inputted
+        time.sleep(0.1)
+        self.keyboard.walk("d",1,False)
+        time.sleep(0.1)
+        self.keyboard.press("shift")
+        self.keyboard.walk("s",3.15,False)
+        self.logger.webhook("", "Looting: Mondo Chick", "yellow", "screen")
+        if mondo_loot_times == 1:
+            self.logger.webhook("", "Looping 1 time", "light green")
+        else:
+            self.logger.webhook("", f"Looping {mondo_loot_times} times", "light green")
+        self.keyboard.walk("a",3.55)
+        for loops in range(mondo_loot_times):
+            if is_stopped():
+                break
+            for looting in range(6):
+                if is_stopped():
+                    break
+                self.keyboard.walk("w",0.20)
+                self.keyboard.walk("d",2.65)
+                self.keyboard.walk("w",0.20)
+                self.keyboard.walk("a",2.65)
+            if is_stopped():
+                break
+            for looting in range(6):
+                if is_stopped():
+                    break
+                self.keyboard.walk("s",0.20)
+                self.keyboard.walk("d",2.65)
+                self.keyboard.walk("s",0.20)
+                self.keyboard.walk("a",2.65)
+
+    def lootMondoTrip(self, lootTrip):
+        """A main loots the Mondo a linked searcher killed, then hops on for the next one."""
+        self.logger.webhook("", "Mondo: looting the Mondo Chick a linked searcher left", "yellow", "screen")
+        #the route presses shift to walk away from the cannon, so it starts with shift lock on
+        self.enableShiftLock()
+        self.lootMondo()
+        if is_stopped():
+            self.clear_task_status()
+            return False
+        self.link.send("mondo_report", {"server": lootTrip[0], "looted": True})
+        self.logger.webhook("", "Collected: Mondo Chick loot", "light green", "screen")
+        if self.isMondoHopOn():
+            now = datetime.now(timezone.utc)
+            if now.minute + now.second/60 < MONDO_HOP_UNTIL:
+                self.logger.webhook("", "Mondo hop: this mondo is done, hopping to another server", "light blue")
+                self.clear_task_status()
+                return self.mondoHop()
+            #too late for another mondo this hour
+            self.saveTiming("mondo")
+            if self.mondoHopped and self._getRejoinServerLinks(True):
+                self.clear_task_status()
+                return self.mondoHopReturn()
+        self.reset(convert=True)
+        return not is_stopped()
 
     #accept mob and field and return them in the format used for timings.txt file
     #mob_field, eg ladybug_strawberry
