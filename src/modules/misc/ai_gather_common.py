@@ -45,6 +45,8 @@ INPUT_HEIGHT = ROBLOX_VIEWPORT_HEIGHT - AT_CROP[1] - AT_CROP[3]
 SPRINKLER_INPUT_WIDTH = 736
 SPRINKLER_INPUT_HEIGHT = 736
 NMS_THRESHOLD = 0.5
+ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
+ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -332,8 +334,19 @@ def postprocess_tokens(output, confidence_threshold):
     return detections
 
 
+def postprocess_head(output, confidence_threshold):
+    """Decode the raw head tensor of an end2end export, shaped [1, 4+nc, N] as xyxy boxes then class scores."""
+    pred = output[0][0].T
+    anchors, classes = np.nonzero(pred[:, 4:] > confidence_threshold)
+    rows = np.column_stack((pred[anchors, :4], pred[anchors, 4 + classes], classes))
+    rows = rows[np.argsort(-rows[:, 4], kind="stable")]
+    return postprocess_tokens([rows[None]], confidence_threshold)[:ONNX_END2END_TOPK]
+
+
 def decode_detections(runtime, prefix, output, confidence_threshold):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
+        if runtime.get(f"{prefix}_output"):
+            return postprocess_head(output, confidence_threshold)
         return postprocess(output, confidence_threshold)
     return postprocess_tokens(output, confidence_threshold)
 
@@ -845,7 +858,12 @@ def load_onnx_model(model_path):
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
     model = cv2.dnn.readNetFromONNX(str(model_path))
-    return model, None, None
+    # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
+    # models are read at their raw head and decode_detections does the top-k. The head's layer
+    # name is the "output" for ONNX models; None means run the whole network.
+    layers = model.getLayerNames()
+    head = ONNX_END2END_HEAD if any("TopK" in name for name in layers) and ONNX_END2END_HEAD in layers else None
+    return model, None, head
 
 
 def delete_model_path(model_path, debug_log_fn=None):
@@ -868,7 +886,8 @@ def run_model(runtime, prefix, image):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
         session = runtime[f"{prefix}_session"]
         session.setInput(image)
-        return [session.forward()]
+        head = runtime.get(f"{prefix}_output")
+        return [session.forward(head) if head else session.forward()]
 
     return [
         runtime[f"{prefix}_session"].predict(
@@ -1440,6 +1459,15 @@ def sprinkler_scanner_loop(
             if not runtime.get("ready"):
                 return
             if not sprinkler_detect_should_run(runtime):
+                time.sleep(max(interval, 0.05))
+                continue
+            # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
+            if apply_fn is None and not sprinkler_anchor_should_run(
+                runtime,
+                field_drift_compensation=anchor_kwargs["field_drift_compensation"],
+                use_sprinkler_model=anchor_kwargs["use_sprinkler_model"],
+                anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
+            ):
                 time.sleep(max(interval, 0.05))
                 continue
 
