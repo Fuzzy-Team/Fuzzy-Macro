@@ -374,7 +374,7 @@ def _token_metrics():
 
 
 def _leash_distance(x, y):
-    """Distance from the sprinkler with each axis scaled by the field's half size on that axis,
+    """Distance from the leash origin with each axis scaled by the field's half size on that axis,
     so the narrow side counts one-for-one and a long field lets the character roam along its length.
     Fields are rectangles, so the larger axis decides and the corners stay reachable.
     FIELD_DIMENSIONS is the (forward, right) half size."""
@@ -388,12 +388,39 @@ def _leash_distance(x, y):
     return max(abs(x) * narrow / right, abs(y) * narrow / forward)
 
 
+def _field_center(runtime):
+    """Field centre in the pattern frame, (right, up) tiles, or (0,0) when it is unknown.
+    Returning the old start origin on missing or malformed data keeps the old box exactly."""
+    if not FIELD_DRIFT_COMPENSATION:
+        return (0.0, 0.0)
+    dimensions = runtime.get("field_dimensions")
+    center = runtime.get("field_center")
+    if not (
+        isinstance(dimensions, (list, tuple))
+        and len(dimensions) >= 2
+        and isinstance(center, (list, tuple))
+        and len(center) >= 2
+    ):
+        return (0.0, 0.0)
+    forward = agc.coerce_float(dimensions[0], 0.0)
+    right = agc.coerce_float(dimensions[1], 0.0)
+    center_x = agc.coerce_float(center[0], float("nan"))
+    center_y = agc.coerce_float(center[1], float("nan"))
+    if forward <= 0 or right <= 0 or not all(
+        math.isfinite(value) for value in (forward, right, center_x, center_y)
+    ):
+        return (0.0, 0.0)
+    # Normalise -0.0 so the Center-start box keeps exactly the old zero origin.
+    return (center_x + 0.0, center_y + 0.0)
+
+
 def _find_best_token(runtime, detections):
     scan_time = time.time()
     metrics = _token_metrics()
     current_x = runtime["current_x"]
     current_y = runtime["current_y"]
-    current_dist = _leash_distance(current_x, current_y)
+    field_center_x, field_center_y = _field_center(runtime)
+    current_dist = _leash_distance(current_x - field_center_x, current_y - field_center_y)
     candidates = []
     visible_blooms = []
     rejected = []
@@ -434,7 +461,7 @@ def _find_best_token(runtime, detections):
             rejected.append({"name": token_name, "reason": "too_far", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
             continue
 
-        future_dist = _leash_distance(future_x, future_y)
+        future_dist = _leash_distance(future_x - field_center_x, future_y - field_center_y)
         # Walks run long under haste, so skip blooms the approach could carry off the field.
         # A field-bounded leash already holds back a fifth of the field for that.
         edge_margin = 0.0 if metrics["field_bounded"] else min(BLOOM_EDGE_MARGIN, 0.2 * metrics["hard_leash"])
@@ -734,7 +761,13 @@ def _execute_petal_orbit(runtime):
         _finish_petal_orbit(runtime)
         return True
 
+    field_center_x, field_center_y = _field_center(runtime)
     center = runtime.get("petal_orbit_center")
+    if isinstance(center, (tuple, list)) and len(center) == 2:
+        center_x = agc.coerce_float(center[0], float("nan"))
+        center_y = agc.coerce_float(center[1], float("nan"))
+        if math.isfinite(center_x) and math.isfinite(center_y):
+            center = (center_x - field_center_x, center_y - field_center_y)
     if not isinstance(center, (tuple, list)) or len(center) != 2:
         _finish_petal_orbit(runtime)
         return True
@@ -769,15 +802,16 @@ def _execute_petal_orbit(runtime):
         start = min(
             range(corners),
             key=lambda index: math.hypot(
-                points[index][0] - float(runtime.get("current_x", 0.0)),
-                points[index][1] - float(runtime.get("current_y", 0.0)),
+                points[index][0] + field_center_x - float(runtime.get("current_x", 0.0)),
+                points[index][1] + field_center_y - float(runtime.get("current_y", 0.0)),
             ),
         )
         for step in range(corners):
             if time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
                 break
             orbit_index = (start + step) % corners
-            target_x, target_y = points[orbit_index]
+            target_x = points[orbit_index][0] + field_center_x
+            target_y = points[orbit_index][1] + field_center_y
             move_x = target_x - float(runtime.get("current_x", 0.0))
             move_y = target_y - float(runtime.get("current_y", 0.0))
             if math.hypot(move_x, move_y) <= 0.001:
