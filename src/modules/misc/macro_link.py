@@ -417,11 +417,12 @@ class Hub:
 class Client:
     """One connection to a hub, reconnecting until stopped. on_message gets every hub message."""
 
-    def __init__(self, host, port, key, peer_id, name, status, on_message):
+    def __init__(self, host, port, key, peer_id, name, status, on_message, on_lost=None):
         self.host, self.port, self.key = host, port, key
         self.peer_id, self.name = peer_id, name
         self.status = status            # callable returning this machine's status dict
         self.on_message = on_message
+        self.on_lost = on_lost          # told when the link drops, so stale peers can go
         self.sock = None
         self.connected = False
         self.error = ""
@@ -506,6 +507,8 @@ class Client:
                     sock.close()
                 except OSError:
                     pass
+                if self.on_lost is not None:
+                    self.on_lost(self)
             self.stopped.wait(RECONNECT_EVERY)
 
 
@@ -575,8 +578,16 @@ class Node:
 
     def _connect(self, host, port, key):
         name = f"{socket.gethostname().split('.')[0]}"
-        self.client = Client(host, port, key, self.peer_id, name, self._status, self._from_hub)
+        self.client = Client(host, port, key, self.peer_id, name, self._status, self._from_hub,
+                             self._client_lost)
         self.client.start()
+
+    def _client_lost(self, client):
+        """A dropped link has no reachable peers, so Vic Hop must stop handing off to them."""
+        if self.client is not client or not self.peers:
+            return
+        self.peers = []
+        self._tell_macro({"t": "peers", "peers": []})
 
     def _shutdown(self):
         if self.client is not None:
