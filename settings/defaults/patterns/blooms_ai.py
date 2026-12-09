@@ -58,6 +58,7 @@ BLOOM_LABEL = "Bloom"
 PETAL_ORBIT_RADIUS = 3.5
 PETAL_ORBIT_DURATION = 5.0
 PETAL_ORBIT_CORNERS = 6
+PETAL_ORBIT_MIN_RADIUS = 1.0
 BLOOM_MAX_DISTANCE = 20.0
 BLOOM_EDGE_MARGIN = 1.0
 BLOOM_SETTLE_DISTANCE = 0.25
@@ -414,6 +415,22 @@ def _field_center(runtime):
     return (center_x + 0.0, center_y + 0.0)
 
 
+def _ring_contains(x, y, center_x, center_y, radius, corners):
+    """True when (x, y) is inside or on the regular polygon of the ring.
+    Cross products against each edge so a flower the ring passes through still counts;
+    a flower beyond a side does not."""
+    for index in range(corners):
+        angle = 2.0 * math.pi * index / corners
+        next_angle = 2.0 * math.pi * (index + 1) / corners
+        edge_x = radius * (math.cos(next_angle) - math.cos(angle))
+        edge_y = radius * (math.sin(next_angle) - math.sin(angle))
+        point_x = x - center_x - radius * math.cos(angle)
+        point_y = y - center_y - radius * math.sin(angle)
+        if edge_x * point_y - edge_y * point_x < -1e-9:
+            return False
+    return True
+
+
 def _find_best_token(runtime, detections):
     scan_time = time.time()
     metrics = _token_metrics()
@@ -739,6 +756,12 @@ def _start_petal_orbit(runtime):
         float(runtime.get("current_x", 0.0)),
         float(runtime.get("current_y", 0.0)),
     )
+    # Keep the flower's last position so the orbit can keep the clipped ring
+    # where a fitted one would no longer contain it.
+    runtime["petal_orbit_bloom"] = (
+        agc.coerce_float(active_bloom.get("future_x"), float("nan")),
+        agc.coerce_float(active_bloom.get("future_y"), float("nan")),
+    )
     runtime["petal_orbit_deadline"] = time.time() + PETAL_ORBIT_DURATION
     runtime["petal_orbit_index"] = None
     runtime["active_bloom"] = None
@@ -750,6 +773,7 @@ def _finish_petal_orbit(runtime):
     runtime["bloom_mode"] = "patrol"
     runtime["active_bloom"] = None
     runtime["petal_orbit_center"] = None
+    runtime["petal_orbit_bloom"] = None
     runtime["petal_orbit_deadline"] = 0.0
     runtime["petal_orbit_index"] = None
     agc.clear_locked_target(runtime)
@@ -783,13 +807,40 @@ def _execute_petal_orbit(runtime):
         max_x, max_y = max_radius * right / narrow, max_radius * forward / narrow
     except (TypeError, ValueError):
         max_x = max_y = None
+    # The flower's last known position decides whether a fitted ring still
+    # contains it; without that position the fit runs exactly as before.
+    bloom_x = bloom_y = None
+    bloom = runtime.get("petal_orbit_bloom")
+    if isinstance(bloom, (tuple, list)) and len(bloom) == 2:
+        raw_x = agc.coerce_float(bloom[0], float("nan"))
+        raw_y = agc.coerce_float(bloom[1], float("nan"))
+        if math.isfinite(raw_x) and math.isfinite(raw_y):
+            bloom_x, bloom_y = raw_x - field_center_x, raw_y - field_center_y
+
     corners = PETAL_ORBIT_CORNERS
+    # Fit the six corners inside the leash instead of clipping them onto it:
+    # shift the centre inward, and shrink only when the leash is narrower than
+    # the ring. Corners stay distinct because nothing is clipped. A leash too
+    # small for PETAL_ORBIT_MIN_RADIUS keeps the old radius and clip below.
+    radius = PETAL_ORBIT_RADIUS
+    orbit_x, orbit_y = float(center[0]), float(center[1])
+    if max_x is not None:
+        fit_radius = min(radius, max_x, max_y / math.sin(2.0 * math.pi / corners))
+        if fit_radius >= PETAL_ORBIT_MIN_RADIUS:
+            fit_y = fit_radius * math.sin(2.0 * math.pi / corners)
+            fitted_x = max(-(max_x - fit_radius), min(max_x - fit_radius, orbit_x))
+            fitted_y = max(-(max_y - fit_y), min(max_y - fit_y, orbit_y))
+            # In the leash corner triangles no in-leash ring can hold the flower,
+            # and the clipped ring still passes through it where the fitted one
+            # can sit over a tile away; keep the clipped ring there.
+            if bloom_x is None or _ring_contains(bloom_x, bloom_y, fitted_x, fitted_y, fit_radius, corners):
+                radius, orbit_x, orbit_y = fit_radius, fitted_x, fitted_y
     while time.time() < float(runtime.get("petal_orbit_deadline", 0.0)):
         points = []
         for index in range(corners):
             angle = 2.0 * math.pi * index / corners
-            point_x = float(center[0]) + PETAL_ORBIT_RADIUS * math.cos(angle)
-            point_y = float(center[1]) + PETAL_ORBIT_RADIUS * math.sin(angle)
+            point_x = orbit_x + radius * math.cos(angle)
+            point_y = orbit_y + radius * math.sin(angle)
             if max_x is not None:
                 point_x = max(-max_x, min(max_x, point_x))
                 point_y = max(-max_y, min(max_y, point_y))
@@ -806,6 +857,7 @@ def _execute_petal_orbit(runtime):
                 points[index][1] + field_center_y - float(runtime.get("current_y", 0.0)),
             ),
         )
+        executed = 0
         for step in range(corners):
             if time.time() >= float(runtime.get("petal_orbit_deadline", 0.0)):
                 break
@@ -814,8 +866,11 @@ def _execute_petal_orbit(runtime):
             target_y = points[orbit_index][1] + field_center_y
             move_x = target_x - float(runtime.get("current_x", 0.0))
             move_y = target_y - float(runtime.get("current_y", 0.0))
-            if math.hypot(move_x, move_y) <= 0.001:
+            # The planner drops a move whose diagonal and axial components are
+            # both under 0.01; skipping that corner keeps the sweep going.
+            if not agc.movement_segments(move_x, move_y, tcfbkey, afcfbkey, tclrkey, afclrkey):
                 continue
+            executed += 1
             runtime["petal_orbit_index"] = orbit_index
             _debug_log(
                 f"orbiting popped bloom corner={orbit_index + 1}/{corners} move=({move_x:.2f},{move_y:.2f})",
@@ -826,6 +881,9 @@ def _execute_petal_orbit(runtime):
                 _finish_petal_orbit(runtime)
                 return True
             _resync_anchor(runtime)
+        if executed == 0:
+            # Nothing in this lap is executable, so stop instead of spinning.
+            break
 
     _finish_petal_orbit(runtime)
     return True
@@ -1158,6 +1216,7 @@ def _initialise_runtime():
         "bloom_contact_last_move_time": 0.0,
         "bloom_contact_distance": 0.0,
         "petal_orbit_center": None,
+        "petal_orbit_bloom": None,
         "petal_orbit_deadline": 0.0,
         "petal_orbit_index": None,
         "annotate_recording_frame": _annotate_recording_frame,
