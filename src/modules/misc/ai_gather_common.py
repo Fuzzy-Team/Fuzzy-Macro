@@ -46,6 +46,7 @@ SPRINKLER_INPUT_WIDTH = 736
 SPRINKLER_INPUT_HEIGHT = 736
 NMS_THRESHOLD = 0.5
 ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
+ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -338,7 +339,8 @@ def postprocess_head(output, confidence_threshold):
     pred = output[0][0].T
     anchors, classes = np.nonzero(pred[:, 4:] > confidence_threshold)
     rows = np.column_stack((pred[anchors, :4], pred[anchors, 4 + classes], classes))
-    return postprocess_tokens([rows[None]], confidence_threshold)
+    rows = rows[np.argsort(-rows[:, 4], kind="stable")]
+    return postprocess_tokens([rows[None]], confidence_threshold)[:ONNX_END2END_TOPK]
 
 
 def decode_detections(runtime, prefix, output, confidence_threshold):
