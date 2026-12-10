@@ -508,14 +508,13 @@ class GatherMixin:
         pattern_blooms_ai_model = str(self.setdat.get("blooms_ai_model", "Standard"))
         pattern_pine_dupe_detection = str(fieldSetting.get("pine_dupe_detection", "Pixel"))
         aiPatternVariables = self.aiGatherPatternVariables(field, fieldSetting, isSproutGather)
-        # The pattern frame is camera-relative. A non-zero camera turn (45 degrees per press;
-        # eight presses are a full 360-degree turn) puts a non-centre start's field centre in
-        # the old frame; leave the centre unknown then so the bounds check is skipped and the
-        # leash is start-centred (the pre-patch behaviour).
-        pattern_field_center = aiPatternVariables.get("pattern_field_center")
-        if startingPatternYaw % 8 and isinstance(pattern_field_center, (list, tuple)) and any(
-            abs(float(value)) > 1e-9 for value in pattern_field_center
-        ):
+        # The pattern frame is camera-relative: the camera turn above rotates its axes, so a
+        # field centre measured before the turn is in the old frame and the off-field check
+        # would compare sprinkler detections against the wrong axes. Leave the centre unknown
+        # for any turned frame so that check is skipped and the leash stays start-centred (the
+        # pre-patch behaviour); a (0,0) centre gives the same leash either way. Unturned
+        # gathers keep the check.
+        if startingPatternYaw % 8:
             aiPatternVariables["pattern_field_center"] = None
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
