@@ -104,9 +104,10 @@ def paddleBounding(b):
 VISION_PROBE_TIMEOUT = 120
 
 # The worker abandoned by a timed-out probe in a process without the hang watchdog, if any. Only
-# that path sets it; the next probe clears it once it has finished. No lock guards it. The worker
-# never takes ocrLock and is a daemon, so it holds no lock and cannot keep the interpreter alive.
-# The macro process never sets it, so its reads stay exactly as before.
+# that path sets it; a read clears it once it has finished, and only if the reference is still that
+# worker, so a clear cannot erase a newer one. No lock guards it. The worker never takes ocrLock
+# and is a daemon, so it holds no lock and cannot keep the interpreter alive. The macro process
+# never sets it, so its reads stay exactly as before.
 _abandonedProbe = None
 
 def _refuseAbandonedProbe():
@@ -114,20 +115,23 @@ def _refuseAbandonedProbe():
 
     That worker's wait was bounded but its Vision call was not, so it can still be inside Vision
     when the read that started it returns; another Vision call now would run two at once, and this
-    process has no hang watchdog to end a read that Vision queues behind the wedged one. Raises the
-    same RuntimeError probeVision raises, and clears the reference once the worker has finished so
-    reads work again. Only a process without the hang watchdog ever sets it, so the macro process
-    never raises here.
+    process has no hang watchdog to end a read that Vision queues behind the wedged one. Raises a
+    RuntimeError of the same type as probeVision's timeout, with its own text, and clears the
+    reference once that worker has finished so reads work again. Only a process without the hang
+    watchdog ever sets it, so the macro process never raises here.
     """
     global _abandonedProbe
-    if _abandonedProbe is None:
+    worker = _abandonedProbe
+    if worker is None:
         return
-    if _abandonedProbe.is_alive():
+    if worker.is_alive():
         raise RuntimeError(
             "An earlier Apple Vision self-test is still running (it did not finish in "
-            f"{VISION_PROBE_TIMEOUT} seconds"
+            f"{VISION_PROBE_TIMEOUT} seconds)"
         )
-    _abandonedProbe = None
+    # Clear only the worker just checked: a probe may have set a new one while this read ran.
+    if _abandonedProbe is worker:
+        _abandonedProbe = None
 
 def probeVision():
     """Run accurateVisionWorks and wait at most VISION_PROBE_TIMEOUT seconds for it.
