@@ -1,4 +1,4 @@
-from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat
+from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, hang_watchdog_started
 from modules.screen.screenshot import mssScreenshot, mw, mh
 import numpy as np
 import platform
@@ -92,52 +92,79 @@ def paddleBounding(b):
     return ([x1,y1],[x2,y1],[x2,y2],[x1,y2])
 
 # The self-test runs on a daemon thread so the WAIT is bounded: worker.join waits at most this
-# many seconds, then the timeout path calls hang_exit with a reason. The Vision call itself is not
-# cancelled and may keep running in that thread. A first accurate read after a reboot measured 47 s
-# on one Mac.
+# many seconds. In the macro process a probe that does not finish falls back to fast mode; the
+# Vision call itself is not cancelled and may keep running, so the next fast read can start a
+# second Vision call while the abandoned accurate one is still inside Vision. Whether Vision
+# serialises them is unverified; see probeVision. Without the hang watchdog a timeout raises
+# instead, so a report process fails the read. The worker that timed out there is remembered, and
+# while it is still running every read in that process fails at once: probeVision before starting
+# a thread, lockedOcrMac before and after taking the lock. A read that arrives during that probe's
+# 120 s wait blocks on _engineLoadLock or ocrLock until it ends, then fails (see _abandonedProbe).
+# A first accurate read after a reboot measured 47 s on one Mac.
 VISION_PROBE_TIMEOUT = 120
 
-# The timed-out worker, if any. Only the timeout path stores a worker here; a later probe clears
-# it once that worker has finished. No lock guards _stuckVisionWorker itself.
-_stuckVisionWorker = None
+# The worker abandoned by a timed-out probe in a process without the hang watchdog, if any. Only
+# that path sets it; a read clears it once it has finished, and only if the reference is still that
+# worker, so a clear cannot erase a newer one. No lock guards it. The worker never takes ocrLock
+# and is a daemon, so it holds no lock and cannot keep the interpreter alive. The macro process
+# never sets it, so its reads stay exactly as before.
+_abandonedProbe = None
 
-class VisionProbeTimeout(RuntimeError):
-    """Raised when hang_exit returns, either because this self-test timed out or because an
-    earlier timed-out self-test is still running."""
-    pass
-
-def _refuseWhileProbeStuck():
-    """Refuse a Vision read while an earlier self-test that timed out is still running.
+def _refuseAbandonedProbe():
+    """Refuse a read while the worker a timed-out probe abandoned in this process is still running.
 
     That worker's wait was bounded but its Vision call was not, so it can still be inside Vision
-    when the read that started it returns. Starting another Vision call now would run two at once.
-    Calls hang_exit with the reason and raises VisionProbeTimeout when hang_exit returns.
+    when the read that started it returns; another Vision call now would run two at once, and this
+    process has no hang watchdog to end a read that Vision queues behind the wedged one. Raises a
+    RuntimeError of the same type as probeVision's timeout, with its own text, and clears the
+    reference once that worker has finished so reads work again. Only a process without the hang
+    watchdog ever sets it, so the macro process never raises here.
     """
-    stuck = _stuckVisionWorker
-    if stuck is not None and stuck.is_alive():
-        guardReason = (
+    global _abandonedProbe
+    worker = _abandonedProbe
+    if worker is None:
+        return
+    if worker.is_alive():
+        raise RuntimeError(
             "An earlier Apple Vision self-test is still running (it did not finish in "
             f"{VISION_PROBE_TIMEOUT} seconds)"
         )
-        hang_exit(guardReason)
-        raise VisionProbeTimeout(guardReason)
+    # Clear only the worker just checked: a probe may have set a new one while this read ran.
+    if _abandonedProbe is worker:
+        _abandonedProbe = None
 
 def probeVision():
     """Run accurateVisionWorks and wait at most VISION_PROBE_TIMEOUT seconds for it.
 
     The wait is bounded, not the Vision call: a probe that did not finish is abandoned on its
-    daemon thread and may keep running. On timeout hang_exit is called with a reason. If hang_exit
-    returns (it does nothing when no hang file is open), raise instead of continuing: a fallback
-    would hide that the self-test did not finish.
+    daemon thread and may keep running. In the macro process, where the hang watchdog was started,
+    a timeout falls back to fast mode, the same outcome as a probe that returns a failed read.
+    In a process without that watchdog (the GUI or the Discord bot) it raises instead: a fallback
+    there would start a second Vision call that nothing could bound if Vision queues it behind the
+    wedged one. What the callers do with that exception differs: the GUI Stop report (final.py)
+    and the Discord /session report catch it and continue with the saved buff values;
+    /hourlyreport has no saved-value fallback, so hourly.py lets it reach the command handler in
+    discordBot.py, which replies with an error after the wait. While that abandoned worker is
+    still running, a further probe fails at once, and so does any read through lockedOcrMac,
+    instead of starting another Vision call; a read that arrives during that probe's 120 s wait
+    blocks on _engineLoadLock (or on ocrLock with a loaded engine) until it ends.
 
-    The worker is a daemon, so it cannot block interpreter exit, and it never takes ocrLock. A call
-    that did not finish may still be running. Only a worker that timed out is remembered; if
-    hang_exit returns, a later probe made while that worker is still running calls hang_exit again
-    and raises VisionProbeTimeout without starting another thread.
+    Where Vision is the engine, the probe runs on the first OCR read of the process. During a
+    rejoin that read can be the join-error check or the home-screen check; the reported crash came
+    from the home-screen check. A hang there exited the macro, and the GUI restarted it, repeating
+    the cycle up to five automatic restarts in a row before app.py stops restarting it.
+
+    The worker is a daemon, so it cannot block interpreter exit, and it never takes ocrLock. It
+    holds no shared OCR object either: each read builds its own ocrmac.OCR, so Python does not
+    serialise the next fast read behind the abandoned call. Vision itself may: the fallback starts
+    a second Vision call while the first is still inside Vision, which is exactly the overlap the
+    old stuck-probe guard refused, so two Vision calls can be in flight at once on this path.
+    Whether Vision queues the fast call behind the wedged one is unverified. If it does, the fast
+    read blocks inside Vision, and only the 180 s hang watchdog, not this function, ends the
+    process; that watchdog exists only in the macro process.
     """
-    global _stuckVisionWorker
-    _refuseWhileProbeStuck()
-    _stuckVisionWorker = None
+    global _abandonedProbe
+    _refuseAbandonedProbe()
     outcome = {}
     def runProbe():
         try:
@@ -154,10 +181,17 @@ def probeVision():
     worker.start()
     worker.join(VISION_PROBE_TIMEOUT)
     if worker.is_alive():
-        _stuckVisionWorker = worker
         reason = f"Apple Vision self-test did not finish in {VISION_PROBE_TIMEOUT} seconds"
-        hang_exit(reason)
-        raise VisionProbeTimeout(reason)
+        if not hang_watchdog_started():
+            # A fallback here would start a second Vision call, and this process has no watchdog
+            # to end the read if Vision queues it behind the abandoned one. Fail the read after
+            # the bounded wait instead: the GUI Stop report and Discord /session keep their saved
+            # values, and /hourlyreport replies with an error. Remember the worker so a further
+            # read fails at once while it is still alive.
+            _abandonedProbe = worker
+            raise RuntimeError(reason)
+        print(reason + "; using Vision fast mode")
+        return False
     if "error" in outcome:
         raise outcome["error"]
     if "result" not in outcome:
@@ -238,11 +272,18 @@ def ocrRead(img):
 ocrLock = threading.Lock()
 
 def lockedOcrMac(img):
-    """Vision runs one call at a time and can hang from any thread. If a call never returns, the
-    next read gives up waiting after VISION_PROBE_TIMEOUT plus a margin and calls hang_exit
-    (controls/sleep.py), which exits the process only where the hang watchdog was started; where
-    it was not, the read waits for the lock with no timeout."""
-    _refuseWhileProbeStuck()
+    """Within one process, Vision is called from one thread at a time while the engine is accurate,
+    and can hang from any thread; the GUI, the Discord bot and the macro process each have their
+    own lock. A read is refused at once while a worker abandoned by a timed-out probe in this
+    process is still running, before waiting for the lock and again once it holds it (see
+    _abandonedProbe); only a process without the hang watchdog ever sets that, so the macro process
+    never raises here. After a probe timeout in the macro process an abandoned accurate call may
+    still be inside Vision when the first fast read starts, so that read can be the second Vision
+    call in flight; see probeVision. If a call never returns, the next read gives up waiting after
+    VISION_PROBE_TIMEOUT plus a margin and calls hang_exit (controls/sleep.py), which exits the
+    process only where the hang watchdog was started; where it was not, the read waits for the
+    lock with no timeout."""
+    _refuseAbandonedProbe()
     # This wait is longer than VISION_PROBE_TIMEOUT, the longest a probe's join can last.
     lockWait = VISION_PROBE_TIMEOUT + 30
     if not ocrLock.acquire(timeout=lockWait):
@@ -251,7 +292,7 @@ def lockedOcrMac(img):
     try:
         # A read that queued on ocrLock before a probe timed out passed the check above, so the
         # check is repeated here, once this read holds the lock.
-        _refuseWhileProbeStuck()
+        _refuseAbandonedProbe()
         return ocrMac_(img)
     finally:
         ocrLock.release()
