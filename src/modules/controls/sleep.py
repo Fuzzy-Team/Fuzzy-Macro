@@ -101,6 +101,10 @@ def start_hang_watchdog(path):
     _hangFile = open(path, "w")
     _hangThread = threading.get_ident()
 
+def hang_watchdog_started():
+    """True only in the process where start_hang_watchdog() has run."""
+    return _hangFile is not None
+
 def heartbeat(anyThread=False):
     """Push the hang deadline back. Re-arms the timer at most once a second."""
     global _lastBeat
