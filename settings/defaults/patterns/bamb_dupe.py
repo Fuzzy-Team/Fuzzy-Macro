@@ -1,4 +1,5 @@
 # BambDupe
+# Original pattern by EliTheLegoGuy
 # Width is the source's reps; size and inverted movement keys are not used.
 
 def move(distance, *keys):

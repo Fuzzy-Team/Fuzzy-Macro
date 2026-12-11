@@ -2,6 +2,7 @@
 # gather cycle with its state in globals; where the original ran a buff-watcher loop and a
 # target-finder loop, each cycle does both checks instead. The decision table, timers,
 # colours and X-Flame spin follow the original pattern.
+# Original pattern by EliTheLegoGuy
 # Timer lengths come from Windows timing and are unverified on macOS.
 import math
 import time
