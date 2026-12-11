@@ -301,7 +301,11 @@ def _annotate_recording_frame(runtime, frame):
 
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
+    # Revision and walk state are read before the frame is requested: a walk that
+    # starts or ends while the frame is awaited must discard the scan, while a
+    # sprinkler anchor correction (which moves the tracked pose, not the camera) must not.
     movement_revision = int(runtime.get("movement_revision", 0))
+    scan_movement_active = bool(runtime.get("movement_active"))
     detection_start = time.time()
     screenshot_start = time.time()
     frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
@@ -341,6 +345,10 @@ def _scan_tokens_once(runtime):
     if agc.scan_stopped(stop_event):
         return detections, None
     scoring_start = time.time()
+    previous_candidate_count = runtime.get("last_candidate_count", 0)
+    previous_rejected_tokens = runtime.get("last_rejected_tokens", [])
+    # Scoring reads the live pose, as on base; the anchor retry updates that pose
+    # before it re-scores, so the second call sees the correction.
     target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
     scoring_elapsed = time.time() - scoring_start
     total_elapsed = time.time() - detection_start
@@ -352,7 +360,19 @@ def _scan_tokens_once(runtime):
     _record_debug_frame(runtime, frame, detections, target)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, _bloom_detections(detections), target, LABELS_BLOOMS, IGNORED_TOKENS)
 
+    # Discard only scans a walk touched: one already running when the scan started,
+    # one running at publish, or one whose revision changed. An anchor correction
+    # moves the tracked pose without moving the camera, so the frame stays valid.
+    if not idle_patrol and (
+        scan_movement_active
+        or runtime.get("movement_active")
+        or int(runtime.get("movement_revision", 0)) != movement_revision
+    ):
+        scan_stale = True
+
     if scan_stale:
+        runtime["last_candidate_count"] = previous_candidate_count
+        runtime["last_rejected_tokens"] = previous_rejected_tokens
         runtime["latest_bloom_candidates"] = []
         return runtime.get("latest_detections", []), runtime.get("latest_target")
 
