@@ -292,8 +292,9 @@ class PlanterMixin:
                     if growthBarSightings >= 2:
                         placedPlanter = True
                         break
-                # Once the bar has been seen the next pass confirms it, so skip the slower text read.
-                if growthBarSightings == 0:
+                # While the bar is showing the next pass confirms it, so skip the slower text read.
+                # A bar that isn't showing falls back to the text, even after an earlier sighting.
+                else:
                     readStart = time.time()
                     messageFound = hasPlanterCountMessage(self.readBlueText(), planter, "-\u2013\u2014\u2212")
                     # Time spent reading text doesn't count against the 6 s wait
