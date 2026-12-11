@@ -987,7 +987,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'auto_update_check_disabled': False,
  'webhook_time_format': 24,
  'discord_rich_presence': False,
- 'hourly_report_embed_text': True}
+ 'hourly_report_embed_text': True,
+ 'hourly_report_card_layout': True}
 
 for _objective in gather_objective_types(load_quest_catalog()):
     for _key, _value in {"field": "auto", "pattern": "auto", "mins": 0,

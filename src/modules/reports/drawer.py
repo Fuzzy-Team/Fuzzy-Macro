@@ -13,6 +13,7 @@ from modules.reports.buffs import (
     MAX_UPTIME_BUFF_OPTIONS,
     normalizeHourlyBuffSelection,
 )
+from modules.reports.card_layout import CardLayoutMixin
 from modules.reports.theme import DEFAULT_THEME, THEMES
 
 
@@ -32,8 +33,14 @@ def _loadIcon(path, size, resample=None):
     return icon.copy() if icon is not None else None
 
 
-class HourlyReportDrawer:
-    def __init__(self, time_format=24, theme=DEFAULT_THEME):
+class HourlyReportDrawer(CardLayoutMixin):
+    nectarNames = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
+    # position of each nectar (in display order) in the nectar levels the buff detector reads
+    nectarOrder = [0, 2, 4, 3, 1]
+    nectarColors = [(126, 158, 179), (147, 125, 179), (179, 152, 167), (120, 179, 117), (179, 89, 81)]
+
+    def __init__(self, time_format=24, theme=DEFAULT_THEME, cardLayout=True):
+        self.cardLayout = cardLayout
         t = THEMES.get(theme, THEMES[DEFAULT_THEME])
         self.backgroundColor = t["bg"]
         self.sideBarBackground = t["sidebar_bg"]
@@ -144,13 +151,16 @@ class HourlyReportDrawer:
                 tick = 45 if i % 10 == 0 else 25
                 self.draw.line((gx, y + h + 20, gx, y + h + 20 + tick), fill=self.graphTickColor, width=3)
 
-    def _timeLabels(self, count=7):
-        labels = []
+    def _hourBase(self):
         now = datetime.now()
         # a report sent in the first minute of an hour covers the hour that just ended
         if now.minute == 0:
             now -= timedelta(hours=1)
-        base = now.replace(minute=0, second=0, microsecond=0)
+        return now.replace(minute=0, second=0, microsecond=0)
+
+    def _timeLabels(self, count=7):
+        labels = []
+        base = self._hourBase()
         for i in range(count):
             minute = i * 10
             t = base.replace(hour=(base.hour + (minute // 60)) % 24, minute=minute % 60)
@@ -274,6 +284,44 @@ class HourlyReportDrawer:
                 return val
         return 0
 
+    def _hourlyBuffValue(self, key, hourlyBuffList, buffQuantity, uptimeBuffsValues):
+        idx = hourlyBuffList.index(key) if key in hourlyBuffList else -1
+        value = buffQuantity[idx] if 0 <= idx < len(buffQuantity) else 0
+        return value or self._currentBuffValue(uptimeBuffsValues, key)
+
+    def _nectarLevels(self, nectarQuantity):
+        return [int(nectarQuantity[i] if i < len(nectarQuantity) and nectarQuantity[i] else 0) for i in self.nectarOrder]
+
+    def _activePlanters(self, planterData):
+        """(planter, field, seconds until harvest) for each placed planter."""
+        planters = []
+        if planterData:
+            for i, name in enumerate(planterData.get("planters", [])[:3]):
+                if name:
+                    fields = planterData.get("fields", [])
+                    harvestTimes = planterData.get("harvestTimes", [])
+                    planters.append((name, fields[i] if i < len(fields) else "", (harvestTimes[i] if i < len(harvestTimes) else 0) - time.time()))
+        return planters
+
+    def _activityRows(self, source, fallback=None):
+        fallback = source if fallback is None else fallback
+        get = lambda key: source.get(key, fallback.get(key, 0))
+        return [
+            {"label": "Gather", "seconds": get("gathering_time"), "color": self.gatherColor},
+            {"label": "Convert", "seconds": get("converting_time"), "color": self.convertColor},
+            {"label": "Other", "seconds": get("bug_run_time") + get("misc_time"), "color": self.otherColor},
+        ]
+
+    def _statsRows(self, hourlyReportStats, sessionSource, planterData):
+        return {
+            "bosses": sessionSource.get("total_bosses", sessionSource.get("bosses", hourlyReportStats.get("bosses", 0))),
+            "bugs": sessionSource.get("total_bugs", sessionSource.get("bugs", hourlyReportStats.get("bugs", 0))),
+            "vicious_bees": sessionSource.get("total_vicious_bees", sessionSource.get("vicious_bees", hourlyReportStats.get("vicious_bees", 0))),
+            "quests_completed": sessionSource.get("total_quests", sessionSource.get("quests_completed", hourlyReportStats.get("quests_completed", 0))),
+            "planters": len([p for p in planterData.get("planters", []) if p]) if planterData else 0,
+            "disconnects": sessionSource.get("total_disconnects", sessionSource.get("disconnects", hourlyReportStats.get("disconnects", 0))),
+        }
+
     def _drawLegacyBuffsCard(self, region, buffQuantity, hourlyBuffList, nectarQuantity, uptimeBuffsValues):
         self._drawPanel(region, "BUFFS")
         x, y, w, _ = region
@@ -287,23 +335,18 @@ class HourlyReportDrawer:
             img = _loadIcon(f"{self.assetPath}/{asset}.png", (iconSize, iconSize))
             if img is not None:
                 self.canvas.paste(img, (int(iconX), iconY), img)
-            value = buffQuantity[i] if i < len(buffQuantity) else 0
-            if not value:
-                value = self._currentBuffValue(uptimeBuffsValues, key)
+            value = self._hourlyBuffValue(key, iconKeys, buffQuantity, uptimeBuffsValues)
             txt = f"x{value}" if value else "x0"
             font = self.getFont("bold", 72)
             bbox = self.draw.textbbox((0, 0), txt, font=font, stroke_width=5)
             self.draw.text((iconX + iconSize - 10 - (bbox[2] - bbox[0]), iconY + int(iconSize * 0.6)), txt, font=font, fill=self.bodyColor, stroke_width=5, stroke_fill=(0, 0, 0))
 
-        nectarNames = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
-        nectarOrder = [0, 2, 4, 3, 1]
-        nectarColors = [(126, 158, 179), (147, 125, 179), (179, 152, 167), (120, 179, 117), (179, 89, 81)]
-        for i, name in enumerate(nectarNames):
-            dataIndex = nectarOrder[i]
-            value = int(nectarQuantity[dataIndex] if dataIndex < len(nectarQuantity) and nectarQuantity[dataIndex] else 0)
+        nectarLevels = self._nectarLevels(nectarQuantity)
+        for i, name in enumerate(self.nectarNames):
+            value = nectarLevels[i]
             cx = int(x + 150 + i * ((w - 100 - 200) / 4))
             cy = y + 510
-            color = nectarColors[i]
+            color = self.nectarColors[i]
             self.draw.arc((cx - 100, cy - 100, cx + 100, cy + 100), -90, -90 + value / 100 * 360, fill=color, width=32)
             self.draw.arc((cx - 100, cy - 100, cx + 100, cy + 100), -90 + value / 100 * 360, 270, fill=tuple(int(c * .3) for c in color), width=32)
             font = self.getFont("bold", 54)
@@ -318,17 +361,7 @@ class HourlyReportDrawer:
     def _drawLegacyPlantersCard(self, region, planterData):
         self._drawPanel(region, "PLANTERS")
         x, y, w, _ = region
-        names = []
-        fields = []
-        times = []
-        if planterData:
-            plantedFields = planterData.get("fields", [])
-            harvestTimes = planterData.get("harvestTimes", [])
-            for i, name in enumerate(planterData.get("planters", [])[:3]):
-                if name:
-                    names.append(name)
-                    fields.append(plantedFields[i] if i < len(plantedFields) else "")
-                    times.append((harvestTimes[i] if i < len(harvestTimes) else 0) - time.time())
+        names, fields, times = ([list(col) for col in zip(*self._activePlanters(planterData))] or [[], [], []])
         if not names:
             names, fields, times = ["unknown", "unknown", "unknown"], ["None", "None", "None"], [0, 0, 0]
         slot = w / 3
@@ -428,6 +461,11 @@ class HourlyReportDrawer:
                                honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
                                uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None,
                                configuredHourlyBuffs=None, sessionStats=None, itemMonitorData=None):
+        if self.cardLayout:
+            return self._drawCardReport(reportTitle, hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
+                                        honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
+                                        uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs,
+                                        configuredHourlyBuffs, sessionStats)
         self.canvasW = 6000
         self.canvasSize = (6000, 5800)
         self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
@@ -472,17 +510,9 @@ class HourlyReportDrawer:
         self._drawUptimeRows(regions["buffs"], uptimeList, uptimeBuffsValues, buffGatherIntervals, reportTitle, timeLabels)
 
         totalBreakdown = max(1, sessionTime)
-        hourRows = [
-            {"label": "Gather", "seconds": hourlyReportStats.get("gathering_time", 0), "color": self.gatherColor},
-            {"label": "Convert", "seconds": hourlyReportStats.get("converting_time", 0), "color": self.convertColor},
-            {"label": "Other", "seconds": hourlyReportStats.get("bug_run_time", 0) + hourlyReportStats.get("misc_time", 0), "color": self.otherColor},
-        ]
+        hourRows = self._activityRows(hourlyReportStats)
         sessionSource = sessionStats or {}
-        sessionRows = [
-            {"label": "Gather", "seconds": sessionSource.get("gathering_time", hourlyReportStats.get("gathering_time", 0)), "color": self.gatherColor},
-            {"label": "Convert", "seconds": sessionSource.get("converting_time", hourlyReportStats.get("converting_time", 0)), "color": self.convertColor},
-            {"label": "Other", "seconds": sessionSource.get("bug_run_time", hourlyReportStats.get("bug_run_time", 0)) + sessionSource.get("misc_time", hourlyReportStats.get("misc_time", 0)), "color": self.otherColor},
-        ]
+        sessionRows = self._activityRows(sessionSource, hourlyReportStats)
         startHoney = sessionSource["start_honey"] if "start_honey" in sessionSource else hourlyReportStats.get("start_honey", 0)
         sessionHoneyGraphData = onlyValidHourlyHoney or [0]
         sessionHoneyGraphLabels = timeLabels
@@ -541,15 +571,7 @@ class HourlyReportDrawer:
         hourlyBuffList = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
         self._drawLegacyBuffsCard(statRegions["buffs"], buffQuantity, hourlyBuffList, nectarQuantity, uptimeBuffsValues)
         self._drawLegacyPlantersCard(statRegions["planters"], planterData)
-        statsRows = {
-            "bosses": sessionSource.get("total_bosses", sessionSource.get("bosses", hourlyReportStats.get("bosses", 0))),
-            "bugs": sessionSource.get("total_bugs", sessionSource.get("bugs", hourlyReportStats.get("bugs", 0))),
-            "vicious_bees": sessionSource.get("total_vicious_bees", sessionSource.get("vicious_bees", hourlyReportStats.get("vicious_bees", 0))),
-            "quests_completed": sessionSource.get("total_quests", sessionSource.get("quests_completed", hourlyReportStats.get("quests_completed", 0))),
-            "planters": len([p for p in planterData.get("planters", []) if p]) if planterData else 0,
-            "disconnects": sessionSource.get("total_disconnects", sessionSource.get("disconnects", hourlyReportStats.get("disconnects", 0))),
-        }
-        self._drawLegacyStatsCard(statRegions["stats"], statsRows)
+        self._drawLegacyStatsCard(statRegions["stats"], self._statsRows(hourlyReportStats, sessionSource, planterData))
         self._drawLegacyInfoCard(statRegions["info"], reportTitle, sessionTime)
         return self.canvas
 

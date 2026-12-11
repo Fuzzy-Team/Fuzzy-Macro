@@ -484,9 +484,10 @@ class HourlyReport():
         displayBuffQuantity = [detectedBuffByKey.get(key, 0) for key in hourly_buffs]
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
+        card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
         # the Custom theme keeps its name while its colours change, so compare the colours too
-        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format:
-            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
+        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
+            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
 
