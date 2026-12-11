@@ -12,6 +12,10 @@ from modules.macro.game_data import (
 from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
 
 
+#switched off and hidden until the planter routes land reliably; a saved setting is ignored
+FAST_PLANTER_PATHS = False
+
+
 class NavigationMixin:
     #run a path. Choose automater over python if it exists
     #file must exist: if set to False, will not attempt to run the file if it doesnt exist
@@ -114,7 +118,7 @@ class NavigationMixin:
     #paths/field_to_field/<from>/<to>.py starts at the center of <from> facing north and ends like cannon_to_field/<to>.py
     #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
     def directPath(self, field, start=None):
-        if not self.setdat.get("planters_fast_paths", True):
+        if not FAST_PLANTER_PATHS:
             return None
         if start is None:
             if not self.location.startswith("planter "):
