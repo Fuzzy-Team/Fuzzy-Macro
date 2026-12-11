@@ -20,8 +20,8 @@ def loadOcrEngine():
     """Load the OCR backend on the first read instead of at import.
 
     Every macro module imports this module, but only a few tasks read text.
-    Loading ocrmac/Vision (or easyocr) and running the startup Vision probe
-    here keeps those frameworks out of the macro's import path.
+    Loading ocrmac/Vision (or the ONNX text models, or easyocr) and running the
+    startup Vision probe here keeps those frameworks out of the macro's import path.
     """
     global ocrLib, ocrmac, easyocrReader, visionLevel, useLangPref, _ocrDispatch, _engineLoaded
     if _engineLoaded:
@@ -41,6 +41,20 @@ def loadOcrEngine():
                 lib = "ocrmac"
             except:
                 pass
+
+        # Windows reads text with the ONNX text models, downloading them on first use. Older
+        # Macs use easyocr, and so does Windows until the installer has set up onnxruntime.
+        if lib is None:
+            from modules.misc.modelManager import onnx_text_reading
+            if onnx_text_reading():
+                from modules.screen import onnx_ocr
+                try:
+                    onnx_ocr.load()
+                    lib = "onnx"
+                    print("Text reading: ONNX models")
+                except ImportError as e:
+                    # onnxruntime is installed but its DLLs can't load (no Visual C++ runtime)
+                    print(f"Text reading: onnxruntime could not load ({e}); using easyocr")
 
         if lib is None:
             try:
@@ -80,6 +94,9 @@ def loadOcrEngine():
             visionLevel = "accurate" if probeVision() else "fast"
             print(f"Text reading: Vision {visionLevel} mode")
             _ocrDispatch = lockedOcrMac
+        elif lib == "onnx":
+            visionLevel = "accurate"
+            _ocrDispatch = ocrOnnx
         else:
             visionLevel = "accurate"
             _ocrDispatch = ocrEasy
@@ -245,6 +262,10 @@ def ocrMac_(img):
     #convert it to the paddleocr format used across the macro
     #[ ([x1,y1],[x2,y1],[x2,y2],[x1,y2]), (text, confidence) ]
     return [ [paddleBounding(x[2]),(x[0],x[1]) ] for x in result]
+
+def ocrOnnx(img):
+    from modules.screen import onnx_ocr
+    return [[box, (text, confidence)] for box, text, confidence in onnx_ocr.readText(img)]
 
 def ocrEasy(img):
     img = np.asarray(img)
