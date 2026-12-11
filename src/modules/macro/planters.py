@@ -47,7 +47,7 @@ class PlanterMixin:
             return False
         #still standing at the last planter: walk straight to this field when there is a path for the pair
         direct = self.directPath(field)
-        if not direct and not self.travelViaCannon("Planters"):
+        if not direct and not self.travelToField(field, "Planters"):
             return False
         if is_stopped():
             return False

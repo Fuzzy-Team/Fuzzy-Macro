@@ -14,7 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -1749,7 +1749,7 @@ class QuestMixin:
             if questGiver == "mother bear":
                 if not self.reset(convert=False):
                     return False
-            elif not self.travelViaCannon(questGiver.title()):
+            elif not self.travelToField(fieldTripFields.get(questGiver, ""), questGiver.title()):
                 return False
             if is_stopped():
                 return False

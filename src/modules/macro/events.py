@@ -438,7 +438,7 @@ class EventDetectionMixin:
         self.tapTriedAt[field] = time.time()
         self.set_task_status(f"travelling_{field}", activity="travelling", field=field)
         # The star can run out on the way (a rejoin clears it), and then there's nothing to tap
-        if not self.travelViaCannon("Tapping") or not self.goToField(field) or not self.stampTap(field):
+        if not self.travelToField(field, "Tapping") or not self.goToField(field) or not self.stampTap(field):
             return False
         self.useHotbar(tapping=True)
         self.logger.webhook("", f"Tapped {field.title()}", "light blue", route_category="gathering")

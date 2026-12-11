@@ -104,6 +104,13 @@ class ViciousMixin:
             self.viciousResetCamera()
 
 
+    #from the hive: walk to the ramp, or take the cannon without hopping servers if it fails
+    def viciousTravel(self, field):
+        if self.walksToField(field):
+            self.walkToRamp()
+            return True
+        return self.cannon(allowHiveResync=False, allowRejoin=False)
+
     def viciousResetCamera(self):
         """Restore the pitch expected by hive reset and normal travel."""
         for _ in range(10):
@@ -122,7 +129,7 @@ class ViciousMixin:
         self.set_task_status("stinger_hunt", activity=field.title())
         # cannon(allowRejoin=False): a failed cannon must not hop to another server.
         self.viciousResetCamera()
-        if not (self.reset(convert=False) and self.cannon(allowHiveResync=False, allowRejoin=False)):
+        if not (self.reset(convert=False) and self.viciousTravel(field)):
             self.logger.webhook("Vic Hop", f"Could not return to {field.title()} after dying, ending the hunt", "orange", "screen", ping_category="ping_vicious_bee")
             return False
         if not self.goToField(field, "north"):
@@ -163,7 +170,7 @@ class ViciousMixin:
         self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
         self.ensure_shift_lock_off(reason="Travel to announced Vicious Bee")
         self.viciousResetCamera()
-        if not self.reset(convert=False) or not self.cannon(allowHiveResync=False, allowRejoin=False):
+        if not self.reset(convert=False) or not self.viciousTravel(field):
             return False
         if not self.goToField(field, "north"):
             return False

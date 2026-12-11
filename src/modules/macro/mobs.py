@@ -356,7 +356,7 @@ class MobMixin:
                 if is_stopped():
                     self.clear_task_status()
                     return
-                if not self.travelViaCannon(f"{mobName.title()}"):
+                if not self.travelToField(field, f"{mobName.title()}"):
                     self.clear_task_status()
                     return
                 if is_stopped():
@@ -550,7 +550,9 @@ class MobMixin:
             for _ in range(3):
                 if is_stopped():
                     return False
-                if not self.cannon():
+                if self.walksToField("stump"):
+                    self.walkToRamp()
+                elif not self.cannon():
                     return False
                 self.logger.webhook("", "Travelling: Stump Snail", "light blue")
                 self.goToField("stump")
@@ -684,7 +686,7 @@ class MobMixin:
             self.reset(convert=False)
             if is_stopped():
                 return False
-            if self.travelViaCannon("Stump Snail side task", resetIfAway=False):
+            if self.travelToField("pine tree", "Stump Snail side task", resetIfAway=False):
                 self.goToField("pine tree")
                 if is_stopped():
                     return False
@@ -853,7 +855,7 @@ class MobMixin:
         st = time.time()
         try:
             for attempt in range(2):
-                if not self.travelViaCannon("Coconut Crab"):
+                if not self.travelToField("coconut", "Coconut Crab"):
                     self.bossStatus = "travel_failed"
                     self.clear_task_status()
                     return
@@ -934,7 +936,7 @@ class MobMixin:
     def kingBeetle(self):
         st = time.time()
         for attempt in range(2):
-            if not self.travelViaCannon("King Beetle"):
+            if not self.travelToField("blue flower", "King Beetle"):
                 return
             self.logger.webhook("","Travelling: King Beetle","light blue")
             self.goToField("blue_flower")
@@ -1010,7 +1012,7 @@ class MobMixin:
     def tunnelBear(self):
         st = time.time()
         for attempt in range(2):
-            if not self.travelViaCannon("Tunnel Bear"):
+            if not self.travelToField("pineapple", "Tunnel Bear"):
                 return
             self.logger.webhook("","Travelling: Tunnel Bear","light blue")
             self.goToField("pineapple")
