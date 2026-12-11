@@ -108,7 +108,7 @@ class ViciousMixin:
     def viciousTravel(self, field):
         if self.walksToField(field):
             self.walkToRamp()
-            return True
+            return not is_stopped()
         return self.cannon(allowHiveResync=False, allowRejoin=False)
 
     def viciousResetCamera(self):

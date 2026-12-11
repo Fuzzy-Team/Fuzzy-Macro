@@ -213,7 +213,7 @@ class NavigationMixin:
             if not self.reset(convert=convertOnReset):
                 return False
         self.walkToRamp()
-        return True
+        return not is_stopped()
 
     #walk from the hive to the foot of the ramp (distances in tiles)
     def walkToRamp(self):
