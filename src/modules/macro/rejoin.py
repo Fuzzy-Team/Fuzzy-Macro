@@ -349,15 +349,14 @@ class RejoinMixin:
         keyboard.releaseMovement()
 
         # Loading the text engine can take most of a minute: Apple Vision runs its
-        # self-test on the first read and waits up to 120 seconds for it, Windows may
-        # download its text models, and EasyOCR builds its models on older Macs. Done
-        # here, before Roblox is closed and before the load timeout starts. Left to the
-        # join loop's first read, it uses up the load time limit and the loading screen
-        # passes unseen.
+        # self-test on the first read and waits up to 120 seconds for it, and Windows and
+        # older Intel Macs may download their text models. Done here, before Roblox is
+        # closed and before the load timeout starts. Left to the join loop's first read, it
+        # uses up the load time limit and the loading screen passes unseen.
         if ocr.visionLevel is None:
             self.logger.webhook("", "Loading the text engine before rejoining", "dark brown")
         # Give the 180 s hang watchdog a fresh deadline for the load, including the
-        # model download or EasyOCR model build, which run before the probe's own heartbeat.
+        # model download, which runs before the probe's own heartbeat.
         heartbeat()
         ocr.loadOcrEngine()
         if is_stopped():

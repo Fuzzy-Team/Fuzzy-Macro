@@ -42,8 +42,8 @@ def loadOcrEngine():
             except:
                 pass
 
-        # Windows reads text with the ONNX text models, downloading them on first use. Older
-        # Macs use easyocr, and so does Windows until the installer has set up onnxruntime.
+        # Windows and older Intel Macs read text with the ONNX text models, downloading them on
+        # first use. easyocr is used until the installer has set up onnxruntime.
         if lib is None:
             from modules.misc.modelManager import onnx_text_reading
             if onnx_text_reading():
