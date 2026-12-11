@@ -238,6 +238,10 @@ class keyboard:
             prevSpeed = speed
 
 
+    #wait the given seconds with the keys already held; a pause lets go of them and presses them again on resume
+    def hold(self, seconds):
+        _holdFor(seconds)
+
     #walk n tiles (4 studs each) with the keys already held, less a 1/8 stud head start
     def tileWait(self, n, hasteCap=0, until=None):
         return self._walkDistance(n * 4 - 1 / 8, until)
