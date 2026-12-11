@@ -273,6 +273,7 @@ def _annotate_recording_frame(runtime, frame):
 
 
 def _scan_tokens_once(runtime):
+    stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
     screenshot_start = time.time()
     full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
@@ -296,6 +297,9 @@ def _scan_tokens_once(runtime):
             for box, class_id, confidence in detections
         ]
     postprocess_elapsed = time.time() - postprocess_start
+    # A scan that outlived its scanner being stopped must not store a target for the next gather.
+    if agc.scan_stopped(stop_event):
+        return detections, None
     scoring_start = time.time()
     target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
     scoring_elapsed = time.time() - scoring_start
@@ -310,6 +314,8 @@ def _scan_tokens_once(runtime):
 
     now = time.time()
     with agc.scan_lock_for(runtime):
+        if agc.scan_stopped(stop_event):
+            return detections, target
         runtime["latest_detections"] = detections
         runtime["latest_target"] = target
         runtime["latest_scan_time"] = now
@@ -501,7 +507,8 @@ def _execute_sprinkler_idle_square(runtime):
     runtime["last_no_target_sweep_time"] = now
     current_x = runtime.get("current_x", 0.0)
     current_y = runtime.get("current_y", 0.0)
-    current_dist = math.hypot(current_x, current_y)
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, 0.0, 0.0)
+    current_dist = math.hypot(current_x - spot_x, current_y - spot_y)
     if current_dist > SPRINKLER_ARRIVAL_THRESHOLD:
         if now - runtime.get("last_idle_return_time", 0.0) >= IDLE_RETURN_INTERVAL:
             runtime["last_idle_return_time"] = now
@@ -704,12 +711,13 @@ def _recalibrate(runtime):
         return False
 
     tx, ty, distance, _label, _confidence = result[:5]
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty)
     if distance >= SPRINKLER_ARRIVAL_THRESHOLD:
         _debug_log(f"returning to sprinkler: move=({tx:.2f},{ty:.2f}) distance={distance:.2f}")
         _execute_movement(tx, ty)
 
-    runtime["current_x"] = 0.0
-    runtime["current_y"] = 0.0
+    runtime["current_x"] = spot_x
+    runtime["current_y"] = spot_y
     runtime["movement_count"] = 0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
@@ -903,6 +911,9 @@ elif warmup_only:
     _debug_log("warmup complete; movement skipped", min_interval=0.5, key="warmup")
 else:
     try:
+        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
+        runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
+        runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
         agc.start_scanners(
             runtime, _scan_tokens_once, CONTINUOUS_SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log
         )

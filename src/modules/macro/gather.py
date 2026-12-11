@@ -105,6 +105,8 @@ class GatherMixin:
         sprinklerSlot = str(self.setdat['sprinkler_slot'])
         sprinklerType = str(self.setdat.get("sprinkler_type", "")).strip().lower()
         times = sprinklerCount.get(sprinklerType, 1)
+        #(right, up) tiles from where the player ends up to each sprinkler, for the AI patterns' sprinkler anchor
+        self.placedSprinklerSpots = [(0.0, 0.0)]
         if is_stopped():
             return False
         if times > 1 and fieldDimensions and self.setdat.get("spread_sprinklers", True):
@@ -168,6 +170,7 @@ class GatherMixin:
                 if not placed and self.blueTextImageSearch("notinfield"):
                     return False
             placed.append((spotX, spotY))
+        self.placedSprinklerSpots = [(px - startOffset[0], py - startOffset[1]) for px, py in placed]
         #walk back to the start location, where gathering begins
         return self.walkTiles(startOffset[0] - x, startOffset[1] - y)
 
@@ -202,7 +205,7 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists and its sprinkler."""
+        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
         defaults = settingsManager.FUZZY_AI_RUNTIME_DEFAULTS
         ranking = settingsManager.loadFuzzyAITokenRanking(field)
         sprinklerLabels = {
@@ -232,6 +235,12 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
+            "pattern_field_center": (
+                [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
+                if getattr(self, "gatherStartTiles", None) is not None
+                else None
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
@@ -243,6 +252,7 @@ class GatherMixin:
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
+        self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False
         if not ((questObjective and self.setdat.get("quest_progress_watch", False))
                 or (badgeName and self.setdat.get("badge_progress_watch", False))):
@@ -377,6 +387,7 @@ class GatherMixin:
                 if is_stopped():
                     return
                 startTiles = (startRight*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[0], startUp*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[1])
+                self.gatherStartTiles = startTiles
                 if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset):
                     landedInField = True
                     break
@@ -487,6 +498,14 @@ class GatherMixin:
         pattern_blooms_ai_model = str(self.setdat.get("blooms_ai_model", "Standard"))
         pattern_pine_dupe_detection = str(fieldSetting.get("pine_dupe_detection", "Pixel"))
         aiPatternVariables = self.aiGatherPatternVariables(field, fieldSetting, isSproutGather)
+        # The pattern frame is camera-relative: the camera turn above rotates its axes, so a
+        # field centre measured before the turn is in the old frame and the off-field check
+        # would compare sprinkler detections against the wrong axes. Leave the centre unknown
+        # for any turned frame so that check is skipped and the leash stays start-centred (the
+        # pre-patch behaviour); a (0,0) centre gives the same leash either way. Unturned
+        # gathers keep the check.
+        if startingPatternYaw % 8:
+            aiPatternVariables["pattern_field_center"] = None
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
         # to use them in, and a sprout gather has already planted its bean.
