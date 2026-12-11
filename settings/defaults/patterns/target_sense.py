@@ -2,6 +2,7 @@
 # gather cycle with its state in globals. Each cycle checks the buffs; a search thread looks
 # for targets on every frame, and the walk turns toward the newest one as soon as it is seen.
 # The decision table, timers, colours and X-Flame spin follow the original pattern.
+# Original pattern by EliTheLegoGuy
 # Timer lengths come from Windows timing and are unverified on macOS.
 import threading
 import time
