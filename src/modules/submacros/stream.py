@@ -436,8 +436,7 @@ class cloudflaredStream:
         frames_since_gc = 0
         
         #JPEG encoding parameters
-        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality,
-                       int(cv2.IMWRITE_JPEG_OPTIMIZE), 1]
+        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
         
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.
