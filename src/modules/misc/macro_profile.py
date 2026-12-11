@@ -415,6 +415,8 @@ class MacroProfileStore:
                 if slot != 1 and slot in range(0, 8):
                     general_data["glitter_slot"] = slot
 
+        profile_data.pop("wind_shrine_fields", None)
+
         order = profile_data.get("task_priority_order")
         if isinstance(order, list):
             for item, after in (("collect_sprouts", "collect_sticker_printer"), ("collect_sticker_sprout", "collect_sprouts")):

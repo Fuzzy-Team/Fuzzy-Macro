@@ -174,7 +174,6 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'wind_shrine': False,
  'wind_shrine_item': 'field dice',
  'wind_shrine_quantity': 1,
- 'wind_shrine_fields': [],
  'memory_match_rewards': [],
  'memory_match_disabled_rewards': [],
  'memory_match_disabled_rewards_normal': [],

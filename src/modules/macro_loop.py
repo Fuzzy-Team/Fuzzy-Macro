@@ -1544,24 +1544,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # in quest order instead of the global gather priority queue.
                 questObjectives = gatherObjectives()
                 selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
-                questFields = {obj["field"] for obj in questObjectives}
-                if selectedQuestGather:
-                    questFields.add(selectedQuestGather["field"])
-                if fieldName in questFields:
+                if (any(obj["field"] == fieldName for obj in questObjectives)
+                        or (selectedQuestGather and selectedQuestGather["field"] == fieldName)):
                     return False
                 
                 # Check if this field is enabled in gather tab
                 entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
                 if entries:
-                    # A field alt gathers in the main's field while the main has one. Otherwise a
-                    # field boosted by the Wind Shrine takes the place of the planned field,
-                    # unless a quest has it reserved. Either replaces the entries with that field's settings.
+                    # A field alt gathers in the main's field while the main has one, using that field's settings.
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                    windField = macro.windGatherField()
-                    if windField in questFields:
-                        windField = None
-                    if mainField or windField:
-                        runTask(macro.gather, args=(mainField or windField,), resetAfter=False)
+                    if mainField:
+                        runTask(macro.gather, args=(mainField,), resetAfter=False)
                     else:
                         # each enabled entry in this field, each with its own settings
                         for entryNumber, (entryField, entrySettings) in enumerate(entries):
