@@ -15,10 +15,6 @@ MODEL_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", 
 COREML_MODELS = (
     "token_detection_standard.mlmodelc",
     "sprinkler_detection_standard.mlmodelc",
-    "token_detection_small.mlmodelc",
-    "token_detection_mini.mlmodelc",
-    "loot_detection_small.mlmodelc",
-    "loot_detection_mini.mlmodelc",
 )
 ONNX_MODELS = (
     "token_detection_standard.onnx",
