@@ -1614,6 +1614,14 @@ _run_state = 3
 def setRunState(state):
     global _run_state
     _run_state = state
+    # A launcher that starts the macro names a file here to follow the run state.
+    stateFile = os.environ.get("FUZZY_RUN_STATE_FILE")
+    if stateFile:
+        try:
+            with open(stateFile, "w") as f:
+                f.write(str(state))
+        except OSError:
+            pass
 
 def getRunState():
     return _run_state
