@@ -10,7 +10,7 @@ import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.keyboard import keyboard
-from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
@@ -348,6 +348,20 @@ class RejoinMixin:
         mouse.mouseUp()
         keyboard.releaseMovement()
 
+        # Loading the text engine can take most of a minute: Apple Vision runs its
+        # self-test on the first read and waits up to 120 seconds for it, and Windows and
+        # older Intel Macs may download their text models. Done here, before Roblox is
+        # closed and before the load timeout starts. Left to the join loop's first read, it
+        # uses up the load time limit and the loading screen passes unseen.
+        if ocr.visionLevel is None:
+            self.logger.webhook("", "Loading the text engine before rejoining", "dark brown")
+        # Give the 180 s hang watchdog a fresh deadline for the load, including the
+        # model download, which runs before the probe's own heartbeat.
+        heartbeat()
+        ocr.loadOcrEngine()
+        if is_stopped():
+            return self._finish_rejoin(False)
+
         # Hops teleport the running client with a deeplink instead of restarting it.
         keepOpen = keepOpen or nightOnly
         if not keepOpen and appManager.isAppOpen("roblox"):
@@ -359,12 +373,6 @@ class RejoinMixin:
             time.sleep(3)
             if is_stopped():
                 return self._finish_rejoin(False)
-
-        # On Windows and on macOS below 11 (where ocr.py uses EasyOCR) loading the text engine can take
-        # most of a minute. Left to the join loop's first read, it uses up the load time limit and the
-        # loading screen passes unseen.
-        if sys.platform == "win32" or ocr.mac_version < (10, 16):
-            ocr.loadOcrEngine()
 
         # Retry each configured private server in failover order, then use a
         # public server. Skipping one link invalidates only that link, allowing

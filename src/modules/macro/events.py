@@ -348,17 +348,16 @@ class EventDetectionMixin:
         self.logger.webhook("", f"The {field.title()} boost is ending and I won't go back, telling the field alts to go back to their fields", "light blue")
         broadcast_to_field_alts(self.setdat, REVERT_ENDING)
 
-    def boostIconVisible(self, screen, field, kind="boost", tolerance=BUFF_BAR_BOOST_TOLERANCE):
-        """True if every pixel of the field's buff icon matches somewhere in the screen within the colour tolerance.
-        kind picks the icon set: "boost" for field boosters, "winds" for the Wind Shrine."""
-        icon = self.adjustImage("./images/buffs", f"{kind}_{field.replace(' ', '_')}")[:, :, :3].astype(np.int16)
+    def boostIconVisible(self, screen, field):
+        """True if every pixel of the field's boost icon matches somewhere in the screen within the colour tolerance."""
+        icon = self.adjustImage("./images/buffs", f"boost_{field.replace(' ', '_')}")[:, :, :3].astype(np.int16)
         iconH, iconW = icon.shape[:2]
         screen = screen[:, :, :3]
         if screen.shape[0] < iconH or screen.shape[1] < iconW:
             return False
         # Start from the pixels matching the icon's first pixel, then drop positions as the other icon pixels disagree.
-        seedLower = np.maximum(icon[0, 0] - tolerance, 0).astype(np.uint8)
-        seedUpper = np.minimum(icon[0, 0] + tolerance, 255).astype(np.uint8)
+        seedLower = np.maximum(icon[0, 0] - BUFF_BAR_BOOST_TOLERANCE, 0).astype(np.uint8)
+        seedUpper = np.minimum(icon[0, 0] + BUFF_BAR_BOOST_TOLERANCE, 255).astype(np.uint8)
         seed = cv2.inRange(screen[:screen.shape[0] - iconH + 1, :screen.shape[1] - iconW + 1], seedLower, seedUpper)
         seedPoints = cv2.findNonZero(seed)
         if seedPoints is None:
@@ -369,7 +368,7 @@ class EventDetectionMixin:
                 if not len(candidates):
                     return False
                 ys, xs = candidates[:, 0] + dy, candidates[:, 1] + dx
-                candidates = candidates[np.all(np.abs(screen[ys, xs].astype(np.int16) - icon[dy, dx]) <= tolerance, axis=1)]
+                candidates = candidates[np.all(np.abs(screen[ys, xs].astype(np.int16) - icon[dy, dx]) <= BUFF_BAR_BOOST_TOLERANCE, axis=1)]
         return len(candidates) > 0
 
     def detectGuidingStarAnnouncement(self, text, now):
@@ -439,7 +438,7 @@ class EventDetectionMixin:
         self.tapTriedAt[field] = time.time()
         self.set_task_status(f"travelling_{field}", activity="travelling", field=field)
         # The star can run out on the way (a rejoin clears it), and then there's nothing to tap
-        if not self.travelViaCannon("Tapping") or not self.goToField(field) or not self.stampTap(field):
+        if not self.travelToField(field, "Tapping") or not self.goToField(field) or not self.stampTap(field):
             return False
         self.useHotbar(tapping=True)
         self.logger.webhook("", f"Tapped {field.title()}", "light blue", route_category="gathering")

@@ -47,7 +47,7 @@ class PlanterMixin:
             return False
         #still standing at the last planter: walk straight to this field when there is a path for the pair
         direct = self.directPath(field)
-        if not direct and not self.travelViaCannon("Planters"):
+        if not direct and not self.travelToField(field, "Planters"):
             return False
         if is_stopped():
             return False
@@ -285,13 +285,21 @@ class PlanterMixin:
                         and not self.blueTextImageSearch("maxplanters", screen=blueTextBeforePlacement)):
                     placementError = "maxplanters"
                     break
-                # Once the bar has been seen the next pass confirms it, so skip the slower text read.
-                if growthBarSightings == 0 and hasPlanterCountMessage(self.readBlueText(), planter, "-\u2013\u2014\u2212"):
-                    placedPlanter = True
-                    break
+                # The bar check is cheap, so it goes first: on a Mac where reading text takes
+                # seconds, the window could end after one sighting and never see the second.
                 if self.planterGrowthBarVisible():
                     growthBarSightings += 1
                     if growthBarSightings >= 2:
+                        placedPlanter = True
+                        break
+                # While the bar is showing the next pass confirms it, so skip the slower text read.
+                # A bar that isn't showing falls back to the text, even after an earlier sighting.
+                else:
+                    readStart = time.time()
+                    messageFound = hasPlanterCountMessage(self.readBlueText(), planter, "-\u2013\u2014\u2212")
+                    # Time spent reading text doesn't count against the 6 s wait
+                    deadline += time.time() - readStart
+                    if messageFound:
                         placedPlanter = True
                         break
                 time.sleep(0.3)

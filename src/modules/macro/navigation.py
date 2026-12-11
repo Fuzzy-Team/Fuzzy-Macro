@@ -51,7 +51,7 @@ class NavigationMixin:
     #run the path to go to a field
     #faceDir what direction to face after landing in a field (default, north, south)
     #returns False if the field couldn't be reached (joining Hive Hub failed)
-    def goToField(self, field, faceDir = "default", startLocation = "center", fromRamp = False, usePrivateServer = None):
+    def goToField(self, field, faceDir = "default", startLocation = "center", usePrivateServer = None):
         # Accept a string or a list/tuple of tokens/words and normalize to a
         # single field name (e.g. ["blue", "flower"] -> "blue flower").
         if isinstance(field, (list, tuple)):
@@ -106,8 +106,8 @@ class NavigationMixin:
                 return False
             self.keyboard.press("shift")
             return True
-        #fromRamp paths start at the foot of the ramp instead of at the cannon
-        if self.runPath(f"{'ramp' if fromRamp else 'cannon'}_to_field/{normalized_field}") is False:
+        #walked fields start at the foot of the ramp (see travelToField) instead of at the cannon
+        if self.runPath(f"{'ramp' if self.walksToField(normalized_field) else 'cannon'}_to_field/{normalized_field}") is False:
             return False
         if is_stopped():
             return False
@@ -194,6 +194,26 @@ class NavigationMixin:
                 self.keyboard.keyUp(key, False)
             time.sleep(0.01)
         return target_zoom
+
+    #Mushroom is reached on foot from the ramp. The cannon lands in the wrong place.
+    #Other fields walk too when Walk to Fields is on and they have a ramp path.
+    def walksToField(self, field):
+        field = str(field).replace("_", " ").strip()
+        return field == "mushroom" or (
+            self.setdat.get("walk_to_fields", False)
+            and os.path.isfile(f"../paths/ramp_to_field/{field}.py")
+        )
+
+    #get ready for goToField: the cannon, or the foot of the ramp when the field is walked to
+    def travelToField(self, field, context="Travel", resetIfAway=True, convertOnReset=False):
+        if not self.walksToField(field):
+            return self.travelViaCannon(context, resetIfAway, convertOnReset)
+        if resetIfAway and self.location != "spawn":
+            self.logger.webhook("", f"Returning to hive before {context.lower()}", "light blue")
+            if not self.reset(convert=convertOnReset):
+                return False
+        self.walkToRamp()
+        return not is_stopped()
 
     #walk from the hive to the foot of the ramp (distances in tiles)
     def walkToRamp(self):
