@@ -337,22 +337,12 @@ class GatherMixin:
                     self.set_task_status(f"travelling_{field}", activity="travelling", field=field)
                 except Exception:
                     pass
-                #Mushroom is reached on foot from the ramp. The cannon lands in the wrong place.
-                #Other fields walk too when the setting is on and they have a ramp path.
-                fromRamp = field == "mushroom" or (
-                    self.setdat.get("walk_to_fields", False)
-                    and os.path.isfile(f"../paths/ramp_to_field/{normalized_field}.py")
-                )
-                if fromRamp:
-                    self.walkToRamp()
-                elif not isHiveHubField:
-                    if not self.travelViaCannon("Gathering", resetIfAway=False):
-                        return
+                if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
+                    return
                 self.logger.webhook("",f"Travelling: {field.title()}, Attempt {i+1}", "light blue")
                 if not self.goToField(
                     field,
                     startLocation=fieldSetting.get("start_location", "center"),
-                    fromRamp=fromRamp,
                 ):
                     continue
                 if isHiveHubField:

@@ -105,7 +105,7 @@ class AFBMixin:
             if is_stopped():
                 return False
 
-        if not self.travelViaCannon("Auto Field Boost"):
+        if not self.travelToField(targetField, "Auto Field Boost"):
             if glitterslot == 0 and not is_stopped():
                 self.toggleInventory("close")
             return False
@@ -427,7 +427,7 @@ class AFBMixin:
                         return failedExit()
 
                     if "loaded" in dice:
-                        if not self.travelViaCannon("Auto Field Boost"):
+                        if not self.travelToField(targetFields[0], "Auto Field Boost"):
                             if not is_stopped():
                                 self.keyboard.press("pagedown")
                                 for _ in range(3):

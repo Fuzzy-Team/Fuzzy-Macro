@@ -14,6 +14,7 @@ from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_
 from modules.macro.game_data import (
     blenderItems,
     fieldBoosterData,
+    fieldTripFields,
     mergedCollectData,
     startLocationDimensions,
     windShrineDonationItems,
@@ -483,7 +484,7 @@ class CollectiblesMixin:
             if objective in ["honey_dispenser", "gingerbread"]:
                 self.reset(convert=False)
             else:
-                if not self.travelViaCannon(displayName):
+                if not self.travelToField(fieldTripFields.get(objective, ""), displayName):
                     updateHourlyTime()
                     return
             if is_stopped():
