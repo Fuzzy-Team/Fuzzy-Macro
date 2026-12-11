@@ -1,10 +1,5 @@
-# Starts at the center of Pine Tree facing north and ends at the center of Spider, like cannon_to_field/spider.py.
-self.keyboard.multiTileWalk(["d", "s"], 33)
-self.keyboard.tileWalk("s", 38)
-self.keyboard.tileWalk("a", 3.75)
-self.keyboard.tileWalk("d", 60)
-self.keyboard.tileWalk("s", 1.5)
-self.keyboard.tileWalk("a", 5)
-self.keyboard.tileWalk("w", 10)
-self.keyboard.tileWalk("d", 7.8)
-self.keyboard.multiTileWalk(["a", "w"], 13)
+# Starts at the center of Pine Tree facing north and ends at the center of Spider.
+self.keyboard.multiTileWalk(["s", "d"], 36.75)
+self.keyboard.tileWalk("s", 33)
+self.keyboard.tileWalk("d", 29)
+self.keyboard.multiTileWalk(["w", "d"], 22.75)
