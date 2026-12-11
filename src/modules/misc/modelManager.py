@@ -33,6 +33,8 @@ ONNX_MODELS = (
     "bloom_detection_mini.onnx",
 )
 VICIOUS_MODEL = "vicious_bee.onnx"
+# Text reading where Apple Vision isn't used (modules/screen/onnx_ocr.py)
+TEXT_MODELS = ("text_detection.onnx", "text_recognition.onnx")
 # Models removed from the model repo. Deleted outright if still on disk.
 RETIRED_MODELS = (
     "token_detection.mlmodelc",
@@ -180,14 +182,24 @@ class CoreMLModel:
         return outputs
 
 
+def onnx_text_reading():
+    """True where text is read with TEXT_MODELS: onnxruntime is installed and Apple Vision (ocrmac)
+    isn't. Checked without importing either."""
+    import importlib.util
+    if importlib.util.find_spec("ocrmac") is not None:
+        return False
+    return importlib.util.find_spec("onnxruntime") is not None
+
+
 def _supported_model_names():
     # Core ML is the native model format on supported macOS versions. Download
     # ONNX only as the cross-platform fallback; fetching both makes startup
     # repeatedly restore ONNX models that the Core ML runtime later removes. If Core ML
     # can't load (an old venv without pyobjc-framework-CoreML), keep the ONNX models.
+    textModels = TEXT_MODELS if onnx_text_reading() else ()
     if import_coreml() is not None:
-        return COREML_MODELS + (VICIOUS_MODEL,)
-    return ONNX_MODELS + (VICIOUS_MODEL,)
+        return COREML_MODELS + (VICIOUS_MODEL,) + textModels
+    return ONNX_MODELS + (VICIOUS_MODEL,) + textModels
 
 
 def _delete_path(path):
@@ -514,7 +526,7 @@ def ensure_missing_models(model_names):
     missing_remote = []
     failures = {}
     for model_name in model_names:
-        if model_name not in set(COREML_MODELS).union(ONNX_MODELS, (VICIOUS_MODEL,)):
+        if model_name not in set(COREML_MODELS).union(ONNX_MODELS, (VICIOUS_MODEL,), TEXT_MODELS):
             failures[model_name] = "unknown model name"
             continue
         local_path = os.path.join(MODEL_DIR, model_name)

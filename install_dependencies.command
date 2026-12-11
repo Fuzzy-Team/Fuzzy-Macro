@@ -261,7 +261,6 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
 	# scipy/PyWavelets (came with ImageHash), coremltools and what it pulled in, Flask (stream.py
 	# uses the standard library), and the dependencies of matplotlib, httpx and torch.
-	# Only this path removes them; the older Intel paths still need torch and its dependencies.
 	venv_pip uninstall -y torch torchvision scipy PyWavelets \
 		coremltools sympy mpmath protobuf tqdm pyaml PyYAML cattrs exceptiongroup \
 		flask werkzeug jinja2 markupsafe itsdangerous blinker \
@@ -275,26 +274,31 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	fi
 
 elif version_at_least "$os_ver" "10.15.0"; then
-	printf "\033[1;35mInstalling rust\n\n\033[0m"
-	curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-	source "$HOME/.cargo/env"
-
 	# Keep exactly one OpenCV package installed because all variants share the cv2 namespace.
 	# pip replaces an installed opencv-python itself, so only the other variants are removed.
 	venv_pip uninstall -y opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
-	install_pip_package "easyocr" "--no-deps" || pip_failed
-	packages="$packages $wheels/opencv_python-4.11.0.86-cp38-cp38-macosx_10_12_x86_64.whl#sha256=83bc5c4a45b494e6ef33a88dd22c0527df88d05e77e2e66b37bb4038fff3aa55 torch torchvision>=0.5 scipy shapely ninja pyclipper python-bidi scikit-image PyYAML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
+	packages="$packages $wheels/opencv_python-4.11.0.86-cp38-cp38-macosx_10_12_x86_64.whl#sha256=83bc5c4a45b494e6ef33a88dd22c0527df88d05e77e2e66b37bb4038fff3aa55 onnxruntime pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
+	onnx_text_reading=1
 
 else
-	# Apple Vision OCR needs macOS 10.15, so use easyocr. 1.7.1 is the last release that
-	# works with python-bidi 0.4.2 (the newest for Python 3.7), and torch 1.13.1 is the last
-	# for Python 3.7. --no-deps keeps easyocr from adding a second OpenCV package and
-	# scikit-image (its wheels need macOS 10.15; ocr.py stands in for it). pyobjc 9.2's
+	# Apple Vision OCR needs macOS 10.15, so text is read with the ONNX text models. pyobjc 9.2's
 	# ApplicationServices imports CoreText without declaring it, so list CoreText here.
-	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 pyobjc-framework-CoreText<11.0 easyocr==1.7.1" "--no-deps" || pip_failed
-	packages="$packages pyobjc-core<11.0 pyobjc-framework-Cocoa<11.0 $wheels/opencv_python-4.11.0.86-cp37-cp37m-macosx_10_12_x86_64.whl#sha256=6fa718f43386ab0f9d1435592229bb36b53f701d141b70ff048b706e0dd2a4f6 torch==1.13.1 torchvision==0.14.1 scipy shapely pyclipper python-bidi==0.4.2 PyYAML ninja packaging"
+	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 pyobjc-framework-CoreText<11.0" "--no-deps" || pip_failed
+	packages="$packages pyobjc-core<11.0 pyobjc-framework-Cocoa<11.0 $wheels/opencv_python-4.11.0.86-cp37-cp37m-macosx_10_12_x86_64.whl#sha256=6fa718f43386ab0f9d1435592229bb36b53f701d141b70ff048b706e0dd2a4f6 onnxruntime"
+	onnx_text_reading=1
 fi
 install_pip_package "$packages" || pip_failed
+if [ -n "$onnx_text_reading" ]; then
+	if ! "$VENV_PATH/bin/python" -c "import onnxruntime"; then
+		printf "\033[31;1monnxruntime could not load, so the macro can't read text. Fix the error above, then run this installer again.\033[0m\n"
+		exit 1
+	fi
+	# easyocr and torch from earlier installs are no longer used
+	venv_pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja PyYAML networkx imageio tifffile lazy_loader PyWavelets
+	# Download the text models while online, so the macro can read text without internet later
+	(cd "$(dirname "$0")/src" && "$VENV_PATH/bin/python" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)") \
+		|| printf "\033[1;33mCould not download the text models. The macro will try again the first time it reads text.\033[0m\n"
+fi
 # no longer used; ocrmac imports matplotlib whenever it is installed, slowing startup
 venv_pip uninstall -y matplotlib html2image httpx ImageHash
 
