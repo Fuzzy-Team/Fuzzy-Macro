@@ -1,7 +1,12 @@
 # Starts at the center of Rose facing north and ends at the center of Pine Tree, like cannon_to_field/pine tree.py.
-self.keyboard.tileWalk("w", 49)
-self.keyboard.tileWalk("d", 16)
-self.keyboard.tileWalk("s", 1)
-self.keyboard.multiTileWalk(["w", "a"], 15)
-self.keyboard.tileWalk("d", 14)
+# Rose's route is walked with the camera turned back, so turn it for the walk and turn it again afterwards.
+for _ in range(4):
+    self.keyboard.press(",")
+self.keyboard.tileWalk("s", 49)
+self.keyboard.tileWalk("a", 16)
+self.keyboard.tileWalk("w", 1)
+self.keyboard.multiTileWalk(["s", "d"], 15)
+self.keyboard.tileWalk("a", 14)
+for _ in range(4):
+    self.keyboard.press(".")
 self.keyboard.multiTileWalk(["a", "w"], 33)
