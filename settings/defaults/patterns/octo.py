@@ -1,4 +1,5 @@
 # Octo
+# Original pattern by EliTheLegoGuy
 
 def key_down(*keys):
     for key in keys:
