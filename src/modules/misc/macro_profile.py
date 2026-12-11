@@ -152,7 +152,7 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings")
+                  "_migrate_gather_entry_settings", "_migrate_removed_settings")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -481,6 +481,15 @@ class MacroProfileStore:
             del entries[len(fields):]
         profile_data["fields_settings"] = entries
         return entries != original, False
+
+    REMOVED_SETTINGS = ("wind_shrine_fields", "target_sense_scorch_stack1", "target_sense_scorch_stack2",
+                        "target_sense_scorch_stack3", "target_sense_scorch_stack5", "target_sense_scorch_stack6",
+                        "target_sense_acceptable_range")
+
+    def _migrate_removed_settings(self, profile_data, general_data, fields_data):
+        """Drop settings whose features were removed."""
+        removed = [profile_data.pop(key) for key in self.REMOVED_SETTINGS if key in profile_data]
+        return bool(removed), False
 
     def save_gather_entry(self, profile, index, field, settings):
         """Save one gather-list entry's settings. Refused if the entry is no longer in that field,
