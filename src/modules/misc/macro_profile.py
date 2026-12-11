@@ -415,7 +415,10 @@ class MacroProfileStore:
                 if slot != 1 and slot in range(0, 8):
                     general_data["glitter_slot"] = slot
 
-        profile_data.pop("wind_shrine_fields", None)
+        for key in ("wind_shrine_fields", "target_sense_scorch_stack1", "target_sense_scorch_stack2",
+                    "target_sense_scorch_stack3", "target_sense_scorch_stack5", "target_sense_scorch_stack6",
+                    "target_sense_acceptable_range"):
+            profile_data.pop(key, None)
 
         order = profile_data.get("task_priority_order")
         if isinstance(order, list):
