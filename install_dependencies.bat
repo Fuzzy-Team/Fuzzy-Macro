@@ -54,6 +54,12 @@ if errorlevel 1 (
 :: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).
 "%PYTHON_EXE%" -m pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja networkx imageio tifffile lazy_loader
 
+:: Download the text models while online, so the macro can read text without internet later.
+pushd "%PROJECT_ROOT%src"
+"%PYTHON_EXE%" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)"
+if errorlevel 1 echo Could not download the text models. The macro will try again the first time it reads text.
+popd
+
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 call "%PROJECT_ROOT%run_macro.bat"

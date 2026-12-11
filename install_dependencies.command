@@ -295,6 +295,9 @@ if [ -n "$onnx_text_reading" ]; then
 	fi
 	# easyocr and torch from earlier installs are no longer used
 	venv_pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja PyYAML networkx imageio tifffile lazy_loader PyWavelets
+	# Download the text models while online, so the macro can read text without internet later
+	(cd "$(dirname "$0")/src" && "$VENV_PATH/bin/python" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)") \
+		|| printf "\033[1;33mCould not download the text models. The macro will try again the first time it reads text.\033[0m\n"
 fi
 # no longer used; ocrmac imports matplotlib whenever it is installed, slowing startup
 venv_pip uninstall -y matplotlib html2image httpx ImageHash
