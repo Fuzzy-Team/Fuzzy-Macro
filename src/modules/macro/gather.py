@@ -1,6 +1,7 @@
 import os
 import threading
 import traceback
+from time import perf_counter
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import INTERRUPT_NONE, InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
@@ -743,13 +744,22 @@ class GatherMixin:
                     self.isGathering = True
             finally:
                 self._inventoryInteractionLock.release()
+            # Prints any stretch of the gather cycle that takes over a second, named by the step it ends at
+            lastStepMark = perf_counter()
+            def slowStep(label):
+                nonlocal lastStepMark
+                now = perf_counter()
+                if now - lastStepMark >= 1:
+                    print(f"[gather timing] {label}: {now - lastStepMark:.1f}s")
+                lastStepMark = now
             while keepGathering:
                 # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     stopGather()
                     return
-            
+                lastStepMark = perf_counter()
+
                 try:
                     self.raiseIfInterrupted()
                 except InterruptRequested:
@@ -774,6 +784,7 @@ class GatherMixin:
                         self.logger.webhook("Gathering: Ended", leaveReason, "light green", route_category="gathering")
                         break
 
+                slowStep("start-of-cycle checks")
                 patternStartTime = time.time()
                 # wait for any inventory interaction to finish before clicking again
                 if not self.acquireInventoryForGather():
@@ -783,6 +794,7 @@ class GatherMixin:
                     mouse.mouseDown()
                 finally:
                     self._inventoryInteractionLock.release()
+                slowStep("inventory lock + mouse down")
 
                 try:
                     pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
@@ -794,6 +806,7 @@ class GatherMixin:
                     stopGather()
                     raise
 
+                slowStep(f"pattern '{pattern}'")
                 # A Stump star that showed up during the pattern is tapped here, before any check can end the gather for it
                 if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
                     self.useHotbar(tapping=True)
@@ -803,6 +816,7 @@ class GatherMixin:
                 # that would fight a continuous square walk around the sprinkler.
                 if fieldSetting["field_drift_compensation"] and pattern not in aiPatternLabels:
                     self.fieldDriftCompensation.run(startLocationDimensions.get(normalized_field))
+                slowStep("stump tap + drift compensation")
 
                 #cycle ends
                 mouse.mouseUp()
@@ -810,6 +824,7 @@ class GatherMixin:
                 if not isSproutGather:
                     self.hourlyReport.addHourlyStat("gathering_time", time.time()-patternStartTime)
                 gatherTime = self.convertSecsToMinsAndSecs(getGatherTime())
+                slowStep("mouse up + gather stats")
 
                 if badgeMenuKeptOpen and quest_check_due(self.setdat, time.time() - lastBadgeCheck):
                     lastBadgeCheck = time.time()
@@ -858,6 +873,7 @@ class GatherMixin:
                         keepGathering = False
                         continue
 
+                slowStep("badge + quest checks")
                 #check for AFB
                 if inactiveHoneyEvent.is_set():
                     stopGather()
@@ -978,6 +994,7 @@ class GatherMixin:
                             if remaining is not None:
                                 mobs &= {kill_objective_mob(action) for action in remaining}
                         break
+                slowStep("sprout, AFB and interrupt checks")
                 if self.died:
                     self.clear_task_status()
                     stopGather()
@@ -1026,6 +1043,7 @@ class GatherMixin:
                     continue
                 else:
                     backpack = self.getBackpack()
+                    slowStep("backpack read")
                     if backpack >= fieldSetting["backpack"]:
                         if honeyWreathReturnEnabled and isHoneyWreathReady():
                             if isHoneyWreathBackpackReady(backpack):
