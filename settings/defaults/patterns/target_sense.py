@@ -1,3 +1,4 @@
+# Original pattern by EliTheLegoGuy
 import math
 
 field_yaws = {
