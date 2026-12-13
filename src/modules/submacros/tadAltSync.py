@@ -223,7 +223,7 @@ class TadAltSync:
         return failures
 
     def _buff_state_webhooks(self):
-        """Where buff states go: the TAD alts' webhooks, and the field alt webhook when this is the main."""
+        """Where buff states go: the alt sync webhooks, and the field alt webhook when this is the main."""
         webhooks = self._enabled_webhooks()
         url = str(self.settings.get("field_alt_webhook", "") or "").strip()
         if self.settings.get("account_role") == "main" and url and url not in [u for _, u in webhooks]:
