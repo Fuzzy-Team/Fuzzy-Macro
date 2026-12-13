@@ -5,6 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.gather_session import gather_entries
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
@@ -168,7 +169,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
             routeSettings=logModule.build_route_settings(settings),
             webhookTimeFormat=settings.get("webhook_time_format", 24),
         )
-        logger.webhook("1080p Display Error", str(error), "red", ping_category="ping_critical_errors")
+        logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
 
 
 def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
@@ -555,13 +556,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def isBackpackReadyForWreath():
         try:
             current_backpack = macro.getBackpack()
-            fields = list(macro.setdat.get("fields", []))
-            fields_enabled = list(macro.setdat.get("fields_enabled", []))
-            for index, enabled in enumerate(fields_enabled):
-                if not enabled or index >= len(fields):
-                    continue
-                field_name = str(fields[index]).replace("_", " ").strip()
-                field_settings = macro.fieldSettings.get(field_name, {})
+            for _, field_settings in gather_entries(macro.setdat, macro.fieldSettings):
                 threshold = field_settings.get("backpack", 100)
                 try:
                     threshold = float(threshold)
@@ -1014,8 +1009,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not macro.setdat.get(mob, False):
                     continue
                 if mob in regularMobData:
-                    if any(macro.hasMobRespawned(mob, field) for field in regularMobData[mob]):
+                    if any(macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field) for field in regularMobData[mob]):
                         return True
+                elif mob == "stump_snail" and macro.stumpSnailHeld():
+                    continue
                 elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                     return True
             elif task.startswith("collect_") and mode != "bug":
@@ -1195,7 +1192,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
                     if taskId not in executedTasks:
                         mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        runTask(macro.gather, args=(mainField or fieldName,), resetAfter=False)
+                        if mainField:
+                            runTask(macro.gather, args=(mainField,), resetAfter=False)
+                        else:
+                            # every entry in this field runs, each with its own settings
+                            for entryNumber, (entryField, entrySettings) in enumerate(gather_entries(macro.setdat, macro.fieldSettings, fieldName)):
+                                # the main may have moved on while the previous entry gathered
+                                mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                                if mainField:
+                                    runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                    break
+                                runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
                         executedTasks.add(taskId)
 
             # Skip to next iteration
@@ -1287,7 +1294,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     continue
 
                 if mob == "stump_snail":
-                    if macro.setdat["stump_snail"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
                         executedTasks.add(taskId)
                     continue
@@ -1295,7 +1302,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if mob in regularMobData and macro.setdat.get(mob, False):
                     killedInAnyField = False
                     for field in regularMobData[mob]:
-                        if macro.hasMobRespawned(mob, field):
+                        if macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
                             runTask(macro.killMob, args=(mob, field,), convertAfter=False)
                             killedInAnyField = True
                     if killedInAnyField:
@@ -1507,7 +1514,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return False
                 
                 if mob == "stump_snail":
-                    if macro.setdat["stump_snail"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
                         executedTasks.add(taskId)
                         return True
@@ -1519,7 +1526,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
-                            if macro.hasMobRespawned(mob, f):
+                            if macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
                                 runTask(macro.killMob, args=(mob, f,), convertAfter=False)
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields
@@ -1537,25 +1544,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # in quest order instead of the global gather priority queue.
                 questObjectives = gatherObjectives()
                 selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
-                questFields = {obj["field"] for obj in questObjectives}
-                if selectedQuestGather:
-                    questFields.add(selectedQuestGather["field"])
-                if fieldName in questFields:
+                if (any(obj["field"] == fieldName for obj in questObjectives)
+                        or (selectedQuestGather and selectedQuestGather["field"] == fieldName)):
                     return False
                 
                 # Check if this field is enabled in gather tab
-                for i in range(len(macro.setdat["fields_enabled"])):
-                    if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                        # A field alt gathers in the main's field while the main has one. Otherwise a
-                        # field boosted by the Wind Shrine takes the place of the planned field,
-                        # unless a quest has it reserved.
-                        mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
-                        windField = macro.windGatherField()
-                        if windField in questFields:
-                            windField = None
-                        runTask(macro.gather, args=(mainField or windField or fieldName,), resetAfter=False)
-                        executedTasks.add(taskId)
-                        return True
+                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                if entries:
+                    # A field alt gathers in the main's field while the main has one, using that field's settings.
+                    mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
+                    if mainField:
+                        runTask(macro.gather, args=(mainField,), resetAfter=False)
+                    else:
+                        # each enabled entry in this field, each with its own settings
+                        for entryNumber, (entryField, entrySettings) in enumerate(entries):
+                            # the main may have moved on while the previous entry gathered
+                            mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
+                            if mainField:
+                                runTask(macro.gather, args=(mainField,), resetAfter=False)
+                                break
+                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                    executedTasks.add(taskId)
+                    return True
                 
                 return False
 

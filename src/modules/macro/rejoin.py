@@ -10,7 +10,7 @@ import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.keyboard import keyboard
-from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
@@ -33,6 +33,20 @@ class RejoinMixin:
             tolerance=LOADING_SCREEN_TOLERANCE, return_none_on_error=True,
         )
         return None if percent is None else percent >= LOADING_SCREEN_PERCENT
+
+    def _robloxHomeShowing(self):
+        """True when the Roblox app is on its home screen instead of a game.
+
+        A failed deeplink join shows the loading splash and then drops to the
+        home screen, which looks like a finished load. The home menu sits in
+        the top-left: its house icon, or its Home / Charts / Me / Chat labels.
+        """
+        w = self.robloxWindow
+        region = (w.mx, w.my, w.mw / 2, w.mh / 2.5)
+        if locateImageOnScreen(self.adjustImage("./images/menu", "robloxhome"), *region, 0.8):
+            return True
+        text = "\n".join(x[1][0].lower() for x in ocr.ocrRead(mssScreenshot(*region)))
+        return bool(re.search(r"\b(connect|charts)", text))
 
     def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
@@ -334,6 +348,20 @@ class RejoinMixin:
         mouse.mouseUp()
         keyboard.releaseMovement()
 
+        # Loading the text engine can take most of a minute: Apple Vision runs its
+        # self-test on the first read and waits up to 120 seconds for it, and Windows and
+        # older Intel Macs may download their text models. Done here, before Roblox is
+        # closed and before the load timeout starts. Left to the join loop's first read, it
+        # uses up the load time limit and the loading screen passes unseen.
+        if ocr.visionLevel is None:
+            self.logger.webhook("", "Loading the text engine before rejoining", "dark brown")
+        # Give the 180 s hang watchdog a fresh deadline for the load, including the
+        # model download, which runs before the probe's own heartbeat.
+        heartbeat()
+        ocr.loadOcrEngine()
+        if is_stopped():
+            return self._finish_rejoin(False)
+
         # Hops teleport the running client with a deeplink instead of restarting it.
         keepOpen = keepOpen or nightOnly
         if not keepOpen and appManager.isAppOpen("roblox"):
@@ -345,12 +373,6 @@ class RejoinMixin:
             time.sleep(3)
             if is_stopped():
                 return self._finish_rejoin(False)
-
-        # On Windows and on macOS below 11 (where ocr.py uses EasyOCR) loading the text engine can take
-        # most of a minute. Left to the join loop's first read, it uses up the load time limit and the
-        # loading screen passes unseen.
-        if sys.platform == "win32" or ocr.mac_version < (10, 16):
-            ocr.loadOcrEngine()
 
         # Retry each configured private server in failover order, then use a
         # public server. Skipping one link invalidates only that link, allowing
@@ -511,10 +533,7 @@ class RejoinMixin:
                         rejoinSuccess = False
                         break
                     if robloxOpenTime and time.time() - robloxOpenTime > 5:
-                        robloxScreen = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw/2, self.robloxWindow.mh/2.5)
-                        robloxScreenText = '\n'.join([x[1][0].lower() for x in ocr.ocrRead(robloxScreen)])
-                        if re.search(r"\bconnect", robloxScreenText):
-                            print(robloxScreenText)
+                        if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False
                             break
@@ -548,6 +567,30 @@ class RejoinMixin:
             watchFinished.set()
             if watchedLoad.is_set() and rejoinSuccess:
                 gameLoaded = True
+
+            # A failed join shows the loading screen and then the Roblox home
+            # screen, so a confirmed load is only trusted once the home screen
+            # has stayed away for a few seconds.
+            if gameLoaded and rejoinSuccess:
+                if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                    appManager.openApp("Roblox")
+                for _ in range(3):
+                    if is_stopped():
+                        break
+                    try:
+                        self.setRobloxWindowInfo(setYOffset=False)
+                        homeShowing = self._robloxHomeShowing()
+                    except InterruptRequested:
+                        raise
+                    except Exception:
+                        # A failed capture is not evidence of the home screen.
+                        homeShowing = False
+                    if homeShowing:
+                        self.logger.webhook("", "Roblox Home Page is open", "brown", "screen")
+                        gameLoaded = False
+                        rejoinSuccess = False
+                        break
+                    time.sleep(1)
 
             # Both load paths skip the loop's join-error and disconnect checks.
             # Only re-check when no hive claim follows to catch a dialog instead.

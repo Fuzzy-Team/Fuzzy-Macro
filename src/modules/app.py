@@ -13,13 +13,14 @@ import modules.controls.mouse as mouse
 from modules.controls.hotkeys import watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, INTERRUPT_NONE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
+from modules.gather_session import gather_entries
 from modules.misc import messageBox
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros.tadAltSync import host_sync
 
 
 CRASH_RESTART_DELAYS = (2, 5, 15, 30, 60)
@@ -279,6 +280,7 @@ def runApp(macroTarget):
 
     #setup and launch gui
     gui.run = run
+    settingsManager.setAppRunState(run)
     gui.launch()
     # Ensure GUI loads current settings immediately on open (adds Brown Bear if missing)
     try:
@@ -681,7 +683,7 @@ def runApp(macroTarget):
                         virtual_display.prepare_window()
                         virtual_display.command("show")
                     except virtual_display.DisplayError as error:
-                        logger.webhook("1080p Display Error", str(error), "red")
+                        logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
                         continue
                 logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
@@ -696,7 +698,7 @@ def runApp(macroTarget):
                         # which stops the macro, so hide the preview instead.
                         virtual_display.command("hide")
                     except virtual_display.DisplayError as error:
-                        logger.webhook("1080p Display Error", str(error), "red")
+                        logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
                 logger.webhook("Macro Paused", "Use F2 or /resume to continue", "orange", route_category="macro_status")
 
@@ -718,15 +720,15 @@ def runApp(macroTarget):
                 continue
             try:
                 if setdat.get("use_1080p_virtual_display", False):
-                    displaySession.start()
+                    displaySession.start(setdat.get("virtual_display_resolution", virtual_display.DEFAULT_SIZE))
                 else:
                     displaySession.close()
                 screenData.setScreenData()
                 screenInfo = screenData.getScreenData()
             except Exception as error:
                 releaseInputsSafely()
-                logger.webhook("1080p Display Error", str(error), "red", route_category="system")
-                showMessageBox(title="1080p Display Error", text=str(error))
+                logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
+                showMessageBox(title="Virtual Display Error", text=str(error))
                 run.value = 3
                 showRunState(3)
                 continue
@@ -741,8 +743,7 @@ def runApp(macroTarget):
             fieldSettings = settingsManager.loadFields()
             useAiDriftComp = setdat.get("use_sprinkler_model_for_drift_compensation", False)
             if not useAiDriftComp:
-                for field in setdat.get("fields", []):
-                    fs = fieldSettings.get(field, {})
+                for field, fs in gather_entries(setdat, fieldSettings):
                     if fs.get("field_drift_compensation", False) and setdat.get("sprinkler_type") != "saturator":
                         showMessageBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
                                         but you do not have Supreme Saturator as your sprinkler type in configs.\n\
@@ -763,6 +764,7 @@ def runApp(macroTarget):
                 # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
+            host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
             #macro proc
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
@@ -814,7 +816,7 @@ def runApp(macroTarget):
                     try:
                         logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")
                         if setdat.get("macro_mode", "normal") != "alt":
-                            TadAltSync(setdat, logger).initialize_alts()
+                            host_sync(setdat, logger).initialize_alts(stop_pending=True)
                     except Exception:
                         pass  # logging or alt sync must not keep the macro running
                 try:
@@ -950,7 +952,7 @@ def runApp(macroTarget):
                 virtual_display.state()
             except virtual_display.DisplayError as error:
                 releaseInputsSafely()
-                logger.webhook("1080p Display Error", str(error), "red")
+                logger.webhook("Virtual Display Error", str(error), "red")
                 run.value = 0
                 continue
 

@@ -14,7 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -198,9 +198,16 @@ class QuestMixin:
         if not self.setdat.get(name, False) and self.hasRespawned(name, self.collectCooldowns[name]):
             self.questCollectBackoff[name] = time.time()
 
-    def memoryMatchRewards(self):
-        """Preferred rewards for the solver; none while a quest needs pairs, so it just matches as many as it can."""
-        return [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+    def memoryMatchRewards(self, mmType):
+        """(high-priority, disabled) rewards for the solver on one board.
+
+        Disabled is the global list plus the board's own list, and always applies, quest pairs included.
+        High-priority only ranks what is not disabled, and is empty while a quest needs pairs so the solver
+        matches as many as it can.
+        """
+        disabled = list(self.setdat.get("memory_match_disabled_rewards", [])) + list(self.setdat.get(f"memory_match_disabled_rewards_{mmType}", []))
+        priority = [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+        return priority, disabled
 
     def useQuestItems(self, moment):
         """Use the inventory items quests still need at this point of a run ('gather' or 'convert')."""
@@ -1742,7 +1749,7 @@ class QuestMixin:
             if questGiver == "mother bear":
                 if not self.reset(convert=False):
                     return False
-            elif not self.travelViaCannon(questGiver.title()):
+            elif not self.travelToField(fieldTripFields.get(questGiver, ""), questGiver.title()):
                 return False
             if is_stopped():
                 return False

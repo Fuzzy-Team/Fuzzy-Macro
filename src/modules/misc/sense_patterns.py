@@ -1,5 +1,7 @@
 """Shared engine for the RoseSense, PepperSense and StrabrySense gather patterns.
 
+Original patterns by EliTheLegoGuy.
+
 Movement order, distances, colours, search rectangles and scan order follow the original
 Sense patterns (v19). Where the original runs a timer, the pattern checks the clock instead.
 Odd behaviour from the original is kept and marked "source:".

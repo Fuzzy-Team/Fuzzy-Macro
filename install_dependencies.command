@@ -96,6 +96,14 @@ fi
 
 printf "\033[32;1mYour mac is compatible \033[0m\n\n\n"
 
+# A working virtual environment only needs its libraries updated, so Python, the Command Line
+# Tools and the venv are left as they are. Fuzzy Macro Launcher installs one that has no system
+# Python behind it.
+venv_ver=$("$VENV_PATH/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+if [ -n "$venv_ver" ] && [ -x "$VENV_PATH/bin/pip" ]; then
+	venv_ready=1
+fi
+
 #Check if python ver is installed
 
 # Only use a framework build of Python (python.org's, which the .pkg below installs, or
@@ -118,8 +126,9 @@ if [ "$chip" = 'arm64' ]; then
 	# an existing virtual environment was built with, so updates never switch Python. Otherwise
 	# use the newest one installed, and install 3.12 when there is none.
 	python_ver=""
-	venv_ver=$("$VENV_PATH/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+	[ -n "$venv_ready" ] && python_ver="$venv_ver"
 	for ver in $venv_ver 3.12 3.11 3.10 3.9; do
+		[ -n "$python_ver" ] && break
 		case "$ver" in
 			3.9|3.10|3.11|3.12) ;;
 			*) continue ;;
@@ -150,88 +159,90 @@ elif [ "$chip" = 'i386' ]; then
 	fi
 fi
 
-PYTHON_CMD="$(framework_python "$python_ver")"
+if [ -z "$venv_ready" ]; then
+	PYTHON_CMD="$(framework_python "$python_ver")"
 
-filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
+	filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
 
-if "$PYTHON_CMD" --version; then
-	printf "\033[1;32mPython is already installed\033[0m\n"
-		if [ "$chip" = "arm64" ]; then
-			# Resolve the real python executable (pyenv shims may point to a shim script)
-			python_exec=$("$PYTHON_CMD" -c 'import sys; print(sys.executable)' 2>/dev/null || true)
-			if [ -n "$python_exec" ] && [ -x "$python_exec" ]; then
-				arch_output=$(file "$python_exec" 2>/dev/null || true)
-				py_platform=$("$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null || true)
-			else
-				python_exec="$PYTHON_CMD"
-				arch_output=$(file "$python_exec" 2>/dev/null || true)
-				py_platform=
+	if "$PYTHON_CMD" --version; then
+		printf "\033[1;32mPython is already installed\033[0m\n"
+			if [ "$chip" = "arm64" ]; then
+				# Resolve the real python executable (pyenv shims may point to a shim script)
+				python_exec=$("$PYTHON_CMD" -c 'import sys; print(sys.executable)' 2>/dev/null || true)
+				if [ -n "$python_exec" ] && [ -x "$python_exec" ]; then
+					arch_output=$(file "$python_exec" 2>/dev/null || true)
+					py_platform=$("$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null || true)
+				else
+					python_exec="$PYTHON_CMD"
+					arch_output=$(file "$python_exec" 2>/dev/null || true)
+					py_platform=
+				fi
+
+				if echo "$py_platform" | grep -qi "arm64" || echo "$arch_output" | grep -q "arm64"; then
+					echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
+				else
+					echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
+					echo -e "\033[1;33mFix: reinstall Python $python_ver with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
+				fi
 			fi
-
-			if echo "$py_platform" | grep -qi "arm64" || echo "$arch_output" | grep -q "arm64"; then
-				echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
-			else
-				echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
-				echo -e "\033[1;33mFix: reinstall Python $python_ver with arm64 binaries (brew, miniforge) or use a universal/arm64 build.\033[0m"
-			fi
-		fi
-else
-	printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
-	curl -O "https:/${python_link}" && open "${filename}"
-	# Wait until python installation has finished.
-	until "$PYTHON_CMD" --version &> /dev/null; do
-	  sleep 5;
-	done
-	#printf "\033[1;35mPress enter to continue when python is installed\033[0m"
-	#read
-fi
-
-if xcode-select --print-path &> /dev/null; then
-	printf "\033[1;32mCommand Line Tools are already installed.\033[0m\n"
-else
-	printf "\033[1;35mInstall Command Line Tools. There should be a pop-up; click the install button.\033[0m\n"
-	xcode-select --install
-	# Wait until XCode Command Line Tools installation has finished.
-	until xcode-select --print-path &> /dev/null; do
-	  sleep 5
-	done
-fi
-
-#echo "Enter your password (the password used to log into the admin user). Note: the password is not visible"
-#sudo xcode-select --switch /Library/Developer/CommandLineTools
-printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
-"$PYTHON_CMD" -m ensurepip
-"$PYTHON_CMD" -m pip cache purge
-upgrade_pip_tools
-
-printf "\033[1;35mInstalling SSL certificates for Python\033[0m\n"
-
-#find and run the Install Certificates command for the specific Python version
-cert_command="/Applications/Python ${python_ver}/Install Certificates.command"
-if [ -f "$cert_command" ]; then
-	printf "\033[1;32mFound certificate installer for Python ${python_ver}\033[0m\n"
-	"$cert_command"
-else
-	printf "\033[1;31mDid not find certificate installer for Python ${python_ver}\033[0m\n"
-fi
-
-attempt=1
-while [ "$attempt" -le 3 ]; do
-	create_virtual_env
-	activate_virtual_env
-	
-	# Validate Python and pip paths inside the venv
-	if [ -x "$VENV_PATH/bin/python" ] && [ -x "$VENV_PATH/bin/pip" ]; then
-		echo -e "\033[1;32mVirtual environment is valid\033[0m"
-		break
 	else
-		echo -e "\033[1;31mVirtual environment is broken, recreating...\033[0m"
-		rm -rf "$VENV_PATH"
-		((attempt++))
-		sleep 2
-		
+		printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
+		curl -O "https:/${python_link}" && open "${filename}"
+		# Wait until python installation has finished.
+		until "$PYTHON_CMD" --version &> /dev/null; do
+		  sleep 5;
+		done
+		#printf "\033[1;35mPress enter to continue when python is installed\033[0m"
+		#read
 	fi
-done
+
+	if xcode-select --print-path &> /dev/null; then
+		printf "\033[1;32mCommand Line Tools are already installed.\033[0m\n"
+	else
+		printf "\033[1;35mInstall Command Line Tools. There should be a pop-up; click the install button.\033[0m\n"
+		xcode-select --install
+		# Wait until XCode Command Line Tools installation has finished.
+		until xcode-select --print-path &> /dev/null; do
+		  sleep 5
+		done
+	fi
+
+	#echo "Enter your password (the password used to log into the admin user). Note: the password is not visible"
+	#sudo xcode-select --switch /Library/Developer/CommandLineTools
+	printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
+	"$PYTHON_CMD" -m ensurepip
+	"$PYTHON_CMD" -m pip cache purge
+	upgrade_pip_tools
+
+	printf "\033[1;35mInstalling SSL certificates for Python\033[0m\n"
+
+	#find and run the Install Certificates command for the specific Python version
+	cert_command="/Applications/Python ${python_ver}/Install Certificates.command"
+	if [ -f "$cert_command" ]; then
+		printf "\033[1;32mFound certificate installer for Python ${python_ver}\033[0m\n"
+		"$cert_command"
+	else
+		printf "\033[1;31mDid not find certificate installer for Python ${python_ver}\033[0m\n"
+	fi
+
+	attempt=1
+	while [ "$attempt" -le 3 ]; do
+		create_virtual_env
+		activate_virtual_env
+	
+		# Validate Python and pip paths inside the venv
+		if [ -x "$VENV_PATH/bin/python" ] && [ -x "$VENV_PATH/bin/pip" ]; then
+			echo -e "\033[1;32mVirtual environment is valid\033[0m"
+			break
+		else
+			echo -e "\033[1;31mVirtual environment is broken, recreating...\033[0m"
+			rm -rf "$VENV_PATH"
+			((attempt++))
+			sleep 2
+		
+		fi
+	done
+fi
 
 venv_pip install --upgrade pip setuptools wheel
 printf "\033[1;35mInstalling libraries\033[0m\n\n"
@@ -261,7 +272,6 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
 	# scipy/PyWavelets (came with ImageHash), coremltools and what it pulled in, Flask (stream.py
 	# uses the standard library), and the dependencies of matplotlib, httpx and torch.
-	# Only this path removes them; the older Intel paths still need torch and its dependencies.
 	venv_pip uninstall -y torch torchvision scipy PyWavelets \
 		coremltools sympy mpmath protobuf tqdm pyaml PyYAML cattrs exceptiongroup \
 		flask werkzeug jinja2 markupsafe itsdangerous blinker \
@@ -275,26 +285,31 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	fi
 
 elif version_at_least "$os_ver" "10.15.0"; then
-	printf "\033[1;35mInstalling rust\n\n\033[0m"
-	curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-	source "$HOME/.cargo/env"
-
 	# Keep exactly one OpenCV package installed because all variants share the cv2 namespace.
 	# pip replaces an installed opencv-python itself, so only the other variants are removed.
 	venv_pip uninstall -y opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
-	install_pip_package "easyocr" "--no-deps" || pip_failed
-	packages="$packages $wheels/opencv_python-4.11.0.86-cp38-cp38-macosx_10_12_x86_64.whl#sha256=83bc5c4a45b494e6ef33a88dd22c0527df88d05e77e2e66b37bb4038fff3aa55 torch torchvision>=0.5 scipy shapely ninja pyclipper python-bidi scikit-image PyYAML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
+	packages="$packages $wheels/opencv_python-4.11.0.86-cp38-cp38-macosx_10_12_x86_64.whl#sha256=83bc5c4a45b494e6ef33a88dd22c0527df88d05e77e2e66b37bb4038fff3aa55 onnxruntime pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
+	onnx_text_reading=1
 
 else
-	# Apple Vision OCR needs macOS 10.15, so use easyocr. 1.7.1 is the last release that
-	# works with python-bidi 0.4.2 (the newest for Python 3.7), and torch 1.13.1 is the last
-	# for Python 3.7. --no-deps keeps easyocr from adding a second OpenCV package and
-	# scikit-image (its wheels need macOS 10.15; ocr.py stands in for it). pyobjc 9.2's
+	# Apple Vision OCR needs macOS 10.15, so text is read with the ONNX text models. pyobjc 9.2's
 	# ApplicationServices imports CoreText without declaring it, so list CoreText here.
-	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 pyobjc-framework-CoreText<11.0 easyocr==1.7.1" "--no-deps" || pip_failed
-	packages="$packages pyobjc-core<11.0 pyobjc-framework-Cocoa<11.0 $wheels/opencv_python-4.11.0.86-cp37-cp37m-macosx_10_12_x86_64.whl#sha256=6fa718f43386ab0f9d1435592229bb36b53f701d141b70ff048b706e0dd2a4f6 torch==1.13.1 torchvision==0.14.1 scipy shapely pyclipper python-bidi==0.4.2 PyYAML ninja packaging"
+	install_pip_package "pyobjc-framework-ColorSync<11.0 pyobjc-framework-ApplicationServices<11.0 pyobjc-framework-CoreText<11.0" "--no-deps" || pip_failed
+	packages="$packages pyobjc-core<11.0 pyobjc-framework-Cocoa<11.0 $wheels/opencv_python-4.11.0.86-cp37-cp37m-macosx_10_12_x86_64.whl#sha256=6fa718f43386ab0f9d1435592229bb36b53f701d141b70ff048b706e0dd2a4f6 onnxruntime"
+	onnx_text_reading=1
 fi
 install_pip_package "$packages" || pip_failed
+if [ -n "$onnx_text_reading" ]; then
+	if ! "$VENV_PATH/bin/python" -c "import onnxruntime"; then
+		printf "\033[31;1monnxruntime could not load, so the macro can't read text. Fix the error above, then run this installer again.\033[0m\n"
+		exit 1
+	fi
+	# easyocr and torch from earlier installs are no longer used
+	venv_pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja PyYAML networkx imageio tifffile lazy_loader PyWavelets
+	# Download the text models while online, so the macro can read text without internet later
+	(cd "$(dirname "$0")/src" && "$VENV_PATH/bin/python" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)") \
+		|| printf "\033[1;33mCould not download the text models. The macro will try again the first time it reads text.\033[0m\n"
+fi
 # no longer used; ocrmac imports matplotlib whenever it is installed, slowing startup
 venv_pip uninstall -y matplotlib html2image httpx ImageHash
 
@@ -327,10 +342,10 @@ def main():
 
     import certifi
 
-    # change working directory to the default SSL directory
-    os.chdir(openssl_dir)
-    relpath_to_certifi_cafile = os.path.relpath(certifi.where())
     try:
+        # change working directory to the default SSL directory
+        os.chdir(openssl_dir)
+        relpath_to_certifi_cafile = os.path.relpath(certifi.where())
         print(" -- removing any existing file or link")
         try:
             os.remove(openssl_cafile)
@@ -340,10 +355,11 @@ def main():
         os.symlink(relpath_to_certifi_cafile, openssl_cafile)
         print(" -- setting permissions")
         os.chmod(openssl_cafile, STAT_0o775)
-    except PermissionError:
-        # Python's OpenSSL folder can be owned by root. run_macro.command points
-        # SSL_CERT_FILE at certifi, so the macro does not need this link.
-        print(" -- no permission to write there, skipping (run_macro.command uses certifi directly)")
+    except OSError:
+        # Python's OpenSSL folder can be owned by root, or missing when no system Python is
+        # installed. run_macro.command points SSL_CERT_FILE at certifi, so the macro does not
+        # need this link.
+        print(" -- can't write there, skipping (run_macro.command uses certifi directly)")
     print(" -- update complete")
 
 if __name__ == '__main__':

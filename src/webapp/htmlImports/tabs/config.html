@@ -179,6 +179,30 @@
           },
         },
         {
+          id: "convert_max_backpack",
+          title: "Always Convert At Backpack %",
+          desc: "After a gather, always go back to convert when the backpack is at least this full. Set to 0 to convert after every gather",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_min_backpack",
+          title: "Min Backpack % To Convert",
+          desc: "Below the always-convert %, the backpack must be at least this full before the macro converts on the timer",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_min_minutes",
+          title: "Min Mins Between Converts",
+          desc: "Below the always-convert %, wait at least this many minutes after the last convert before converting again",
+          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "convert_max_minutes",
+          title: "Max Mins Between Converts",
+          desc: "Below the always-convert %, convert once this many minutes have passed since the last convert and the backpack is at the minimum %. Set to 0 to turn this timer off",
+          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
           id: "convert_wait",
           title: "Wait X secs after converting",
           desc: "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen",
@@ -223,20 +247,6 @@
           },
         },
         {
-          id: "ai_gather_model",
-          title: "AI Gather Model",
-          desc: "Choose the token detection model used by AI Gathering. Light and Mini automatically fall back to Standard if they cannot load.",
-          type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Light (macOS 12+)", value: "Light" },
-              { label: "Mini (macOS 12+)", value: "Mini" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
           id: "blooms_ai_model",
           title: "BloomsAI Model",
           desc: "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.",
@@ -277,6 +287,7 @@
       // Helper function to get category for a task
       function getTaskCategory(taskId) {
         // Keep these in step with getCategory() in script.js.
+        if (taskId === "planters") return "planters";
         if (taskId === "mondo_buff") return "kill";
         if (taskId === "ant_challenge") return "collect";
         if (
@@ -305,6 +316,7 @@
           quest: "QUEST",
           badge: "BADGE",
           special: "SPECIAL",
+          planters: "PLANTERS",
         };
         // Same tab-word chips as the script.js copy; getTaskCategory() matches.
         const tabBadges = {
@@ -609,6 +621,18 @@
           },
         },
         {
+          id: "inactive_honey_timeout",
+          title: "Inactive Honey Timeout (secs)",
+          desc: "With Inactive Honey Reset on, how long a gather can go without making honey before it stops",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+        },
+        {
+          id: "full_bag_timeout",
+          title: "Full Bag Timeout (secs)",
+          desc: "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveGeneralTriggerFunction },
+        },
+        {
           id: "auto_stop_after",
           title: "Stop Macro After X Hours",
           desc: "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.",
@@ -647,12 +671,26 @@
       buildStandardContainer(parentOther, "Display", "", [
         {
           id: "use_1080p_virtual_display",
-          title: "Use 1080p virtual display",
-          desc: "Runs Roblox with a 1920×1080 game area for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
+          title: "Use virtual display",
+          desc: "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
+        {
+          id: "virtual_display_resolution",
+          title: "Virtual Display Resolution",
+          desc: "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "1920×1080", value: "1920x1080" },
+              { label: "1600×900", value: "1600x900" },
+              { label: "1366×768", value: "1366x768" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use 1080p virtual display");
+      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",
@@ -684,6 +722,27 @@
           type: {
             name: "dropdown",
             data: GUI_THEMES,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "gui_font",
+          title: "Font",
+          desc: "The font used across the macro window, picked from the fonts installed on this Mac.",
+          type: {
+            name: "dropdown",
+            data: [{ label: "Default (Poppins)", value: "default" }],
+            length: 16,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "font_scale",
+          title: "Text Size",
+          desc: "Makes the text and layout in the macro window larger or smaller.",
+          type: {
+            name: "dropdown",
+            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
@@ -898,7 +957,7 @@
         {
           id: "discord_channel_id",
           title: "Channel ID",
-          desc: "Default Discord channel ID used for bot-sent notifications.",
+          desc: "Default Discord channel ID (or channel link) used for bot-sent notifications.",
           type: {
             name: "textbox",
             inputType: "string",
@@ -1179,7 +1238,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Notification Routes",
-        "Optional category-specific destinations. Paste a Discord webhook URL or a Discord channel ID.",
+        "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...), a numeric Discord channel ID, or a channel link (right-click a channel, Copy Link).",
         discordRouteCategories.map(([routeId, title, desc]) => ({
           id: routeId,
           title,

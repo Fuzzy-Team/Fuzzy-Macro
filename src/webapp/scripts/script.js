@@ -225,7 +225,19 @@ function getInputValueFromElement(ele) {
   } else if (ele.tagName == "SELECT") {
     return ele.value;
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
-    return Array.from(ele.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value);
+    const inverted = ele.dataset.inverted === "true";
+    const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
+    if (inverted && ele.id.startsWith("memory_match_disabled_rewards_")) {
+      // A reward disabled for all boards is shown off here, but that is not this board's own
+      // choice: keep it out of the saved list unless this board already had it off.
+      const saved = Array.isArray(cachedSettings[ele.id]) ? cachedSettings[ele.id] : [];
+      const globalList = document.getElementById("memory_match_disabled_rewards");
+      const globallyDisabled = new Set(
+        globalList ? Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value) : []
+      );
+      return values.filter((value) => saved.includes(value) || !globallyDisabled.has(value));
+    }
+    return values;
   } else if (ele.tagName == "INPUT" && ele.type == "range") {
     return ele.dataset.inputType == "float" ? parseFloat(ele.value) : parseInt(ele.value, 10);
   } else if (ele.tagName == "DIV" && ele.className.includes("keybind-input")) {
@@ -252,6 +264,23 @@ let cachedSettings = {};
 async function loadAllSettings() {
   cachedSettings = await eel.loadAllSettings()();
   return cachedSettings;
+}
+
+// A reward disabled for all boards stays off in every board's reward list. The board lists are
+// inverted (a lit tile means the board may claim it), so only the display is changed here: the
+// saved board list is left alone and the tile comes back if the reward is enabled globally again.
+function syncMemoryMatchBoardRewardTiles() {
+  const globalList = document.getElementById("memory_match_disabled_rewards");
+  if (!globalList) return;
+  const globallyDisabled = new Set(
+    Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((input) => input.value)
+  );
+  document.querySelectorAll("[id^='memory_match_disabled_rewards_']").forEach((boardList) => {
+    const saved = Array.isArray(cachedSettings[boardList.id]) ? cachedSettings[boardList.id] : [];
+    boardList.querySelectorAll("input[type='checkbox']").forEach((input) => {
+      input.checked = !saved.includes(input.value) && !globallyDisabled.has(input.value);
+    });
+  });
 }
 
 // Refresh the currently visible tab content after backend-triggered profile swaps
@@ -437,6 +466,12 @@ async function saveSetting(ele, type) {
     return false;
   }
 
+  if (id === "memory_match_disabled_rewards" || id.startsWith("memory_match_disabled_rewards_")) {
+    // Keep the saved-list cache in step, then re-derive the board tiles from it and the global list.
+    cachedSettings[id] = valueToSave;
+    syncMemoryMatchBoardRewardTiles();
+  }
+
   if (type == "profile") {
     // Refresh priority/drag-list highlights after profile setting changes
     try {
@@ -463,153 +498,11 @@ async function saveSetting(ele, type) {
   return true;
 }
 
-// Only the Planters block is locked now; every quest is its own draggable row.
-function isPriorityLockedTask(taskId) {
-  return taskId === "planters";
-}
-
-function getPriorityLockAnchors(orderArray) {
-  const order = Array.isArray(orderArray) ? orderArray.slice() : [];
-  let unlockedCount = 0;
-  let planterAnchor = null;
-
-  for (const id of order) {
-    if (id === "planters") {
-      if (planterAnchor === null) planterAnchor = unlockedCount;
-      continue;
-    }
-    unlockedCount += 1;
-  }
-
-  return { order, planterAnchor };
-}
-
-function createPriorityLockHeader(group, title, label) {
-  const header = document.createElement("div");
-  header.className = "priority-lock-header";
-  header.dataset.lockGroup = group;
-  header.setAttribute("draggable", "true");
-  const text = label || title;
-  header.innerHTML = `
-    <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-    <span class="category-badge">${title}</span>
-    <span class="drag-text">${escapeHtml(text)}</span>
-    <div class="drag-actions">
-      <button class="drag-action-btn move-to-top" title="Move to top">↑ Top</button>
-      <button class="drag-action-btn move-to-bottom" title="Move to bottom">↓ Bottom</button>
-    </div>
-  `;
-  return header;
-}
-
-function storePriorityLockAnchors(container, orderArray) {
-  if (!container) return getPriorityLockAnchors(orderArray);
-  const anchors = getPriorityLockAnchors(orderArray);
-  container.dataset.planterAnchor =
-    anchors.planterAnchor === null || anchors.planterAnchor === undefined
-      ? ""
-      : String(anchors.planterAnchor);
-  container.dataset.hasPlanters = anchors.order.includes("planters") ? "true" : "false";
-  // The locked-quests block is gone; drop its dataset keys so none linger.
-  delete container.dataset.questAnchor;
-  delete container.dataset.questBeforePlanter;
-  delete container.dataset.lockedQuestIds;
-  return anchors;
-}
-
-function getPriorityLockAnchorValues(container) {
-  const planterAnchor =
-    container.dataset.planterAnchor === "" || container.dataset.planterAnchor == null
-      ? null
-      : Number(container.dataset.planterAnchor);
-  const hasPlanters = container.dataset.hasPlanters === "true";
-  return { planterAnchor, hasPlanters };
-}
-
-function mergePriorityOrderWithLocks(unlockedIds, lockState) {
-  const { planterAnchor, hasPlanters } = lockState;
-  const order = [];
-  let unlockedIndex = 0;
-  let planterInserted = !hasPlanters;
-
-  const insertPlanter = () => {
-    order.push("planters");
-    planterInserted = true;
-  };
-
-  while (unlockedIndex < unlockedIds.length) {
-    if (
-      !planterInserted &&
-      planterAnchor !== null &&
-      unlockedIndex === planterAnchor
-    ) {
-      insertPlanter();
-    }
-    order.push(unlockedIds[unlockedIndex]);
-    unlockedIndex += 1;
-  }
-  if (!planterInserted) insertPlanter();
-  return order;
-}
-
-function reapplyPriorityLockedPositions(container) {
-  if (!container || container.id !== "task_priority_order-container") return;
-  // The planters header is draggable now. Its DOM position is the position it
-  // was dropped at, and buildPriorityOrderFromContainer() refreshes the anchor
-  // from it, so nothing is moved back here.
-}
-
-// The planters header is draggable, so the DOM is the authority on where it
-// sits. Recompute the anchor from the current child order before saving, so
-// mergePriorityOrderWithLocks() uses the position the user dropped the header
-// at instead of the one loaded earlier.
-function updatePriorityLockAnchorsFromContainer(container) {
-  if (!container) return;
-  let unlockedCount = 0;
-  let planterAnchor = null;
-
-  for (const child of [...container.children]) {
-    if (child.classList.contains("priority-lock-header")) {
-      if (
-        child.dataset.lockGroup === "planter" &&
-        planterAnchor === null
-      ) {
-        planterAnchor = unlockedCount;
-      }
-      continue;
-    }
-    if (
-      child.classList.contains("drag-item") &&
-      !child.classList.contains("priority-locked") &&
-      child.dataset.id
-    ) {
-      unlockedCount += 1;
-    }
-  }
-
-  container.dataset.planterAnchor =
-    planterAnchor === null ? "" : String(planterAnchor);
-  // Drop the keys the old locked-quests block wrote.
-  delete container.dataset.questAnchor;
-  delete container.dataset.questBeforePlanter;
-  delete container.dataset.lockedQuestIds;
-}
-
 function buildPriorityOrderFromContainer(container) {
   if (!container) return [];
-  updatePriorityLockAnchorsFromContainer(container);
-  if (typeof reapplyPriorityLockedPositions === "function") {
-    reapplyPriorityLockedPositions(container);
-  }
-  const unlockedIds = [
-    ...container.querySelectorAll(".drag-item:not(.priority-locked)"),
-  ]
+  return [...container.querySelectorAll(".drag-item[data-id]")]
     .map((item) => item.dataset.id)
     .filter(Boolean);
-  return mergePriorityOrderWithLocks(
-    unlockedIds,
-    getPriorityLockAnchorValues(container)
-  );
 }
 
 // Update enabled/disabled state for all drag items based on settings
@@ -660,11 +553,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   // Clear existing items
   container.innerHTML = "";
 
-  const isPriorityList = dragListElement.id === "task_priority_order";
-  const lockAnchors = isPriorityList
-    ? storePriorityLockAnchors(container, orderArray)
-    : { order: orderArray.slice() };
-  const renderOrder = lockAnchors.order;
+  const renderOrder = orderArray.slice();
 
   // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
@@ -741,6 +630,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
   // Helper function to get category
   function getCategory(taskId) {
     // Chip colour follows the chip word: config.html mirrors this mapping.
+    if (taskId === "planters") return "planters";
     if (taskId === "mondo_buff") return "kill";
     if (taskId === "ant_challenge") return "collect";
     if (
@@ -769,6 +659,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       quest: "QUEST",
       badge: "BADGE",
       special: "SPECIAL",
+      planters: "PLANTERS",
     };
     // For these tasks the chip text follows the settings tab they live under.
     // getCategory() returns a matching category so the colour follows too.
@@ -790,9 +681,15 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
 
   // Create items in the specified order
-  let planterHeaderInserted = false;
+  let plantersRendered = false;
 
   renderOrder.forEach((taskId) => {
+    // A saved order can list planters more than once; render the row only once.
+    if (taskId === "planters") {
+      if (plantersRendered) return;
+      plantersRendered = true;
+    }
+
     let taskName = taskId; // Default to taskId if not found in map
 
     // Convert task ID to display name
@@ -904,19 +801,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     const category = getCategory(taskId);
     const badge = getCategoryBadge(category, taskId);
     const enabled = isTaskEnabled(taskId, settings);
-    const locked = isPriorityList && isPriorityLockedTask(taskId);
-
-    if (isPriorityList && taskId === "planters" && !planterHeaderInserted) {
-      container.appendChild(
-        createPriorityLockHeader("planter", "Planters")
-      );
-      planterHeaderInserted = true;
-    }
-
-    // Planters is represented only by the locked header above.
-    if (isPriorityList && locked) {
-      return;
-    }
 
     const itemElement = document.createElement("div");
     itemElement.className = `drag-item${enabled ? "" : " disabled"}`;
@@ -965,8 +849,9 @@ function loadInputs(obj, save = "") {
           selected = v.split(",").map((value) => value.trim()).filter(Boolean);
         }
       }
+      const inverted = ele.dataset.inverted === "true";
       Array.from(ele.querySelectorAll("input[type='checkbox']")).forEach((input) => {
-        input.checked = selected.includes(input.value);
+        input.checked = selected.includes(input.value) !== inverted;
       });
     } else {
       ele.value = v;
@@ -977,6 +862,10 @@ function loadInputs(obj, save = "") {
     // Specific logic for theme switching
     if (k === "gui_theme") {
       applyTheme(v);
+    } else if (k === "font_scale") {
+      applyFontScale(v);
+    } else if (k === "gui_font") {
+      applyFont(v);
     }
     const ele = document.getElementById(k);
     if (ele) setInputElementValue(ele, v);
@@ -990,6 +879,20 @@ function loadInputs(obj, save = "") {
       continue;
     }
   }
+  // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
+  // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
+  // save filter see the profile being loaded; partial obj objects never wipe absent lists.
+  if (obj && typeof obj === "object") {
+    for (const [key, value] of Object.entries(obj)) {
+      if (
+        value !== undefined &&
+        (key === "memory_match_disabled_rewards" || key.startsWith("memory_match_disabled_rewards_"))
+      ) {
+        cachedSettings[key] = value;
+      }
+    }
+  }
+  syncMemoryMatchBoardRewardTiles();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }
@@ -1562,6 +1465,10 @@ function dropdownClicked(event) {
     if (parentEle.id === "gui_theme") {
       applyTheme(getDropdownValue(parentEle));
       showThemeColors();
+    } else if (parentEle.id === "font_scale") {
+      applyFontScale(getDropdownValue(parentEle));
+    } else if (parentEle.id === "gui_font") {
+      applyFont(getDropdownValue(parentEle));
     }
     let funcParams = parentEle.dataset.onchange.replace("this", "parentEle");
     eval(funcParams);

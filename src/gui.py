@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from modules.gather_session import PATTERN_FIELDS, pattern_controls
 import eel.chrome
 import gevent
 import gevent.lock
@@ -26,6 +26,7 @@ from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
+from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these two scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
@@ -87,6 +88,10 @@ _tool_presence = None
 _active_tool_presence_key = None
 _tool_session_id = None
 _model_download_lock = threading.Lock()
+# A GUI-started download runs in a thread and reports through these. The startup thread is
+# covered by modelManager.download_progress; the model folder's .download.lock covers macro downloads.
+_model_download_running = False
+_model_download_result = None
 
 
 def _refresh_tool_logger_settings():
@@ -674,6 +679,7 @@ def getPatterns():
                     "requires_models": metadata.get("requires_models", False),
                     "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "controls": pattern_controls(os.path.join(settingsManager.getPatternsDir(), x)),
                 }
             )
     except Exception:
@@ -1018,16 +1024,18 @@ def clearAFB():
     settingsManager.saveUserSettingsFile("AFB.txt", AFBData)
 
 @eel.expose
-def resetFieldToDefault(field_name):
-    """Reset a field's settings to the default values"""
+def resetFieldToDefault(field_name, entry_index=None):
+    """Reset a field's settings, or one gather-list entry's, to the default values"""
     try:
         default_fields = settingsManager.loadDefaultFields()
 
         # Get the default settings for the specified field
         if field_name in default_fields:
             default_settings = settingsManager.normalizeFieldSettings(field_name, default_fields[field_name], default_fields)
-            # Save the default settings for this field
-            settingsManager.saveField(field_name, default_settings)
+            if entry_index is None:
+                settingsManager.saveField(field_name, default_settings)
+            else:
+                settingsManager.resetGatherEntry(entry_index, field_name, default_settings)
             return True
         else:
             print(f"Warning: Field '{field_name}' not found in default settings")
@@ -1052,10 +1060,10 @@ def resetTaskPrioritiesToDefault():
         return False
 
 @eel.expose
-def exportFieldSettings(field_name):
-    """Export field settings as JSON string"""
+def exportFieldSettings(field_name, entry_index=None):
+    """Export field settings (or one gather-list entry's) as JSON string"""
     try:
-        return settingsManager.exportFieldSettings(field_name)
+        return settingsManager.exportFieldSettings(field_name, entry_index)
     except Exception as e:
         print(f"Error exporting field settings: {e}")
         return None
@@ -1150,21 +1158,21 @@ def exportDebugZip(profile_name=None):
         return False, str(e)
 
 @eel.expose
-def importFieldSettings(field_name, json_settings):
-    """Import field settings from JSON string"""
+def importFieldSettings(field_name, json_settings, entry_index=None):
+    """Import field settings (or one gather-list entry's) from JSON string"""
     try:
-        return settingsManager.importFieldSettings(field_name, json_settings)
+        return settingsManager.importFieldSettings(field_name, json_settings, entry_index)
     except Exception as e:
         print(f"Error importing field settings: {e}")
         return False
 
 @eel.expose
-def loadFuzzyAITokenRanking(field_name, model="standard"):
-    return settingsManager.loadFuzzyAITokenRanking(field_name, model)
+def loadFuzzyAITokenRanking(field_name):
+    return settingsManager.loadFuzzyAITokenRanking(field_name)
 
 @eel.expose
-def saveFuzzyAITokenRanking(field_name, ranking, model="standard"):
-    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking, model)
+def saveFuzzyAITokenRanking(field_name, ranking):
+    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking)
 
 
 @eel.expose
@@ -1202,41 +1210,80 @@ def getModelDownloadProgress():
 
 
 @eel.expose
-def downloadMissingModels(model_names=None):
-    """Download all missing supported models, or the named missing models."""
-    if not _model_download_lock.acquire(blocking=False):
-        return {"ok": False, "message": "A model download is already in progress."}
+def getModelDownloadStatus():
+    """Whether a GUI-started download is running, its progress, and its last result."""
+    return {
+        "running": _model_download_running,
+        "progress": modelManager.download_progress,
+        "result": _model_download_result,
+    }
 
+
+def _download_missing_models_worker(model_names):
+    """Download in the background so the eel hub can keep answering progress polls."""
+    global _model_download_running, _model_download_result
     try:
         if model_names is None:
             result = modelManager.ensure_missing_supported_models()
         else:
-            if not isinstance(model_names, (list, tuple)):
-                return {"ok": False, "message": "Invalid model download request."}
             result = modelManager.ensure_missing_models(model_names)
 
         failures = result.get("failures", {})
         downloaded = result.get("downloaded", [])
         skipped = result.get("skipped", [])
         if failures:
-            return {
+            _model_download_result = {
                 "ok": False,
                 "message": "Some models could not be downloaded.",
                 "downloaded": downloaded,
                 "skipped": skipped,
                 "failures": failures,
             }
-        return {
-            "ok": True,
-            "message": "Downloaded missing models." if downloaded else "All supported models are already installed.",
-            "downloaded": downloaded,
-            "skipped": skipped,
-        }
+        else:
+            _model_download_result = {
+                "ok": True,
+                "message": "Downloaded missing models." if downloaded else "All supported models are already installed.",
+                "downloaded": downloaded,
+                "skipped": skipped,
+            }
     except Exception as exc:
         print(f"[models] Could not download missing models: {exc}")
-        return {"ok": False, "message": f"Could not download models: {exc}"}
+        _model_download_result = {"ok": False, "message": f"Could not download models: {exc}"}
     finally:
+        _model_download_running = False
         _model_download_lock.release()
+
+
+@eel.expose
+def downloadMissingModels(model_names=None):
+    """Start a missing-model download in the background and return immediately.
+
+    The eel hub is single-threaded, and downloading inline froze every other call,
+    including the progress poller. Poll getModelDownloadStatus for the outcome.
+    """
+    global _model_download_running, _model_download_result
+    if model_names is not None and not isinstance(model_names, (list, tuple)):
+        return {"ok": False, "message": "Invalid model download request."}
+    if modelManager.download_progress is not None:
+        return {"ok": False, "message": "A model download is already in progress."}
+    if not _model_download_lock.acquire(blocking=False):
+        return {"ok": False, "message": "A model download is already in progress."}
+
+    _model_download_running = True
+    _model_download_result = None
+    try:
+        threading.Thread(
+            target=_download_missing_models_worker,
+            args=(list(model_names) if model_names is not None else None,),
+            name="model-download",
+            daemon=True,
+        ).start()
+    except RuntimeError as exc:
+        _model_download_running = False
+        _model_download_lock.release()
+        print(f"[models] Could not start model download: {exc}")
+        return {"ok": False, "message": f"Could not start model download: {exc}"}
+    return {"ok": True, "started": True, "message": "Model download started."}
   
 @eel.expose
 def exportPlanterSettings():
@@ -1496,12 +1543,24 @@ def log(time = "", msg = "", color = ""):
 
 eel.expose(settingsManager.loadFields)
 eel.expose(settingsManager.saveField) 
+eel.expose(settingsManager.loadGatherEntry)
+eel.expose(settingsManager.saveGatherEntry)
+eel.expose(settingsManager.setGatherEntryField)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)
 eel.expose(settingsManager.saveProfileSetting)
 eel.expose(settingsManager.saveGeneralSetting)
 eel.expose(settingsManager.saveDictProfileSettings)
+
+@eel.expose
+def getSystemFonts():
+    """Installed font families for Config > Appearance > Font, without macOS's hidden system fonts. Only macOS lists them; elsewhere the Font setting is hidden."""
+    if sys.platform != "darwin":
+        return []
+    from AppKit import NSFontManager
+    families = NSFontManager.sharedFontManager().availableFontFamilies()
+    return sorted((str(name) for name in families if not str(name).startswith(".")), key=str.casefold)
 
 # Profile management functions
 eel.expose(settingsManager.listProfiles)
@@ -1555,6 +1614,14 @@ _run_state = 3
 def setRunState(state):
     global _run_state
     _run_state = state
+    # A launcher that starts the macro names a file here to follow the run state.
+    stateFile = os.environ.get("FUZZY_RUN_STATE_FILE")
+    if stateFile:
+        try:
+            with open(stateFile, "w") as f:
+                f.write(str(state))
+        except OSError:
+            pass
 
 def getRunState():
     return _run_state
@@ -1649,6 +1716,20 @@ def launch():
     except EnvironmentError:
         print("Chrome/Chromium could not be found. Opening in default browser...")
         openInDefaultBrowser()
+
+
+@eel.expose
+def sendTadAltToField(number, field):
+    """Send one TAD alt to a field now."""
+    sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
+    error = sync.send_to_field(int(number), field)
+    return {"ok": error is None, "message": error or ""}
+
+
+@eel.expose
+def getTadAltStatus():
+    """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
+    return tadAltSync.read_status()
 
 
 @eel.expose

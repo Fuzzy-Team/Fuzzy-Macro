@@ -29,9 +29,14 @@ async function switchConfigTab(target) {
 async function loadConfig() {
   const settings = await loadAllSettings();
   setDropdownData("hidden_patterns", await eel.getPatterns()());
+  // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere
+  const fonts = await eel.getSystemFonts()();
+  setDropdownData("gui_font", [{ label: "Default (Poppins)", value: "default" }, ...fonts]);
+  document.getElementById("gui_font").closest("form").style.display = fonts.length ? "flex" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
   await loadModelStatus();
+  resumeModelDownload();
 
   // Restore active subtab
   // a remembered sub-tab that no longer exists (the old Stream tab) opens the first one
@@ -78,6 +83,12 @@ function hotbarItemSettings() {
       type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
     },
     {
+      id: "sprinkler_spacing",
+      title: "Sprinkler Spacing (studs)",
+      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
+      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+    },
+    {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
       desc: "The hotbar slot of the sprinkler",
@@ -106,10 +117,6 @@ function formatModelSize(sizeBytes) {
 const MODEL_PRESENTATION = {
   "token_detection_standard.mlmodelc": { group: "Standard", label: "Token Detection" },
   "sprinkler_detection_standard.mlmodelc": { group: "Standard", label: "Sprinkler Detection" },
-  "token_detection_small.mlmodelc": { group: "Small", label: "Token Detection" },
-  "loot_detection_small.mlmodelc": { group: "Small", label: "Loot Detection" },
-  "token_detection_mini.mlmodelc": { group: "Mini", label: "Token Detection" },
-  "loot_detection_mini.mlmodelc": { group: "Mini", label: "Loot Detection" },
   "bloom_detection_standard.mlmodelc": { group: "Standard", label: "Bloom Detection" },
   "bloom_detection_light.mlmodelc": { group: "Small", label: "Bloom Detection" },
   "bloom_detection_mini.mlmodelc": { group: "Mini", label: "Bloom Detection" },
@@ -157,7 +164,10 @@ async function loadModelStatus() {
     const statusMessage = missingCount
       ? `${missingCount} model${missingCount === 1 ? "" : "s"} missing.`
       : "All supported models are installed.";
-    setModelDownloadStatus(statusMessage);
+    // A download owns the status line and must not have its per-model buttons
+    // re-enabled by a list refresh (for example when the profile switches).
+    const inFlight = modelDownloadInFlight;
+    if (!inFlight) setModelDownloadStatus(statusMessage);
     setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
@@ -204,33 +214,98 @@ async function loadModelStatus() {
       });
       list.appendChild(section);
     });
+    if (inFlight) setModelDownloadButtonsDisabled(true);
   } catch (error) {
     console.error("Could not load model status:", error);
-    setModelDownloadStatus("Could not check installed models.", true);
-    setModelDownloadSummary("Unavailable");
+    if (!modelDownloadInFlight) {
+      setModelDownloadStatus("Could not check installed models.", true);
+      setModelDownloadSummary("Unavailable");
+    }
   }
+}
+
+let modelDownloadInFlight = false;
+
+async function waitForModelDownload() {
+  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
+  while (true) {
+    let status = null;
+    try {
+      status = await eel.getModelDownloadStatus()();
+    } catch (error) {
+      console.error("Could not read model download status:", error);
+      return null;
+    }
+    if (!status) return null;
+    if (!status.running) return status.result;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+async function applyModelDownloadResult(result) {
+  if (!result) {
+    setModelDownloadStatus("The model download stopped before it reported a result.", true);
+    return;
+  }
+  if (!result.ok) {
+    setModelDownloadStatus(
+      result.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result.message || "Could not download models."),
+      true
+    );
+    return;
+  }
+  setModelDownloadStatus(result.message || "Model download complete.");
+  await loadModelStatus();
 }
 
 async function downloadMissingModels(modelNames = null) {
   if (!window.eel || typeof eel.downloadMissingModels !== "function") return;
+  if (modelDownloadInFlight) return;
+  modelDownloadInFlight = true;
   setModelDownloadButtonsDisabled(true);
-  setModelDownloadStatus("Downloading models… This can take a few minutes.");
+  setModelDownloadStatus("Starting model download…");
 
   try {
-    const result = await eel.downloadMissingModels(modelNames)();
-    if (!result?.ok) {
-      setModelDownloadStatus(
-        result?.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result?.message || "Could not download models."),
-        true
-      );
+    const start = await eel.downloadMissingModels(modelNames)();
+    if (!start?.ok) {
+      setModelDownloadStatus(start?.message || "Could not start the model download.", true);
       return;
     }
-    setModelDownloadStatus(result.message || "Model download complete.");
-    await loadModelStatus();
+    setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    const result = await waitForModelDownload();
+    await applyModelDownloadResult(result);
   } catch (error) {
     console.error("Could not download models:", error);
     setModelDownloadStatus(`Could not download models: ${error}`, true);
   } finally {
+    modelDownloadInFlight = false;
+    setModelDownloadButtonsDisabled(false);
+  }
+}
+
+async function resumeModelDownload() {
+  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return;
+  if (modelDownloadInFlight) return;
+
+  modelDownloadInFlight = true;
+  let status = null;
+  try {
+    status = await eel.getModelDownloadStatus()();
+  } catch (error) {
+    console.error("Could not read model download status:", error);
+  }
+  if (!status?.running) {
+    modelDownloadInFlight = false;
+    setModelDownloadButtonsDisabled(false);
+    return;
+  }
+
+  try {
+    setModelDownloadButtonsDisabled(true);
+    setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    await applyModelDownloadResult(await waitForModelDownload());
+  } finally {
+    modelDownloadInFlight = false;
     setModelDownloadButtonsDisabled(false);
   }
 }
@@ -293,8 +368,8 @@ function initializeDragAndDrop() {
     let draggedElement = null;
 
     container.addEventListener("dragstart", (e) => {
-      draggedElement = e.target.closest(".drag-item, .priority-lock-header");
-      if (!draggedElement || draggedElement.classList.contains("priority-locked")) {
+      draggedElement = e.target.closest(".drag-item");
+      if (!draggedElement) {
         e.preventDefault();
         draggedElement = null;
         return;
@@ -308,9 +383,6 @@ function initializeDragAndDrop() {
       if (draggedElement) {
         draggedElement.classList.remove("dragging");
         draggedElement = null;
-        if (typeof reapplyPriorityLockedPositions === "function") {
-          reapplyPriorityLockedPositions(container);
-        }
         saveDragOrder(container);
       }
     });
@@ -324,7 +396,7 @@ function initializeDragAndDrop() {
 
       const afterElement = getDragAfterElement(container, e.clientY);
       if (afterElement == null) {
-        // Below every visible row and header: land right after the last visible
+        // Below every visible row: land right after the last visible
         // one, so rows hidden by the search box keep their place below it.
         const visible = getDragElements(container);
         const last = visible[visible.length - 1];
@@ -335,9 +407,6 @@ function initializeDragAndDrop() {
         }
       } else {
         container.insertBefore(draggable, afterElement);
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
       }
     });
 
@@ -351,13 +420,11 @@ function initializeDragAndDrop() {
   });
 }
 
-// Visible drag targets in DOM order: ordinary rows plus the planters header.
+// Visible drag targets in DOM order.
 function getDragElements(container) {
-  return [
-    ...container.querySelectorAll(
-      ".drag-item:not(.dragging):not(.priority-locked), .priority-lock-header:not(.dragging)"
-    ),
-  ].filter((element) => element.style.display !== "none");
+  return [...container.querySelectorAll(".drag-item:not(.dragging)")].filter(
+    (element) => element.style.display !== "none"
+  );
 }
 
 function getDragAfterElement(container, y) {
@@ -391,23 +458,6 @@ function saveDragOrder(container) {
   eel.saveDictProfileSettings(data);
 }
 
-function updatePriorityLockHeaderVisibility(container, searchTerm = "") {
-  if (!container) return;
-  const term = String(searchTerm || "").toLowerCase().trim();
-  container.querySelectorAll(".priority-lock-header").forEach((header) => {
-    // Only the chip and label count, so the Top/Bottom buttons do not make
-    // every header match a search for "top" or "bottom".
-    const parts = [
-      header.querySelector(".category-badge"),
-      header.querySelector(".drag-text"),
-    ]
-      .filter(Boolean)
-      .map((part) => part.textContent);
-    const text = (parts.length ? parts.join(" ") : header.textContent).toLowerCase();
-    header.style.display = !term || text.includes(term) ? "" : "none";
-  });
-}
-
 function initializePrioritySearch() {
   const searchInput = document.getElementById("priority-search-input");
   if (!searchInput) return;
@@ -437,7 +487,6 @@ function initializePrioritySearch() {
           item.style.display = "none";
       }
     });
-    updatePriorityLockHeaderVisibility(container, searchTerm);
   });
 }
 
@@ -450,52 +499,23 @@ function initializeQuickActions() {
   // Handle move to top buttons
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("move-to-top")) {
-      const item = e.target.closest(".drag-item, .priority-lock-header");
+      const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
       if (!container || !item) {
         return;
       }
-      if (item.classList.contains("priority-lock-header")) {
-        // Headers mark a whole group: top means before every other slot.
-        const first = [...container.children].find((child) => child !== item);
-        container.insertBefore(item, first || null);
-      } else {
-        if (item.classList.contains("priority-locked")) return;
-        const firstChild = container.firstElementChild;
-        if (firstChild) {
-          container.insertBefore(item, firstChild);
-        }
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.insertBefore(item, container.firstElementChild);
       saveDragOrder(container);
     }
 
     // Handle move to bottom buttons
     if (e.target.classList.contains("move-to-bottom")) {
-      const item = e.target.closest(".drag-item, .priority-lock-header");
+      const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
       if (!container || !item) {
         return;
       }
-      if (item.classList.contains("priority-lock-header")) {
-        // Headers mark a whole group: bottom means after every other slot.
-        container.appendChild(item);
-      } else {
-        if (item.classList.contains("priority-locked")) return;
-        const lastChild = container.lastElementChild;
-        if (lastChild) {
-          if (lastChild.nextSibling) {
-            container.insertBefore(item, lastChild.nextSibling);
-          } else {
-            container.appendChild(item);
-          }
-        }
-      }
-      if (typeof reapplyPriorityLockedPositions === "function") {
-        reapplyPriorityLockedPositions(container);
-      }
+      container.appendChild(item);
       saveDragOrder(container);
     }
   });

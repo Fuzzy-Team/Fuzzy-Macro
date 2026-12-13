@@ -29,6 +29,12 @@
   <div class="app-container">
     <header class="app-nav">
       <div class="app-title">Fuzzy Macro <span id="version" class="app-version"></span></div>
+      <div class="settings-search">
+        <input id="settings-search-input" class="textbox" type="search" role="combobox" aria-label="Search settings"
+          aria-controls="settings-search-results" aria-expanded="false" aria-autocomplete="list"
+          aria-keyshortcuts="Meta+K Control+K" placeholder="Search settings… ⌘K" autocomplete="off" spellcheck="false" />
+        <ul id="settings-search-results" role="listbox" aria-label="Matching settings" hidden></ul>
+      </div>
       <nav id="tabs-placeholder" aria-label="Main">
         <!-- Tabs loaded via JS -->
       </nav>
@@ -63,6 +69,7 @@
     </div>
     <script>
       if (topNav) {
+        document.getElementById("settings-search-input").placeholder = "Search…";
         document.querySelector(".update-slot").remove();
       } else {
         const slot = document.querySelector(".update-slot");
@@ -97,6 +104,7 @@
   <script src="./scripts/tabs/boost.js"></script>
   <script src="./scripts/tabs/quests.js"></script>
   <script src="./scripts/tabs/tools.js"></script>
+  <script src="./scripts/search.js"></script>
   <script>
     // Fetch version from version.txt and optionally append commit hash
     (async () => {

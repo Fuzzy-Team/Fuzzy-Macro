@@ -358,6 +358,8 @@ class HiveMixin:
             if self.enableNightDetection:
                 self.keyboard.press(".")
             self.converting = False
+            if not timedOut:
+                self.lastConvertTime = time.time()
             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
             return True
         finally:
@@ -403,11 +405,12 @@ class HiveMixin:
             
             mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8):
-                self.canDetectNight = False
-                try:
-                    self.memoryMatch.solveMemoryMatch(self.latestMM, self.memoryMatchRewards())
-                finally:
-                    self.canDetectNight = True
+                if is_stopped():
+                    return _finish_reset(False)
+                # latestMM can be another board's type; close the popup instead of
+                # solving it with the wrong reward list. The reset keys below use ESC too.
+                self.keyboard.press("esc")
+                time.sleep(0.3)
             print(f"checked memory match popup: {time.time()-st}")
 
             blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
@@ -451,8 +454,8 @@ class HiveMixin:
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
-            # on Windows the close button reaches 90 pixels below the top of this area
-            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100 if sys.platform == "win32" else 80, 0.8)
+            # the close button reaches 90 pixels below the top of this area (the Sticker Book opened from the inventory sits lower)
+            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100, 0.8)
             if res:
                 if is_stopped():
                     return _finish_reset(False)
@@ -583,7 +586,9 @@ class HiveMixin:
             #failed to detect, spin
             for _ in range(4):
                 self.keyboard.press(".")
-            time.sleep(0.1)
+            # A half turn takes a moment to finish. Checking sooner reads the old view, so a correct turn
+            # looks like a miss and the next spin undoes it.
+            time.sleep(0.35)
         return False
 
     def walkHiveSlots(self, direction, slots):
