@@ -17,6 +17,9 @@ MARGIN = 24
 GAP = 20
 LEFT_W = 1360
 CARD_W, CARD_H = 440, 256
+# graph cards sit three to a row; two rows fit beside the sidebar, a third row grows the page
+MAX_CARDS = 9
+BASE_ROWS = 2
 SIDE_X = 1416
 SIDE_W = 480
 SIDE_TOP = 52
@@ -226,9 +229,11 @@ class CardLayoutMixin:
         isSession = reportTitle == "Session Report"
         source = sessionStats or {}
         labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime)
-        buffKeys = self.normalizeUptimeBuffList(configuredUptimeBuffs)
+        buffKeys = self.normalizeUptimeBuffList(configuredUptimeBuffs)[:MAX_CARDS]
         rows = (len(buffKeys) + 2) // 3
-        cardsH = rows * CARD_H + (rows - 1) * GAP
+        # the honey chart keeps its two-row size; rows past that make the page taller
+        baseRows = min(rows, BASE_ROWS)
+        cardsH = baseRows * CARD_H + (baseRows - 1) * GAP
 
         sidebar = self._sidebarSections(isSession, reportTitle, rangeText, dateText, hourlyReportStats, source, sessionTime,
                                         honeyPerSec, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity,
@@ -236,6 +241,7 @@ class CardLayoutMixin:
         sideNatural = sum(h for h, _ in sidebar)
         pageH = max(MARGIN * 2 + 640 + GAP + cardsH, SIDE_TOP + sideNatural + (len(sidebar) - 1) * 32 + SIDE_BOTTOM)
         honeyH = pageH - MARGIN * 2 - GAP - cardsH
+        pageH += (rows - baseRows) * (CARD_H + GAP)
 
         self.canvasW, self.canvasMaxH = PAGE_W * SCALE, pageH * SCALE
         self.canvasSize = (self.canvasW, self.canvasMaxH)
