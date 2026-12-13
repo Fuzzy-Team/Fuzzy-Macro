@@ -403,7 +403,9 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
-        self.drawer = FinalReportDrawer(theme=theme, cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
+        self.drawer = FinalReportDrawer(
+            setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
+            cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
 
         # Draw the comprehensive final report
         try:

@@ -201,20 +201,21 @@ class CardLayoutMixin:
     def _clock(self, moment):
         return moment.strftime("%I:%M %p" if self.time_format == 12 else "%H:%M")
 
-    def _cardTimeInfo(self, isSession, sessionTime):
+    def _cardTimeInfo(self, isSession, sessionTime, startTime=0):
         """Seven axis labels plus the range and date shown above the honey total."""
         if not isSession:
             labels = self._timeLabels()
             base = self._hourBase()
             return labels, f"{labels[0]} - {labels[-1]}", f"{base:%B} {base.day}, {base.year}"
         sessionTime = max(0, sessionTime)
-        end = datetime.now()
-        if sessionTime < 3600:
-            # Short sessions use elapsed mm:ss, like the legacy layout.
+        # clock labels run from the saved session start, so a report regenerated later keeps its real times
+        start = datetime.fromtimestamp(startTime) if startTime else None
+        end = start + timedelta(seconds=sessionTime) if start else datetime.now()
+        if start is None or sessionTime < 3600:
+            # Short sessions, or ones without a saved start, use elapsed time like the legacy layout.
             labels = self._elapsedTimeLabels(sessionTime)
         else:
-            start = end - timedelta(seconds=sessionTime)
-            labels = [self._clock(start + timedelta(seconds=sessionTime * i / 6)) for i in range(7)]
+            labels =[self._clock(start + timedelta(seconds=sessionTime * i / 6)) for i in range(7)]
         return labels, f"{labels[0]} - {labels[-1]}", f"{end:%B} {end.day}, {end.year}"
 
     def _drawTimeAxis(self, x, w, y, labels):
@@ -228,7 +229,7 @@ class CardLayoutMixin:
                         buffGatherIntervals, configuredUptimeBuffs, configuredHourlyBuffs, sessionStats):
         isSession = reportTitle == "Session Report"
         source = sessionStats or {}
-        labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime)
+        labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime, hourlyReportStats.get("start_time"))
         buffKeys = self.normalizeUptimeBuffList(configuredUptimeBuffs)[:MAX_CARDS]
         rows = (len(buffKeys) + 2) // 3
         # the honey chart keeps its two-row size; rows past that make the page taller
@@ -323,7 +324,9 @@ class CardLayoutMixin:
         length = max((len(s) for s, _ in layers), default=0)
         combined = [max((s[i] if i < len(s) else 0) or 0 for s, _ in layers) for i in range(length)]
         up = sum(1 for v in combined if v > 0) / max(length, 1)
-        gathering = [combined[i] for i, g in enumerate(gather) if g and i < length]
+        # a buff turned on mid-session has fewer samples than gather; its samples are the latest ones
+        offset = max(0, len(gather) - length)
+        gathering = [combined[i - offset] for i, g in enumerate(gather) if g and offset <= i < length + offset]
         color = layers[0][1]
         subtitle = (f"{round(sum(1 for v in gathering if v > 0) / len(gathering) * 100) if gathering else 0}% while gathering"
                     if chartType == "binary" else f"x{(sum(gathering) / len(gathering)) if gathering else 0:.1f} avg while gathering")
@@ -454,7 +457,8 @@ class CardLayoutMixin:
                 profile = getCurrentProfile()
             except Exception:
                 profile = "unknown"
-            self._text(x, y + 16, f"Fuzzy Macro {version} · Profile: {profile}".replace("  ", " "), 17, "medium", self.subtleColor)
+            line = f"Fuzzy Macro {version} · Profile: {profile}".replace("  ", " ")
+            self._text(x, y + 16, line, self._fitSize(line, SIDE_W, "medium", 17, 9), "medium", self.subtleColor)
             self._text(x, y + 40, "Made by Logan :)", 17, "medium", self.subtleColor)
 
         return [(192, header), (266, statGrid), (128, timeSplit), (148, nectar), (118, buffsNow), (150, planterRow), (94, countsRow), (44, footer)]
