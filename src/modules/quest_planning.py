@@ -240,7 +240,10 @@ def objective_matches_text(action, text):
     if kind == "kill":
         target = re.sub(r"^\d+_", "", target)
         name = "".join(singular(word) for word in re.findall(r"[a-z]+", target))
-        nouns = {"".join(tokens[index:index + length]) for index in range(len(tokens)) for length in (1, 2)}
+        # "Army Ants" is its own mob, not the plain ant.
+        nouns = {tokens[index] for index in range(len(tokens))
+                 if not (tokens[index] == "ant" and index and tokens[index - 1] in ("army", "fire", "giant"))}
+        nouns |= {"".join(pair) for pair in zip(tokens, tokens[1:])}
         return name in nouns and bool(words.intersection(("defeat", "kill", "slay", "destroy")))
     if kind == "feed":
         item = target.split("_", 1)[-1]
