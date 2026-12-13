@@ -242,9 +242,9 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames.filter((token) =>
-  token.startsWith("Duped ")
-).concat(["Bloom", "Honey Token", "Blueberry"]);
+const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames
+  .filter((token) => token.startsWith("Duped "))
+  .concat(["Bloom", "Honey Token", "Blueberry"]);
 
 function parseFuzzyAITokenList(value) {
   if (!value) return [];
@@ -256,10 +256,12 @@ function parseFuzzyAITokenList(value) {
 
 function getFuzzyAITokenState() {
   const preferred = parseFuzzyAITokenList(
-    document.getElementById("fuzzy_ai_preferred_tokens")?.value || ""
+    document.getElementById("fuzzy_ai_preferred_tokens")?.value || "",
   );
   const ignored = new Set(
-    parseFuzzyAITokenList(document.getElementById("fuzzy_ai_ignored_tokens")?.value || "")
+    parseFuzzyAITokenList(
+      document.getElementById("fuzzy_ai_ignored_tokens")?.value || "",
+    ),
   );
   const tokenNames = fuzzyAITokenNames;
   const ordered = [];
@@ -296,14 +298,14 @@ function renderFuzzyAITokenList() {
             <button class="import-export-button fuzzy-ai-token-down" ${index === tokenState.length - 1 ? "disabled" : ""}>Down</button>
           </div>
         </div>
-      `
+      `,
     )
     .join("");
 }
 
 function getFuzzyAITokenDragAfterElement(container, y) {
   const rows = Array.from(
-    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging)")
+    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging)"),
   );
 
   return rows.reduce(
@@ -315,7 +317,7 @@ function getFuzzyAITokenDragAfterElement(container, y) {
       }
       return closest;
     },
-    { offset: Number.NEGATIVE_INFINITY, element: null }
+    { offset: Number.NEGATIVE_INFINITY, element: null },
   ).element;
 }
 
@@ -323,7 +325,8 @@ function renderFuzzyAITokenListFromRows() {
   const rows = Array.from(document.querySelectorAll(".fuzzy-ai-token-row"));
   rows.forEach((row, index) => {
     const tokenLabel = row.querySelector("label span:last-child");
-    if (tokenLabel) tokenLabel.textContent = `${index + 1}. ${row.dataset.token}`;
+    if (tokenLabel)
+      tokenLabel.textContent = `${index + 1}. ${row.dataset.token}`;
     const upButton = row.querySelector(".fuzzy-ai-token-up");
     const downButton = row.querySelector(".fuzzy-ai-token-down");
     if (upButton) upButton.disabled = index === 0;
@@ -395,17 +398,31 @@ async function loadGatherPatterns() {
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
-    hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
-  const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
+    hiddenGatherPatterns.includes(pattern.value.toLowerCase()) &&
+    pattern.value.toLowerCase() !== current;
+  const field = String(getSelectedGatherField())
+    .toLowerCase()
+    .replaceAll("_", " ");
   const supportsField = (pattern) =>
-    pattern.supported_fields == null || pattern.supported_fields.includes(field);
-  setDropdownData("shape", gatherPatterns
-    .filter((pattern) => !isHidden(pattern) &&
-      (supportsField(pattern) || pattern.value.toLowerCase() === current))
-    .map((pattern) => supportsField(pattern) ? pattern : {
-      ...pattern,
-      label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
-    }));
+    pattern.supported_fields == null ||
+    pattern.supported_fields.includes(field);
+  setDropdownData(
+    "shape",
+    gatherPatterns
+      .filter(
+        (pattern) =>
+          !isHidden(pattern) &&
+          (supportsField(pattern) || pattern.value.toLowerCase() === current),
+      )
+      .map((pattern) =>
+        supportsField(pattern)
+          ? pattern
+          : {
+              ...pattern,
+              label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
+            },
+      ),
+  );
 }
 
 function getSelectedGatherField() {
@@ -415,7 +432,8 @@ function getSelectedGatherField() {
 }
 
 function updateInfiniteGatherUI() {
-  const infiniteGather = document.getElementById("infinite_gather")?.checked || false;
+  const infiniteGather =
+    document.getElementById("infinite_gather")?.checked || false;
   ["mins", "backpack"].forEach((id) => {
     const input = document.getElementById(id);
     if (!input) return;
@@ -434,7 +452,9 @@ function showGatherRow(id, show) {
 //rows for gather controls the selected pattern doesn't read are hidden; null controls means the macro can't tell, so all show
 function updateGatherPatternControls(pattern) {
   const controls = gatherPatternMetadata[pattern]?.controls;
-  ["size", "width", "alignment", "repetitions"].forEach((id) => showGatherRow(id, controls == null || controls.includes(id)));
+  ["size", "width", "alignment", "repetitions"].forEach((id) =>
+    showGatherRow(id, controls == null || controls.includes(id)),
+  );
   //AI patterns set up their own camera
   const aiPattern = Boolean(DEFAULT_AI_PATTERN_PRESETS[pattern]);
   ["camera_tilt", "camera_zoom"].forEach((id) => showGatherRow(id, !aiPattern));
@@ -486,7 +506,9 @@ async function persistGatherField(fieldData) {
   try {
     await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
   } catch (error) {
-    alert(`Field ${fieldNo} settings were not saved: ${error?.errorText || error}`);
+    alert(
+      `Field ${fieldNo} settings were not saved: ${error?.errorText || error}`,
+    );
     await loadGatherEntryInputs();
   }
 }
@@ -572,13 +594,20 @@ function renderGatherTabs(count) {
     tab.innerHTML = `Field ${i}<span class="gather-remove-field" title="Remove this field" aria-label="Remove field ${i}">&times;</span>`;
     addButton.before(tab);
   }
-  addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
+  addButton.parentElement.classList.toggle(
+    "can-remove-field",
+    count > MIN_GATHER_FIELD_COUNT,
+  );
 }
 
 //the lists are saved in one write so a running macro never reads them with different lengths
 async function saveGatherFields(fields, fields_enabled, fields_settings) {
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings })();
+    await eel.saveDictProfileSettings({
+      fields,
+      fields_enabled,
+      fields_settings,
+    })();
     return true;
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
@@ -589,12 +618,18 @@ async function saveGatherFields(fields, fields_enabled, fields_settings) {
 async function removeGatherField(number) {
   const settings = await loadSettings();
   const fields = settings.fields.filter((_, i) => i !== number - 1);
-  const fields_enabled = settings.fields_enabled.filter((_, i) => i !== number - 1);
-  const fields_settings = (settings.fields_settings || []).filter((_, i) => i !== number - 1);
+  const fields_enabled = settings.fields_enabled.filter(
+    (_, i) => i !== number - 1,
+  );
+  const fields_settings = (settings.fields_settings || []).filter(
+    (_, i) => i !== number - 1,
+  );
   if (fields.length < MIN_GATHER_FIELD_COUNT) return;
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings)))
+    return;
   const current = Number(fieldNo);
-  const next = number < current ? current - 1 : Math.min(current, fields.length);
+  const next =
+    number < current ? current - 1 : Math.min(current, fields.length);
   await switchGatherTab(document.getElementById(`field-${next}`));
 }
 
@@ -603,9 +638,13 @@ async function addGatherField() {
   const fields = [...settings.fields, "pine tree"];
   const fields_enabled = [...settings.fields_enabled, false];
   //the new entry starts from its field's default settings
-  const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
+  const fields_settings = [
+    ...(settings.fields_settings || []),
+    ...Array(fields.length - (settings.fields_settings || []).length).fill({}),
+  ].slice(0, fields.length);
   fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings)))
+    return;
   renderGatherTabs(fields.length);
   await switchGatherTab(document.getElementById(`field-${fields.length}`));
 }
@@ -618,11 +657,12 @@ async function switchGatherTab(target) {
   fieldNo = target.id.split("-")[1];
   gatherEntryLoading = true;
   try {
-    Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
-      x.classList.remove("active")
+    Array.from(document.getElementsByClassName("gather-tab-item")).forEach(
+      (x) => x.classList.remove("active"),
     );
     target.classList.add("active");
-    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
+    document.getElementById("gather-field").innerText =
+      `Gather Field ${fieldNo}`;
     //scroll back to top
     document.getElementById("gather").scrollTo(0, 0);
     //load the fields
@@ -652,9 +692,11 @@ async function runFieldOperation(operation) {
 
 $("#gather-placeholder")
   .load("../htmlImports/tabs/gather.html", async () => {
-    renderGatherTabs(Math.max((await loadSettings()).fields.length, MIN_GATHER_FIELD_COUNT));
+    renderGatherTabs(
+      Math.max((await loadSettings()).fields.length, MIN_GATHER_FIELD_COUNT),
+    );
     await switchGatherTab(
-      document.getElementById(getActiveSubtab("activeGatherSubtab", "field-1"))
+      document.getElementById(getActiveSubtab("activeGatherSubtab", "field-1")),
     );
   }) //load gather tab, restore active field once its done loading
   .on("click", "#add-field-button", () => runFieldOperation(addGatherField))
@@ -664,15 +706,15 @@ $("#gather-placeholder")
     runFieldOperation(() => removeGatherField(number));
   })
   .on("click", ".gather-tab-item", (event) =>
-    switchGatherTab(event.currentTarget)
+    switchGatherTab(event.currentTarget),
   ) //navigate between fields
   .on("click", "#import-patterns-button", async (event) => {
     event.preventDefault();
 
     // Create a file input to select pattern .py files
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.py,.ahk';
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".py,.ahk";
     input.multiple = true;
     input.onchange = async (e) => {
       const files = Array.from(e.target.files || []);
@@ -683,16 +725,18 @@ $("#gather-placeholder")
           const text = await file.text();
           patterns.push({ name: file.name, content: text });
         } catch (err) {
-          console.error('Failed to read file', file.name, err);
+          console.error("Failed to read file", file.name, err);
         }
       }
 
       try {
         const result = await eel.importPatterns(patterns)();
-        let msg = '';
-        if (result.saved && result.saved.length) msg += `Saved: ${result.saved.join(', ')}\n`;
-        if (result.errors && result.errors.length) msg += `Errors: ${result.errors.join(', ')}`;
-        if (!msg) msg = 'No files were processed.';
+        let msg = "";
+        if (result.saved && result.saved.length)
+          msg += `Saved: ${result.saved.join(", ")}\n`;
+        if (result.errors && result.errors.length)
+          msg += `Errors: ${result.errors.join(", ")}`;
+        if (!msg) msg = "No files were processed.";
         alert(msg);
         // refresh pattern dropdown
         await loadGatherPatterns();
@@ -706,7 +750,7 @@ $("#gather-placeholder")
         updateGatherPatternUI();
       } catch (err) {
         console.error(err);
-        alert('Failed to import patterns.');
+        alert("Failed to import patterns.");
       }
     };
     input.click();
@@ -724,7 +768,7 @@ $("#gather-placeholder")
     }
 
     const confirmReset = confirm(
-      `Reset Field ${fieldNo} (${currentFieldName}) to the macro's default settings? This can't be undone.`
+      `Reset Field ${fieldNo} (${currentFieldName}) to the macro's default settings? This can't be undone.`,
     );
 
     if (!confirmReset) {
@@ -732,16 +776,19 @@ $("#gather-placeholder")
     }
 
     try {
-      const success = await eel.resetFieldToDefault(currentFieldName, fieldNo - 1)();
+      const success = await eel.resetFieldToDefault(
+        currentFieldName,
+        fieldNo - 1,
+      )();
 
       if (success) {
         await loadGatherEntryInputs();
         alert(
-          `Reset Field ${fieldNo} (${currentFieldName}) to the default settings.`
+          `Reset Field ${fieldNo} (${currentFieldName}) to the default settings.`,
         );
       } else {
         alert(
-          `Failed to reset "${currentFieldName}" field settings. Field may not exist in default settings.`
+          `Failed to reset "${currentFieldName}" field settings. Field may not exist in default settings.`,
         );
       }
     } catch (error) {
@@ -753,12 +800,19 @@ $("#gather-placeholder")
     event.preventDefault();
     const currentFieldName = getSelectedGatherField();
     if (!currentFieldName) return;
-    if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
+    if (
+      !confirm(
+        `Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`,
+      )
+    )
+      return;
     try {
       await eel.saveField(currentFieldName, getGatherFieldDataFromInputs())();
       alert(`Saved as the defaults for ${currentFieldName}.`);
     } catch (error) {
-      alert(`The defaults for ${currentFieldName} were not saved: ${error?.errorText || error}`);
+      alert(
+        `The defaults for ${currentFieldName} were not saved: ${error?.errorText || error}`,
+      );
     }
   })
   .on("click", "#export-field-button", async (event) => {
@@ -775,7 +829,10 @@ $("#gather-placeholder")
 
     try {
       // Call the export function
-      const jsonSettings = await eel.exportFieldSettings(currentFieldName, fieldNo - 1)();
+      const jsonSettings = await eel.exportFieldSettings(
+        currentFieldName,
+        fieldNo - 1,
+      )();
 
       if (jsonSettings) {
         // Parse JSON to extract metadata
@@ -789,7 +846,7 @@ $("#gather-placeholder")
 
         // Copy to clipboard
         await navigator.clipboard.writeText(jsonSettings);
-        
+
         // Build success message with metadata
         let successMsg = `Settings for "${currentFieldName}" exported and copied to clipboard!`;
         if (metadata.macro_version) {
@@ -798,7 +855,7 @@ $("#gather-placeholder")
         if (metadata.export_date) {
           successMsg += `\nExported: ${new Date(metadata.export_date).toLocaleString()}`;
         }
-        
+
         alert(successMsg);
       } else {
         alert("Failed to export field settings. Field may not exist.");
@@ -846,7 +903,11 @@ $("#gather-placeholder")
 
     try {
       // Call the import function
-      const result = await eel.importFieldSettings(currentFieldName, jsonSettings, fieldNo - 1)();
+      const result = await eel.importFieldSettings(
+        currentFieldName,
+        jsonSettings,
+        fieldNo - 1,
+      )();
 
       if (result && result.success) {
         await loadGatherEntryInputs();
@@ -855,15 +916,18 @@ $("#gather-placeholder")
 
         // Build success message with metadata
         let successMsg = `Successfully imported settings for "${currentFieldName}"!`;
-        
+
         // Add metadata information if available
-        if (result.imported_from_field && result.imported_from_field !== "unknown") {
+        if (
+          result.imported_from_field &&
+          result.imported_from_field !== "unknown"
+        ) {
           successMsg += `\n\nImported from field: ${result.imported_from_field}`;
         }
         if (result.macro_version && result.macro_version !== "unknown") {
           successMsg += `\nMacro version: ${result.macro_version}`;
         }
-        
+
         // Add pattern replacement information
         if (result.missing_patterns && result.missing_patterns.length > 0) {
           const patternMsg = result.missing_patterns.join(", ");
@@ -872,14 +936,18 @@ $("#gather-placeholder")
         if (result.warnings && result.warnings.length > 0) {
           successMsg += `\n\nWarnings:\n${result.warnings.join("\n")}`;
         }
-        
+
         alert(successMsg);
       } else {
-        alert("Failed to import field settings. Please check your JSON format.");
+        alert(
+          "Failed to import field settings. Please check your JSON format.",
+        );
       }
     } catch (error) {
       console.error("Error importing field settings:", error);
-      alert("An error occurred while importing field settings. Please check your JSON format.");
+      alert(
+        "An error occurred while importing field settings. Please check your JSON format.",
+      );
     }
   })
   .on("click", "#configure-fuzzy-ai-tokens-button", (event) => {
@@ -895,39 +963,47 @@ $("#gather-placeholder")
     await saveFuzzyAITokenPopup();
     closeFuzzyAITokenPopup();
   })
-  .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
-    event.preventDefault();
-    const checked = event.currentTarget.id === "select-all-fuzzy-ai-tokens-button";
-    document.querySelectorAll(".fuzzy-ai-token-enabled").forEach((box) => {
-      box.checked = checked;
-    });
-  })
-  .on("click", "#fuzzy-ai-token-modal", function(event) {
+  .on(
+    "click",
+    "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button",
+    function (event) {
+      event.preventDefault();
+      const checked =
+        event.currentTarget.id === "select-all-fuzzy-ai-tokens-button";
+      document.querySelectorAll(".fuzzy-ai-token-enabled").forEach((box) => {
+        box.checked = checked;
+      });
+    },
+  )
+  .on("click", "#fuzzy-ai-token-modal", function (event) {
     if (event.target === this) {
       closeFuzzyAITokenPopup();
     }
   })
-  .on("dragstart", ".fuzzy-ai-token-row", function(event) {
+  .on("dragstart", ".fuzzy-ai-token-row", function (event) {
     event.currentTarget.classList.add("dragging");
     event.currentTarget.style.opacity = "0.45";
     if (event.originalEvent?.dataTransfer) {
       event.originalEvent.dataTransfer.effectAllowed = "move";
-      event.originalEvent.dataTransfer.setData("text/plain", event.currentTarget.dataset.token || "");
+      event.originalEvent.dataTransfer.setData(
+        "text/plain",
+        event.currentTarget.dataset.token || "",
+      );
     }
   })
-  .on("dragend", ".fuzzy-ai-token-row", function(event) {
+  .on("dragend", ".fuzzy-ai-token-row", function (event) {
     event.currentTarget.classList.remove("dragging");
     event.currentTarget.style.opacity = "";
     renderFuzzyAITokenListFromRows();
   })
-  .on("dragover", "#fuzzy-ai-token-list", function(event) {
+  .on("dragover", "#fuzzy-ai-token-list", function (event) {
     event.preventDefault();
     const draggingRow = document.querySelector(".fuzzy-ai-token-row.dragging");
     if (!draggingRow) return;
 
     const afterElement = getFuzzyAITokenDragAfterElement(
       event.currentTarget,
-      event.originalEvent.clientY
+      event.originalEvent.clientY,
     );
     if (afterElement == null) {
       event.currentTarget.appendChild(draggingRow);
@@ -935,11 +1011,11 @@ $("#gather-placeholder")
       event.currentTarget.insertBefore(draggingRow, afterElement);
     }
   })
-  .on("drop", "#fuzzy-ai-token-list", function(event) {
+  .on("drop", "#fuzzy-ai-token-list", function (event) {
     event.preventDefault();
     renderFuzzyAITokenListFromRows();
   })
-  .on("click", ".fuzzy-ai-token-up", function(event) {
+  .on("click", ".fuzzy-ai-token-up", function (event) {
     event.preventDefault();
     const row = event.currentTarget.closest(".fuzzy-ai-token-row");
     const previous = row?.previousElementSibling;
@@ -948,7 +1024,7 @@ $("#gather-placeholder")
       renderFuzzyAITokenListFromRows();
     }
   })
-  .on("click", ".fuzzy-ai-token-down", function(event) {
+  .on("click", ".fuzzy-ai-token-down", function (event) {
     event.preventDefault();
     const row = event.currentTarget.closest(".fuzzy-ai-token-row");
     const next = row?.nextElementSibling;
@@ -957,7 +1033,7 @@ $("#gather-placeholder")
       renderFuzzyAITokenListFromRows();
     }
   })
-  .on("click", "#import-modal", function(event) {
+  .on("click", "#import-modal", function (event) {
     // Close modal when clicking outside the modal content
     if (event.target === this) {
       $(this).hide();

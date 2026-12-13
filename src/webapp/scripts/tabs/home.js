@@ -143,7 +143,9 @@ function filterLogs() {
 
   const status = document.getElementById("log-search-status");
   if (status) {
-    status.textContent = terms.length ? `${matchCount} of ${entries.length}` : "";
+    status.textContent = terms.length
+      ? `${matchCount} of ${entries.length}`
+      : "";
   }
 }
 
@@ -152,8 +154,9 @@ function taskHTML(title, desc = "") {
   const html = `
     <div style="margin-top: 1rem;">
         <div style="font-size: 1.1rem;">${title}</div>
-        <div style="font-size: 0.9rem; color: #ADB5BD; display:flex; align-items:center;">${desc.includes("<img") ? desc : toTitleCase(desc)
-    }</div>
+        <div style="font-size: 0.9rem; color: #ADB5BD; display:flex; align-items:center;">${
+          desc.includes("<img") ? desc : toTitleCase(desc)
+        }</div>
         <div style="background-color: #949393; height: 1px; width: 95%; margin-top: 0.4rem;"></div>
     </div>
     `;
@@ -206,9 +209,14 @@ async function loadTasks() {
   if (!document.getElementById("task-list")) return;
   const setdat = await loadAllSettings();
   let out = "";
-  const planterTimerContainer = document.getElementById("planter-timers-container");
-  const plantersVisible = (setdat.macro_mode || "normal") === "normal" && Number(setdat["planters_mode"]) > 0;
-  if (planterTimerContainer && !plantersVisible) planterTimerContainer.classList.remove("show");
+  const planterTimerContainer = document.getElementById(
+    "planter-timers-container",
+  );
+  const plantersVisible =
+    (setdat.macro_mode || "normal") === "normal" &&
+    Number(setdat["planters_mode"]) > 0;
+  if (planterTimerContainer && !plantersVisible)
+    planterTimerContainer.classList.remove("show");
 
   // Update macro mode dropdown to match current settings (only if user is not actively changing it)
   const macroModeDropdown = document.getElementById("macro_mode");
@@ -222,7 +230,10 @@ async function loadTasks() {
 
   if (setdat.macro_mode === "alt") {
     out += taskHTML("Alt Mode", "Gathers the host-assigned field indefinitely");
-    out += taskHTML("Host Controlled", "The host assigns the field before every Alt Mode run");
+    out += taskHTML(
+      "Host Controlled",
+      "The host assigns the field before every Alt Mode run",
+    );
     document.getElementById("task-list").innerHTML = out;
     return;
   }
@@ -265,7 +276,7 @@ async function loadTasks() {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
       out += taskHTML(
         `Gather ${gatherIndex}`,
-        `${fieldEmojis[fieldName.replaceAll(" ", "_")]} ${escapeHtml(fieldName)}`
+        `${fieldEmojis[fieldName.replaceAll(" ", "_")]} ${escapeHtml(fieldName)}`,
       );
       gatherIndex++;
     }
@@ -307,13 +318,19 @@ async function loadTasks() {
 
   // Show the dedicated server-hopping mode.
   if (setdat.macro_mode === "vic") {
-    out += taskHTML("Vic Hop Mode", "Search public servers for night and hunt Vicious Bee");
+    out += taskHTML(
+      "Vic Hop Mode",
+      "Search public servers for night and hunt Vicious Bee",
+    );
     document.getElementById("task-list").innerHTML = out;
     return;
   }
 
   if (setdat.macro_mode === "bug") {
-    out += taskHTML("Bug Run Mode", "🐞 Doing bug runs only (including bosses)");
+    out += taskHTML(
+      "Bug Run Mode",
+      "🐞 Doing bug runs only (including bosses)",
+    );
 
     // Get priority order and filter to only include enabled kill tasks
     const priorityOrder = setdat.task_priority_order || [];
@@ -343,7 +360,10 @@ async function loadTasks() {
         const mob = taskId.replace("kill_", "");
         const displayName = mob === "rhinobeetle" ? "rhino beetle" : mob;
         const emoji = killEmojis[mob] || "";
-        out += taskHTML("Kill", `${emoji} ${toTitleCase(displayName.replaceAll("_", " ") )}`);
+        out += taskHTML(
+          "Kill",
+          `${emoji} ${toTitleCase(displayName.replaceAll("_", " "))}`,
+        );
       }
     }
 
@@ -352,20 +372,34 @@ async function loadTasks() {
   }
 
   // Boost and Resources modes show only their own task types (same rule as the macro loop)
-  const boosters = ["collect_blue_booster", "collect_red_booster", "collect_mountain_booster"];
+  const boosters = [
+    "collect_blue_booster",
+    "collect_red_booster",
+    "collect_mountain_booster",
+  ];
   const modeRunsTask = {
-    boost: (id) => id.startsWith("gather_") || id === "auto_field_boost" || boosters.includes(id),
+    boost: (id) =>
+      id.startsWith("gather_") ||
+      id === "auto_field_boost" ||
+      boosters.includes(id),
     resources: (id) =>
-      id.startsWith("kill_") || id.startsWith("collect_") || ["ant_challenge", "stinger_hunt", "mondo_buff"].includes(id),
+      id.startsWith("kill_") ||
+      id.startsWith("collect_") ||
+      ["ant_challenge", "stinger_hunt", "mondo_buff"].includes(id),
   }[setdat.macro_mode];
   if (setdat.macro_mode === "boost") {
-    out += taskHTML("Boost Mode", "🚀 Boosters, boost buffs and gathering only");
+    out += taskHTML(
+      "Boost Mode",
+      "🚀 Boosters, boost buffs and gathering only",
+    );
   } else if (setdat.macro_mode === "resources") {
     out += taskHTML("Resources Mode", "📦 Kills and collects only");
   }
 
   // Get priority order from settings, or use default order if not set
-  const priorityOrder = (setdat.task_priority_order || []).filter((id) => !modeRunsTask || modeRunsTask(id));
+  const priorityOrder = (setdat.task_priority_order || []).filter(
+    (id) => !modeRunsTask || modeRunsTask(id),
+  );
 
   // Helper function to check if a task is enabled and get its display info
   function getTaskDisplayInfo(taskId) {
@@ -395,7 +429,7 @@ async function loadTasks() {
           enabled: true,
           title: "Collect",
           desc: `${collectEmojis.sticker_printer || ""} ${toTitleCase(
-            "sticker printer"
+            "sticker printer",
           )}`,
         };
       }
@@ -524,7 +558,7 @@ async function loadTasks() {
         enabled: true,
         title: "Boost",
         desc: `${collectEmojis.Auto_Field_Boost || ""} ${toTitleCase(
-          "auto field boost"
+          "auto field boost",
         )}`,
       };
     }
@@ -535,7 +569,7 @@ async function loadTasks() {
         enabled: true,
         title: "Collect",
         desc: `${killEmojis.ant_challenge || ""} ${toTitleCase(
-          "ant challenge"
+          "ant challenge",
         )}`,
       };
     }
@@ -571,7 +605,7 @@ async function loadTasks() {
             const field = setdat.fields[i];
             out += taskHTML(
               `Gather ${i + 1}`,
-              `${fieldEmojis[field.replaceAll(" ", "_")]} ${escapeHtml(field)}`
+              `${fieldEmojis[field.replaceAll(" ", "_")]} ${escapeHtml(field)}`,
             );
           }
         }
@@ -590,7 +624,7 @@ async function loadTasks() {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Quest",
-        `${v} ${toTitleCase(k.replaceAll("quest", "").replaceAll("_", " "))}`
+        `${v} ${toTitleCase(k.replaceAll("quest", "").replaceAll("_", " "))}`,
       );
     }
 
@@ -627,7 +661,7 @@ async function loadTasks() {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Collect Buff",
-        `${v} ${toTitleCase(k.replaceAll("_", " "))}`
+        `${v} ${toTitleCase(k.replaceAll("_", " "))}`,
       );
     }
     //load sticker stack
@@ -635,7 +669,7 @@ async function loadTasks() {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Collect Buff",
-        toImgArray(stickerStackIcon).join("<br>")
+        toImgArray(stickerStackIcon).join("<br>"),
       );
     }
 
@@ -666,15 +700,16 @@ async function loadTasks() {
             <div class="planter">
                 <div class="planter-img-wrap">
                     <img class="planter-img" src="./assets/icons/${planter.replaceAll(
-      " ",
-      "_"
-    )}_planter.png">${nectarIcon}
+                      " ",
+                      "_",
+                    )}_planter.png">${nectarIcon}
                 </div>
                 <div class="field-row">
                     <span>${toTitleCase(field)}</span>
                 </div>
-                <span class="time ${timeRemaining == "Ready!" ? "ready" : ""
-      }">${timeRemaining}</span>
+                <span class="time ${
+                  timeRemaining == "Ready!" ? "ready" : ""
+                }">${timeRemaining}</span>
                 <button class="purple-button reset-planter-btn" data-index="${index}" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;">Reset</button>
             </div> 
         `;
@@ -695,7 +730,7 @@ async function loadTasks() {
             planterData.planters[i],
             planterData.fields[i],
             planterData.harvestTimes[i],
-            i
+            i,
           );
         }
       }
@@ -708,7 +743,7 @@ async function loadTasks() {
             planter.planter,
             planter.field,
             planter.harvest_time,
-            i
+            i,
           );
         }
       }
@@ -781,7 +816,8 @@ $("#home-placeholder")
     }
 
     // Start checking button state every 500ms
-    if (!buttonStateInterval) buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
+    if (!buttonStateInterval)
+      buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
   }) //load home tab
   // .on("click", "#pause-btn", async (event) => {
   //   //pause/resume button - toggle between pause and resume
@@ -815,22 +851,22 @@ $("#home-placeholder")
     const btn = event.currentTarget;
     if (btn.classList.contains("active")) return;
     btn.classList.add("active");
-    
+
     const index = parseInt(btn.getAttribute("data-index"));
     const setdat = await loadAllSettings();
-    
+
     if (setdat["planters_mode"] == 1) {
       await eel.resetManualPlanterTimer(index)();
     } else if (setdat["planters_mode"] == 2) {
       await eel.resetAutoPlanterTimer(index)();
     }
-    
+
     // Remove the planter element from display
     const planterElement = btn.closest(".planter");
     if (planterElement) {
       planterElement.remove();
     }
-    
+
     setTimeout(() => {
       btn.classList.remove("active");
     }, 700);
@@ -947,30 +983,33 @@ $(document)
     }
   });
 
-
 async function refreshVicHopStats() {
   const panel = document.getElementById("vic-hop-stats");
   if (!panel) return;
   const visible = document.getElementById("macro_mode")?.value === "vic";
   panel.classList.toggle("d-none", !visible);
-  document.getElementById("planter-timers-container")?.classList.toggle("d-none", visible);
+  document
+    .getElementById("planter-timers-container")
+    ?.classList.toggle("d-none", visible);
   if (!visible) return;
   try {
     const rows = await eel.getVicHopStats()();
     const body = document.getElementById("vic-hop-stats-body");
     if (!body) return;
-    body.replaceChildren(...rows.map(values => {
-      const row = document.createElement("tr");
-      values.forEach((value, index) => {
-        const cell = document.createElement(index === 0 ? "th" : "td");
-        if (index === 0) cell.scope = "row";
-        cell.textContent = String(value);
-        cell.style.padding = "0.35rem 0.75rem";
-        cell.style.textAlign = index === 0 ? "left" : "right";
-        row.appendChild(cell);
-      });
-      return row;
-    }));
+    body.replaceChildren(
+      ...rows.map((values) => {
+        const row = document.createElement("tr");
+        values.forEach((value, index) => {
+          const cell = document.createElement(index === 0 ? "th" : "td");
+          if (index === 0) cell.scope = "row";
+          cell.textContent = String(value);
+          cell.style.padding = "0.35rem 0.75rem";
+          cell.style.textAlign = index === 0 ? "left" : "right";
+          row.appendChild(cell);
+        });
+        return row;
+      }),
+    );
   } catch (error) {
     console.warn("Could not refresh Vic Hop statistics", error);
   }

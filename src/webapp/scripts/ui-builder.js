@@ -7,11 +7,11 @@ const slotArray = [1, 2, 3, 4, 5, 6, 7];
 function toTitleCase(str) {
   return str.replace(
     /\w\S*/g,
-    text => text.charAt(0).toUpperCase() + text.substring(1).toLowerCase()
+    (text) => text.charAt(0).toUpperCase() + text.substring(1).toLowerCase(),
   );
 }
 
-const stripHTMLTags = str => str.replace(/<[^>]*(?:>|$)/g, '');
+const stripHTMLTags = (str) => str.replace(/<[^>]*(?:>|$)/g, "");
 const saveGeneralTriggerFunction = "saveSetting(this, 'general')";
 const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
 
@@ -104,7 +104,9 @@ function toggleMultiCheckOption(option, event) {
   const maxSelections = Number(list?.dataset?.maxSelections || 0);
   const willCheck = !input.checked;
   if (willCheck && maxSelections > 0) {
-    const selected = Array.from(list.querySelectorAll("input[type='checkbox']:checked"));
+    const selected = Array.from(
+      list.querySelectorAll("input[type='checkbox']:checked"),
+    );
     if (selected.length >= maxSelections) return;
   }
   input.checked = willCheck;
@@ -121,9 +123,11 @@ function buildInput(id, type) {
     const defaultValue = type.multiple ? "None" : "None";
     const defaultDataValue = type.multiple ? "[]" : "none";
     let html = `
-        <div data-onchange="${type.triggerFunction
-      }" id = ${id} class="custom-select poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${type.length ? type.length : 10
-      }rem; margin-top: 0.6rem;">
+        <div data-onchange="${
+          type.triggerFunction
+        }" id = ${id} class="custom-select poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${
+          type.length ? type.length : 10
+        }rem; margin-top: 0.6rem;">
             <div class="select-area">
                 <div class = "value" data-value='${defaultDataValue}'>${defaultValue}</div>
                 <div class = "chevron">></div>
@@ -152,11 +156,15 @@ function buildInput(id, type) {
         </div>`;
     return html;
   } else if (type.name == "textbox") {
-    let html = `<input type="text" id="${id}" style="width: ${type.length ? type.length : 10
-      }rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="${type.inputType
-      }" data-input-limit="${type.inputLimit ? type.inputLimit : 0
-      }"${type.allowNegative ? ' data-allow-negative="1"' : ""} onkeypress="return textboxRestriction(this, event)" onchange="${type.triggerFunction
-      }">`;
+    let html = `<input type="text" id="${id}" style="width: ${
+      type.length ? type.length : 10
+    }rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="${
+      type.inputType
+    }" data-input-limit="${
+      type.inputLimit ? type.inputLimit : 0
+    }"${type.allowNegative ? ' data-allow-negative="1"' : ""} onkeypress="return textboxRestriction(this, event)" onchange="${
+      type.triggerFunction
+    }">`;
     return html;
   } else if (type.name == "color") {
     // a #RRGGBB textbox (the saved value) with a colour picker beside it
@@ -167,31 +175,47 @@ function buildInput(id, type) {
   } else if (type.name == "textbox_with_button") {
     // composite control: an input plus a button on the same line
     const inputId = type.inputId ? type.inputId : `${id}_input`;
-    const inputWidth = type.inputWidth ? type.inputWidth : (type.length ? type.length : 12);
+    const inputWidth = type.inputWidth
+      ? type.inputWidth
+      : type.length
+        ? type.length
+        : 12;
     const btnId = type.buttonId ? type.buttonId : `${id}_btn`;
     const btnText = type.buttonText ? type.buttonText : "Action";
     const btnFunc = type.buttonFunction ? type.buttonFunction : "";
-    const inputOnchange = type.inputOnchange ? type.inputOnchange : (type.triggerFunction ? type.triggerFunction : "");
+    const inputOnchange = type.inputOnchange
+      ? type.inputOnchange
+      : type.triggerFunction
+        ? type.triggerFunction
+        : "";
 
     // ensure button text doesn't wrap and has sensible padding
     const btnWidthStyle = type.buttonWidth ? `${type.buttonWidth}rem` : "auto";
     // set a consistent height for input and button so they align
-    const controlHeight = type.controlHeight ? type.controlHeight : '2.2rem';
-    const inputPadding = type.inputPadding ? type.inputPadding : '0.35rem 0.5rem';
-    const buttonPadding = type.buttonPadding ? type.buttonPadding : '0.35rem 0.6rem';
+    const controlHeight = type.controlHeight ? type.controlHeight : "2.2rem";
+    const inputPadding = type.inputPadding
+      ? type.inputPadding
+      : "0.35rem 0.5rem";
+    const buttonPadding = type.buttonPadding
+      ? type.buttonPadding
+      : "0.35rem 0.6rem";
     // remove extra top margin so the control lines up with the label text
     let html = `<div style="display:flex; align-items:center; gap:0.5rem; margin:0;">
-            <input type="text" id="${inputId}" style="width: ${inputWidth}rem; height: ${controlHeight}; padding: ${inputPadding}; box-sizing: border-box; margin:0;" class="poppins-regular textbox" data-input-type="${type.inputType || 'string'}" data-input-limit="${type.inputLimit ? type.inputLimit : 0}" onkeypress="return textboxRestriction(this, event)" onchange="${inputOnchange}">
+            <input type="text" id="${inputId}" style="width: ${inputWidth}rem; height: ${controlHeight}; padding: ${inputPadding}; box-sizing: border-box; margin:0;" class="poppins-regular textbox" data-input-type="${type.inputType || "string"}" data-input-limit="${type.inputLimit ? type.inputLimit : 0}" onkeypress="return textboxRestriction(this, event)" onchange="${inputOnchange}">
             <div id="${btnId}" class="purple-button" onclick="${btnFunc}" style="width: ${btnWidthStyle}; height: ${controlHeight}; display: inline-flex; white-space: nowrap; align-items: center; justify-content: center; padding: ${buttonPadding}; box-sizing: border-box; margin:0; cursor: pointer;">${btnText}</div>
           </div>`;
     return html;
   } else if (type.name == "button") {
     // fixed control height for buttons to align with inputs
-    const singleBtnHeight = type.buttonHeight ? type.buttonHeight : '2.2rem';
-    const singleBtnPadding = type.buttonPadding ? type.buttonPadding : '0 0.6rem';
-    let html = `<button type="button" id = "${id}" class="purple-button" onclick="${type.triggerFunction
-      }" style="width: ${type.length ? type.length : 'auto'}rem; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; height: ${singleBtnHeight}; padding: ${singleBtnPadding}; box-sizing: border-box; cursor: pointer;">${type.text
-      }</button>`;
+    const singleBtnHeight = type.buttonHeight ? type.buttonHeight : "2.2rem";
+    const singleBtnPadding = type.buttonPadding
+      ? type.buttonPadding
+      : "0 0.6rem";
+    let html = `<button type="button" id = "${id}" class="purple-button" onclick="${
+      type.triggerFunction
+    }" style="width: ${type.length ? type.length : "auto"}rem; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; height: ${singleBtnHeight}; padding: ${singleBtnPadding}; box-sizing: border-box; cursor: pointer;">${
+      type.text
+    }</button>`;
     return html;
   } else if (type.name == "keybind") {
     const keybindWidth = type.length ? type.length : 10;
@@ -216,13 +240,24 @@ function buildInput(id, type) {
     return html;
   } else if (type.name == "multicheck") {
     const triggerFunction = type.triggerFunction
-      ? type.triggerFunction.replaceAll("this", `document.getElementById('${id}')`)
+      ? type.triggerFunction.replaceAll(
+          "this",
+          `document.getElementById('${id}')`,
+        )
       : "";
     const variantClass = type.variant
-      ? ` ${String(type.variant).split(/\s+/).filter(Boolean).map((x) => `multi-checklist-${x}`).join(" ")}`
+      ? ` ${String(type.variant)
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((x) => `multi-checklist-${x}`)
+          .join(" ")}`
       : "";
-    const showTileLabel = String(type.variant || "").split(/\s+/).includes("report-buffs");
-    const maxSelectionsAttr = type.maxSelections ? ` data-max-selections="${type.maxSelections}"` : "";
+    const showTileLabel = String(type.variant || "")
+      .split(/\s+/)
+      .includes("report-buffs");
+    const maxSelectionsAttr = type.maxSelections
+      ? ` data-max-selections="${type.maxSelections}"`
+      : "";
     // inverted: a lit tile means enabled, and the saved list holds the tiles left unlit
     const invertAttr = type.inverted ? ` data-inverted="true"` : "";
     let html = `<div id="${id}" class="multi-checklist${variantClass}"${maxSelectionsAttr}${invertAttr} style="margin-top: 0.6rem;">`;
@@ -245,8 +280,12 @@ function buildInput(id, type) {
         value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
         value = value.trim().toLowerCase();
       }
-      const labelHtml = showTileLabel ? `<span class="multi-check-label">${display}</span>` : "";
-      const imageHtml = image ? `<img src="${image}" alt="${display}" draggable="false">${labelHtml}` : `<span>${display}</span>`;
+      const labelHtml = showTileLabel
+        ? `<span class="multi-check-label">${display}</span>`
+        : "";
+      const imageHtml = image
+        ? `<img src="${image}" alt="${display}" draggable="false">${labelHtml}`
+        : `<span>${display}</span>`;
       const typeLabels = {
         normal: "Memory Match",
         mega: "Mega Memory Match",
@@ -261,11 +300,17 @@ function buildInput(id, type) {
       };
       const badgeText = types.length
         ? types.map((type) => typeBadges[type] || type).join("/")
-        : (firstType ? String(firstType).replace(" Memory Match", "").trim() : "");
+        : firstType
+          ? String(firstType).replace(" Memory Match", "").trim()
+          : "";
       const title = types.length
         ? `${display} - found in ${types.map((type) => typeLabels[type] || type).join(", ")}`
-        : (firstType ? `${display} - first found in ${firstType}` : display);
-      const badgeHtml = badgeText ? `<span class="multi-check-badge">${badgeText}</span>` : "";
+        : firstType
+          ? `${display} - first found in ${firstType}`
+          : display;
+      const badgeHtml = badgeText
+        ? `<span class="multi-check-badge">${badgeText}</span>`
+        : "";
       html += `<div class="multi-check-option" onclick="toggleMultiCheckOption(this, event)" onmousedown="event.stopPropagation()">
         <input type="checkbox" value="${value}" onchange="${triggerFunction}" tabindex="-1"${type.inverted ? " checked" : ""}>
         <span class="multi-check-tile" title="${title}">${imageHtml}${badgeHtml}</span>
@@ -321,16 +366,19 @@ function buildStandardContainer(parentElement, title, desc, settings) {
 
     //note: if i > 0, set a margin-top
     //if the control is a standalone button, vertically center the left text block
-    const isSingleButton = e.type && e.type.name === 'button';
-    const isMultiCheck = e.type && e.type.name === 'multicheck';
-    const alignItems = isSingleButton ? 'center' : 'flex-start';
-    const leftDivStyle = isSingleButton ? 'display:flex; flex-direction:column; justify-content:center;' : '';
-    const formDirection = isMultiCheck ? 'column' : 'row';
-    const formPaddingRight = isMultiCheck ? '0' : inputPadding[e.type.name];
-    const leftWidth = isMultiCheck ? '100%' : '70%';
+    const isSingleButton = e.type && e.type.name === "button";
+    const isMultiCheck = e.type && e.type.name === "multicheck";
+    const alignItems = isSingleButton ? "center" : "flex-start";
+    const leftDivStyle = isSingleButton
+      ? "display:flex; flex-direction:column; justify-content:center;"
+      : "";
+    const formDirection = isMultiCheck ? "column" : "row";
+    const formPaddingRight = isMultiCheck ? "0" : inputPadding[e.type.name];
+    const leftWidth = isMultiCheck ? "100%" : "70%";
     const elementTag = isMultiCheck ? "div" : "form";
     out += `
-      <${elementTag} style="display: flex; flex-direction:${formDirection}; align-items:${alignItems}; justify-content: space-between; padding-right: ${formPaddingRight
+      <${elementTag} style="display: flex; flex-direction:${formDirection}; align-items:${alignItems}; justify-content: space-between; padding-right: ${
+        formPaddingRight
       }; ${i ? "margin-top:1rem" : ""};" ${elementTag === "form" ? 'onsubmit="return false"' : ""}>
         <div style="width: ${leftWidth}; ${leftDivStyle}">
           <label>${e.title}</label>

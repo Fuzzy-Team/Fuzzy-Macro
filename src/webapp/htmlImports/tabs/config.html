@@ -1,23 +1,17 @@
 <div class="page">
   <div id="config-nav" class="sub-nav-bar">
-    <div id="setting-bss" class="config-tab-item active">
-      Bee Swarm
-    </div>
-    <div id="setting-priorities" class="config-tab-item">
-      Task Priorities
-    </div>
-    <div id="setting-rejoin" class="config-tab-item">
-      Rejoin &amp; Recovery
-    </div>
-    <div id="setting-other" class="config-tab-item">
-      App Settings
-    </div>
-    <div id="setting-discord" class="config-tab-item" style="display: flex; align-items: center">
+    <div id="setting-bss" class="config-tab-item active">Bee Swarm</div>
+    <div id="setting-priorities" class="config-tab-item">Task Priorities</div>
+    <div id="setting-rejoin" class="config-tab-item">Rejoin &amp; Recovery</div>
+    <div id="setting-other" class="config-tab-item">App Settings</div>
+    <div
+      id="setting-discord"
+      class="config-tab-item"
+      style="display: flex; align-items: center"
+    >
       Discord
     </div>
-    <div id="setting-profiles" class="config-tab-item">
-      User Profiles
-    </div>
+    <div id="setting-profiles" class="config-tab-item">User Profiles</div>
   </div>
   <div id="bss" class="sub-tab-panel active">
     <script>
@@ -143,7 +137,13 @@
         },
       ]);
 
-      if (!topNav) buildStandardContainer(parentBSS, "Hotbar Items", "", hotbarItemSettings());
+      if (!topNav)
+        buildStandardContainer(
+          parentBSS,
+          "Hotbar Items",
+          "",
+          hotbarItemSettings(),
+        );
 
       buildStandardContainer(parentBSS, "Converting", "", [
         {
@@ -152,7 +152,13 @@
           desc: "How often the macro should convert the balloon",
           type: {
             name: "dropdown",
-            data: ["Always", "Every", "Every Gather", "Balloon Blessing", "Never"],
+            data: [
+              "Always",
+              "Every",
+              "Every Gather",
+              "Balloon Blessing",
+              "Never",
+            ],
             triggerFunction: saveProfileTriggerFunction,
           },
         },
@@ -160,13 +166,21 @@
           id: "convert_balloon_min_blessing",
           title: "Min Blessing: x",
           desc: "Minimum Balloon Blessing stack for Balloon Blessing conversion mode",
-          type: { name: "textbox", inputType: "int", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_balloon_always_after",
           title: "Always Convert After (m)",
           desc: "In Balloon Blessing mode, convert at the next hive visit after this many minutes, even below the minimum stack",
-          type: { name: "textbox", inputType: "int", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_balloon_every",
@@ -182,25 +196,45 @@
           id: "convert_max_backpack",
           title: "Always Convert At Backpack %",
           desc: "After a gather, always go back to convert when the backpack is at least this full. Set to 0 to convert after every gather",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_min_backpack",
           title: "Min Backpack % To Convert",
           desc: "Below the always-convert %, the backpack must be at least this full before the macro converts on the timer",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_min_minutes",
           title: "Min Mins Between Converts",
           desc: "Below the always-convert %, wait at least this many minutes after the last convert before converting again",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "float",
+            inputLimit: 4,
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_max_minutes",
           title: "Max Mins Between Converts",
           desc: "Below the always-convert %, convert once this many minutes have passed since the last convert and the backpack is at the minimum %. Set to 0 to turn this timer off",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "float",
+            inputLimit: 4,
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "convert_wait",
@@ -262,7 +296,9 @@
         },
       ]);
 
-      parentBSS.insertAdjacentHTML("beforeend", `
+      parentBSS.insertAdjacentHTML(
+        "beforeend",
+        `
         <details class="model-downloads">
           <summary>
             <span>Model Downloads</span>
@@ -277,7 +313,8 @@
             <div id="model-download-list" class="model-download-list"></div>
           </div>
         </details>
-      `);
+      `,
+      );
     </script>
   </div>
   <div id="priorities" class="sub-tab-panel" style="display: none">
@@ -333,10 +370,17 @@
       }
 
       // Create standard container using shared builder
-      buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.", []);
+      buildStandardContainer(
+        parentPriorities,
+        "Task Priority Order",
+        "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.",
+        [],
+      );
 
       // Find the container we just created
-      const priorityContainer = parentPriorities.querySelector('.standard-container');
+      const priorityContainer = parentPriorities.querySelector(
+        ".standard-container",
+      );
 
       // Insert search input and drag list
       const dragListHTML = `
@@ -446,7 +490,9 @@
 
       // Enhance items with categories/actions (the shared config.js will also attach drag behavior)
       setTimeout(() => {
-        const container = document.getElementById("task_priority_order-container");
+        const container = document.getElementById(
+          "task_priority_order-container",
+        );
         if (container) {
           const items = container.querySelectorAll(".drag-item");
           items.forEach((item) => {
@@ -624,13 +670,23 @@
           id: "inactive_honey_timeout",
           title: "Inactive Honey Timeout (secs)",
           desc: "With Inactive Honey Reset on, how long a gather can go without making honey before it stops",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
         },
         {
           id: "full_bag_timeout",
           title: "Full Bag Timeout (secs)",
           desc: "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it",
-          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveGeneralTriggerFunction },
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 4,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
         },
         {
           id: "auto_stop_after",
@@ -645,7 +701,9 @@
         },
       ]);
 
-      parentRejoin.insertAdjacentHTML("beforeend", `
+      parentRejoin.insertAdjacentHTML(
+        "beforeend",
+        `
         <div id="fallback-private-servers-modal" class="modal-overlay" style="display:none;">
           <div class="modal-dialog poppins-regular" style="max-width:42rem;">
             <h3>Fallback Private Servers</h3>
@@ -662,7 +720,8 @@
             </div>
           </div>
         </div>
-      `);
+      `,
+      );
     </script>
   </div>
   <div id="other" class="sub-tab-panel" style="display: none">
@@ -673,7 +732,10 @@
           id: "use_1080p_virtual_display",
           title: "Use virtual display",
           desc: "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
         },
         {
           id: "virtual_display_resolution",
@@ -690,22 +752,32 @@
           },
         },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
+      document
+        .getElementById("use_1080p_virtual_display")
+        .setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",
           title: "Show AI detections over Roblox",
           desc: "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
         },
       ]);
-      document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
+      document
+        .getElementById("ai_detection_overlay")
+        .setAttribute("aria-label", "Show AI detections over Roblox");
       buildStandardContainer(parentOther, "Beesmas", "", [
         {
           id: "beesmas_override",
           title: "Force Beesmas On",
           desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts. Changes apply the next time you start the macro.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
         },
       ]);
       buildStandardContainer(parentOther, "Appearance", "", [
@@ -742,17 +814,28 @@
           desc: "Makes the text and layout in the macro window larger or smaller.",
           type: {
             name: "dropdown",
-            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
+            data: [80, 90, 100, 110, 125, 150].map((percent) => ({
+              label: `${percent}%`,
+              value: percent,
+            })),
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
         ...[
           ["gui_color_background", "Background", "The page background"],
           ["gui_color_section", "Sections", "Cards and sections"],
-          ["gui_color_object", "Buttons and Inputs", "Inputs, dropdowns and hover highlights"],
+          [
+            "gui_color_object",
+            "Buttons and Inputs",
+            "Inputs, dropdowns and hover highlights",
+          ],
           ["gui_color_text", "Text", "Main text color"],
           ["gui_color_accent", "Accent", "Buttons, tabs and highlights"],
-          ["gui_color_accent_text", "Accent Text", "Text on accent-colored buttons"],
+          [
+            "gui_color_accent_text",
+            "Accent Text",
+            "Text on accent-colored buttons",
+          ],
         ].map(([id, title, desc]) => ({
           id,
           title: `Custom ${title}`,
@@ -847,16 +930,20 @@
       ]);
 
       buildStandardContainer(parentOther, "Updates", "", [
-        ...(topNav ? [{
-          id: "update-btn",
-          title: "Update Fuzzy Macro",
-          desc: "Download and install the latest version from your update channel.",
-          type: {
-            name: "button",
-            text: "Check for Updates",
-            triggerFunction: "startUpdate()",
-          },
-        }] : []),
+        ...(topNav
+          ? [
+              {
+                id: "update-btn",
+                title: "Update Fuzzy Macro",
+                desc: "Download and install the latest version from your update channel.",
+                type: {
+                  name: "button",
+                  text: "Check for Updates",
+                  triggerFunction: "startUpdate()",
+                },
+              },
+            ]
+          : []),
         {
           id: "update_channel",
           title: "Update Channel",
@@ -889,28 +976,33 @@
       ]);
 
       // Standalone Export Debug container
-      buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version and chip info.", [
-        {
-          id: "export_debug_button",
-          title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, and system info.",
-          type: {
-            name: "button",
-            text: "Export Debug Folder",
-            triggerFunction: "exportDebugFolder()",
+      buildStandardContainer(
+        parentOther,
+        "Export Debug",
+        "Create a zip with your exported profile, recent logs, macOS + macro version and chip info.",
+        [
+          {
+            id: "export_debug_button",
+            title: "Export Debug Folder",
+            desc: "Downloads a zip containing your profile export, recent logs, and system info.",
+            type: {
+              name: "button",
+              text: "Export Debug Folder",
+              triggerFunction: "exportDebugFolder()",
+            },
           },
-        },
-        {
-          id: "open_log_folder_button",
-          title: "Open Log Folder",
-          desc: "Opens the folder with errors.log, which records crashes with their stack trace. Send it to support if the macro crashes.",
-          type: {
-            name: "button",
-            text: "Open Log Folder",
-            triggerFunction: "openLogFolder()",
+          {
+            id: "open_log_folder_button",
+            title: "Open Log Folder",
+            desc: "Opens the folder with errors.log, which records crashes with their stack trace. Send it to support if the macro crashes.",
+            type: {
+              name: "button",
+              text: "Open Log Folder",
+              triggerFunction: "openLogFolder()",
+            },
           },
-        },
-      ]);
+        ],
+      );
     </script>
   </div>
   <div id="discord" class="sub-tab-panel" style="display: none">
@@ -929,7 +1021,8 @@
               { label: "Use Discord Bot", value: "discord_bot" },
             ],
             length: 13,
-            triggerFunction: "saveSetting(this, 'general'); updateDiscordUniversalRouteText();",
+            triggerFunction:
+              "saveSetting(this, 'general'); updateDiscordUniversalRouteText();",
           },
         },
         {
@@ -979,8 +1072,13 @@
       // discord.py 1.x (macOS 10.12-10.14) has no slash commands, so the bot uses a text prefix
       eel.usesLegacyDiscordBot()((legacy) => {
         if (!legacy) return;
-        const tokenDesc = document.getElementById("discord_bot_token")?.closest("form")?.querySelector("p");
-        if (tokenDesc) tokenDesc.innerHTML += "<br><strong>On this macOS version, bot commands use <code>fuzz!</code> instead of <code>/</code>, e.g. <code>fuzz!status</code>. To use <code>fuzz!</code> commands in guild channels, enable Message Content access in the Discord Developer Portal. If it is unavailable, mention the bot instead, e.g. <code>@Bot status</code>.</strong>";
+        const tokenDesc = document
+          .getElementById("discord_bot_token")
+          ?.closest("form")
+          ?.querySelector("p");
+        if (tokenDesc)
+          tokenDesc.innerHTML +=
+            "<br><strong>On this macOS version, bot commands use <code>fuzz!</code> instead of <code>/</code>, e.g. <code>fuzz!status</code>. To use <code>fuzz!</code> commands in guild channels, enable Message Content access in the Discord Developer Portal. If it is unavailable, mention the bot instead, e.g. <code>@Bot status</code>.</strong>";
       });
 
       buildStandardContainer(parentDiscord, "Messages", "", [
@@ -1184,28 +1282,35 @@
         },
       ]);
 
-      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. Visit the gitbook for instructions on how to set it up", [
-        {
-          id: "enable_stream",
-          title: "Enable Stream",
-          desc: "Automatically start streaming",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
+      buildStandardContainer(
+        parentDiscord,
+        "Stream",
+        "Stream your screen in real-time through a web link. Visit the gitbook for instructions on how to set it up",
+        [
+          {
+            id: "enable_stream",
+            title: "Enable Stream",
+            desc: "Automatically start streaming",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveGeneralTriggerFunction,
+            },
           },
-        },
-        {
-          id: "pin_stream_url",
-          title: "Pin Stream URL in Discord",
-          desc: "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
+          {
+            id: "pin_stream_url",
+            title: "Pin Stream URL in Discord",
+            desc: "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveGeneralTriggerFunction,
+            },
           },
-        },
-      ]);
+        ],
+      );
 
-      parentDiscord.insertAdjacentHTML("beforeend", `
+      parentDiscord.insertAdjacentHTML(
+        "beforeend",
+        `
         <details class="model-downloads">
           <summary>
             <span>Advanced</span>
@@ -1213,17 +1318,42 @@
           </summary>
           <div id="discord-advanced" class="model-download-content"></div>
         </details>
-      `);
+      `,
+      );
       const advancedDiscord = document.getElementById("discord-advanced");
 
       const discordRouteCategories = [
-        ["route_macro_status", "Macro", "Start, stop, pause, resume, and profile messages"],
+        [
+          "route_macro_status",
+          "Macro",
+          "Start, stop, pause, resume, and profile messages",
+        ],
         ["route_reports", "Reports", "Hourly and final report images"],
-        ["route_gathering", "Gathering", "Gathering start/end and live gather report messages"],
-        ["route_combat", "Combat", "Mobs, Vicious Bee, and character death messages"],
-        ["route_activities", "Activities", "Boosts, crafting, stickers, ant challenge, planters, quests, collectibles, and conversion messages"],
-        ["route_badges", "Badges", "Badge scan, claim, and badge gather messages"],
-        ["route_system", "System", "Critical errors, disconnects, stream messages, and other system-level notices"],
+        [
+          "route_gathering",
+          "Gathering",
+          "Gathering start/end and live gather report messages",
+        ],
+        [
+          "route_combat",
+          "Combat",
+          "Mobs, Vicious Bee, and character death messages",
+        ],
+        [
+          "route_activities",
+          "Activities",
+          "Boosts, crafting, stickers, ant challenge, planters, quests, collectibles, and conversion messages",
+        ],
+        [
+          "route_badges",
+          "Badges",
+          "Badge scan, claim, and badge gather messages",
+        ],
+        [
+          "route_system",
+          "System",
+          "Critical errors, disconnects, stream messages, and other system-level notices",
+        ],
       ];
 
       buildStandardContainer(
@@ -1240,7 +1370,7 @@
             length: 16,
             triggerFunction: saveGeneralTriggerFunction,
           },
-        }))
+        })),
       );
 
       const discordPermissionCategories = [
@@ -1305,13 +1435,10 @@
             length: 18,
             triggerFunction: saveGeneralTriggerFunction,
           },
-        }))
+        })),
       );
-
     </script>
   </div>
-
-
 
   <div id="profiles" class="sub-tab-panel" style="display: none">
     <style>
@@ -1368,7 +1495,10 @@
         color: var(--text-main);
       }
     </style>
-    <div class="poppins-medium" style="display: block; justify-items: unset; padding-top: 0rem">
+    <div
+      class="poppins-medium"
+      style="display: block; justify-items: unset; padding-top: 0rem"
+    >
       <h2>Profile Management</h2>
       <p style="font-weight: 500; font-size: 1rem">
         Save and switch between different configuration profiles. Each profile
@@ -1383,8 +1513,11 @@
           <span class="profile-card-title">Current Profile</span>
         </div>
         <div style="display: flex; align-items: center; gap: 1rem">
-          <span id="current-profile-display"
-            style="color: var(--primary); font-size: 1.2rem; font-weight: 600">Loading...</span>
+          <span
+            id="current-profile-display"
+            style="color: var(--primary); font-size: 1.2rem; font-weight: 600"
+            >Loading...</span
+          >
         </div>
       </div>
 
@@ -1393,11 +1526,13 @@
         <div class="profile-card-header">
           <span class="profile-card-title">Switch Profile</span>
         </div>
-        <p style="color: var(--text-dim); margin-bottom: 1rem; font-size: 0.9rem">
+        <p
+          style="color: var(--text-dim); margin-bottom: 1rem; font-size: 0.9rem"
+        >
           Select a profile to switch to. Your current settings will be saved
           automatically.
         </p>
-        <div class="profile-list" id="profile-list" style="max-height: 400px;">
+        <div class="profile-list" id="profile-list" style="max-height: 400px">
           <!-- Profile items will be loaded dynamically -->
         </div>
       </div>
@@ -1411,7 +1546,12 @@
           Create a new profile based on default settings.
         </p>
         <div style="display: flex; gap: 0.75rem; align-items: center">
-          <input type="text" id="new-profile-name" class="profile-input" placeholder="Enter profile name..." />
+          <input
+            type="text"
+            id="new-profile-name"
+            class="profile-input"
+            placeholder="Enter profile name..."
+          />
           <button class="purple-button" onclick="createNewProfile()">
             Create Profile
           </button>
@@ -1427,17 +1567,28 @@
         <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
           Create a copy of an existing profile with a new name.
         </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
-          <select id="duplicate-source-profile" class="profile-input" style="width: 150px">
+        <div
+          style="
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            flex-wrap: wrap;
+          "
+        >
+          <select
+            id="duplicate-source-profile"
+            class="profile-input"
+            style="width: 150px"
+          >
             <!-- Options will be loaded dynamically -->
           </select>
           <span style="color: #b9bbbe">→</span>
-          <input type="text" id="duplicate-new-name" class="profile-input" placeholder="New profile name..." />
+          <input
+            type="text"
+            id="duplicate-new-name"
+            class="profile-input"
+            placeholder="New profile name..."
+          />
           <button class="purple-button" onclick="duplicateExistingProfile()">
             Duplicate
           </button>
@@ -1453,13 +1604,19 @@
         <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
           Export a profile to a JSON file for backup or sharing.
         </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
-          <select id="export-profile-select" class="profile-input" style="width: 200px">
+        <div
+          style="
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            flex-wrap: wrap;
+          "
+        >
+          <select
+            id="export-profile-select"
+            class="profile-input"
+            style="width: 200px"
+          >
             <!-- Options will be loaded dynamically -->
           </select>
           <button class="purple-button" onclick="exportProfile()">
@@ -1478,77 +1635,108 @@
           Import a profile from a JSON file. Choose a new name for the imported
           profile.
         </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
-          <input type="file" id="import-profile-file" accept=".json" style="display: none" />
-          <button class="profile-btn profile-btn-secondary"
-            onclick="document.getElementById('import-profile-file').click()">
+        <div
+          style="
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            flex-wrap: wrap;
+          "
+        >
+          <input
+            type="file"
+            id="import-profile-file"
+            accept=".json"
+            style="display: none"
+          />
+          <button
+            class="profile-btn profile-btn-secondary"
+            onclick="document.getElementById('import-profile-file').click()"
+          >
             Choose File
           </button>
-          <span id="import-file-name" style="color: #b9bbbe; font-size: 0.9rem">No file selected</span>
+          <span id="import-file-name" style="color: #b9bbbe; font-size: 0.9rem"
+            >No file selected</span
+          >
         </div>
         <div id="import-profile-status"></div>
       </div>
 
       <!-- Import Profile Modal -->
-      <div id="import-profile-modal" style="
-              display: none;
-              position: fixed;
-              top: 0;
-              left: 0;
-              width: 100%;
-              height: 100%;
-              background: rgba(0, 0, 0, 0.7);
-              z-index: 1000;
-              justify-content: center;
-              align-items: center;
-            ">
-        <div style="
-                background: #36393f;
-                border-radius: 8px;
-                padding: 2rem;
-                width: 400px;
-                max-width: 90%;
-                border: 1px solid #4f545c;
-              ">
+      <div
+        id="import-profile-modal"
+        style="
+          display: none;
+          position: fixed;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 100%;
+          background: rgba(0, 0, 0, 0.7);
+          z-index: 1000;
+          justify-content: center;
+          align-items: center;
+        "
+      >
+        <div
+          style="
+            background: #36393f;
+            border-radius: 8px;
+            padding: 2rem;
+            width: 400px;
+            max-width: 90%;
+            border: 1px solid #4f545c;
+          "
+        >
           <h3 style="color: #dcddde; margin: 0 0 1rem 0; font-size: 1.2rem">
             Import Profile
           </h3>
 
           <div style="margin-bottom: 1rem">
-            <label style="
-                    color: #b9bbbe;
-                    display: block;
-                    margin-bottom: 0.5rem;
-                    font-size: 0.9rem;
-                  ">
+            <label
+              style="
+                color: #b9bbbe;
+                display: block;
+                margin-bottom: 0.5rem;
+                font-size: 0.9rem;
+              "
+            >
               Selected file:
               <span id="modal-selected-file" style="color: #dcddde"></span>
             </label>
           </div>
 
           <div style="margin-bottom: 1.5rem">
-            <label style="
-                    color: #b9bbbe;
-                    display: block;
-                    margin-bottom: 0.5rem;
-                    font-size: 0.9rem;
-                  ">
+            <label
+              style="
+                color: #b9bbbe;
+                display: block;
+                margin-bottom: 0.5rem;
+                font-size: 0.9rem;
+              "
+            >
               Profile name:
             </label>
-            <input type="text" id="modal-profile-name" class="profile-input" placeholder="Enter profile name..."
-              style="width: 100%; box-sizing: border-box" />
+            <input
+              type="text"
+              id="modal-profile-name"
+              class="profile-input"
+              placeholder="Enter profile name..."
+              style="width: 100%; box-sizing: border-box"
+            />
           </div>
 
           <div style="display: flex; gap: 0.75rem; justify-content: flex-end">
-            <button class="profile-btn profile-btn-secondary" onclick="hideImportModal()">
+            <button
+              class="profile-btn profile-btn-secondary"
+              onclick="hideImportModal()"
+            >
               Cancel
             </button>
-            <button class="profile-btn profile-btn-primary" onclick="confirmImportProfile()">
+            <button
+              class="profile-btn profile-btn-primary"
+              onclick="confirmImportProfile()"
+            >
               Import Profile
             </button>
           </div>
@@ -1556,5 +1744,4 @@
       </div>
     </div>
   </div>
-</div>
 </div>

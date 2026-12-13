@@ -16,30 +16,9 @@ const TICKET_CALC_LATE_BRANCH_EXPONENT = 37 / 20;
 
 const TREAT_COST_HONEY = 10000;
 const BOND_REQUIREMENTS = [
-  0,
-  10,
-  40,
-  200,
-  750,
-  4000,
-  15000,
-  60000,
-  270000,
-  450000,
-  1200000,
-  2000000,
-  4000000,
-  7000000,
-  15000000,
-  120000000,
-  450000000,
-  1900000000,
-  7500000000,
-  15000000000,
-  475000000000,
-  4500000000000,
-  95000000000000,
-  900000000000000,
+  0, 10, 40, 200, 750, 4000, 15000, 60000, 270000, 450000, 1200000, 2000000,
+  4000000, 7000000, 15000000, 120000000, 450000000, 1900000000, 7500000000,
+  15000000000, 475000000000, 4500000000000, 95000000000000, 900000000000000,
   9000000000000000,
 ];
 
@@ -83,9 +62,13 @@ function getBondCalcElements() {
     totalTreatsLabel: document.getElementById("bond-calc-total-treats-label"),
     totalTreats: document.getElementById("bond-calc-total-treats"),
     totalCostOne: document.getElementById("bond-calc-total-cost-one"),
-    totalCostBeesLabel: document.getElementById("bond-calc-total-cost-bees-label"),
+    totalCostBeesLabel: document.getElementById(
+      "bond-calc-total-cost-bees-label",
+    ),
     totalCostBees: document.getElementById("bond-calc-total-cost-bees"),
-    breakdownCostBeesLabel: document.getElementById("bond-calc-breakdown-cost-bees-label"),
+    breakdownCostBeesLabel: document.getElementById(
+      "bond-calc-breakdown-cost-bees-label",
+    ),
     breakdown: document.getElementById("bond-calc-breakdown"),
   };
 }
@@ -123,7 +106,8 @@ function buildBondBreakdownRows(startLevel, endLevel, bonusPercent, beeCount) {
 
 function updateBondTreatCalculator() {
   const el = getBondCalcElements();
-  if (!el.start || !el.end || !el.bonus || !el.beeCount || !el.breakdown) return;
+  if (!el.start || !el.end || !el.bonus || !el.beeCount || !el.breakdown)
+    return;
 
   const startLevel = parseInt(el.start.value, 10);
   const endLevel = parseInt(el.end.value, 10);
@@ -162,7 +146,12 @@ function updateBondTreatCalculator() {
 
   el.warning.style.display = "none";
 
-  const rows = buildBondBreakdownRows(startLevel, endLevel, bonusPercent, beeCount);
+  const rows = buildBondBreakdownRows(
+    startLevel,
+    endLevel,
+    bonusPercent,
+    beeCount,
+  );
   const totals = rows.reduce(
     (acc, row) => {
       acc.bond += row.bond;
@@ -170,7 +159,7 @@ function updateBondTreatCalculator() {
       acc.costOne += row.costPerBee;
       return acc;
     },
-    { bond: 0, treats: 0, costOne: 0 }
+    { bond: 0, treats: 0, costOne: 0 },
   );
   const totalTreatsForBees = totals.treats * beeCount;
   const totalCostForBees = totals.costOne * beeCount;
@@ -190,7 +179,7 @@ function updateBondTreatCalculator() {
         <td>${formatCompactHoney(row.costPerBee)}</td>
         <td>${formatCompactHoney(row.costForBees)}</td>
       </tr>
-    `
+    `,
     )
     .join("");
 }
@@ -227,7 +216,8 @@ function getTicketCalcElements() {
 function normalizeTicketPrice(value, unit) {
   const multiplier = Number(unit) || 1;
   let price = Math.round(((Number(value) || 0) * multiplier) / 1000) * 1000;
-  if (price < TICKET_CALC_DEFAULT_NEXT_PRICE) price = TICKET_CALC_DEFAULT_NEXT_PRICE;
+  if (price < TICKET_CALC_DEFAULT_NEXT_PRICE)
+    price = TICKET_CALC_DEFAULT_NEXT_PRICE;
   return price;
 }
 
@@ -236,13 +226,21 @@ function getTicketsBoughtFromNextPrice(nextPrice) {
   if (nextPrice < 102000) return 1;
 
   // Branch boundaries come from the forward function so the two directions cannot drift apart.
-  const midBranchMinPrice = getTicketPriceAfterBought(TICKET_CALC_MID_BRANCH_START);
-  const lateBranchMinPrice = getTicketPriceAfterBought(TICKET_CALC_LATE_BRANCH_START + 1);
+  const midBranchMinPrice = getTicketPriceAfterBought(
+    TICKET_CALC_MID_BRANCH_START,
+  );
+  const lateBranchMinPrice = getTicketPriceAfterBought(
+    TICKET_CALC_LATE_BRANCH_START + 1,
+  );
 
   if (nextPrice >= lateBranchMinPrice) {
     const pastLateBranchStart =
-      (nextPrice / 1000 - 1 - TICKET_CALC_LATE_BRANCH_BASE / 1000) / (TICKET_CALC_LATE_BRANCH_SCALE / 1000);
-    const lateBranchOffset = Math.floor(Math.pow(pastLateBranchStart, 1 / TICKET_CALC_LATE_BRANCH_EXPONENT)) + 1;
+      (nextPrice / 1000 - 1 - TICKET_CALC_LATE_BRANCH_BASE / 1000) /
+      (TICKET_CALC_LATE_BRANCH_SCALE / 1000);
+    const lateBranchOffset =
+      Math.floor(
+        Math.pow(pastLateBranchStart, 1 / TICKET_CALC_LATE_BRANCH_EXPONENT),
+      ) + 1;
     return TICKET_CALC_LATE_BRANCH_START + lateBranchOffset;
   }
 
@@ -259,23 +257,31 @@ function getTicketPriceAfterBought(ticketsBought) {
     const pastLateBranchStart = ticketsBought - TICKET_CALC_LATE_BRANCH_START;
     const lateBranchPrice =
       TICKET_CALC_LATE_BRANCH_BASE / 1000 +
-      (TICKET_CALC_LATE_BRANCH_SCALE / 1000) * Math.pow(pastLateBranchStart, TICKET_CALC_LATE_BRANCH_EXPONENT);
+      (TICKET_CALC_LATE_BRANCH_SCALE / 1000) *
+        Math.pow(pastLateBranchStart, TICKET_CALC_LATE_BRANCH_EXPONENT);
     // This branch has no 100,000 term, so the ceiling applies to the price itself.
     return Math.ceil(lateBranchPrice) * 1000;
   }
 
-  const exponent = ticketsBought < TICKET_CALC_MID_BRANCH_START ? 6 / 5 : 17 / 10;
+  const exponent =
+    ticketsBought < TICKET_CALC_MID_BRANCH_START ? 6 / 5 : 17 / 10;
   return Math.ceil(Math.pow(ticketsBought, exponent) + 99) * 1000;
 }
 
 function calculateTicketPurchase(nextPrice, ticketCount) {
-  const ticketsToBuy = Math.max(0, Math.min(TICKET_CALC_MAX_TICKETS, Math.floor(Number(ticketCount) || 0)));
+  const ticketsToBuy = Math.max(
+    0,
+    Math.min(TICKET_CALC_MAX_TICKETS, Math.floor(Number(ticketCount) || 0)),
+  );
   const ticketsAlreadyBought = getTicketsBoughtFromNextPrice(nextPrice);
   let totalCost = 0;
   let finalTicketPrice = 0;
 
   for (let index = 0; index < ticketsToBuy; index += 1) {
-    const ticketPrice = index === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + index);
+    const ticketPrice =
+      index === 0
+        ? nextPrice
+        : getTicketPriceAfterBought(ticketsAlreadyBought + index);
     totalCost += ticketPrice;
     finalTicketPrice = ticketPrice;
   }
@@ -286,7 +292,9 @@ function calculateTicketPurchase(nextPrice, ticketCount) {
     totalCost,
     averagePrice: ticketsToBuy > 0 ? totalCost / ticketsToBuy : 0,
     finalTicketPrice,
-    nextPriceAfterPurchase: getTicketPriceAfterBought(ticketsAlreadyBought + ticketsToBuy),
+    nextPriceAfterPurchase: getTicketPriceAfterBought(
+      ticketsAlreadyBought + ticketsToBuy,
+    ),
   };
 }
 
@@ -297,7 +305,10 @@ function calculateTicketsForBudget(nextPrice, budget) {
   let tickets = 0;
 
   while (tickets < TICKET_CALC_MAX_TICKETS) {
-    const ticketPrice = tickets === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + tickets);
+    const ticketPrice =
+      tickets === 0
+        ? nextPrice
+        : getTicketPriceAfterBought(ticketsAlreadyBought + tickets);
     if (totalCost + ticketPrice > honeyBudget) break;
     totalCost += ticketPrice;
     tickets += 1;
@@ -308,33 +319,55 @@ function calculateTicketsForBudget(nextPrice, budget) {
 
 function updateTicketPriceCalculator() {
   const el = getTicketCalcElements();
-  if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit || !el.presetBreakdown) return;
+  if (
+    !el.nextPrice ||
+    !el.nextPriceUnit ||
+    !el.customAmount ||
+    !el.budget ||
+    !el.budgetUnit ||
+    !el.presetBreakdown
+  )
+    return;
 
   const rawNextPrice = Number(el.nextPrice.value);
-  const nextPrice = normalizeTicketPrice(el.nextPrice.value, el.nextPriceUnit.value);
-  const budget = Math.max(0, (Number(el.budget.value) || 0) * (Number(el.budgetUnit.value) || 1));
+  const nextPrice = normalizeTicketPrice(
+    el.nextPrice.value,
+    el.nextPriceUnit.value,
+  );
+  const budget = Math.max(
+    0,
+    (Number(el.budget.value) || 0) * (Number(el.budgetUnit.value) || 1),
+  );
   let customAmount = Math.floor(Number(el.customAmount.value) || 1);
 
   if (customAmount < 1) customAmount = 1;
-  if (customAmount > TICKET_CALC_MAX_TICKETS) customAmount = TICKET_CALC_MAX_TICKETS;
+  if (customAmount > TICKET_CALC_MAX_TICKETS)
+    customAmount = TICKET_CALC_MAX_TICKETS;
   el.customAmount.value = customAmount;
 
   if (el.warning) {
     const rawWholePrice = rawNextPrice * (Number(el.nextPriceUnit.value) || 1);
-    const isRounded = Number.isFinite(rawWholePrice) && rawWholePrice > 0 && rawWholePrice !== nextPrice;
+    const isRounded =
+      Number.isFinite(rawWholePrice) &&
+      rawWholePrice > 0 &&
+      rawWholePrice !== nextPrice;
     el.warning.style.display = isRounded ? "block" : "none";
-    el.warning.textContent = "Ticket prices below 100K are raised to 100K, and prices are rounded to the nearest 1,000 honey.";
+    el.warning.textContent =
+      "Ticket prices below 100K are raised to 100K, and prices are rounded to the nearest 1,000 honey.";
   }
 
   const budgetPurchase = calculateTicketsForBudget(nextPrice, budget);
 
   const rows = [...TICKET_CALC_PRESETS, customAmount].filter(
-    (amount, index, amounts) => amounts.indexOf(amount) === index
+    (amount, index, amounts) => amounts.indexOf(amount) === index,
   );
 
   const presetRows = rows.map((amount) => {
     const preset = calculateTicketPurchase(nextPrice, amount);
-    const label = amount === customAmount && !TICKET_CALC_PRESETS.includes(amount) ? `${formatWholeNumber(amount)} Tickets (Custom)` : `${formatWholeNumber(amount)} Tickets`;
+    const label =
+      amount === customAmount && !TICKET_CALC_PRESETS.includes(amount)
+        ? `${formatWholeNumber(amount)} Tickets (Custom)`
+        : `${formatWholeNumber(amount)} Tickets`;
     return `
       <tr>
         <td>${label}</td>
@@ -355,7 +388,14 @@ function updateTicketPriceCalculator() {
 
 function initializeTicketPriceCalculator() {
   const el = getTicketCalcElements();
-  if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit) return;
+  if (
+    !el.nextPrice ||
+    !el.nextPriceUnit ||
+    !el.customAmount ||
+    !el.budget ||
+    !el.budgetUnit
+  )
+    return;
 
   if (!el.nextPrice.value) el.nextPrice.value = "100";
   if (!el.nextPriceUnit.value) el.nextPriceUnit.value = "1000000";
@@ -363,7 +403,13 @@ function initializeTicketPriceCalculator() {
   if (!el.budget.value) el.budget.value = "0";
   if (!el.budgetUnit.value) el.budgetUnit.value = "1000000";
 
-  [el.nextPrice, el.nextPriceUnit, el.customAmount, el.budget, el.budgetUnit].forEach((input) => {
+  [
+    el.nextPrice,
+    el.nextPriceUnit,
+    el.customAmount,
+    el.budget,
+    el.budgetUnit,
+  ].forEach((input) => {
     input.addEventListener("change", updateTicketPriceCalculator);
     input.addEventListener("input", updateTicketPriceCalculator);
   });
@@ -402,49 +448,70 @@ async function refreshToolStopHotkey() {
     const settings = await loadAllSettings();
     const stopKey = settings.stop_keybind || "F3";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
-    const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
+    const autoGiftedBasicBeeStartKey =
+      settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
-    const autoClickerStartHotkey = document.getElementById("autoclicker_start_hotkey");
+    const autoClickerStartHotkey = document.getElementById(
+      "autoclicker_start_hotkey",
+    );
     if (autoClickerStartHotkey) {
       autoClickerStartHotkey.textContent = autoClickerStartKey;
     }
 
-    const autoClickerStopHotkey = document.getElementById("autoclicker_stop_hotkey");
+    const autoClickerStopHotkey = document.getElementById(
+      "autoclicker_stop_hotkey",
+    );
     if (autoClickerStopHotkey) {
       autoClickerStopHotkey.textContent = stopKey;
     }
 
-    const autoGiftedBasicBeeStopHotkey = document.getElementById("auto-gifted-basic-bee-stop-hotkey");
+    const autoGiftedBasicBeeStopHotkey = document.getElementById(
+      "auto-gifted-basic-bee-stop-hotkey",
+    );
     if (autoGiftedBasicBeeStopHotkey) {
       autoGiftedBasicBeeStopHotkey.textContent = stopKey;
     }
 
-    const ssaRollerStopHotkey = document.getElementById("ssa-roller-stop-hotkey");
+    const ssaRollerStopHotkey = document.getElementById(
+      "ssa-roller-stop-hotkey",
+    );
     if (ssaRollerStopHotkey) {
       ssaRollerStopHotkey.textContent = stopKey;
     }
 
-    const mutationRollingStopHotkey = document.getElementById("mutation-rolling-stop-hotkey");
+    const mutationRollingStopHotkey = document.getElementById(
+      "mutation-rolling-stop-hotkey",
+    );
     if (mutationRollingStopHotkey) {
       mutationRollingStopHotkey.textContent = stopKey;
     }
 
-    const mutationRollingStartHotkey = document.getElementById("mutation-rolling-start-hotkey");
+    const mutationRollingStartHotkey = document.getElementById(
+      "mutation-rolling-start-hotkey",
+    );
     if (mutationRollingStartHotkey) {
-      mutationRollingStartHotkey.textContent = settings.mutation_rolling_start_keybind || "Not set";
+      mutationRollingStartHotkey.textContent =
+        settings.mutation_rolling_start_keybind || "Not set";
     }
 
-    const autoGiftedBasicBeeStartHotkey = document.getElementById("auto-gifted-basic-bee-start-hotkey");
+    const autoGiftedBasicBeeStartHotkey = document.getElementById(
+      "auto-gifted-basic-bee-start-hotkey",
+    );
     if (autoGiftedBasicBeeStartHotkey) {
       autoGiftedBasicBeeStartHotkey.textContent = autoGiftedBasicBeeStartKey;
     }
 
-    const hotbarBuffStartHotkey = document.getElementById("hotbar-buff-start-hotkey");
+    const hotbarBuffStartHotkey = document.getElementById(
+      "hotbar-buff-start-hotkey",
+    );
     if (hotbarBuffStartHotkey) {
-      hotbarBuffStartHotkey.textContent = settings.hotbar_buff_start_keybind || "F4";
+      hotbarBuffStartHotkey.textContent =
+        settings.hotbar_buff_start_keybind || "F4";
     }
 
-    const hotbarBuffStopHotkey = document.getElementById("hotbar-buff-stop-hotkey");
+    const hotbarBuffStopHotkey = document.getElementById(
+      "hotbar-buff-stop-hotkey",
+    );
     if (hotbarBuffStopHotkey) {
       hotbarBuffStopHotkey.textContent = stopKey;
     }
@@ -541,7 +608,7 @@ async function startAutoClicker() {
   try {
     const result = await eel.startAutoClickerTool(
       getAutoClickerInterval(),
-      getAutoClickerStartDelay()
+      getAutoClickerStartDelay(),
     )();
     const statusElement = document.getElementById("autoclicker_status");
     if (statusElement && result && result.message) {
@@ -575,7 +642,9 @@ function initializeAutoClickerTool() {
   if (intervalInput && !intervalInput.value) {
     intervalInput.value = AUTOCLICKER_DEFAULT_INTERVAL;
   }
-  const startDelayInput = document.getElementById("autoclicker_start_delay_seconds");
+  const startDelayInput = document.getElementById(
+    "autoclicker_start_delay_seconds",
+  );
   if (startDelayInput && !startDelayInput.value) {
     startDelayInput.value = AUTOCLICKER_DEFAULT_START_DELAY;
   }
@@ -597,9 +666,15 @@ function getAutoGiftedBasicBeeDelay() {
 function getAutoGiftedBasicBeePauseSettings() {
   return {
     pause_on_gifted_basic: true,
-    pause_on_gifted_other: !!document.getElementById("auto-gifted-basic-bee-pause-gifted-other")?.checked,
-    pause_on_legendary: !!document.getElementById("auto-gifted-basic-bee-pause-legendary")?.checked,
-    pause_on_mythic: !!document.getElementById("auto-gifted-basic-bee-pause-mythic")?.checked,
+    pause_on_gifted_other: !!document.getElementById(
+      "auto-gifted-basic-bee-pause-gifted-other",
+    )?.checked,
+    pause_on_legendary: !!document.getElementById(
+      "auto-gifted-basic-bee-pause-legendary",
+    )?.checked,
+    pause_on_mythic: !!document.getElementById(
+      "auto-gifted-basic-bee-pause-mythic",
+    )?.checked,
     pause_on_basic: false,
     pause_on_other: false,
   };
@@ -644,7 +719,8 @@ function renderAutoGiftedBasicBeeStatus(status) {
 }
 
 async function refreshAutoGiftedBasicBeeStatus() {
-  if (!window.eel || typeof eel.getAutoGiftedBasicBeeStatus !== "function") return;
+  if (!window.eel || typeof eel.getAutoGiftedBasicBeeStatus !== "function")
+    return;
   try {
     const status = await eel.getAutoGiftedBasicBeeStatus()();
     renderAutoGiftedBasicBeeStatus(status);
@@ -654,12 +730,16 @@ async function refreshAutoGiftedBasicBeeStatus() {
 }
 
 async function startAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function") return;
+  if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function")
+    return;
   const delay = getAutoGiftedBasicBeeDelay();
   const pauseSettings = getAutoGiftedBasicBeePauseSettings();
 
   try {
-    const result = await eel.startAutoGiftedBasicBeeTool(delay, pauseSettings)();
+    const result = await eel.startAutoGiftedBasicBeeTool(
+      delay,
+      pauseSettings,
+    )();
     const message = document.getElementById("auto-gifted-basic-bee-message");
     if (message && result && result.message) {
       message.textContent = result.message;
@@ -671,7 +751,8 @@ async function startAutoGiftedBasicBeeTool() {
 }
 
 async function stopAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.stopAutoGiftedBasicBeeTool !== "function") return;
+  if (!window.eel || typeof eel.stopAutoGiftedBasicBeeTool !== "function")
+    return;
 
   try {
     const result = await eel.stopAutoGiftedBasicBeeTool()();
@@ -734,9 +815,11 @@ function updateSsaMinPlaceholder(row) {
 // The tool page runs in an incognito browser, so the form is saved in the profile settings.
 function saveSsaRollerSettings() {
   if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
-  eel.saveProfileSetting("ssa_roller_settings", getSsaRollerConfig())().catch((error) => {
-    console.error("Failed to save SSA Roller settings:", error);
-  });
+  eel
+    .saveProfileSetting("ssa_roller_settings", getSsaRollerConfig())()
+    .catch((error) => {
+      console.error("Failed to save SSA Roller settings:", error);
+    });
 }
 
 async function restoreSsaRollerSettings() {
@@ -773,7 +856,8 @@ async function restoreSsaRollerSettings() {
 
   if (!saved.main_passive) return;
   if (SSA_PASSIVES[saved.main_passive]) mainSelect.value = saved.main_passive;
-  document.getElementById("ssa-double-passive").checked = !!saved.double_passive;
+  document.getElementById("ssa-double-passive").checked =
+    !!saved.double_passive;
   document.querySelectorAll("#ssa-side-passives input").forEach((box) => {
     box.checked = (saved.side_passives || []).includes(box.value);
   });
@@ -787,7 +871,8 @@ async function restoreSsaRollerSettings() {
   });
   document.getElementById("ssa-honey-limit").value = saved.honey_limit ?? 5;
   document.getElementById("ssa-safety").checked = !!saved.safety;
-  document.getElementById("ssa-wait-for-command").checked = saved.wait_for_command !== false;
+  document.getElementById("ssa-wait-for-command").checked =
+    saved.wait_for_command !== false;
   document.getElementById("ssa-manual-review").checked = !!saved.manual_review;
 }
 
@@ -795,12 +880,17 @@ function getSsaRollerConfig() {
   return {
     main_passive: document.getElementById("ssa-main-passive").value,
     double_passive: document.getElementById("ssa-double-passive").checked,
-    side_passives: Array.from(document.querySelectorAll("#ssa-side-passives input:checked")).map((box) => box.value),
-    stats: Array.from(document.querySelectorAll("#ssa-stat-rows > div")).map((row) => ({
-      key: row.querySelector("select").value,
-      min: parseInt(row.querySelector("input").value, 10) || 0,
-    })),
-    honey_limit: parseInt(document.getElementById("ssa-honey-limit").value, 10) || 0,
+    side_passives: Array.from(
+      document.querySelectorAll("#ssa-side-passives input:checked"),
+    ).map((box) => box.value),
+    stats: Array.from(document.querySelectorAll("#ssa-stat-rows > div")).map(
+      (row) => ({
+        key: row.querySelector("select").value,
+        min: parseInt(row.querySelector("input").value, 10) || 0,
+      }),
+    ),
+    honey_limit:
+      parseInt(document.getElementById("ssa-honey-limit").value, 10) || 0,
     safety: document.getElementById("ssa-safety").checked,
     wait_for_command: document.getElementById("ssa-wait-for-command").checked,
     manual_review: document.getElementById("ssa-manual-review").checked,
@@ -839,7 +929,8 @@ async function startSsaRollerTool() {
   try {
     const result = await eel.startSsaRollerTool(getSsaRollerConfig())();
     const message = document.getElementById("ssa-roller-message");
-    if (message && result && result.message) message.textContent = result.message;
+    if (message && result && result.message)
+      message.textContent = result.message;
     if (result?.ok) await refreshSsaRollerStatus();
   } catch (error) {
     console.error("Failed to start SSA Roller tool:", error);
@@ -861,17 +952,21 @@ function initializeSsaRollerTool() {
   if (!mainSelect || mainSelect.options.length) return;
 
   const passiveOptions = Object.entries(SSA_PASSIVES);
-  mainSelect.innerHTML = passiveOptions.map(([key, label]) => `<option value="${key}">${label}</option>`).join("");
+  mainSelect.innerHTML = passiveOptions
+    .map(([key, label]) => `<option value="${key}">${label}</option>`)
+    .join("");
   document.getElementById("ssa-side-passives").innerHTML = passiveOptions
     .map(
       ([key, label]) =>
-        `<label style="display:flex; align-items:center; gap:0.5rem;"><input type="checkbox" value="${key}" disabled />${label}</label>`
+        `<label style="display:flex; align-items:center; gap:0.5rem;"><input type="checkbox" value="${key}" disabled />${label}</label>`,
     )
     .join("");
 
   const statOptions =
     `<option value="">None</option>` +
-    Object.entries(SSA_STATS).map(([key, [label]]) => `<option value="${key}">${label}</option>`).join("");
+    Object.entries(SSA_STATS)
+      .map(([key, [label]]) => `<option value="${key}">${label}</option>`)
+      .join("");
   const rows = [];
   for (let i = 0; i < SSA_STAT_ROWS; i += 1) {
     rows.push(`
@@ -887,10 +982,14 @@ function initializeSsaRollerTool() {
   });
 
   mainSelect.addEventListener("change", updateSsaSidePassives);
-  document.getElementById("ssa-double-passive").addEventListener("change", updateSsaSidePassives);
+  document
+    .getElementById("ssa-double-passive")
+    .addEventListener("change", updateSsaSidePassives);
   updateSsaSidePassives();
   restoreSsaRollerSettings();
-  document.getElementById("tools-ssa-roller-tab").addEventListener("change", saveSsaRollerSettings);
+  document
+    .getElementById("tools-ssa-roller-tab")
+    .addEventListener("change", saveSsaRollerSettings);
 
   refreshSsaRollerStatus();
 }
@@ -910,7 +1009,9 @@ const MUTATION_ROLLING_DEFAULT_ROLLS = 100;
 
 function getMutationRollingConfig() {
   return {
-    mutations: Array.from(document.querySelectorAll("#mutation-rolling-rows > div"))
+    mutations: Array.from(
+      document.querySelectorAll("#mutation-rolling-rows > div"),
+    )
       .filter((row) => row.querySelector("input[type=checkbox]").checked)
       .map((row) => ({
         name: row.dataset.name,
@@ -933,9 +1034,14 @@ function mutationRollingInteger(id) {
 // A hotkey start has no form and uses the saved copy.
 function saveMutationRollingSettings() {
   if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
-  eel.saveProfileSetting("mutation_rolling_settings", getMutationRollingConfig())().catch((error) => {
-    console.error("Failed to save Mutation Rolling settings:", error);
-  });
+  eel
+    .saveProfileSetting(
+      "mutation_rolling_settings",
+      getMutationRollingConfig(),
+    )()
+    .catch((error) => {
+      console.error("Failed to save Mutation Rolling settings:", error);
+    });
 }
 
 let mutationRollingEdited = false;
@@ -957,15 +1063,21 @@ async function restoreMutationRollingSettings() {
 
   // Reset first: the next profile may have no saved config, and stale values would be saved into it.
   document.querySelectorAll("#mutation-rolling-rows > div").forEach((row) => {
-    const rule = (saved.mutations || []).find((entry) => entry.name === row.dataset.name);
+    const rule = (saved.mutations || []).find(
+      (entry) => entry.name === row.dataset.name,
+    );
     const [flat, percent] = MUTATION_ROLLING_TYPES[row.dataset.name];
     row.querySelector("input[type=checkbox]").checked = !!rule;
-    row.querySelector("input[type=number]").value = rule && rule.min > 0 ? rule.min : "";
-    row.querySelector("select").value = (rule && !rule.percent && flat) || !percent ? "flat" : "percent";
+    row.querySelector("input[type=number]").value =
+      rule && rule.min > 0 ? rule.min : "";
+    row.querySelector("select").value =
+      (rule && !rule.percent && flat) || !percent ? "flat" : "percent";
   });
-  document.getElementById("mutation-rolling-rolls").value = saved.rolls || MUTATION_ROLLING_DEFAULT_ROLLS;
+  document.getElementById("mutation-rolling-rolls").value =
+    saved.rolls || MUTATION_ROLLING_DEFAULT_ROLLS;
   document.getElementById("mutation-rolling-neon").checked = !!saved.neon;
-  document.getElementById("mutation-rolling-neon-limit").value = saved.neon_limit || 1;
+  document.getElementById("mutation-rolling-neon-limit").value =
+    saved.neon_limit || 1;
 }
 
 function renderMutationRollingStatus(status) {
@@ -977,7 +1089,9 @@ function renderMutationRollingStatus(status) {
   set("mutation-rolling-state", status.state || "idle");
   set(
     "mutation-rolling-slot",
-    status.bee_slot_x != null && status.bee_slot_y != null ? `${status.bee_slot_x}, ${status.bee_slot_y}` : "Not captured"
+    status.bee_slot_x != null && status.bee_slot_y != null
+      ? `${status.bee_slot_x}, ${status.bee_slot_y}`
+      : "Not captured",
   );
   set("mutation-rolling-count", status.rolls ?? 0);
   set("mutation-rolling-neonberries", status.neonberries ?? 0);
@@ -1003,9 +1117,12 @@ async function refreshMutationRollingStatus() {
 async function startMutationRollingTool() {
   if (!window.eel || typeof eel.startMutationRollingTool !== "function") return;
   try {
-    const result = await eel.startMutationRollingTool(getMutationRollingConfig())();
+    const result = await eel.startMutationRollingTool(
+      getMutationRollingConfig(),
+    )();
     const message = document.getElementById("mutation-rolling-message");
-    if (message && result && result.message) message.textContent = result.message;
+    if (message && result && result.message)
+      message.textContent = result.message;
     if (result?.ok) await refreshMutationRollingStatus();
   } catch (error) {
     console.error("Failed to start Mutation Rolling tool:", error);
@@ -1029,7 +1146,9 @@ function initializeMutationRollingTool() {
   // Each mutation only offers the forms it can have, so an impossible minimum can't be entered.
   rows.innerHTML = Object.entries(MUTATION_ROLLING_TYPES)
     .map(([name, [flat, percent]]) => {
-      const options = (flat ? `<option value="flat">Flat</option>` : "") + (percent ? `<option value="percent">%</option>` : "");
+      const options =
+        (flat ? `<option value="flat">Flat</option>` : "") +
+        (percent ? `<option value="percent">%</option>` : "");
       return `
         <div data-name="${name}" style="display:flex; gap:0.5rem; align-items:center;">
           <label style="flex:1; display:flex; align-items:center; gap:0.5rem;"><input type="checkbox" />${name}</label>
@@ -1040,10 +1159,12 @@ function initializeMutationRollingTool() {
     .join("");
 
   restoreMutationRollingSettings();
-  document.getElementById("tools-mutation-rolling-tab").addEventListener("change", () => {
-    mutationRollingEdited = true;
-    saveMutationRollingSettings();
-  });
+  document
+    .getElementById("tools-mutation-rolling-tab")
+    .addEventListener("change", () => {
+      mutationRollingEdited = true;
+      saveMutationRollingSettings();
+    });
 
   refreshMutationRollingStatus();
 }
@@ -1058,7 +1179,10 @@ function renderHotbarBuffStatus(status) {
   const stopButton = document.getElementById("hotbar-buff-stop");
 
   if (state) state.textContent = status.state || "idle";
-  if (lastSlot) lastSlot.textContent = status.last_slot ? `Slot ${status.last_slot}` : "None";
+  if (lastSlot)
+    lastSlot.textContent = status.last_slot
+      ? `Slot ${status.last_slot}`
+      : "None";
   if (message) message.textContent = status.message || "Ready";
 
   if (startButton) {
@@ -1120,12 +1244,16 @@ function initializeHotbarBuffTool() {
 }
 
 function switchHotbarBuffToolSlot(slot) {
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-slot")).forEach((button) => {
-    button.classList.remove("active");
-  });
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-panel")).forEach((panel) => {
-    panel.classList.remove("active");
-  });
+  Array.from(document.getElementsByClassName("hotbar-buff-tool-slot")).forEach(
+    (button) => {
+      button.classList.remove("active");
+    },
+  );
+  Array.from(document.getElementsByClassName("hotbar-buff-tool-panel")).forEach(
+    (panel) => {
+      panel.classList.remove("active");
+    },
+  );
 
   const button = document.getElementById(`hotbar-buff-tool-slot-${slot}`);
   const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
@@ -1175,7 +1303,9 @@ async function loadTools() {
   initializeHotbarBuffTool();
 
   switchToolsTab(
-    document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))
+    document.getElementById(
+      getActiveSubtab("activeToolsSubtab", "tools-autoclicker"),
+    ),
   );
   syncToolStatusPollers();
   //last, so a failed settings read leaves the tools working

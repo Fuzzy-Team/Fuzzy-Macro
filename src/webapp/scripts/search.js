@@ -9,17 +9,22 @@ Rows the macro has hidden because they don't apply (like a return option that is
 */
 
 const SEARCH_RESULT_LIMIT = 30;
-const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
+const SEARCH_CONTROLS =
+  "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
 
 //where a row lives: its main tab, the sub-tab inside it, and the section heading above it
 function searchRowPath(row) {
   const content = row.closest(".content");
-  const mainTab = content && document.getElementById(content.id.replace("-placeholder", "-tab"));
+  const mainTab =
+    content &&
+    document.getElementById(content.id.replace("-placeholder", "-tab"));
   const panel = row.closest(".sub-tab-panel");
   const subTab =
     panel &&
     Array.from(content.querySelectorAll('[class*="-tab-item"]')).find(
-      (item) => item.id === panel.id.replace(/-tab$/, "") || item.id === `setting-${panel.id}`
+      (item) =>
+        item.id === panel.id.replace(/-tab$/, "") ||
+        item.id === `setting-${panel.id}`,
     );
   const section = row.closest(".standard-container")?.querySelector("h2");
   return {
@@ -27,13 +32,19 @@ function searchRowPath(row) {
     panel,
     mainTab,
     subTab,
-    names: [mainTab, subTab, section].map((el) => el?.textContent.trim()).filter(Boolean),
+    names: [mainTab, subTab, section]
+      .map((el) => el?.textContent.trim())
+      .filter(Boolean),
   };
 }
 
 //hidden by the macro for this setup (not just inside a sub-tab that isn't open)
 function searchRowHidden(row, panel, content) {
-  for (let el = row; el && el !== panel && el !== content; el = el.parentElement) {
+  for (
+    let el = row;
+    el && el !== panel && el !== content;
+    el = el.parentElement
+  ) {
     if (getComputedStyle(el).display === "none") return true;
   }
   return false;
@@ -43,23 +54,29 @@ function searchSettings(query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const results = [];
-  for (const label of document.querySelectorAll(".content label:not(.checkbox-container)")) {
+  for (const label of document.querySelectorAll(
+    ".content label:not(.checkbox-container)",
+  )) {
     const title = label.textContent.trim();
     const next = label.nextElementSibling;
     const hasDescription = next?.tagName === "P";
-    const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
-    const allowedForm = label.closest("#auto-allowed-fields") && label.closest("form");
+    const nextIsControl =
+      next?.id === "ssa-main-passive" ||
+      next?.id === "auto-gifted-basic-bee-delay";
+    const allowedForm =
+      label.closest("#auto-allowed-fields") && label.closest("form");
     if (!title || (!hasDescription && !nextIsControl && !allowedForm)) continue;
-    const row =
-      hasDescription
-        ? label.closest("form") || label.parentElement.parentElement
-        : allowedForm
-          ? allowedForm
-          : label.parentElement.querySelectorAll(SEARCH_CONTROLS).length > 1
-            ? next
-            : label.parentElement;
-    if (!row.matches?.(SEARCH_CONTROLS) && !row.querySelector(SEARCH_CONTROLS)) continue;
-    if (hasDescription && row.querySelectorAll("label + p").length !== 1) continue;
+    const row = hasDescription
+      ? label.closest("form") || label.parentElement.parentElement
+      : allowedForm
+        ? allowedForm
+        : label.parentElement.querySelectorAll(SEARCH_CONTROLS).length > 1
+          ? next
+          : label.parentElement;
+    if (!row.matches?.(SEARCH_CONTROLS) && !row.querySelector(SEARCH_CONTROLS))
+      continue;
+    if (hasDescription && row.querySelectorAll("label + p").length !== 1)
+      continue;
     const description = hasDescription ? next.textContent.trim() : "";
     const path = searchRowPath(row);
     const lowerTitle = title.toLowerCase();
@@ -68,29 +85,46 @@ function searchSettings(query) {
     if (!words.every((word) => haystack.includes(word))) continue;
     if (searchRowHidden(row, path.panel, path.content)) continue;
     // title matches first, then matches that need the section or tab name, then description matches
-    const rank = lowerTitle.includes(words.join(" ")) ? 0 : words.every((w) => lowerTitle.includes(w)) ? 1 : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w)) ? 2 : 3;
+    const rank = lowerTitle.includes(words.join(" "))
+      ? 0
+      : words.every((w) => lowerTitle.includes(w))
+        ? 1
+        : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w))
+          ? 2
+          : 3;
     results.push({ row, title, path, rank, order: results.length });
   }
-  return results.sort((a, b) => a.rank - b.rank || a.order - b.order).slice(0, SEARCH_RESULT_LIMIT);
+  return results
+    .sort((a, b) => a.rank - b.rank || a.order - b.order)
+    .slice(0, SEARCH_RESULT_LIMIT);
 }
 
 //open the row's tab and sub-tab, scroll to it and outline it for a moment
 function showSearchResult({ row, path }) {
   // rows can sit in collapsed sections, which have to open before the row can be seen
-  for (let el = row.closest("details"); el; el = el.parentElement?.closest("details")) el.open = true;
+  for (
+    let el = row.closest("details");
+    el;
+    el = el.parentElement?.closest("details")
+  )
+    el.open = true;
   path.mainTab?.click();
   path.subTab?.click();
   // the tab switches above show and hide panels, so wait for the layout before scrolling
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       row.scrollIntoView({ block: "center" });
-      const focusTarget = row.matches("input:not([type=hidden]), select, textarea, button")
+      const focusTarget = row.matches(
+        "input:not([type=hidden]), select, textarea, button",
+      )
         ? row
-        : row.querySelector("input:not([type=hidden]), select, textarea, button");
+        : row.querySelector(
+            "input:not([type=hidden]), select, textarea, button",
+          );
       focusTarget?.focus({ preventScroll: true });
       row.classList.add("search-hit");
       setTimeout(() => row.classList.remove("search-hit"), 2000);
-    })
+    }),
   );
 }
 
@@ -102,7 +136,9 @@ function showSearchResult({ row, path }) {
 
   const setActive = (index) => {
     active = index;
-    Array.from(list.children).forEach((item, i) => item.classList.toggle("active", i === index));
+    Array.from(list.children).forEach((item, i) =>
+      item.classList.toggle("active", i === index),
+    );
     if (index >= 0) {
       input.setAttribute("aria-activedescendant", list.children[index].id);
       list.children[index].scrollIntoView({ block: "nearest" });
@@ -154,7 +190,13 @@ function showSearchResult({ row, path }) {
     });
     // the list floats over the page, so it can't be clipped by the sidebar
     const box = input.getBoundingClientRect();
-    const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
+    const width = Math.min(
+      Math.max(
+        box.width,
+        24 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+      ),
+      innerWidth - 16,
+    );
     list.style.top = `${box.bottom + 4}px`;
     list.style.width = `${width}px`;
     list.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
@@ -173,7 +215,10 @@ function showSearchResult({ row, path }) {
       if (wasHidden) render();
       if (!results.length) return;
       if (wasHidden && event.key === "ArrowDown") return;
-      setActive((active + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+      setActive(
+        (active + (event.key === "ArrowDown" ? 1 : -1) + results.length) %
+          results.length,
+      );
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(active);
@@ -186,7 +231,13 @@ function showSearchResult({ row, path }) {
 
   // Cmd+K / Ctrl+K from anywhere, except while a keybind is being recorded
   document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    if (
+      event.key.toLowerCase() !== "k" ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     if (typeof keybindRecording !== "undefined" && keybindRecording) return;
     event.preventDefault();
     input.focus();

@@ -11,6 +11,7 @@
 </picture>
 
 <!-- shields and contents -->
+
 ![Discord](https://img.shields.io/discord/1462647649021853912?label=Discord&color=7289da&logo=discord&logoColor=white&link=https://discord.gg/rGRVG8Rpsb)
 ![Repo Stars](https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=Stars&color=fff240&logo=github&logocolor=white&link=https://github.com/Fuzzy-Team/Fuzzy-Macro/stargazers)
 ![Version](https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro)
@@ -27,6 +28,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 ## Features
 
 ### Field Management & Gathering
+
 - Automated field gathering with customizable patterns
 - Multiple pattern support (E_lol, Cornerxe_lol, Diamond, Skillet, Kettle, etc.)
 - Field drift compensation and Haste compensation
@@ -34,6 +36,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Customizable gather duration and backpack percentage
 
 ### Planter System
+
 - **Manual Planters**: Up to 5 cycles with 3 planters each
 - **Auto Planters**: Smart planter placement based on nectar priorities
 - Harvest timing based on planter type or custom intervals
@@ -41,14 +44,16 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Auto gather in planter fields (Both Auto and Manual Planters Mode)
 
 ### Mob & Boss Combat
+
 - **Regular Mobs**: Ladybugs, Rhino Beetles, Scorpions, Mantises, Spiders, Werewolf
-- **Boss Mobs**:  Stump Snail, Coconut Crab, King Beetle, and Tunnel Bear
+- **Boss Mobs**: Stump Snail, Coconut Crab, King Beetle, and Tunnel Bear
 - **Stinger Hunt**: Automated Vicious Bee hunting during night
 - Respawn time tracking with bonuses (Gifted Vicious, Stick Bug Amulet, Icicles Beequip)
 - Automatic looting patterns
 - Mob detection across multiple fields
 
 ### Collectibles & Dispensers
+
 - Wealth Clock
 - Blueberry & Strawberry Dispensers
 - Coconut Dispenser
@@ -60,6 +65,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Beesmas items (Stockings, Feast, Samovar, Snow Machine, Lid Art, Candles, Wreath)
 
 ### Quest System
+
 - **Supported NPCs**: Polar Bear, Honey Bee, Bucko Bee, Riley Bee, Brown Bear, Black Bear (More to come)
 - Automatic quest detection and completion
 - Separate gather settings for each pollen, goo, petal, or token objective, shared across all quest givers
@@ -73,12 +79,14 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Quest feed bee automation
 
 ### Boost & Buff Management
+
 - Field Dice support (Field Dice, Smooth Dice, Loaded Dice)
 - Glitter automation with rebuff timing
 - Mondo Buff collection with configurable wait time
 - Blue/Red/Mountain Field Boosters
 
 ### Additional Features
+
 - **Sticker Printer**: Automated sticker printing with egg selection
 - **Blender**: Item crafting automation (extracts, wax, items)
 - **Ant Challenge**: Automated ant challenge completion
@@ -86,6 +94,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - **Cannon**: Automated cannon usage from hive (Canon access required to use Macro)
 
 ### Utility Features
+
 - Private server support
 - Automatic rejoin with configurable intervals
 - Discord webhook integration
@@ -99,15 +108,17 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Screen resolution detection (See [Display Settings](https://fuzzy-team.gitbook.io/fuzzy-macro/system-settings/display-settings))
 
 ## Credits
+
 ### Macro Inspiration:
+
 - <a href="https://github.com/existancepy/bss-macro-py" target="_blank">Existance Macro</a>
 - Developers: [Logan](https://github.com/LaganYT)
   - Based off code written by: [Existance](https://github.com/existancepy/)
 - Pattern Makers: Existance, NatroTeam, tvojamamkajenic, sev, dully176, chillketchup, Electro
 
 ## Preview
-<img width="1312" height="1022" alt="image" src="https://github.com/user-attachments/assets/1cfc3c25-f51e-4ec9-9470-35636af1583e" />
 
+<img width="1312" height="1022" alt="image" src="https://github.com/user-attachments/assets/1cfc3c25-f51e-4ec9-9470-35636af1583e" />
 
 ## Notes
 

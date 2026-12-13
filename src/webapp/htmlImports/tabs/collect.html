@@ -3,26 +3,18 @@
     <div id="collect-dispensers" class="collect-tab-item active">
       Dispensers
     </div>
-    <div id="collect-activities" class="collect-tab-item">
-      Activities
-    </div>
-    <div id="collect-seasonal" class="collect-tab-item">
-      Seasonal
-    </div>
-    <div id="collect-sprouts" class="collect-tab-item">
-      Sprouts
-    </div>
-    <div id="collect-blender" class="collect-tab-item">
-      Blender
-    </div>
-    <div id="collect-badges" class="collect-tab-item">
-      Badges
-    </div>
+    <div id="collect-activities" class="collect-tab-item">Activities</div>
+    <div id="collect-seasonal" class="collect-tab-item">Seasonal</div>
+    <div id="collect-sprouts" class="collect-tab-item">Sprouts</div>
+    <div id="collect-blender" class="collect-tab-item">Blender</div>
+    <div id="collect-badges" class="collect-tab-item">Badges</div>
   </div>
 
   <div id="collect-dispensers-tab" class="sub-tab-panel active">
     <script>
-      const parentCollectDispensers = document.getElementById("collect-dispensers-tab");
+      const parentCollectDispensers = document.getElementById(
+        "collect-dispensers-tab",
+      );
       buildStandardContainer(parentCollectDispensers, "Regular ⏳", "", [
         {
           id: "wealth_clock",
@@ -159,28 +151,35 @@
 
   <div id="collect-activities-tab" class="sub-tab-panel">
     <script>
-      const parentCollectActivities = document.getElementById("collect-activities-tab");
-      buildStandardContainer(parentCollectActivities, "Sticker Printer 🖨️", "", [
-        {
-          id: "sticker_printer",
-          title: "Enable Task",
-          desc: "Print stickers using the sticker printer at mountain top",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+      const parentCollectActivities = document.getElementById(
+        "collect-activities-tab",
+      );
+      buildStandardContainer(
+        parentCollectActivities,
+        "Sticker Printer 🖨️",
+        "",
+        [
+          {
+            id: "sticker_printer",
+            title: "Enable Task",
+            desc: "Print stickers using the sticker printer at mountain top",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "sticker_printer_egg",
-          title: "Egg",
-          desc: "The type of egg to donate to the printer",
-          type: {
-            name: "dropdown",
-            data: ["Basic", "Silver", "Gold", "Diamond", "Mythic"],
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "sticker_printer_egg",
+            title: "Egg",
+            desc: "The type of egg to donate to the printer",
+            type: {
+              name: "dropdown",
+              data: ["Basic", "Silver", "Gold", "Diamond", "Mythic"],
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-      ]);
+        ],
+      );
 
       const memoryMatchRewards = window.memoryMatchRewards || [
         "Magic Bean",
@@ -225,25 +224,25 @@
       ];
 
       const memoryMatchRewardTypes = {
-        "blueberries": ["normal", "mega", "extreme"],
-        "enzymes": ["normal", "mega", "extreme", "winter"],
+        blueberries: ["normal", "mega", "extreme"],
+        enzymes: ["normal", "mega", "extreme", "winter"],
         "field dice": ["normal", "mega", "winter"],
-        "glitter": ["normal", "mega", "extreme", "winter"],
-        "gumdrops": ["normal", "mega", "extreme", "winter"],
-        "honeysuckles": ["normal", "mega", "extreme", "winter"],
+        glitter: ["normal", "mega", "extreme", "winter"],
+        gumdrops: ["normal", "mega", "extreme", "winter"],
+        honeysuckles: ["normal", "mega", "extreme", "winter"],
         "jelly beans": ["normal", "mega", "extreme", "winter"],
         "magic bean": ["normal", "mega", "extreme", "winter"],
         "micro-converter": ["normal", "mega", "extreme", "winter"],
         "moon charms": ["normal", "mega"],
-        "oil": ["normal", "mega", "extreme", "winter"],
-        "pineapples": ["normal", "mega", "extreme"],
+        oil: ["normal", "mega", "extreme", "winter"],
+        pineapples: ["normal", "mega", "extreme"],
         "royal jelly": ["normal", "mega", "extreme"],
-        "strawberries": ["normal", "mega", "extreme"],
+        strawberries: ["normal", "mega", "extreme"],
         "sunflower seeds": ["normal", "mega", "extreme"],
-        "tickets": ["normal", "mega", "extreme", "winter"],
-        "treats": ["normal", "mega", "extreme"],
-        "coconuts": ["mega", "extreme"],
-        "glue": ["mega"],
+        tickets: ["normal", "mega", "extreme", "winter"],
+        treats: ["normal", "mega", "extreme"],
+        coconuts: ["mega", "extreme"],
+        glue: ["mega"],
         "cyan decorative border sticker": ["mega"],
         "star jelly": ["mega", "extreme", "winter"],
         "blue extract": ["extreme"],
@@ -253,7 +252,7 @@
         "sideways spirit bear sticker": ["extreme"],
         "red extract": ["extreme"],
         "star treat": ["extreme", "winter"],
-        "stingers": ["extreme"],
+        stingers: ["extreme"],
         "tropical drink": ["extreme", "winter"],
         "festive bean": ["winter"],
         "gingerbread bear": ["winter"],
@@ -346,7 +345,9 @@
           type: {
             name: "multicheck",
             inverted: true,
-            data: memoryMatchRewardOptions.filter((reward) => reward.types && reward.types.includes(board)),
+            data: memoryMatchRewardOptions.filter(
+              (reward) => reward.types && reward.types.includes(board),
+            ),
             triggerFunction: saveProfileTriggerFunction,
           },
         })),
@@ -402,7 +403,9 @@
 
   <div id="collect-seasonal-tab" class="sub-tab-panel">
     <script>
-      const parentCollectSeasonal = document.getElementById("collect-seasonal-tab");
+      const parentCollectSeasonal = document.getElementById(
+        "collect-seasonal-tab",
+      );
       buildStandardContainer(parentCollectSeasonal, "Beesmas 🎅🏻", "", [
         {
           id: "stockings",
@@ -487,11 +490,19 @@
         },
       ]);
 
-      buildStandardContainer(parentCollectSeasonal, "Petals & Blooms", "Reference guide for petals and blooms", []);
-      const seasonalContainers = parentCollectSeasonal.querySelectorAll(".standard-container");
+      buildStandardContainer(
+        parentCollectSeasonal,
+        "Petals & Blooms",
+        "Reference guide for petals and blooms",
+        [],
+      );
+      const seasonalContainers = parentCollectSeasonal.querySelectorAll(
+        ".standard-container",
+      );
       const petalsContainer = seasonalContainers[seasonalContainers.length - 1];
       const petalsImageContainer = document.createElement("div");
-      petalsImageContainer.style.cssText = "display: flex; flex-direction: column; align-items: center; gap: 1rem; margin-top: 1rem; width: 100%;";
+      petalsImageContainer.style.cssText =
+        "display: flex; flex-direction: column; align-items: center; gap: 1rem; margin-top: 1rem; width: 100%;";
       petalsImageContainer.innerHTML = `
                 <img 
                     src="./assets/cheatsheet/petals.webp" 
@@ -506,7 +517,9 @@
 
   <div id="collect-sprouts-tab" class="sub-tab-panel">
     <script>
-      const parentCollectSprouts = document.getElementById("collect-sprouts-tab");
+      const parentCollectSprouts = document.getElementById(
+        "collect-sprouts-tab",
+      );
       const sproutFields = [
         "sunflower",
         "dandelion",
@@ -528,7 +541,10 @@
         "hive hub",
       ];
       const sproutFieldOptions = sproutFields.map((field) => ({
-        label: field.split(" ").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "),
+        label: field
+          .split(" ")
+          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(" "),
         value: field,
       }));
 
@@ -688,12 +704,20 @@
               </div>
             </div>
           </div>
-        `
+        `,
       );
 
-      buildStandardContainer(parentCollectSprouts, "Drop Guide", "Common and rare sprout drop reference by field and sprout type.", []);
-      const sproutContainers = parentCollectSprouts.querySelectorAll(".standard-container");
-      const sproutGuideContainer = sproutContainers[sproutContainers.length - 1];
+      buildStandardContainer(
+        parentCollectSprouts,
+        "Drop Guide",
+        "Common and rare sprout drop reference by field and sprout type.",
+        [],
+      );
+      const sproutContainers = parentCollectSprouts.querySelectorAll(
+        ".standard-container",
+      );
+      const sproutGuideContainer =
+        sproutContainers[sproutContainers.length - 1];
       const sproutGuide = document.createElement("div");
       sproutGuide.className = "sprout-guide-image-container";
       sproutGuide.innerHTML = `
@@ -704,13 +728,14 @@
         />
       `;
       sproutGuideContainer.appendChild(sproutGuide);
-
     </script>
   </div>
 
   <div id="collect-blender-tab" class="sub-tab-panel">
     <script>
-      const parentCollectBlender = document.getElementById("collect-blender-tab");
+      const parentCollectBlender = document.getElementById(
+        "collect-blender-tab",
+      );
       buildStandardContainer(parentCollectBlender, "Blender", "", [
         {
           id: "blender_enable",
@@ -739,7 +764,16 @@
       ]);
 
       // one number box with - / + buttons and an on/off chip that overrides it
-      function blenderCounter(id, flagId, label, flagText, flagLabel, flagTitle, min, length) {
+      function blenderCounter(
+        id,
+        flagId,
+        label,
+        flagText,
+        flagLabel,
+        flagTitle,
+        min,
+        length,
+      ) {
         const save = "saveSetting(this, 'profile')";
         return `
           <div class="blender-field" data-label="${label}">
@@ -769,12 +803,15 @@
             <button type="button" class="blender-slot-remove" title="Remove this slot" onclick="removeBlenderSlot(this)">×</button>
           </div>`;
       }
-      document.getElementById("blender").parentElement.insertAdjacentHTML("beforeend", `
+      document.getElementById("blender").parentElement.insertAdjacentHTML(
+        "beforeend",
+        `
         <div class="blender-queue-box">
           <div class="blender-queue-head" aria-hidden="true"><span></span><span>Item</span><span>Amount</span><span>Repeat</span><span></span></div>
           <div class="blender-queue"></div>
           <button type="button" class="blender-add" onclick="addBlenderSlot()">+ Add Slot</button>
-        </div>`);
+        </div>`,
+      );
     </script>
   </div>
   <div id="collect-badges-tab" class="standard-container sub-tab-panel">
@@ -809,8 +846,11 @@
           id,
           title: `${name} Badge`,
           desc: `Gather in ${name} for this badge`,
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        }))
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        })),
       );
 
       buildStandardContainer(parentCollectBadges, "Special Badges", "", [
@@ -818,13 +858,19 @@
           id: "goo_badge",
           title: "Goo Badge",
           desc: "Gather in Pine Tree with goo on",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "honey_badge",
           title: "Honey Badge",
           desc: "Make honey in the field chosen by Hive Color",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "badge_honey_hive_color",
@@ -870,7 +916,13 @@
           desc: "Return behavior for badge gathers",
           type: {
             name: "dropdown",
-            data: ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"],
+            data: [
+              "No Override",
+              "💀 Reset",
+              "👟 Walk",
+              "🔄 Rejoin",
+              "🌱 Whirligig",
+            ],
             triggerFunction: saveProfileTriggerFunction,
           },
         },
@@ -878,13 +930,19 @@
           id: "badge_use_ai_gather",
           title: "Use AI Gathering",
           desc: "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
         {
           id: "badge_progress_watch",
           title: "Keep Badge Menu Open",
           desc: "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
         },
       ]);
     </script>

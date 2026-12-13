@@ -7,12 +7,22 @@ const GUI_THEMES = [
   { id: "cream", value: "Cream", label: "Gifted Fuzzy Theme" },
   { id: "red", value: "Red", label: "Precise Theme" },
   { id: "blue", value: "blue", label: "Bouyant Theme" },
-  { id: "commander", value: "Commander", label: "Commander Theme", aliases: ["comander"] },
+  {
+    id: "commander",
+    value: "Commander",
+    label: "Commander Theme",
+    aliases: ["comander"],
+  },
   { id: "purple", value: "Purple", label: "Mythic Theme" },
   { id: "basic-black", value: "Basic Black", label: "Basic Bee Theme" },
   { id: "gummy", value: "Gummy", label: "Gummy Theme" },
   { id: "tadpole", value: "Tadpole", label: "Tadpole Theme" },
-  { id: "gifted-tad", value: "Gifted Tad", label: "Gifted Tad Theme", aliases: ["gifted tadpole"] },
+  {
+    id: "gifted-tad",
+    value: "Gifted Tad",
+    label: "Gifted Tad Theme",
+    aliases: ["gifted tadpole"],
+  },
   { id: "spicy-bee", value: "Spicy Bee", label: "Spicy Bee Theme" },
   { id: "beesmas", value: "Beesmas", label: "Beesmas Theme" },
   { id: "custom", value: "Custom", label: "Custom Theme" },
@@ -30,7 +40,8 @@ const CUSTOM_THEME_COLORS = {
 };
 // A typed colour, with or without the #
 const HEX_COLOR = /^#?[0-9A-Fa-f]{6}$/;
-const normalizeHex = (text) => "#" + text.trim().replace(/^#/, "").toUpperCase();
+const normalizeHex = (text) =>
+  "#" + text.trim().replace(/^#/, "").toUpperCase();
 
 function readCustomColors() {
   let saved = {};
@@ -41,7 +52,9 @@ function readCustomColors() {
   }
   const colors = {};
   for (const [key, fallback] of Object.entries(CUSTOM_THEME_COLORS)) {
-    colors[key] = HEX_COLOR.test(saved[key]) ? normalizeHex(saved[key]) : fallback;
+    colors[key] = HEX_COLOR.test(saved[key])
+      ? normalizeHex(saved[key])
+      : fallback;
   }
   return colors;
 }
@@ -61,16 +74,21 @@ function currentThemeColors() {
   const colors = {};
   for (const [key, token] of Object.entries(THEME_COLOR_TOKENS)) {
     const value = style.getPropertyValue(token).trim();
-    colors[key] = HEX_COLOR.test(value) ? normalizeHex(value) : CUSTOM_THEME_COLORS[key];
+    colors[key] = HEX_COLOR.test(value)
+      ? normalizeHex(value)
+      : CUSTOM_THEME_COLORS[key];
   }
   return colors;
 }
 
-const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hexToRgb = (hex) =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 function mixHex(a, b, ratio) {
   const [ra, rb] = [hexToRgb(a), hexToRgb(b)];
-  return ra.map((channel, i) => Math.round(channel * (1 - ratio) + rb[i] * ratio));
+  return ra.map((channel, i) =>
+    Math.round(channel * (1 - ratio) + rb[i] * ratio),
+  );
 }
 
 const luminance = (hex) => {
@@ -81,7 +99,8 @@ const luminance = (hex) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-const toHex = (rgb) => "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
+const toHex = (rgb) =>
+  "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
 
 // Turn the six colours into the same :root tokens a built-in theme overrides.
 function customThemeTokens(colors) {
@@ -102,7 +121,8 @@ function customThemeTokens(colors) {
     "--border": toHex(mixHex(c.gui_color_section, c.gui_color_text, 0.15)),
     "--active-text": c.gui_color_accent_text,
     // The sidebar icons are white, so they turn black on a light background.
-    "--icon-filter": luminance(c.gui_color_background) > 0.4 ? "invert(1)" : "none",
+    "--icon-filter":
+      luminance(c.gui_color_background) > 0.4 ? "invert(1)" : "none",
   };
 }
 
@@ -130,7 +150,9 @@ function applyTheme(value) {
   if (value) localStorage.setItem("gui_theme", value);
   const key = String(value || "").toLowerCase();
   const theme =
-    GUI_THEMES.find((t) => t.value.toLowerCase() === key || (t.aliases || []).includes(key)) || GUI_THEMES[0];
+    GUI_THEMES.find(
+      (t) => t.value.toLowerCase() === key || (t.aliases || []).includes(key),
+    ) || GUI_THEMES[0];
   document.documentElement.dataset.theme = theme.id;
   paintCustomTheme(theme.id);
 }
@@ -149,9 +171,16 @@ function applyFontScale(value) {
 
 function applyFont(value) {
   if (value) localStorage.setItem("gui_font", value);
-  const name = String(value || "").replace(/["\\]/g, "").trim();
-  if (!name || name.toLowerCase() === "default") document.documentElement.style.removeProperty("--font-ui");
-  else document.documentElement.style.setProperty("--font-ui", `"${name}", "Poppins", sans-serif`);
+  const name = String(value || "")
+    .replace(/["\\]/g, "")
+    .trim();
+  if (!name || name.toLowerCase() === "default")
+    document.documentElement.style.removeProperty("--font-ui");
+  else
+    document.documentElement.style.setProperty(
+      "--font-ui",
+      `"${name}", "Poppins", sans-serif`,
+    );
 }
 
 applyFontScale(localStorage.getItem("font_scale"));

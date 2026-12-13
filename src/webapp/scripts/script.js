@@ -14,7 +14,7 @@ window.updateButtonReset = function () {
   const progress = document.getElementById("update-progress");
   if (progress) progress.classList.add("d-none");
 };
-if (window.eel) eel.expose(window.updateButtonReset, 'updateButtonReset');
+if (window.eel) eel.expose(window.updateButtonReset, "updateButtonReset");
 
 window.updateProgress = function (percent, message) {
   const progress = document.getElementById("update-progress");
@@ -174,9 +174,12 @@ async function showModelDownloadProgress() {
   const [done, total] = state;
   showingModelProgress = true;
   progress.classList.remove("d-none");
-  document.getElementById("update-progress-bar").style.width = `${total ? (100 * done) / total : 100}%`;
-  document.getElementById("update-progress-label").textContent = `Downloading models (${done}/${total})`;
-  document.getElementById("update-progress-percent").textContent = `${total ? Math.round((100 * done) / total) : 100}%`;
+  document.getElementById("update-progress-bar").style.width =
+    `${total ? (100 * done) / total : 100}%`;
+  document.getElementById("update-progress-label").textContent =
+    `Downloading models (${done}/${total})`;
+  document.getElementById("update-progress-percent").textContent =
+    `${total ? Math.round((100 * done) / total) : 100}%`;
 }
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -224,22 +227,41 @@ function getInputValueFromElement(ele) {
     return String(value).toLowerCase();
   } else if (ele.tagName == "SELECT") {
     return ele.value;
-  } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
+  } else if (
+    ele.tagName == "DIV" &&
+    ele.className.includes("multi-checklist")
+  ) {
     const inverted = ele.dataset.inverted === "true";
-    const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
+    const values = Array.from(
+      ele.querySelectorAll(
+        `input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`,
+      ),
+    ).map((x) => x.value);
     if (inverted && ele.id.startsWith("memory_match_disabled_rewards_")) {
       // A reward disabled for all boards is shown off here, but that is not this board's own
       // choice: keep it out of the saved list unless this board already had it off.
-      const saved = Array.isArray(cachedSettings[ele.id]) ? cachedSettings[ele.id] : [];
-      const globalList = document.getElementById("memory_match_disabled_rewards");
-      const globallyDisabled = new Set(
-        globalList ? Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value) : []
+      const saved = Array.isArray(cachedSettings[ele.id])
+        ? cachedSettings[ele.id]
+        : [];
+      const globalList = document.getElementById(
+        "memory_match_disabled_rewards",
       );
-      return values.filter((value) => saved.includes(value) || !globallyDisabled.has(value));
+      const globallyDisabled = new Set(
+        globalList
+          ? Array.from(
+              globalList.querySelectorAll("input[type='checkbox']:checked"),
+            ).map((x) => x.value)
+          : [],
+      );
+      return values.filter(
+        (value) => saved.includes(value) || !globallyDisabled.has(value),
+      );
     }
     return values;
   } else if (ele.tagName == "INPUT" && ele.type == "range") {
-    return ele.dataset.inputType == "float" ? parseFloat(ele.value) : parseInt(ele.value, 10);
+    return ele.dataset.inputType == "float"
+      ? parseFloat(ele.value)
+      : parseInt(ele.value, 10);
   } else if (ele.tagName == "DIV" && ele.className.includes("keybind-input")) {
     return ele.dataset.keybind || "";
   }
@@ -273,14 +295,21 @@ function syncMemoryMatchBoardRewardTiles() {
   const globalList = document.getElementById("memory_match_disabled_rewards");
   if (!globalList) return;
   const globallyDisabled = new Set(
-    Array.from(globalList.querySelectorAll("input[type='checkbox']:checked")).map((input) => input.value)
+    Array.from(
+      globalList.querySelectorAll("input[type='checkbox']:checked"),
+    ).map((input) => input.value),
   );
-  document.querySelectorAll("[id^='memory_match_disabled_rewards_']").forEach((boardList) => {
-    const saved = Array.isArray(cachedSettings[boardList.id]) ? cachedSettings[boardList.id] : [];
-    boardList.querySelectorAll("input[type='checkbox']").forEach((input) => {
-      input.checked = !saved.includes(input.value) && !globallyDisabled.has(input.value);
+  document
+    .querySelectorAll("[id^='memory_match_disabled_rewards_']")
+    .forEach((boardList) => {
+      const saved = Array.isArray(cachedSettings[boardList.id])
+        ? cachedSettings[boardList.id]
+        : [];
+      boardList.querySelectorAll("input[type='checkbox']").forEach((input) => {
+        input.checked =
+          !saved.includes(input.value) && !globallyDisabled.has(input.value);
+      });
     });
-  });
 }
 
 // Refresh the currently visible tab content after backend-triggered profile swaps
@@ -349,7 +378,9 @@ window.refreshCurrentTabContent = async function () {
 
     if (activeMainTab === "config") {
       if (typeof switchConfigTab === "function") {
-        const activeConfigTab = document.querySelector(".config-tab-item.active");
+        const activeConfigTab = document.querySelector(
+          ".config-tab-item.active",
+        );
         if (activeConfigTab) {
           await switchConfigTab(activeConfigTab);
           return true;
@@ -383,7 +414,8 @@ window.refreshCurrentTabContent = async function () {
     return false;
   }
 };
-if (window.eel) eel.expose(window.refreshCurrentTabContent, "refreshCurrentTabContent");
+if (window.eel)
+  eel.expose(window.refreshCurrentTabContent, "refreshCurrentTabContent");
 //tell the user a setting wasn't saved and put the saved value back in its input,
 //so the GUI never shows a value the macro isn't using
 async function rejectSettingChange(id, reason) {
@@ -394,7 +426,11 @@ async function rejectSettingChange(id, reason) {
   } catch (error) {
     console.error(`Could not reload ${id}:`, error);
   }
-  const title = document.getElementById(id)?.closest("form")?.querySelector("label")?.textContent?.trim();
+  const title = document
+    .getElementById(id)
+    ?.closest("form")
+    ?.querySelector("label")
+    ?.textContent?.trim();
   alert(`${title || id} was not saved: ${reason}`);
 }
 
@@ -404,7 +440,10 @@ async function saveSettingValue(type, id, value) {
   try {
     result = await eel.applyMacroProfileChange(type, id, value)();
   } catch (error) {
-    result = { ok: false, error: { reason: String(error?.errorText || error) } };
+    result = {
+      ok: false,
+      error: { reason: String(error?.errorText || error) },
+    };
   }
   if (!result.ok) await rejectSettingChange(id, result.error.reason);
   return result.ok;
@@ -420,14 +459,25 @@ async function saveSetting(ele, type) {
     const bindTarget = document.getElementById(bindTargetId);
     if (ele.checked) {
       bindTarget.checked = false;
-      try { await eel.saveProfileSetting(bindTargetId, false)(); } catch (e) { /* ignore */ }
+      try {
+        await eel.saveProfileSetting(bindTargetId, false)();
+      } catch (e) {
+        /* ignore */
+      }
     }
   }
-  const id = ele.dataset && ele.dataset.settingId ? ele.dataset.settingId : ele.id;
-  const value = ele.dataset && ele.dataset.settingId ? getInputValueFromElement(ele) : getInputValue(id);
+  const id =
+    ele.dataset && ele.dataset.settingId ? ele.dataset.settingId : ele.id;
+  const value =
+    ele.dataset && ele.dataset.settingId
+      ? getInputValueFromElement(ele)
+      : getInputValue(id);
   // Enforce limits for specific settings before saving
   let valueToSave = value;
-  if (type == "general" && (id === "max_cannon_attempts" || id === "cannon_hive_resync_attempts")) {
+  if (
+    type == "general" &&
+    (id === "max_cannon_attempts" || id === "cannon_hive_resync_attempts")
+  ) {
     // Ensure numeric and clamp cannon retry settings.
     let n = parseInt(value, 10);
     const min = id === "cannon_hive_resync_attempts" ? 0 : 1;
@@ -435,17 +485,27 @@ async function saveSetting(ele, type) {
     if (n < min) n = min;
     if (n > 25) n = 25;
     const maxCannonInput = document.getElementById("max_cannon_attempts");
-    const hiveResyncInput = document.getElementById("cannon_hive_resync_attempts");
+    const hiveResyncInput = document.getElementById(
+      "cannon_hive_resync_attempts",
+    );
     if (id === "cannon_hive_resync_attempts") {
       const maxAttempts = parseInt(maxCannonInput?.value, 10);
-      if (!Number.isNaN(maxAttempts) && n >= maxAttempts) n = Math.max(0, maxAttempts - 1);
+      if (!Number.isNaN(maxAttempts) && n >= maxAttempts)
+        n = Math.max(0, maxAttempts - 1);
     } else if (hiveResyncInput) {
       let hiveResyncAttempts = parseInt(hiveResyncInput.value, 10);
       if (Number.isNaN(hiveResyncAttempts)) hiveResyncAttempts = 0;
       if (hiveResyncAttempts >= n) {
         hiveResyncAttempts = Math.max(0, n - 1);
         hiveResyncInput.value = hiveResyncAttempts;
-        try { await eel.saveGeneralSetting("cannon_hive_resync_attempts", hiveResyncAttempts)(); } catch (e) { /* ignore */ }
+        try {
+          await eel.saveGeneralSetting(
+            "cannon_hive_resync_attempts",
+            hiveResyncAttempts,
+          )();
+        } catch (e) {
+          /* ignore */
+        }
       }
     }
     valueToSave = n;
@@ -462,11 +522,17 @@ async function saveSetting(ele, type) {
     return false;
   }
 
-  if ((type == "profile" || type == "general") && !(await saveSettingValue(type, id, valueToSave))) {
+  if (
+    (type == "profile" || type == "general") &&
+    !(await saveSettingValue(type, id, valueToSave))
+  ) {
     return false;
   }
 
-  if (id === "memory_match_disabled_rewards" || id.startsWith("memory_match_disabled_rewards_")) {
+  if (
+    id === "memory_match_disabled_rewards" ||
+    id.startsWith("memory_match_disabled_rewards_")
+  ) {
     // Keep the saved-list cache in step, then re-derive the board tiles from it and the global list.
     cachedSettings[id] = valueToSave;
     syncMemoryMatchBoardRewardTiles();
@@ -486,14 +552,16 @@ async function saveSetting(ele, type) {
   }
 
   if (ele.dataset && ele.dataset.settingId) {
-    document.querySelectorAll(`[data-setting-id="${id}"]`).forEach(boundEle => {
-      if (boundEle === ele) return;
-      if (boundEle.type == "checkbox") {
-        boundEle.checked = ele.checked;
-      } else {
-        boundEle.value = ele.value;
-      }
-    });
+    document
+      .querySelectorAll(`[data-setting-id="${id}"]`)
+      .forEach((boundEle) => {
+        if (boundEle === ele) return;
+        if (boundEle.type == "checkbox") {
+          boundEle.checked = ele.checked;
+        } else {
+          boundEle.value = ele.value;
+        }
+      });
   }
   return true;
 }
@@ -508,21 +576,21 @@ function buildPriorityOrderFromContainer(container) {
 // Update enabled/disabled state for all drag items based on settings
 function refreshPriorityHighlights(settings) {
   if (!settings) return;
-  const items = document.querySelectorAll('.drag-item[data-id]');
+  const items = document.querySelectorAll(".drag-item[data-id]");
   items.forEach((item) => {
     const taskId = item.dataset.id;
     let enabled = true;
     try {
-      if (typeof window._isTaskEnabledForSettings === 'function') {
+      if (typeof window._isTaskEnabledForSettings === "function") {
         enabled = window._isTaskEnabledForSettings(taskId, settings);
       }
     } catch (e) {
       enabled = true;
     }
     if (enabled) {
-      item.classList.remove('disabled');
+      item.classList.remove("disabled");
     } else {
-      item.classList.add('disabled');
+      item.classList.add("disabled");
     }
   });
 }
@@ -834,7 +902,9 @@ function loadInputs(obj, save = "") {
       // Handle keybind elements
       const keybind = normalizeKeybindString(v);
       ele.dataset.keybind = keybind;
-      const displayText = keybind ? keybindDisplayText(keybind) : "Click to record";
+      const displayText = keybind
+        ? keybindDisplayText(keybind)
+        : "Click to record";
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
       // Handle drag list elements
@@ -846,13 +916,18 @@ function loadInputs(obj, save = "") {
           const parsed = JSON.parse(v.replaceAll("'", '"'));
           selected = Array.isArray(parsed) ? parsed : [];
         } catch (error) {
-          selected = v.split(",").map((value) => value.trim()).filter(Boolean);
+          selected = v
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
         }
       }
       const inverted = ele.dataset.inverted === "true";
-      Array.from(ele.querySelectorAll("input[type='checkbox']")).forEach((input) => {
-        input.checked = selected.includes(input.value) !== inverted;
-      });
+      Array.from(ele.querySelectorAll("input[type='checkbox']")).forEach(
+        (input) => {
+          input.checked = selected.includes(input.value) !== inverted;
+        },
+      );
     } else {
       ele.value = v;
     }
@@ -870,9 +945,11 @@ function loadInputs(obj, save = "") {
     const ele = document.getElementById(k);
     if (ele) setInputElementValue(ele, v);
 
-    document.querySelectorAll(`[data-setting-id="${k}"]`).forEach(boundEle => {
-      if (boundEle !== ele) setInputElementValue(boundEle, v);
-    });
+    document
+      .querySelectorAll(`[data-setting-id="${k}"]`)
+      .forEach((boundEle) => {
+        if (boundEle !== ele) setInputElementValue(boundEle, v);
+      });
 
     //check if element exists
     if (!ele && !document.querySelector(`[data-setting-id="${k}"]`)) {
@@ -886,7 +963,8 @@ function loadInputs(obj, save = "") {
     for (const [key, value] of Object.entries(obj)) {
       if (
         value !== undefined &&
-        (key === "memory_match_disabled_rewards" || key.startsWith("memory_match_disabled_rewards_"))
+        (key === "memory_match_disabled_rewards" ||
+          key.startsWith("memory_match_disabled_rewards_"))
       ) {
         cachedSettings[key] = value;
       }
@@ -898,7 +976,11 @@ function loadInputs(obj, save = "") {
   }
   loadCustomColors(obj);
   // Update visibility of any dependent fields after loading inputs
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try {
+    updateDependentFields();
+  } catch (e) {
+    /* ignore */
+  }
 
   // Ensure the beta commit input is never pre-filled from saved settings
   try {
@@ -952,11 +1034,14 @@ function updateScheduledRejoinDependentFields() {
   const val = getDropdownValue(scheduleEle) || "hours";
   const everyForm = document.getElementById("rejoin_every")?.closest("form");
   const atTimeForm = document.getElementById("rejoin_at_time")?.closest("form");
-  const timeZoneForm = document.getElementById("rejoin_timezone")?.closest("form");
+  const timeZoneForm = document
+    .getElementById("rejoin_timezone")
+    ?.closest("form");
 
   if (everyForm) everyForm.style.display = val === "daily" ? "none" : "flex";
   if (atTimeForm) atTimeForm.style.display = val === "daily" ? "flex" : "none";
-  if (timeZoneForm) timeZoneForm.style.display = val === "daily" ? "flex" : "none";
+  if (timeZoneForm)
+    timeZoneForm.style.display = val === "daily" ? "flex" : "none";
 }
 /*
 =============================================
@@ -974,10 +1059,19 @@ function textboxRestriction(ele, evt) {
     //a minus sign is only allowed first, and only on inputs that opt in
     if (charCode == 45) {
       //a minus inside the selection is being replaced, so only look at the rest
-      return ele.dataset.allowNegative == "1" && ele.selectionStart === 0 && !ele.value.slice(ele.selectionEnd).includes("-");
+      return (
+        ele.dataset.allowNegative == "1" &&
+        ele.selectionStart === 0 &&
+        !ele.value.slice(ele.selectionEnd).includes("-")
+      );
     }
     //nothing goes in front of the minus sign, or "-2" could become "1-2"
-    if (ele.value.startsWith("-") && ele.selectionStart === 0 && ele.selectionEnd === 0) return false;
+    if (
+      ele.value.startsWith("-") &&
+      ele.selectionStart === 0 &&
+      ele.selectionEnd === 0
+    )
+      return false;
     if (charCode == 46) {
       //Check if the text already contains the . character
       if (ele.value.indexOf(".") === -1) {
@@ -1028,7 +1122,10 @@ async function saveCustomColor(box) {
   if (!valid) return;
   box.value = normalizeHex(box.value);
   const custom = document.documentElement.dataset.theme === "custom";
-  setCustomColors({ ...(custom ? readCustomColors() : currentThemeColors()), [box.id]: box.value });
+  setCustomColors({
+    ...(custom ? readCustomColors() : currentThemeColors()),
+    [box.id]: box.value,
+  });
   if (custom) {
     document.querySelector(`[data-color-for="${box.id}"]`).value = box.value;
     return saveSetting(box, "general");
@@ -1038,7 +1135,8 @@ async function saveCustomColor(box) {
   applyTheme(getDropdownValue(dropdown));
   showThemeColors();
   await saveSetting(dropdown, "general");
-  for (const id of Object.keys(CUSTOM_THEME_COLORS)) await saveSetting(document.getElementById(id), "general");
+  for (const id of Object.keys(CUSTOM_THEME_COLORS))
+    await saveSetting(document.getElementById(id), "general");
 }
 
 function pickCustomColor(picker) {
@@ -1078,16 +1176,57 @@ const keybindLabels = {
 // These keys are generated by the macro while it runs. They cannot safely be
 // used as a hotkey's non-modifier key, even when combined with modifiers.
 const macroReservedKeybindKeys = new Set([
-  "A", "D", "E", "F", "I", "O", "R", "S", "W",
-  "Space", "Enter", "Escape", "PageUp", "PageDown", "F7",
-  ",", ".", "\\", ...Array.from({ length: 10 }, (_, index) => String(index)),
+  "A",
+  "D",
+  "E",
+  "F",
+  "I",
+  "O",
+  "R",
+  "S",
+  "W",
+  "Space",
+  "Enter",
+  "Escape",
+  "PageUp",
+  "PageDown",
+  "F7",
+  ",",
+  ".",
+  "\\",
+  ...Array.from({ length: 10 }, (_, index) => String(index)),
 ]);
 const browserReservedKeybindKeys = new Set(["F5", "F11", "F12"]);
 const browserOrAppReservedKeybinds = new Set([
-  "Ctrl+L", "Ctrl+N", "Ctrl+O", "Ctrl+P", "Ctrl+R", "Ctrl+S", "Ctrl+T", "Ctrl+W",
-  "Ctrl+Shift+C", "Ctrl+Shift+I", "Ctrl+Shift+J", "Ctrl+Shift+N", "Ctrl+Shift+P", "Ctrl+Shift+T",
-  "Cmd+H", "Cmd+L", "Cmd+M", "Cmd+N", "Cmd+O", "Cmd+P", "Cmd+Q", "Cmd+R", "Cmd+S", "Cmd+Space", "Cmd+T", "Cmd+W",
-  "Alt+F4", "Alt+Tab", "Cmd+Tab",
+  "Ctrl+L",
+  "Ctrl+N",
+  "Ctrl+O",
+  "Ctrl+P",
+  "Ctrl+R",
+  "Ctrl+S",
+  "Ctrl+T",
+  "Ctrl+W",
+  "Ctrl+Shift+C",
+  "Ctrl+Shift+I",
+  "Ctrl+Shift+J",
+  "Ctrl+Shift+N",
+  "Ctrl+Shift+P",
+  "Ctrl+Shift+T",
+  "Cmd+H",
+  "Cmd+L",
+  "Cmd+M",
+  "Cmd+N",
+  "Cmd+O",
+  "Cmd+P",
+  "Cmd+Q",
+  "Cmd+R",
+  "Cmd+S",
+  "Cmd+Space",
+  "Cmd+T",
+  "Cmd+W",
+  "Alt+F4",
+  "Alt+Tab",
+  "Cmd+Tab",
 ]);
 
 function normalizeKeybindKey(key) {
@@ -1133,8 +1272,12 @@ function keybindKeyFromEvent(event) {
 }
 
 function sortKeybindKeys(keys) {
-  const uniqueKeys = Array.from(new Set(keys.filter((key) => key && key !== "Fn")));
-  const modifiers = keybindModifierOrder.filter((key) => uniqueKeys.includes(key));
+  const uniqueKeys = Array.from(
+    new Set(keys.filter((key) => key && key !== "Fn")),
+  );
+  const modifiers = keybindModifierOrder.filter((key) =>
+    uniqueKeys.includes(key),
+  );
   const normalKeys = uniqueKeys
     .filter((key) => !keybindModifierOrder.includes(key))
     .sort();
@@ -1145,7 +1288,7 @@ function normalizeKeybindString(keybind) {
   return sortKeybindKeys(
     String(keybind || "")
       .split("+")
-      .map((key) => normalizeKeybindKey(key.trim()))
+      .map((key) => normalizeKeybindKey(key.trim())),
   ).join("+");
 }
 
@@ -1166,23 +1309,33 @@ function keybindFromEvent(event) {
 }
 
 function getKeybindConflict(keybind, currentId) {
-  return keybindIds.find((id) => id !== currentId &&
-    normalizeKeybindString(document.getElementById(id)?.dataset.keybind) === keybind);
+  return keybindIds.find(
+    (id) =>
+      id !== currentId &&
+      normalizeKeybindString(document.getElementById(id)?.dataset.keybind) ===
+        keybind,
+  );
 }
 
 function keybindValidationError(keybind, currentId) {
   const keys = keybind.split("+").filter(Boolean);
-  const nonModifierKeys = keys.filter((key) => !keybindModifierOrder.includes(key));
-  if (!nonModifierKeys.length) return "Include a non-modifier key in the keybind.";
+  const nonModifierKeys = keys.filter(
+    (key) => !keybindModifierOrder.includes(key),
+  );
+  if (!nonModifierKeys.length)
+    return "Include a non-modifier key in the keybind.";
 
   const conflictId = getKeybindConflict(keybind, currentId);
-  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId]}.`;
+  if (conflictId)
+    return `That keybind is already assigned to ${keybindLabels[conflictId]}.`;
 
   if (nonModifierKeys.some((key) => macroReservedKeybindKeys.has(key))) {
     return "That key is used by the macro while it runs. Choose a different keybind.";
   }
-  if (nonModifierKeys.some((key) => browserReservedKeybindKeys.has(key)) ||
-      browserOrAppReservedKeybinds.has(keybind)) {
+  if (
+    nonModifierKeys.some((key) => browserReservedKeybindKeys.has(key)) ||
+    browserOrAppReservedKeybinds.has(keybind)
+  ) {
     return "That shortcut is reserved by the browser or operating system. Choose a different keybind.";
   }
   return "";
@@ -1220,28 +1373,38 @@ async function clearKeybind(elementId, event) {
 function isConfiguredKeybind(event) {
   // Get current keybinds from settings
   const startKeybind = normalizeKeybindString(
-    document.getElementById("start_keybind")?.dataset.keybind
+    document.getElementById("start_keybind")?.dataset.keybind,
   );
   const pauseKeybind = normalizeKeybindString(
-    document.getElementById("pause_keybind")?.dataset.keybind
+    document.getElementById("pause_keybind")?.dataset.keybind,
   );
   const stopKeybind = normalizeKeybindString(
-    document.getElementById("stop_keybind")?.dataset.keybind
+    document.getElementById("stop_keybind")?.dataset.keybind,
   );
   const hotbarBuffStartKeybind = normalizeKeybindString(
-    document.getElementById("hotbar_buff_start_keybind")?.dataset.keybind
+    document.getElementById("hotbar_buff_start_keybind")?.dataset.keybind,
   );
   const autoClickerKeybind = normalizeKeybindString(
-    document.getElementById("autoclicker_keybind")?.dataset.keybind
+    document.getElementById("autoclicker_keybind")?.dataset.keybind,
   );
   const autoGiftedBasicBeeStartKeybind = normalizeKeybindString(
-    document.getElementById("auto_gifted_basic_bee_start_keybind")?.dataset.keybind
+    document.getElementById("auto_gifted_basic_bee_start_keybind")?.dataset
+      .keybind,
   );
   const mutationRollingStartKeybind = normalizeKeybindString(
-    document.getElementById("mutation_rolling_start_keybind")?.dataset.keybind
+    document.getElementById("mutation_rolling_start_keybind")?.dataset.keybind,
   );
 
-  if (!startKeybind && !pauseKeybind && !stopKeybind && !hotbarBuffStartKeybind && !autoClickerKeybind && !autoGiftedBasicBeeStartKeybind && !mutationRollingStartKeybind) return false;
+  if (
+    !startKeybind &&
+    !pauseKeybind &&
+    !stopKeybind &&
+    !hotbarBuffStartKeybind &&
+    !autoClickerKeybind &&
+    !autoGiftedBasicBeeStartKeybind &&
+    !mutationRollingStartKeybind
+  )
+    return false;
 
   const currentComboString = keybindFromEvent(event);
 
@@ -1308,7 +1471,9 @@ function isMultiSelectDropdown(ele) {
 
 function getDropdownMaxSelections(ele) {
   const maxSelections = Number(ele?.dataset?.maxSelections || 0);
-  return Number.isFinite(maxSelections) && maxSelections > 0 ? maxSelections : 0;
+  return Number.isFinite(maxSelections) && maxSelections > 0
+    ? maxSelections
+    : 0;
 }
 
 function normalizeDropdownOptionValue(value) {
@@ -1321,9 +1486,16 @@ function normalizeDropdownOptionValue(value) {
 
 function normalizeDropdownMultiValue(value) {
   if (Array.isArray(value)) {
-    return value.map(normalizeDropdownOptionValue).filter((item) => item !== "");
+    return value
+      .map(normalizeDropdownOptionValue)
+      .filter((item) => item !== "");
   }
-  if (value === null || value === undefined || value === "" || value === "none") {
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    value === "none"
+  ) {
     return [];
   }
   if (typeof value === "string") {
@@ -1333,7 +1505,9 @@ function normalizeDropdownMultiValue(value) {
       try {
         const parsed = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed.map(normalizeDropdownOptionValue).filter((item) => item !== "");
+          return parsed
+            .map(normalizeDropdownOptionValue)
+            .filter((item) => item !== "");
         }
       } catch (e) {
         // fall through and treat as scalar
@@ -1347,7 +1521,9 @@ function normalizeDropdownMultiValue(value) {
     }
   }
   const normalized = normalizeDropdownOptionValue(value);
-  return normalized === 0 || normalized === "0" || normalized === "" ? [] : [normalized];
+  return normalized === 0 || normalized === "0" || normalized === ""
+    ? []
+    : [normalized];
 }
 
 function updateMultiDropdownDisplay(parentEle, values) {
@@ -1370,15 +1546,23 @@ function updateMultiDropdownDisplay(parentEle, values) {
   });
 
   selectEle.dataset.value = JSON.stringify(normalizedValues);
-  selectEle.innerHTML = selectedLabels.length ? selectedLabels.join(", ") : "None";
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  selectEle.innerHTML = selectedLabels.length
+    ? selectedLabels.join(", ")
+    : "None";
+  try {
+    updateDependentFields();
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 //pass an optionEle to set the select-area
 function updateDropDownDisplay(optionEle) {
   const parentEle = optionEle.parentElement.parentElement.parentElement;
   if (isMultiSelectDropdown(parentEle)) {
-    const currentValues = normalizeDropdownMultiValue(getDropdownValue(parentEle));
+    const currentValues = normalizeDropdownMultiValue(
+      getDropdownValue(parentEle),
+    );
     const optionValue = normalizeDropdownOptionValue(optionEle.dataset.value);
     const isSelected = currentValues.some((value) => value == optionValue);
     const maxSelections = getDropdownMaxSelections(parentEle);
@@ -1399,7 +1583,11 @@ function updateDropDownDisplay(optionEle) {
   selectEle.innerHTML = optionEle.innerHTML;
   selectEle.title = "";
   // Ensure dependent fields reflect this change
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  try {
+    updateDependentFields();
+  } catch (e) {
+    /* ignore */
+  }
 }
 //document click event
 function dropdownClicked(event) {
@@ -1429,7 +1617,7 @@ function dropdownClicked(event) {
           const optionValue = normalizeDropdownOptionValue(x.dataset.value);
           x.classList.toggle(
             "selected",
-            selectedValues.some((value) => value == optionValue)
+            selectedValues.some((value) => value == optionValue),
           );
         });
       } else {
@@ -1495,13 +1683,18 @@ function setDropdownValue(ele, value) {
   }
   const options = Array.from(ele.children[1].children[0].children);
   // option values are stored trimmed and lowercased (see buildInput)
-  const normalize = (v) => String(v ?? "").trim().toLowerCase();
-  const findOption = (v) => options.find((x) => normalize(x.dataset.value) == normalize(v));
+  const normalize = (v) =>
+    String(v ?? "")
+      .trim()
+      .toLowerCase();
+  const findOption = (v) =>
+    options.find((x) => normalize(x.dataset.value) == normalize(v));
 
   let option = findOption(value);
   if (!option && normalize(value) === "") {
     // never saved: show the default instead of the "None" placeholder
-    option = (ele.dataset.default && findOption(ele.dataset.default)) || options[0];
+    option =
+      (ele.dataset.default && findOption(ele.dataset.default)) || options[0];
   }
   if (option) {
     updateDropDownDisplay(option);
@@ -1513,9 +1706,17 @@ function setDropdownValue(ele, value) {
   // another option, so the GUI matches what the macro uses, and keep it as the value.
   const selectEle = ele.children[0].children[0];
   selectEle.dataset.value = value;
-  selectEle.textContent = options.length ? `${value} (not found)` : String(value);
-  selectEle.title = options.length ? "This saved value isn't one of the options. Choose one to replace it." : "";
-  try { updateDependentFields(); } catch (e) { /* ignore */ }
+  selectEle.textContent = options.length
+    ? `${value} (not found)`
+    : String(value);
+  selectEle.title = options.length
+    ? "This saved value isn't one of the options. Choose one to replace it."
+    : "";
+  try {
+    updateDependentFields();
+  } catch (e) {
+    /* ignore */
+  }
 }
 //close all other dropdown menus
 //if ele is undefined, close all menus
@@ -1607,8 +1808,10 @@ async function updateKeybindDisplay() {
     const stopKey = settings.stop_keybind ?? "F3";
     const hotbarBuffStartKey = settings.hotbar_buff_start_keybind ?? "F4";
     const autoClickerKey = settings.autoclicker_keybind ?? "";
-    const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind ?? "";
-    const mutationRollingStartKey = settings.mutation_rolling_start_keybind ?? "";
+    const autoGiftedBasicBeeStartKey =
+      settings.auto_gifted_basic_bee_start_keybind ?? "";
+    const mutationRollingStartKey =
+      settings.mutation_rolling_start_keybind ?? "";
 
     const startButton = document.getElementById("start-btn");
     if (startButton) {
@@ -1619,10 +1822,18 @@ async function updateKeybindDisplay() {
     const startKeybindElement = document.getElementById("start_keybind");
     const pauseKeybindElement = document.getElementById("pause_keybind");
     const stopKeybindElement = document.getElementById("stop_keybind");
-    const hotbarBuffStartKeybindElement = document.getElementById("hotbar_buff_start_keybind");
-    const autoClickerKeybindElement = document.getElementById("autoclicker_keybind");
-    const autoGiftedBasicBeeStartKeybindElement = document.getElementById("auto_gifted_basic_bee_start_keybind");
-    const mutationRollingStartKeybindElement = document.getElementById("mutation_rolling_start_keybind");
+    const hotbarBuffStartKeybindElement = document.getElementById(
+      "hotbar_buff_start_keybind",
+    );
+    const autoClickerKeybindElement = document.getElementById(
+      "autoclicker_keybind",
+    );
+    const autoGiftedBasicBeeStartKeybindElement = document.getElementById(
+      "auto_gifted_basic_bee_start_keybind",
+    );
+    const mutationRollingStartKeybindElement = document.getElementById(
+      "mutation_rolling_start_keybind",
+    );
 
     if (
       startKeybindElement &&
@@ -1644,31 +1855,50 @@ async function updateKeybindDisplay() {
       stopKeybindElement &&
       stopKeybindElement.querySelector(".keybind-display")
     ) {
-      stopKeybindElement.querySelector(".keybind-display").textContent =
-        stopKey ? keybindDisplayText(stopKey) : "Click to record";
+      stopKeybindElement.querySelector(".keybind-display").textContent = stopKey
+        ? keybindDisplayText(stopKey)
+        : "Click to record";
     }
 
     if (
       hotbarBuffStartKeybindElement &&
       hotbarBuffStartKeybindElement.querySelector(".keybind-display")
     ) {
-      hotbarBuffStartKeybindElement.querySelector(".keybind-display").textContent =
-        hotbarBuffStartKey ? keybindDisplayText(hotbarBuffStartKey) : "Click to record";
+      hotbarBuffStartKeybindElement.querySelector(
+        ".keybind-display",
+      ).textContent = hotbarBuffStartKey
+        ? keybindDisplayText(hotbarBuffStartKey)
+        : "Click to record";
     }
 
-    if (autoClickerKeybindElement && autoClickerKeybindElement.querySelector(".keybind-display")) {
+    if (
+      autoClickerKeybindElement &&
+      autoClickerKeybindElement.querySelector(".keybind-display")
+    ) {
       autoClickerKeybindElement.querySelector(".keybind-display").textContent =
         autoClickerKey ? keybindDisplayText(autoClickerKey) : "Click to record";
     }
 
-    if (autoGiftedBasicBeeStartKeybindElement && autoGiftedBasicBeeStartKeybindElement.querySelector(".keybind-display")) {
-      autoGiftedBasicBeeStartKeybindElement.querySelector(".keybind-display").textContent =
-        autoGiftedBasicBeeStartKey ? keybindDisplayText(autoGiftedBasicBeeStartKey) : "Click to record";
+    if (
+      autoGiftedBasicBeeStartKeybindElement &&
+      autoGiftedBasicBeeStartKeybindElement.querySelector(".keybind-display")
+    ) {
+      autoGiftedBasicBeeStartKeybindElement.querySelector(
+        ".keybind-display",
+      ).textContent = autoGiftedBasicBeeStartKey
+        ? keybindDisplayText(autoGiftedBasicBeeStartKey)
+        : "Click to record";
     }
 
-    if (mutationRollingStartKeybindElement && mutationRollingStartKeybindElement.querySelector(".keybind-display")) {
-      mutationRollingStartKeybindElement.querySelector(".keybind-display").textContent =
-        mutationRollingStartKey ? keybindDisplayText(mutationRollingStartKey) : "Click to record";
+    if (
+      mutationRollingStartKeybindElement &&
+      mutationRollingStartKeybindElement.querySelector(".keybind-display")
+    ) {
+      mutationRollingStartKeybindElement.querySelector(
+        ".keybind-display",
+      ).textContent = mutationRollingStartKey
+        ? keybindDisplayText(mutationRollingStartKey)
+        : "Click to record";
     }
   } catch (error) {
     // Silently handle errors
@@ -1984,4 +2214,3 @@ if (document.readyState === "loading") {
 } else {
   initializeImageZoom();
 }
-

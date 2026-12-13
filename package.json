@@ -1,0 +1,12 @@
+{
+  "name": "fuzzy-macro",
+  "private": true,
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2"
+  },
+  "packageManager": "pnpm@12.28.0"
+}

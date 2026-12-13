@@ -2,8 +2,11 @@
   <!-- Top Row: Control and Mode (with the top bar they are in the bar instead) -->
   <div id="home-run-row" class="flex-row gap-md">
     <div class="poppins-semibold standard-container flex-1 home-control-bar">
-      <h2>Macro Control
-        <button class="purple-button ml-auto d-none" id="stop-btn">Stop [F3]</button>
+      <h2>
+        Macro Control
+        <button class="purple-button ml-auto d-none" id="stop-btn">
+          Stop [F3]
+        </button>
         <button class="purple-button ml-auto" id="start-btn">Start [F1]</button>
       </h2>
     </div>
@@ -23,12 +26,17 @@
       </div>
     </div>
   </div>
-  <script>if (topNav) document.getElementById("home-run-row").remove();</script>
+  <script>
+    if (topNav) document.getElementById("home-run-row").remove();
+  </script>
 
-  <div class="flex-row gap-md flex-grow-1" style="min-height: 0;">
+  <div class="flex-row gap-md flex-grow-1" style="min-height: 0">
     <!-- Left Column: Tasks -->
     <div class="flex-col flex-1 gap-md">
-      <div class="poppins-medium standard-container flex-grow-1 overflow-y-auto" style="min-height: 15rem;">
+      <div
+        class="poppins-medium standard-container flex-grow-1 overflow-y-auto"
+        style="min-height: 15rem"
+      >
         <h2>Tasks</h2>
         <div id="task-list" class="task-list-scroll w-100"></div>
       </div>
@@ -36,21 +44,48 @@
 
     <!-- Right Column: Logs and Planters -->
     <div class="flex-col flex-1 gap-md">
-      <div class="poppins-regular standard-container flex-grow-1 overflow-y-auto flex-col gap-xs" style="min-height: 10rem;">
-        <div class="flex-row space-between align-items-center mb-05 border-bottom">
-          <h2 style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">Logs</h2>
+      <div
+        class="poppins-regular standard-container flex-grow-1 overflow-y-auto flex-col gap-xs"
+        style="min-height: 10rem"
+      >
+        <div
+          class="flex-row space-between align-items-center mb-05 border-bottom"
+        >
+          <h2 style="border-bottom: none; margin-bottom: 0; padding-bottom: 0">
+            Logs
+          </h2>
           <div class="flex-row gap-xs">
-            <button class="purple-button" id="export-logs-btn"
-              style="margin-top: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem;">Export</button>
-            <button class="purple-button" id="clear-logs-btn"
-              style="margin-top: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem;">Clear</button>
+            <button
+              class="purple-button"
+              id="export-logs-btn"
+              style="margin-top: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem"
+            >
+              Export
+            </button>
+            <button
+              class="purple-button"
+              id="clear-logs-btn"
+              style="margin-top: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem"
+            >
+              Clear
+            </button>
           </div>
         </div>
         <div class="log-search-row">
-          <input type="search" id="log-search-input" class="log-search-input"
-            placeholder="Search logs (e.g. claimed Hive)" autocomplete="off"
-            aria-label="Search logs" aria-describedby="log-search-status">
-          <span id="log-search-status" class="log-search-status" aria-live="polite"></span>
+          <input
+            type="search"
+            id="log-search-input"
+            class="log-search-input"
+            placeholder="Search logs (e.g. claimed Hive)"
+            autocomplete="off"
+            aria-label="Search logs"
+            aria-describedby="log-search-status"
+          />
+          <span
+            id="log-search-status"
+            class="log-search-status"
+            aria-live="polite"
+          ></span>
         </div>
         <div id="logs" class="flex-col gap-xs overflow-y-auto flex-grow-1">
           <!-- Logs will be appended here -->
@@ -59,17 +94,40 @@
       <div id="vic-hop-stats" class="standard-container d-none">
         <h2>Vic Hop statistics</h2>
         <div class="overflow-y-auto">
-          <table class="w-100" aria-label="Vic Hop last session and total statistics">
-            <thead><tr>
-              <th scope="col" style="text-align: left; padding: 0.35rem 0.75rem;">Statistic</th>
-              <th scope="col" style="text-align: right; padding: 0.35rem 0.75rem;">Last session</th>
-              <th scope="col" style="text-align: right; padding: 0.35rem 0.75rem;">Total</th>
-            </tr></thead>
+          <table
+            class="w-100"
+            aria-label="Vic Hop last session and total statistics"
+          >
+            <thead>
+              <tr>
+                <th
+                  scope="col"
+                  style="text-align: left; padding: 0.35rem 0.75rem"
+                >
+                  Statistic
+                </th>
+                <th
+                  scope="col"
+                  style="text-align: right; padding: 0.35rem 0.75rem"
+                >
+                  Last session
+                </th>
+                <th
+                  scope="col"
+                  style="text-align: right; padding: 0.35rem 0.75rem"
+                >
+                  Total
+                </th>
+              </tr>
+            </thead>
             <tbody id="vic-hop-stats-body"></tbody>
           </table>
         </div>
       </div>
-      <div class="poppins-medium standard-container flex-col" id="planter-timers-container">
+      <div
+        class="poppins-medium standard-container flex-col"
+        id="planter-timers-container"
+      >
         <div class="flex-row space-between">
           <h2>Planter Timers</h2>
           <button class="purple-button" id="clear-timers-btn">

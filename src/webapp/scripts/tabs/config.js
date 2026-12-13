@@ -11,7 +11,7 @@ async function switchConfigTab(target) {
     (x) => {
       x.classList.remove("active");
       document.getElementById(x.id.split("-")[1]).style.display = "none";
-    }
+    },
   );
   //add active class
   target.classList.add("active");
@@ -31,8 +31,12 @@ async function loadConfig() {
   setDropdownData("hidden_patterns", await eel.getPatterns()());
   // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere
   const fonts = await eel.getSystemFonts()();
-  setDropdownData("gui_font", [{ label: "Default (Poppins)", value: "default" }, ...fonts]);
-  document.getElementById("gui_font").closest("form").style.display = fonts.length ? "flex" : "none";
+  setDropdownData("gui_font", [
+    { label: "Default (Poppins)", value: "default" },
+    ...fonts,
+  ]);
+  document.getElementById("gui_font").closest("form").style.display =
+    fonts.length ? "flex" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
   await loadModelStatus();
@@ -41,8 +45,9 @@ async function loadConfig() {
   // Restore active subtab
   // a remembered sub-tab that no longer exists (the old Stream tab) opens the first one
   switchConfigTab(
-    document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")) ||
-      document.getElementById("setting-bss")
+    document.getElementById(
+      getActiveSubtab("activeConfigSubtab", "setting-bss"),
+    ) || document.getElementById("setting-bss"),
   );
 
   // Initialize drag and drop for priority list
@@ -74,7 +79,11 @@ function hotbarItemSettings() {
       id: "sprinkler_type",
       title: "Sprinkler Type",
       desc: "The type of sprinkler that you use",
-      type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
+      type: {
+        name: "dropdown",
+        data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"],
+        triggerFunction: saveGeneralTriggerFunction,
+      },
     },
     {
       id: "spread_sprinklers",
@@ -86,25 +95,42 @@ function hotbarItemSettings() {
       id: "sprinkler_spacing",
       title: "Sprinkler Spacing (studs)",
       desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
-      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+      type: {
+        name: "textbox",
+        inputType: "int",
+        inputLimit: 3,
+        triggerFunction: saveGeneralTriggerFunction,
+      },
     },
     {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
       desc: "The hotbar slot of the sprinkler",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6], triggerFunction: saveGeneralTriggerFunction },
+      type: {
+        name: "dropdown",
+        data: [1, 2, 3, 4, 5, 6],
+        triggerFunction: saveGeneralTriggerFunction,
+      },
     },
     {
       id: "goo_slot",
       title: "Gumdrop Slot",
       desc: "The hotbar slot of your gumdrops, used for goo in fields, goo quests, and the glue dispenser",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
+      type: {
+        name: "dropdown",
+        data: [1, 2, 3, 4, 5, 6, 7],
+        triggerFunction: saveGeneralTriggerFunction,
+      },
     },
     {
       id: "glitter_slot",
       title: "Glitter Slot",
       desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and TAD alts have their own Glitter slots.",
-      type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
+      type: {
+        name: "dropdown",
+        data: [0, 1, 2, 3, 4, 5, 6, 7],
+        triggerFunction: saveGeneralTriggerFunction,
+      },
     },
   ];
 }
@@ -115,22 +141,45 @@ function formatModelSize(sizeBytes) {
 }
 
 const MODEL_PRESENTATION = {
-  "token_detection_standard.mlmodelc": { group: "Standard", label: "Token Detection" },
-  "sprinkler_detection_standard.mlmodelc": { group: "Standard", label: "Sprinkler Detection" },
-  "bloom_detection_standard.mlmodelc": { group: "Standard", label: "Bloom Detection" },
-  "bloom_detection_light.mlmodelc": { group: "Small", label: "Bloom Detection" },
+  "token_detection_standard.mlmodelc": {
+    group: "Standard",
+    label: "Token Detection",
+  },
+  "sprinkler_detection_standard.mlmodelc": {
+    group: "Standard",
+    label: "Sprinkler Detection",
+  },
+  "bloom_detection_standard.mlmodelc": {
+    group: "Standard",
+    label: "Bloom Detection",
+  },
+  "bloom_detection_light.mlmodelc": {
+    group: "Small",
+    label: "Bloom Detection",
+  },
   "bloom_detection_mini.mlmodelc": { group: "Mini", label: "Bloom Detection" },
   "vicious_bee.onnx": { group: "Vicious Bee", label: "Vicious Bee Detection" },
-  "token_detection_standard.onnx": { group: "Standard", label: "Token Detection" },
-  "sprinkler_detection_standard.onnx": { group: "Standard", label: "Sprinkler Detection" },
-  "bloom_detection_standard.onnx": { group: "Standard", label: "Bloom Detection" },
+  "token_detection_standard.onnx": {
+    group: "Standard",
+    label: "Token Detection",
+  },
+  "sprinkler_detection_standard.onnx": {
+    group: "Standard",
+    label: "Sprinkler Detection",
+  },
+  "bloom_detection_standard.onnx": {
+    group: "Standard",
+    label: "Bloom Detection",
+  },
   "bloom_detection_light.onnx": { group: "Small", label: "Bloom Detection" },
   "bloom_detection_mini.onnx": { group: "Mini", label: "Bloom Detection" },
 };
 const MODEL_GROUP_ORDER = ["Standard", "Small", "Mini", "Vicious Bee"];
 
 function getModelPresentation(model) {
-  return MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
+  return (
+    MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" }
+  );
 }
 
 function setModelDownloadStatus(message, isError = false) {
@@ -146,11 +195,13 @@ function setModelDownloadSummary(message) {
 }
 
 function setModelDownloadButtonsDisabled(disabled) {
-  document.querySelectorAll("#download-missing-models-button, .download-model-button").forEach((button) => {
-    button.classList.toggle("disabled", disabled);
-    button.style.pointerEvents = disabled ? "none" : "";
-    button.setAttribute("aria-disabled", String(disabled));
-  });
+  document
+    .querySelectorAll("#download-missing-models-button, .download-model-button")
+    .forEach((button) => {
+      button.classList.toggle("disabled", disabled);
+      button.style.pointerEvents = disabled ? "none" : "";
+      button.setAttribute("aria-disabled", String(disabled));
+    });
 }
 
 async function loadModelStatus() {
@@ -168,7 +219,9 @@ async function loadModelStatus() {
     // re-enabled by a list refresh (for example when the profile switches).
     const inFlight = modelDownloadInFlight;
     if (!inFlight) setModelDownloadStatus(statusMessage);
-    setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
+    setModelDownloadSummary(
+      missingCount ? `${missingCount} missing` : "All installed",
+    );
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
       const presentation = getModelPresentation(model);
@@ -176,7 +229,12 @@ async function loadModelStatus() {
       groups[presentation.group].push({ ...model, presentation });
       return groups;
     }, {});
-    const groups = [...MODEL_GROUP_ORDER, ...Object.keys(modelsByGroup).filter((group) => !MODEL_GROUP_ORDER.includes(group))];
+    const groups = [
+      ...MODEL_GROUP_ORDER,
+      ...Object.keys(modelsByGroup).filter(
+        (group) => !MODEL_GROUP_ORDER.includes(group),
+      ),
+    ];
 
     groups.forEach((group) => {
       const groupModels = modelsByGroup[group];
@@ -207,7 +265,9 @@ async function loadModelStatus() {
           button.className = "purple-button download-model-button";
           button.type = "button";
           button.textContent = "Download";
-          button.addEventListener("click", () => downloadMissingModels([model.name]));
+          button.addEventListener("click", () =>
+            downloadMissingModels([model.name]),
+          );
           row.appendChild(button);
         }
         section.appendChild(row);
@@ -227,7 +287,8 @@ async function loadModelStatus() {
 let modelDownloadInFlight = false;
 
 async function waitForModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
+  if (!window.eel || typeof eel.getModelDownloadStatus !== "function")
+    return null;
   while (true) {
     let status = null;
     try {
@@ -244,13 +305,18 @@ async function waitForModelDownload() {
 
 async function applyModelDownloadResult(result) {
   if (!result) {
-    setModelDownloadStatus("The model download stopped before it reported a result.", true);
+    setModelDownloadStatus(
+      "The model download stopped before it reported a result.",
+      true,
+    );
     return;
   }
   if (!result.ok) {
     setModelDownloadStatus(
-      result.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result.message || "Could not download models."),
-      true
+      result.failures
+        ? "Some models could not be downloaded. Check your internet connection and try again."
+        : result.message || "Could not download models.",
+      true,
     );
     return;
   }
@@ -268,7 +334,10 @@ async function downloadMissingModels(modelNames = null) {
   try {
     const start = await eel.downloadMissingModels(modelNames)();
     if (!start?.ok) {
-      setModelDownloadStatus(start?.message || "Could not start the model download.", true);
+      setModelDownloadStatus(
+        start?.message || "Could not start the model download.",
+        true,
+      );
       return;
     }
     setModelDownloadStatus("Downloading models… This can take a few minutes.");
@@ -423,7 +492,7 @@ function initializeDragAndDrop() {
 // Visible drag targets in DOM order.
 function getDragElements(container) {
   return [...container.querySelectorAll(".drag-item:not(.dragging)")].filter(
-    (element) => element.style.display !== "none"
+    (element) => element.style.display !== "none",
   );
 }
 
@@ -441,7 +510,7 @@ function getDragAfterElement(container, y) {
         return closest;
       }
     },
-    { offset: Number.NEGATIVE_INFINITY }
+    { offset: Number.NEGATIVE_INFINITY },
   ).element;
 }
 
@@ -450,7 +519,7 @@ function saveDragOrder(container) {
     typeof buildPriorityOrderFromContainer === "function"
       ? buildPriorityOrderFromContainer(container)
       : Array.from(container.querySelectorAll(".drag-item[data-id]")).map(
-          (item) => item.dataset.id
+          (item) => item.dataset.id,
         );
 
   // Save to settings
@@ -462,13 +531,13 @@ function initializePrioritySearch() {
   const searchInput = document.getElementById("priority-search-input");
   if (!searchInput) return;
 
-    // Remove any existing event listener to prevent duplicates
-    const newSearchInput = searchInput.cloneNode(true);
-    searchInput.parentNode.replaceChild(newSearchInput, searchInput);
-  
-    newSearchInput.addEventListener("input", (e) => {
-      const searchTerm = e.target.value.toLowerCase().trim();
-      const container = document.getElementById("task_priority_order-container");
+  // Remove any existing event listener to prevent duplicates
+  const newSearchInput = searchInput.cloneNode(true);
+  searchInput.parentNode.replaceChild(newSearchInput, searchInput);
+
+  newSearchInput.addEventListener("input", (e) => {
+    const searchTerm = e.target.value.toLowerCase().trim();
+    const container = document.getElementById("task_priority_order-container");
     if (!container) return;
 
     const items = container.querySelectorAll(".drag-item");
@@ -482,9 +551,9 @@ function initializePrioritySearch() {
         text.includes(searchTerm) ||
         chip.includes(searchTerm)
       ) {
-          item.style.display = "";
+        item.style.display = "";
       } else {
-          item.style.display = "none";
+        item.style.display = "none";
       }
     });
   });
@@ -523,7 +592,7 @@ function initializeQuickActions() {
 
 async function resetTaskPriorities() {
   const confirmReset = confirm(
-    "Are you sure you want to reset task priorities to default values? This action cannot be undone."
+    "Are you sure you want to reset task priorities to default values? This action cannot be undone.",
   );
   if (!confirmReset) return;
 
@@ -550,7 +619,7 @@ async function resetTaskPriorities() {
 $("#config-placeholder")
   .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
   .on("click", ".config-tab-item", (event) =>
-    switchConfigTab(event.currentTarget)
+    switchConfigTab(event.currentTarget),
   ) //navigate between fields
   .on("click", "#reset-task-priorities-button", (event) => {
     event.preventDefault();
@@ -581,7 +650,7 @@ async function loadProfileList() {
 
     // Update current profile display
     const currentProfileDisplay = document.getElementById(
-      "current-profile-display"
+      "current-profile-display",
     );
     if (currentProfileDisplay) {
       currentProfileDisplay.textContent = currentProfile;
@@ -761,9 +830,12 @@ function updateDiscordUniversalRouteText() {
   const channelForm = channelInput.closest("form");
   const botTokenForm = botTokenInput?.closest("form");
 
-  if (botTokenForm) botTokenForm.style.display = mode === "webhook" ? "none" : "flex";
-  if (webhookForm) webhookForm.style.display = mode === "discord_bot" ? "none" : "flex";
-  if (channelForm) channelForm.style.display = mode === "discord_bot" ? "flex" : "none";
+  if (botTokenForm)
+    botTokenForm.style.display = mode === "webhook" ? "none" : "flex";
+  if (webhookForm)
+    webhookForm.style.display = mode === "discord_bot" ? "none" : "flex";
+  if (channelForm)
+    channelForm.style.display = mode === "discord_bot" ? "flex" : "none";
 }
 
 async function createNewProfile() {
@@ -774,7 +846,7 @@ async function createNewProfile() {
     showProfileStatus(
       "create-profile-status",
       "Please enter a profile name",
-      "error"
+      "error",
     );
     return;
   }
@@ -796,7 +868,7 @@ async function createNewProfile() {
 async function deleteProfileConfirm(profileName) {
   if (
     confirm(
-      `Are you sure you want to delete the profile "${profileName}"? This action cannot be undone.`
+      `Are you sure you want to delete the profile "${profileName}"? This action cannot be undone.`,
     )
   ) {
     try {
@@ -824,7 +896,7 @@ async function duplicateExistingProfile() {
     showProfileStatus(
       "duplicate-profile-status",
       "Please enter a new profile name",
-      "error"
+      "error",
     );
     return;
   }
@@ -832,7 +904,7 @@ async function duplicateExistingProfile() {
   try {
     const [success, message] = await eel.duplicateProfile(
       sourceName,
-      newName
+      newName,
     )();
     if (success) {
       showProfileStatus("duplicate-profile-status", message, "success");
@@ -854,7 +926,7 @@ async function exportProfile() {
     showProfileStatus(
       "export-profile-status",
       "Please select a profile to export",
-      "error"
+      "error",
     );
     return;
   }
@@ -880,7 +952,7 @@ async function exportProfile() {
       showProfileStatus(
         "export-profile-status",
         `Profile exported as ${filename}`,
-        "success"
+        "success",
       );
     } else {
       showProfileStatus("export-profile-status", contentOrMessage, "error");
@@ -910,7 +982,7 @@ function showImportModal(fileName) {
       if (profileNameInput._keyHandler) {
         profileNameInput.removeEventListener(
           "keydown",
-          profileNameInput._keyHandler
+          profileNameInput._keyHandler,
         );
       }
 
@@ -945,7 +1017,7 @@ function hideImportModal() {
   if (profileNameInput && profileNameInput._keyHandler) {
     profileNameInput.removeEventListener(
       "keydown",
-      profileNameInput._keyHandler
+      profileNameInput._keyHandler,
     );
     delete profileNameInput._keyHandler;
   }
@@ -969,7 +1041,7 @@ async function confirmImportProfile() {
     showProfileStatus(
       "import-profile-status",
       "No file selected for import",
-      "error"
+      "error",
     );
     hideImportModal();
     return;
@@ -991,7 +1063,7 @@ async function confirmImportProfile() {
     // Import the profile
     const [success, message] = await eel.importProfileContent(
       fileContent,
-      profileName
+      profileName,
     )();
 
     if (success) {
@@ -1063,12 +1135,19 @@ async function triggerBetaUpdate() {
   if (!el) return alert("Beta commit input not found.");
   const hash = el.value.trim();
   const re = /^[0-9a-fA-F]{7}$/;
-  if (!re.test(hash)) return alert("Please enter a valid 7-character hex commit hash.");
+  if (!re.test(hash))
+    return alert("Please enter a valid 7-character hex commit hash.");
 
-  if (!confirm(`Update macro from commit ${hash}? This will backup and apply files.`)) return;
+  if (
+    !confirm(
+      `Update macro from commit ${hash}? This will backup and apply files.`,
+    )
+  )
+    return;
 
   try {
-    if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
+    if (window.updateProgress)
+      window.updateProgress(0, `Starting update to ${hash}`);
     // call backend updater
     // The app closes on success, so returning at all means the update failed.
     await eel.updateFromHash(hash)();

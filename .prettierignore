@@ -1,0 +1,7 @@
+# Third-party code and generated data
+src/webapp/scripts/jquery.js
+src/data/
+src/modules/discord_bot/rich_presence_map.json
+src/assets/fuzzy-display/
+pnpm-lock.yaml
+LICENSE

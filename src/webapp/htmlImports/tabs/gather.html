@@ -1,7 +1,14 @@
 <div class="page">
   <div class="sub-nav-bar">
-    <button id="add-field-button" class="gather-add-field"><span>+</span><span>Add</span><span>Field</span></button>
-    <button id="import-patterns-button" class="import-export-button sub-nav-action">Import Patterns</button>
+    <button id="add-field-button" class="gather-add-field">
+      <span>+</span><span>Add</span><span>Field</span>
+    </button>
+    <button
+      id="import-patterns-button"
+      class="import-export-button sub-nav-action"
+    >
+      Import Patterns
+    </button>
   </div>
   <div id="gather" class="sub-tab-panel active">
     <script>
@@ -158,7 +165,12 @@
               name: "dropdown",
               data: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
                 value: step,
-                label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
+                label:
+                  step === 0
+                    ? "None"
+                    : step < 0
+                      ? `Down ${-step}`
+                      : `Up ${step}`,
               })),
               triggerFunction: triggerFunction,
             },
@@ -169,11 +181,14 @@
             desc: "Steps to zoom the camera in from where it is",
             type: {
               name: "dropdown",
-              data: [0, 1, 2, 3, 4, 5].map((step) => ({ value: step, label: step === 0 ? "None" : String(step) })),
+              data: [0, 1, 2, 3, 4, 5].map((step) => ({
+                value: step,
+                label: step === 0 ? "None" : String(step),
+              })),
               triggerFunction: triggerFunction,
             },
           },
-        ]
+        ],
       );
       buildStandardContainer(parentElement, "Gather Until", "", [
         {
@@ -265,7 +280,7 @@
               triggerFunction: triggerFunction,
             },
           },
-        ]
+        ],
       );
       buildStandardContainer(
         parentElement,
@@ -326,31 +341,26 @@
               triggerFunction: triggerFunction,
             },
           },
-        ]
+        ],
       );
 
       const fuzzyAIContainer = document.createElement("div");
       fuzzyAIContainer.id = "fuzzy-ai-gather-section";
       fuzzyAIContainer.style.display = "none";
       parentElement.appendChild(fuzzyAIContainer);
-      buildStandardContainer(
-        fuzzyAIContainer,
-        "AI Gathering",
-        "",
-        [
-          {
-            id: "configure-fuzzy-ai-tokens-button",
-            title: "Preferred Tokens",
-            desc: "Choose which tokens AI Gathering should chase and sort them by priority.",
-            type: {
-              name: "button",
-              text: "Customize Tokens",
-              length: 10,
-              triggerFunction: "openFuzzyAITokenPopup()",
-            },
+      buildStandardContainer(fuzzyAIContainer, "AI Gathering", "", [
+        {
+          id: "configure-fuzzy-ai-tokens-button",
+          title: "Preferred Tokens",
+          desc: "Choose which tokens AI Gathering should chase and sort them by priority.",
+          type: {
+            name: "button",
+            text: "Customize Tokens",
+            length: 10,
+            triggerFunction: "openFuzzyAITokenPopup()",
           },
-        ]
-      );
+        },
+      ]);
       fuzzyAIContainer.insertAdjacentHTML(
         "beforeend",
         `
@@ -371,34 +381,30 @@
               </div>
             </div>
           </div>
-        `
+        `,
       );
 
       const pineDupeContainer = document.createElement("div");
       pineDupeContainer.id = "pine-dupe-section";
       pineDupeContainer.style.display = "none";
       parentElement.appendChild(pineDupeContainer);
-      buildStandardContainer(
-        pineDupeContainer,
-        "PineDupe",
-        "",
-        [
-          {
-            id: "pine_dupe_detection",
-            title: "Dupe Detection",
-            desc: "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead.",
-            type: {
-              name: "dropdown",
-              data: ["Pixel", "AI"],
-              triggerFunction: triggerFunction,
-            },
+      buildStandardContainer(pineDupeContainer, "PineDupe", "", [
+        {
+          id: "pine_dupe_detection",
+          title: "Dupe Detection",
+          desc: "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead.",
+          type: {
+            name: "dropdown",
+            data: ["Pixel", "AI"],
+            triggerFunction: triggerFunction,
           },
-        ]
-      );
+        },
+      ]);
 
       // Add control buttons at the bottom
-      const buttonContainer = document.createElement('div');
-      buttonContainer.style.cssText = 'display: flex; justify-content: center; gap: 10px; margin-top: 20px; margin-bottom: 20px;';
+      const buttonContainer = document.createElement("div");
+      buttonContainer.style.cssText =
+        "display: flex; justify-content: center; gap: 10px; margin-top: 20px; margin-bottom: 20px;";
       buttonContainer.innerHTML = `
         <button id="export-field-button" class="import-export-button">
           Export Settings
@@ -416,9 +422,9 @@
       parentElement.appendChild(buttonContainer);
 
       // Add import modal (hidden by default)
-      const importModal = document.createElement('div');
-      importModal.id = 'import-modal';
-      importModal.className = 'modal-overlay';
+      const importModal = document.createElement("div");
+      importModal.id = "import-modal";
+      importModal.className = "modal-overlay";
       importModal.innerHTML = `
         <div class="modal-dialog poppins-regular">
           <h3>Import Field Settings</h3>

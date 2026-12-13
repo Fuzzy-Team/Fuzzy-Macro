@@ -3,59 +3,70 @@
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
-    <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
-    <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
+    <div id="tools-ticket-calculator" class="tools-tab-item">
+      Ticket Price Calculator
+    </div>
+    <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">
+      Auto Gifted Basic Bee
+    </div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
-    <div id="tools-mutation-rolling" class="tools-tab-item">Mutation Rolling (BETA)</div>
+    <div id="tools-mutation-rolling" class="tools-tab-item">
+      Mutation Rolling (BETA)
+    </div>
   </div>
 
   <div id="tools-autoclicker-tab" class="sub-tab-panel active">
     <script>
       const toolsParent = document.getElementById("tools-autoclicker-tab");
-      buildStandardContainer(toolsParent, "Auto Clicker", "Repeatedly left-clicks at a configurable interval", [
-        {
-          id: "autoclicker_interval_ms",
-          title: "Click Interval (ms)",
-          desc: "Time between clicks in milliseconds. Lower values click faster.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 4,
-            triggerFunction: "onAutoClickerIntervalChange(this)",
+      buildStandardContainer(
+        toolsParent,
+        "Auto Clicker",
+        "Repeatedly left-clicks at a configurable interval",
+        [
+          {
+            id: "autoclicker_interval_ms",
+            title: "Click Interval (ms)",
+            desc: "Time between clicks in milliseconds. Lower values click faster.",
+            type: {
+              name: "textbox",
+              inputType: "int",
+              inputLimit: 4,
+              triggerFunction: "onAutoClickerIntervalChange(this)",
+            },
           },
-        },
-        {
-          id: "autoclicker_start_delay_seconds",
-          title: "Start Delay (seconds)",
-          desc: "Wait time before the auto clicker begins. Default is 3 seconds.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: "onAutoClickerStartDelayChange(this)",
+          {
+            id: "autoclicker_start_delay_seconds",
+            title: "Start Delay (seconds)",
+            desc: "Wait time before the auto clicker begins. Default is 3 seconds.",
+            type: {
+              name: "textbox",
+              inputType: "int",
+              inputLimit: 2,
+              triggerFunction: "onAutoClickerStartDelayChange(this)",
+            },
           },
-        },
-        {
-          id: "autoclicker_start",
-          title: "Start Auto Clicker",
-          desc: "Begins clicking after the configured start delay.",
-          type: {
-            name: "button",
-            text: "Start",
-            triggerFunction: "startAutoClicker()",
+          {
+            id: "autoclicker_start",
+            title: "Start Auto Clicker",
+            desc: "Begins clicking after the configured start delay.",
+            type: {
+              name: "button",
+              text: "Start",
+              triggerFunction: "startAutoClicker()",
+            },
           },
-        },
-        {
-          id: "autoclicker_stop",
-          title: "Stop Auto Clicker",
-          desc: "Stops all automatic clicking.",
-          type: {
-            name: "button",
-            text: "Stop",
-            triggerFunction: "stopAutoClicker()",
+          {
+            id: "autoclicker_stop",
+            title: "Stop Auto Clicker",
+            desc: "Stops all automatic clicking.",
+            type: {
+              name: "button",
+              text: "Stop",
+              triggerFunction: "stopAutoClicker()",
+            },
           },
-        },
-      ]);
+        ],
+      );
 
       toolsParent.insertAdjacentHTML(
         "beforeend",
@@ -71,7 +82,7 @@
             </div>
             <div id="autoclicker_status" style="margin-top:0.65rem; font-weight:500;">Ready</div>
           </div>
-        `
+        `,
       );
     </script>
   </div>
@@ -123,7 +134,9 @@
       `;
 
       const hotbarBuffStrip = document.getElementById("hotbar-buff-tool-strip");
-      const hotbarBuffPanels = document.getElementById("hotbar-buff-tool-panels");
+      const hotbarBuffPanels = document.getElementById(
+        "hotbar-buff-tool-panels",
+      );
       for (let slot = 1; slot <= 7; slot += 1) {
         hotbarBuffStrip.innerHTML += `
           <button type="button" id="hotbar-buff-tool-slot-${slot}" class="boost-hotbar-slot hotbar-buff-tool-slot" onclick="switchHotbarBuffToolSlot(${slot})" title="Slot ${slot}">
@@ -182,10 +195,18 @@
   </div>
 
   <div id="tools-bond-calculator-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+    <div
+      class="poppins-medium standard-container"
+      style="display: block; justify-items: unset; padding-top: 1rem"
+    >
       <h2 id="bond-treat-calculator">Bond/Treat Calculator</h2>
-      <p style="font-weight:500; font-size:1rem;">Calculate treat count and honey cost between bond levels using your Bond from Treats stat.</p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">You can find your Bond from Treats % in your character stats in BSS.</p>
+      <p style="font-weight: 500; font-size: 1rem">
+        Calculate treat count and honey cost between bond levels using your Bond
+        from Treats stat.
+      </p>
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
+        You can find your Bond from Treats % in your character stats in BSS.
+      </p>
       <div class="seperator"></div>
 
       <div class="bond-calc-grid">
@@ -276,7 +297,11 @@
         </div>
       </div>
 
-      <div id="bond-calc-warning" class="bond-calc-warning" style="display:none;"></div>
+      <div
+        id="bond-calc-warning"
+        class="bond-calc-warning"
+        style="display: none"
+      ></div>
 
       <div class="bond-calc-summary">
         <div class="bond-calc-summary-item">
@@ -315,10 +340,19 @@
   </div>
 
   <div id="tools-ticket-calculator-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+    <div
+      class="poppins-medium standard-container"
+      style="display: block; justify-items: unset; padding-top: 1rem"
+    >
       <h2>Ticket Price Calculator</h2>
-      <p style="font-weight:500; font-size:1rem;">Calculate the honey cost of buying tickets from the Bee Swarm Simulator ticket shop.</p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">Enter the current price of your next ticket to see the cost for common ticket bundles.</p>
+      <p style="font-weight: 500; font-size: 1rem">
+        Calculate the honey cost of buying tickets from the Bee Swarm Simulator
+        ticket shop.
+      </p>
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
+        Enter the current price of your next ticket to see the cost for common
+        ticket bundles.
+      </p>
       <div class="seperator"></div>
 
       <div class="bond-calc-grid ticket-calc-grid">
@@ -333,7 +367,10 @@
               step="0.01"
               value="100"
             />
-            <select id="ticket-calc-next-price-unit" class="textbox bond-calc-select ticket-calc-unit">
+            <select
+              id="ticket-calc-next-price-unit"
+              class="textbox bond-calc-select ticket-calc-unit"
+            >
               <option value="1000">K</option>
               <option value="1000000" selected>M</option>
               <option value="1000000000">B</option>
@@ -368,7 +405,10 @@
               step="0.01"
               value="0"
             />
-            <select id="ticket-calc-budget-unit" class="textbox bond-calc-select ticket-calc-unit">
+            <select
+              id="ticket-calc-budget-unit"
+              class="textbox bond-calc-select ticket-calc-unit"
+            >
               <option value="1000">K</option>
               <option value="1000000" selected>M</option>
               <option value="1000000000">B</option>
@@ -380,7 +420,11 @@
         </div>
       </div>
 
-      <div id="ticket-calc-warning" class="bond-calc-warning" style="display:none;"></div>
+      <div
+        id="ticket-calc-warning"
+        class="bond-calc-warning"
+        style="display: none"
+      ></div>
 
       <div class="bond-calc-table-wrap">
         <table class="bond-calc-table ticket-calc-table">
@@ -397,28 +441,46 @@
   </div>
 
   <div id="tools-auto-gifted-basic-bee-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+    <div
+      class="poppins-medium standard-container"
+      style="display: block; justify-items: unset; padding-top: 1rem"
+    >
       <h2>Auto Gifted Basic Bee Tool (BETA)</h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        This tool is in early beta and may be buggy. It is recommended to watch the tool run to make sure it doesn't do anything unexpected. If you encounter any issues, please report them on the discord server.
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.25rem">
+        This tool is in early beta and may be buggy. It is recommended to watch
+        the tool run to make sure it doesn't do anything unexpected. If you
+        encounter any issues, please report them on the discord server.
       </p>
-        <br>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        When you press start, the tool focuses Roblox, waits a short countdown (set below, default of 3 seconds), captures your current mouse position as the bee slot,
-        then alternates Basic Egg, Royal Jelly, Basic Egg, and repeats until it finds a Gifted Basic Bee or a paused result.
+      <br />
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
+        When you press start, the tool focuses Roblox, waits a short countdown
+        (set below, default of 3 seconds), captures your current mouse position
+        as the bee slot, then alternates Basic Egg, Royal Jelly, Basic Egg, and
+        repeats until it finds a Gifted Basic Bee or a paused result.
       </p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
         Start this tool with its configured hotkey:
-        <span id="auto-gifted-basic-bee-start-hotkey" style="font-weight:600;">Not set</span>.
-        To stop this tool, use the macro stop hotkey:
-        <span id="auto-gifted-basic-bee-stop-hotkey" style="font-weight:600;">F3</span>.
-        You can change this in Config.
+        <span id="auto-gifted-basic-bee-start-hotkey" style="font-weight: 600"
+          >Not set</span
+        >. To stop this tool, use the macro stop hotkey:
+        <span id="auto-gifted-basic-bee-stop-hotkey" style="font-weight: 600"
+          >F3</span
+        >. You can change this in Config.
       </p>
       <div class="seperator"></div>
 
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items:end;">
+      <div
+        style="
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+          gap: 1rem;
+          align-items: end;
+        "
+      >
         <div>
-          <label for="auto-gifted-basic-bee-delay">Capture Delay (seconds)</label>
+          <label for="auto-gifted-basic-bee-delay"
+            >Capture Delay (seconds)</label
+          >
           <input
             id="auto-gifted-basic-bee-delay"
             class="textbox"
@@ -427,238 +489,497 @@
             max="10"
             step="1"
             value="3"
-            style="margin-top:0.5rem; width:8rem;"
+            style="margin-top: 0.5rem; width: 8rem"
           />
         </div>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="auto-gifted-basic-bee-start" class="purple-button" onclick="startAutoGiftedBasicBeeTool()">
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap">
+          <button
+            id="auto-gifted-basic-bee-start"
+            class="purple-button"
+            onclick="startAutoGiftedBasicBeeTool()"
+          >
             Start
           </button>
-          <button id="auto-gifted-basic-bee-stop" class="purple-button" onclick="stopAutoGiftedBasicBeeTool()" style="display:none;">
+          <button
+            id="auto-gifted-basic-bee-stop"
+            class="purple-button"
+            onclick="stopAutoGiftedBasicBeeTool()"
+            style="display: none"
+          >
             Stop
           </button>
         </div>
       </div>
 
-      <div style="margin-top:1rem;">
-        <label style="display:block; margin-bottom:0.5rem;">Pause On Result</label>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem 1rem;">
-          <label style="display:flex; align-items:center; gap:0.5rem;">
-            <input id="auto-gifted-basic-bee-pause-gifted-other" type="checkbox" checked />
+      <div style="margin-top: 1rem">
+        <label style="display: block; margin-bottom: 0.5rem"
+          >Pause On Result</label
+        >
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 0.6rem 1rem;
+          "
+        >
+          <label style="display: flex; align-items: center; gap: 0.5rem">
+            <input
+              id="auto-gifted-basic-bee-pause-gifted-other"
+              type="checkbox"
+              checked
+            />
             Gifted Non-Basic
           </label>
-          <label style="display:flex; align-items:center; gap:0.5rem;">
+          <label style="display: flex; align-items: center; gap: 0.5rem">
             <input id="auto-gifted-basic-bee-pause-legendary" type="checkbox" />
             Legendary
           </label>
-          <label style="display:flex; align-items:center; gap:0.5rem;">
-            <input id="auto-gifted-basic-bee-pause-mythic" type="checkbox" checked />
+          <label style="display: flex; align-items: center; gap: 0.5rem">
+            <input
+              id="auto-gifted-basic-bee-pause-mythic"
+              type="checkbox"
+              checked
+            />
             Mythic
           </label>
         </div>
       </div>
 
-      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
+      <div
+        style="
+          margin-top: 1rem;
+          padding: 1rem;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.04);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+        "
+      >
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 0.75rem;
+          "
+        >
           <div>
             <label>Status</label>
-            <div id="auto-gifted-basic-bee-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+            <div
+              id="auto-gifted-basic-bee-state"
+              style="margin-top: 0.3rem; font-weight: 600"
+            >
+              Idle
+            </div>
           </div>
           <div>
             <label>Bee Slot</label>
-            <div id="auto-gifted-basic-bee-slot" style="margin-top:0.3rem;">Not captured</div>
+            <div id="auto-gifted-basic-bee-slot" style="margin-top: 0.3rem">
+              Not captured
+            </div>
           </div>
           <div>
             <label>Basic Eggs</label>
-            <div id="auto-gifted-basic-bee-eggs" style="margin-top:0.3rem;">0</div>
+            <div id="auto-gifted-basic-bee-eggs" style="margin-top: 0.3rem">
+              0
+            </div>
           </div>
           <div>
             <label>Royal Jellies</label>
-            <div id="auto-gifted-basic-bee-rj" style="margin-top:0.3rem;">0</div>
+            <div id="auto-gifted-basic-bee-rj" style="margin-top: 0.3rem">
+              0
+            </div>
           </div>
           <div>
             <label>Total Rolls</label>
-            <div id="auto-gifted-basic-bee-rolls" style="margin-top:0.3rem;">0</div>
+            <div id="auto-gifted-basic-bee-rolls" style="margin-top: 0.3rem">
+              0
+            </div>
           </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Message</label>
-          <div id="auto-gifted-basic-bee-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+          <div
+            id="auto-gifted-basic-bee-message"
+            style="margin-top: 0.3rem; opacity: 0.9"
+          >
+            Ready
+          </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Last OCR Read</label>
-          <div id="auto-gifted-basic-bee-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
+          <div
+            id="auto-gifted-basic-bee-last-text"
+            style="margin-top: 0.3rem; opacity: 0.75; word-break: break-word"
+          >
+            None
+          </div>
         </div>
       </div>
 
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first, keep Auto-Jelly disabled in-game, and make sure Roblox is visible before starting.
+      <p style="font-size: 0.9rem; opacity: 0.75; margin-top: 1rem">
+        Requirements: stop the main macro first, keep Auto-Jelly disabled
+        in-game, and make sure Roblox is visible before starting.
       </p>
 
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem; font-style: bold; color: #ff6f91;">
-        Please note: this is beta, it may mess up, it is not garunteed to work, please watch it run and report any issues you see on the discord. The tool relies on OCR to read the result of each roll, so it may misread sometimes, especially if your game resolution is low or if you have a lot of screen clutter. If it misreads a result, it may do extra rolls or stop when it shouldn't, so it's important to keep an eye on it while it's running.
+      <p
+        style="
+          font-size: 0.9rem;
+          opacity: 0.75;
+          margin-top: 1rem;
+          font-style: bold;
+          color: #ff6f91;
+        "
+      >
+        Please note: this is beta, it may mess up, it is not garunteed to work,
+        please watch it run and report any issues you see on the discord. The
+        tool relies on OCR to read the result of each roll, so it may misread
+        sometimes, especially if your game resolution is low or if you have a
+        lot of screen clutter. If it misreads a result, it may do extra rolls or
+        stop when it shouldn't, so it's important to keep an eye on it while
+        it's running.
       </p>
     </div>
   </div>
 
   <div id="tools-ssa-roller-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+    <div
+      class="poppins-medium standard-container"
+      style="display: block; justify-items: unset; padding-top: 1rem"
+    >
       <h2>SSA Roller (BETA)</h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        Rolls the Supreme Star Amulet generator until a roll has your main passive and stats, then stops with the result left open so you can choose Keep or Replace in-game.
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.25rem">
+        Rolls the Supreme Star Amulet generator until a roll has your main
+        passive and stats, then stops with the result left open so you can
+        choose Keep or Replace in-game.
       </p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        Stand at the generator with its E prompt visible, or leave an SSA result open, then press Start.
-        To stop, use the macro stop hotkey:
-        <span id="ssa-roller-stop-hotkey" style="font-weight:600;">F3</span>.
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
+        Stand at the generator with its E prompt visible, or leave an SSA result
+        open, then press Start. To stop, use the macro stop hotkey:
+        <span id="ssa-roller-stop-hotkey" style="font-weight: 600">F3</span>.
       </p>
       <div class="seperator"></div>
 
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem;">
+      <div
+        style="
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+          gap: 1.5rem;
+        "
+      >
         <div>
           <label for="ssa-main-passive">Main Passive</label>
-          <select id="ssa-main-passive" class="textbox bond-calc-select" style="margin-top:0.5rem;"></select>
-          <label style="display:flex; align-items:center; gap:0.5rem; margin-top:1rem;">
+          <select
+            id="ssa-main-passive"
+            class="textbox bond-calc-select"
+            style="margin-top: 0.5rem"
+          ></select>
+          <label
+            style="
+              display: flex;
+              align-items: center;
+              gap: 0.5rem;
+              margin-top: 1rem;
+            "
+          >
             <input id="ssa-double-passive" type="checkbox" />
             Double Passive (500b per roll)
           </label>
-          <div id="ssa-side-passives" style="margin-top:0.75rem; display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:0.5rem;"></div>
+          <div
+            id="ssa-side-passives"
+            style="
+              margin-top: 0.75rem;
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+              gap: 0.5rem;
+            "
+          ></div>
         </div>
         <div>
           <label>Stats (up to 5, Min % blank = any value)</label>
-          <div id="ssa-stat-rows" style="margin-top:0.5rem; display:grid; gap:0.5rem;"></div>
+          <div
+            id="ssa-stat-rows"
+            style="margin-top: 0.5rem; display: grid; gap: 0.5rem"
+          ></div>
         </div>
       </div>
 
-      <div style="margin-top:1.5rem; display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
+      <div
+        style="
+          margin-top: 1.5rem;
+          display: flex;
+          gap: 1.5rem;
+          flex-wrap: wrap;
+          align-items: end;
+        "
+      >
         <div>
-          <label for="ssa-honey-limit">Honey Limit (trillions, 0 = no limit)</label>
-          <input id="ssa-honey-limit" class="textbox" type="number" min="0" step="1" value="5" style="margin-top:0.5rem; width:8rem;" />
+          <label for="ssa-honey-limit"
+            >Honey Limit (trillions, 0 = no limit)</label
+          >
+          <input
+            id="ssa-honey-limit"
+            class="textbox"
+            type="number"
+            min="0"
+            step="1"
+            value="5"
+            style="margin-top: 0.5rem; width: 8rem"
+          />
         </div>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem">
           <input id="ssa-wait-for-command" type="checkbox" checked />
-          Wait for Discord command: shows what it sees, then waits for /ssa go before clicking anything
+          Wait for Discord command: shows what it sees, then waits for /ssa go
+          before clicking anything
         </label>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem">
           <input id="ssa-manual-review" type="checkbox" />
-          Manual review: send each match to Discord to approve (stop) or deny (keep rolling)
+          Manual review: send each match to Discord to approve (stop) or deny
+          (keep rolling)
         </label>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem">
           <input id="ssa-safety" type="checkbox" />
           Safety: stop if a full roll can't be read in time
         </label>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="ssa-roller-start" class="purple-button" onclick="startSsaRollerTool()">Start</button>
-          <button id="ssa-roller-stop" class="purple-button" onclick="stopSsaRollerTool()" style="display:none;">Stop</button>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap">
+          <button
+            id="ssa-roller-start"
+            class="purple-button"
+            onclick="startSsaRollerTool()"
+          >
+            Start
+          </button>
+          <button
+            id="ssa-roller-stop"
+            class="purple-button"
+            onclick="stopSsaRollerTool()"
+            style="display: none"
+          >
+            Stop
+          </button>
         </div>
       </div>
 
-      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
+      <div
+        style="
+          margin-top: 1rem;
+          padding: 1rem;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.04);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+        "
+      >
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 0.75rem;
+          "
+        >
           <div>
             <label>Status</label>
-            <div id="ssa-roller-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+            <div
+              id="ssa-roller-state"
+              style="margin-top: 0.3rem; font-weight: 600"
+            >
+              Idle
+            </div>
           </div>
           <div>
             <label>Rolls</label>
-            <div id="ssa-roller-rolls" style="margin-top:0.3rem;">0</div>
+            <div id="ssa-roller-rolls" style="margin-top: 0.3rem">0</div>
           </div>
           <div>
             <label>Honey Spent</label>
-            <div id="ssa-roller-honey" style="margin-top:0.3rem;">0b</div>
+            <div id="ssa-roller-honey" style="margin-top: 0.3rem">0b</div>
           </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Message</label>
-          <div id="ssa-roller-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+          <div id="ssa-roller-message" style="margin-top: 0.3rem; opacity: 0.9">
+            Ready
+          </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Last OCR Read</label>
-          <div id="ssa-roller-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
+          <div
+            id="ssa-roller-last-text"
+            style="margin-top: 0.3rem; opacity: 0.75; word-break: break-word"
+          >
+            None
+          </div>
         </div>
       </div>
 
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first and keep Roblox visible. The honey limit counts what this tool spends, not your honey in-game. The tool reads each roll with OCR, so watch the first few rolls.
+      <p style="font-size: 0.9rem; opacity: 0.75; margin-top: 1rem">
+        Requirements: stop the main macro first and keep Roblox visible. The
+        honey limit counts what this tool spends, not your honey in-game. The
+        tool reads each roll with OCR, so watch the first few rolls.
       </p>
     </div>
   </div>
 
   <div id="tools-mutation-rolling-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+    <div
+      class="poppins-medium standard-container"
+      style="display: block; justify-items: unset; padding-top: 1rem"
+    >
       <h2>Mutation Rolling (BETA)</h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        Uses Royal Jelly on a bee again and again until it gets a mutation that matches your filter or a limit is reached, then stops with the bee result left open so you can decide.
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.25rem">
+        Uses Royal Jelly on a bee again and again until it gets a mutation that
+        matches your filter or a limit is reached, then stops with the bee
+        result left open so you can decide.
       </p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        Press Start, then hover over the bee in Roblox during the 3 second countdown.
-        Start this tool with its configured hotkey:
-        <span id="mutation-rolling-start-hotkey" style="font-weight:600;">Not set</span>.
-        To stop it, use the macro stop hotkey:
-        <span id="mutation-rolling-stop-hotkey" style="font-weight:600;">F3</span>.
-        You can change this in Config.
+      <p style="font-size: 0.95rem; opacity: 0.8; margin-top: 0.5rem">
+        Press Start, then hover over the bee in Roblox during the 3 second
+        countdown. Start this tool with its configured hotkey:
+        <span id="mutation-rolling-start-hotkey" style="font-weight: 600"
+          >Not set</span
+        >. To stop it, use the macro stop hotkey:
+        <span id="mutation-rolling-stop-hotkey" style="font-weight: 600"
+          >F3</span
+        >. You can change this in Config.
       </p>
       <div class="seperator"></div>
 
-      <label>Mutations (any ticked mutation that reaches its minimum counts; blank minimum = any value; none ticked = any mutation)</label>
-      <div id="mutation-rolling-rows" style="margin-top:0.5rem; display:grid; gap:0.5rem; max-width:32rem;"></div>
+      <label
+        >Mutations (any ticked mutation that reaches its minimum counts; blank
+        minimum = any value; none ticked = any mutation)</label
+      >
+      <div
+        id="mutation-rolling-rows"
+        style="margin-top: 0.5rem; display: grid; gap: 0.5rem; max-width: 32rem"
+      ></div>
 
-      <div style="margin-top:1.5rem; display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
+      <div
+        style="
+          margin-top: 1.5rem;
+          display: flex;
+          gap: 1.5rem;
+          flex-wrap: wrap;
+          align-items: end;
+        "
+      >
         <div>
           <label for="mutation-rolling-rolls">Royal Jelly Roll Limit</label>
-          <input id="mutation-rolling-rolls" class="textbox" type="number" min="1" step="1" value="100" style="margin-top:0.5rem; width:8rem;" />
+          <input
+            id="mutation-rolling-rolls"
+            class="textbox"
+            type="number"
+            min="1"
+            step="1"
+            value="100"
+            style="margin-top: 0.5rem; width: 8rem"
+          />
         </div>
         <div>
-          <label style="display:flex; align-items:center; gap:0.5rem;">
+          <label style="display: flex; align-items: center; gap: 0.5rem">
             <input id="mutation-rolling-neon" type="checkbox" />
             Feed Neonberries (one first, then one every 11 minutes)
           </label>
-          <div style="margin-top:0.5rem;">
+          <div style="margin-top: 0.5rem">
             <label for="mutation-rolling-neon-limit">Neonberry Limit</label>
-            <input id="mutation-rolling-neon-limit" class="textbox" type="number" min="1" step="1" value="1" style="margin-top:0.5rem; width:8rem;" />
+            <input
+              id="mutation-rolling-neon-limit"
+              class="textbox"
+              type="number"
+              min="1"
+              step="1"
+              value="1"
+              style="margin-top: 0.5rem; width: 8rem"
+            />
           </div>
         </div>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="mutation-rolling-start" class="purple-button" onclick="startMutationRollingTool()">Start</button>
-          <button id="mutation-rolling-stop" class="purple-button" onclick="stopMutationRollingTool()" style="display:none;">Stop</button>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap">
+          <button
+            id="mutation-rolling-start"
+            class="purple-button"
+            onclick="startMutationRollingTool()"
+          >
+            Start
+          </button>
+          <button
+            id="mutation-rolling-stop"
+            class="purple-button"
+            onclick="stopMutationRollingTool()"
+            style="display: none"
+          >
+            Stop
+          </button>
         </div>
       </div>
 
-      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
+      <div
+        style="
+          margin-top: 1rem;
+          padding: 1rem;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.04);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+        "
+      >
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 0.75rem;
+          "
+        >
           <div>
             <label>Status</label>
-            <div id="mutation-rolling-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+            <div
+              id="mutation-rolling-state"
+              style="margin-top: 0.3rem; font-weight: 600"
+            >
+              Idle
+            </div>
           </div>
           <div>
             <label>Bee Slot</label>
-            <div id="mutation-rolling-slot" style="margin-top:0.3rem;">Not captured</div>
+            <div id="mutation-rolling-slot" style="margin-top: 0.3rem">
+              Not captured
+            </div>
           </div>
           <div>
             <label>Royal Jellies Used</label>
-            <div id="mutation-rolling-count" style="margin-top:0.3rem;">0</div>
+            <div id="mutation-rolling-count" style="margin-top: 0.3rem">0</div>
           </div>
           <div>
             <label>Neonberries Fed</label>
-            <div id="mutation-rolling-neonberries" style="margin-top:0.3rem;">0</div>
+            <div id="mutation-rolling-neonberries" style="margin-top: 0.3rem">
+              0
+            </div>
           </div>
           <div>
             <label>Last Mutation</label>
-            <div id="mutation-rolling-mutation" style="margin-top:0.3rem;">None</div>
+            <div id="mutation-rolling-mutation" style="margin-top: 0.3rem">
+              None
+            </div>
           </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Message</label>
-          <div id="mutation-rolling-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+          <div
+            id="mutation-rolling-message"
+            style="margin-top: 0.3rem; opacity: 0.9"
+          >
+            Ready
+          </div>
         </div>
-        <div style="margin-top:1rem;">
+        <div style="margin-top: 1rem">
           <label>Last OCR Read</label>
-          <div id="mutation-rolling-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
+          <div
+            id="mutation-rolling-last-text"
+            style="margin-top: 0.3rem; opacity: 0.75; word-break: break-word"
+          >
+            None
+          </div>
         </div>
       </div>
 
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first, keep Roblox visible, and keep Auto-Jelly disabled in-game. The tool stops if it can't read a result or the Roblox window changes. It never rolls again after an unreadable result. It reads results with OCR, so watch the first few rolls.
+      <p style="font-size: 0.9rem; opacity: 0.75; margin-top: 1rem">
+        Requirements: stop the main macro first, keep Roblox visible, and keep
+        Auto-Jelly disabled in-game. The tool stops if it can't read a result or
+        the Roblox window changes. It never rolls again after an unreadable
+        result. It reads results with OCR, so watch the first few rolls.
       </p>
     </div>
   </div>

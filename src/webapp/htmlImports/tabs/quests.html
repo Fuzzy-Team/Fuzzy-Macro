@@ -5,265 +5,475 @@
   </div>
   <div id="quests-settings-tab" class="sub-tab-panel">
     <script>
-      const questsSettingsParent = document.getElementById("quests-settings-tab");
-      const questReturnOptions = ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"];
+      const questsSettingsParent = document.getElementById(
+        "quests-settings-tab",
+      );
+      const questReturnOptions = [
+        "No Override",
+        "💀 Reset",
+        "👟 Walk",
+        "🔄 Rejoin",
+        "🌱 Whirligig",
+      ];
 
-      buildStandardContainer(questsSettingsParent, "Quest Scheduling", "Decide which quest objective the macro works on next", [
-        {
-          id: "quest_scheduling",
-          title: "Scheduling Mode",
-          desc: "Quest Giver Priority follows your quest order. Optimize Quest Completion finishes shared field work first.",
-          type: {
-            name: "dropdown",
-            data: ["Quest Giver Priority", "Optimize Quest Completion"],
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
+      buildStandardContainer(
+        questsSettingsParent,
+        "Quest Scheduling",
+        "Decide which quest objective the macro works on next",
+        [
+          {
+            id: "quest_scheduling",
+            title: "Scheduling Mode",
+            desc: "Quest Giver Priority follows your quest order. Optimize Quest Completion finishes shared field work first.",
+            type: {
+              name: "dropdown",
+              data: ["Quest Giver Priority", "Optimize Quest Completion"],
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
           },
-        },
-        {
-          id: "cooldown_field", title: "Cooldown Field",
-          desc: "Gather here while waiting, using the field's Gather settings",
-          type: { name: "dropdown", data: [{ label: "None - Wait at Hive", value: "none" }],
-            triggerFunction: saveProfileTriggerFunction, length: 16 },
-        },
-      ]);
+          {
+            id: "cooldown_field",
+            title: "Cooldown Field",
+            desc: "Gather here while waiting, using the field's Gather settings",
+            type: {
+              name: "dropdown",
+              data: [{ label: "None - Wait at Hive", value: "none" }],
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
+          },
+        ],
+      );
 
-      buildStandardContainer(questsSettingsParent, "Objective Gather Settings", "Each objective uses the same mapping for every quest giver. A field named by the quest always wins.", [
-        { id: "quest_mapping_group", title: "Objective Type", desc: "Narrows the objective list",
-          type: { name: "dropdown", data: questObjectiveGroups, triggerFunction: "showQuestObjectiveGroup(getDropdownValue(this))", length: 16 } },
-        { id: "quest_mapping_objective", title: "Objective", desc: "The settings below apply to this objective",
-          type: { name: "dropdown", data: [], triggerFunction: "showQuestObjectiveSettings(getDropdownValue(this))", length: 16 } },
-        { id: "quest_mapping_field", title: "Field", desc: "Auto may change with active quests",
-          type: { name: "dropdown", data: [{ label: "Auto", value: "auto" }], triggerFunction: "saveQuestMappingSetting(this)", length: 16 } },
-        { id: "quest_mapping_pattern", title: "Pattern", desc: "Auto follows the objective and field",
-          type: { name: "dropdown", data: [{ label: "Auto", value: "auto" }], triggerFunction: "saveQuestMappingSetting(this)", length: 16 } },
-        { id: "open-quest-gather-button", title: "Gather Settings", desc: "Size, camera, time limits, start location, goo and more",
-          type: { name: "button", text: "Edit Gather Settings", length: 16, triggerFunction: "openQuestGatherSettings()" } },
-      ]);
-      document.getElementById("objective-gather-settings").parentElement.style.display = "none";
+      buildStandardContainer(
+        questsSettingsParent,
+        "Objective Gather Settings",
+        "Each objective uses the same mapping for every quest giver. A field named by the quest always wins.",
+        [
+          {
+            id: "quest_mapping_group",
+            title: "Objective Type",
+            desc: "Narrows the objective list",
+            type: {
+              name: "dropdown",
+              data: questObjectiveGroups,
+              triggerFunction:
+                "showQuestObjectiveGroup(getDropdownValue(this))",
+              length: 16,
+            },
+          },
+          {
+            id: "quest_mapping_objective",
+            title: "Objective",
+            desc: "The settings below apply to this objective",
+            type: {
+              name: "dropdown",
+              data: [],
+              triggerFunction:
+                "showQuestObjectiveSettings(getDropdownValue(this))",
+              length: 16,
+            },
+          },
+          {
+            id: "quest_mapping_field",
+            title: "Field",
+            desc: "Auto may change with active quests",
+            type: {
+              name: "dropdown",
+              data: [{ label: "Auto", value: "auto" }],
+              triggerFunction: "saveQuestMappingSetting(this)",
+              length: 16,
+            },
+          },
+          {
+            id: "quest_mapping_pattern",
+            title: "Pattern",
+            desc: "Auto follows the objective and field",
+            type: {
+              name: "dropdown",
+              data: [{ label: "Auto", value: "auto" }],
+              triggerFunction: "saveQuestMappingSetting(this)",
+              length: 16,
+            },
+          },
+          {
+            id: "open-quest-gather-button",
+            title: "Gather Settings",
+            desc: "Size, camera, time limits, start location, goo and more",
+            type: {
+              name: "button",
+              text: "Edit Gather Settings",
+              length: 16,
+              triggerFunction: "openQuestGatherSettings()",
+            },
+          },
+        ],
+      );
+      document.getElementById(
+        "objective-gather-settings",
+      ).parentElement.style.display = "none";
 
       // Saved by the popup's Save button, so these rows have no trigger of their own.
       const questGatherRow = (property, title, desc, data) => ({
-        id: `quest_mapping_${property}`, title, desc,
+        id: `quest_mapping_${property}`,
+        title,
+        desc,
         type: { name: "dropdown", data, triggerFunction: "", length: 12 },
       });
-      const questGatherToggle = (property, title, desc) => questGatherRow(property, title, desc, ["Auto", "On", "Off"]);
+      const questGatherToggle = (property, title, desc) =>
+        questGatherRow(property, title, desc, ["Auto", "On", "Off"]);
       const questGatherModal = document.createElement("div");
       questGatherModal.id = "quest-gather-modal";
       questGatherModal.className = "modal-overlay";
       questGatherModal.innerHTML = `<div class="modal-dialog poppins-regular" style="max-width:42rem;"></div>`;
-      questGatherModal.setAttribute("onclick", "if (event.target === this) closeQuestGatherSettings()");
+      questGatherModal.setAttribute(
+        "onclick",
+        "if (event.target === this) closeQuestGatherSettings()",
+      );
       questsSettingsParent.appendChild(questGatherModal);
       const questGatherDialog = questGatherModal.firstElementChild;
-      buildStandardContainer(questGatherDialog, "Gather Settings", `<span id="quest-gather-objective"></span>. Used only for this quest objective. Auto uses objective and field defaults.`, [
-        questGatherRow("size", "Size", "Overall area the pattern covers", ["Auto", "XS", "S", "M", "L", "XL"]),
-        questGatherRow("width", "Width", "Repetitions of each pattern loop", ["Auto", 1, 2, 3, 4, 5, 6, 7, 8]),
-        questGatherToggle("invert_lr", "Invert Left/Right", "Swap left and right in the pattern"),
-        questGatherToggle("invert_fb", "Invert Forward/Back", "Swap forward and back in the pattern"),
-        questGatherToggle("shift_lock", "Use Shift Lock", "Shift lock while gathering"),
-        questGatherToggle("field_drift_compensation", "Field Drift Compensation", "Recenter between pattern loops"),
-        { title: "Rotate Camera", type: { name: "separator" } },
-        questGatherRow("turn", "Direction", "Camera turn before gathering", ["Auto", "None", "Left", "Right"]),
-        questGatherRow("turn_times", "Turn X Times", "Number of camera turns", ["Auto", 1, 2, 3, 4]),
-        { title: "Gather Until", type: { name: "separator" } },
-        { id: "quest_mapping_mins", title: "Mins", desc: "0 uses the field or petal time",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: "", length: 12 } },
-        questGatherRow("backpack", "Backpack%", "Backpack limit", [{ label: "Auto", value: "auto" }, ...Array.from({length: 20}, (_, index) => ({label: `${(index + 1) * 5}%`, value: String((index + 1) * 5)}))]),
-        questGatherRow("return", "Return To Hive", "How to return after gathering", [{ label: "Auto", value: "no override" }, ...questReturnOptions.slice(1)]),
-        questGatherToggle("use_whirlwig_fallback", "Use Whirlwig Fallback", "Try a whirligig if walking back fails"),
-        { title: "Start Location", type: { name: "separator" } },
-        questGatherRow("start_location", "Start Location", "Area of the field to start in", ["Auto", "Center", "Upper Right", "Right", "Lower Right", "Bottom", "Lower Left", "Left", "Upper Left", "Top"]),
-        questGatherRow("distance", "Distance", "How far to travel toward that area", ["Auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
-        { title: "Goo", type: { name: "separator" } },
-        questGatherToggle("goo", "Use Goo", "Auto enables goo for goo objectives"),
-        questGatherRow("goo_interval", "Goo Interval (secs)", "How often to use goo", ["Auto", 3, 5, 10, 15, 30, 60]),
-      ]);
-      questGatherDialog.insertAdjacentHTML("beforeend", `
+      buildStandardContainer(
+        questGatherDialog,
+        "Gather Settings",
+        `<span id="quest-gather-objective"></span>. Used only for this quest objective. Auto uses objective and field defaults.`,
+        [
+          questGatherRow("size", "Size", "Overall area the pattern covers", [
+            "Auto",
+            "XS",
+            "S",
+            "M",
+            "L",
+            "XL",
+          ]),
+          questGatherRow("width", "Width", "Repetitions of each pattern loop", [
+            "Auto",
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+          ]),
+          questGatherToggle(
+            "invert_lr",
+            "Invert Left/Right",
+            "Swap left and right in the pattern",
+          ),
+          questGatherToggle(
+            "invert_fb",
+            "Invert Forward/Back",
+            "Swap forward and back in the pattern",
+          ),
+          questGatherToggle(
+            "shift_lock",
+            "Use Shift Lock",
+            "Shift lock while gathering",
+          ),
+          questGatherToggle(
+            "field_drift_compensation",
+            "Field Drift Compensation",
+            "Recenter between pattern loops",
+          ),
+          { title: "Rotate Camera", type: { name: "separator" } },
+          questGatherRow("turn", "Direction", "Camera turn before gathering", [
+            "Auto",
+            "None",
+            "Left",
+            "Right",
+          ]),
+          questGatherRow(
+            "turn_times",
+            "Turn X Times",
+            "Number of camera turns",
+            ["Auto", 1, 2, 3, 4],
+          ),
+          { title: "Gather Until", type: { name: "separator" } },
+          {
+            id: "quest_mapping_mins",
+            title: "Mins",
+            desc: "0 uses the field or petal time",
+            type: {
+              name: "textbox",
+              inputType: "float",
+              inputLimit: 4,
+              triggerFunction: "",
+              length: 12,
+            },
+          },
+          questGatherRow("backpack", "Backpack%", "Backpack limit", [
+            { label: "Auto", value: "auto" },
+            ...Array.from({ length: 20 }, (_, index) => ({
+              label: `${(index + 1) * 5}%`,
+              value: String((index + 1) * 5),
+            })),
+          ]),
+          questGatherRow(
+            "return",
+            "Return To Hive",
+            "How to return after gathering",
+            [
+              { label: "Auto", value: "no override" },
+              ...questReturnOptions.slice(1),
+            ],
+          ),
+          questGatherToggle(
+            "use_whirlwig_fallback",
+            "Use Whirlwig Fallback",
+            "Try a whirligig if walking back fails",
+          ),
+          { title: "Start Location", type: { name: "separator" } },
+          questGatherRow(
+            "start_location",
+            "Start Location",
+            "Area of the field to start in",
+            [
+              "Auto",
+              "Center",
+              "Upper Right",
+              "Right",
+              "Lower Right",
+              "Bottom",
+              "Lower Left",
+              "Left",
+              "Upper Left",
+              "Top",
+            ],
+          ),
+          questGatherRow(
+            "distance",
+            "Distance",
+            "How far to travel toward that area",
+            ["Auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+          ),
+          { title: "Goo", type: { name: "separator" } },
+          questGatherToggle(
+            "goo",
+            "Use Goo",
+            "Auto enables goo for goo objectives",
+          ),
+          questGatherRow(
+            "goo_interval",
+            "Goo Interval (secs)",
+            "How often to use goo",
+            ["Auto", 3, 5, 10, 15, 30, 60],
+          ),
+        ],
+      );
+      questGatherDialog.insertAdjacentHTML(
+        "beforeend",
+        `
         <div class="modal-actions">
           <button type="button" class="btn-cancel" onclick="closeQuestGatherSettings()">Cancel</button>
           <button type="button" class="btn-confirm" onclick="saveQuestGatherSettings()">Save Settings</button>
         </div>
-      `);
+      `,
+      );
 
-      buildStandardContainer(questsSettingsParent, "Live Quest Progress", "Watch the open quest menu while gathering for quests.", [
-        {
-          id: "quest_progress_watch",
-          title: "Keep Quest Menu Open",
-          desc: "Stop gathering early once the objective is complete. Time and backpack limits still apply.",
-          type: {
-            name: "checkbox",
-            triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
+      buildStandardContainer(
+        questsSettingsParent,
+        "Live Quest Progress",
+        "Watch the open quest menu while gathering for quests.",
+        [
+          {
+            id: "quest_progress_watch",
+            title: "Keep Quest Menu Open",
+            desc: "Stop gathering early once the objective is complete. Time and backpack limits still apply.",
+            type: {
+              name: "checkbox",
+              triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
+            },
           },
-        },
-        {
-          id: "quest_progress_check_mode",
-          title: "Check Progress",
-          desc: "Checks happen between pattern loops, so a long pattern finishes first",
-          type: {
-            name: "dropdown",
-            data: [{ label: "On an Interval", value: "interval" }, { label: "Every Pattern Loop", value: "every iteration" }],
-            triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
-            length: 16,
+          {
+            id: "quest_progress_check_mode",
+            title: "Check Progress",
+            desc: "Checks happen between pattern loops, so a long pattern finishes first",
+            type: {
+              name: "dropdown",
+              data: [
+                { label: "On an Interval", value: "interval" },
+                { label: "Every Pattern Loop", value: "every iteration" },
+              ],
+              triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
+              length: 16,
+            },
           },
-        },
-        {
-          id: "quest_progress_check_seconds",
-          title: "Check Interval (secs)",
-          desc: "Seconds between quest menu checks",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
+          {
+            id: "quest_progress_check_seconds",
+            title: "Check Interval (secs)",
+            desc: "Seconds between quest menu checks",
+            type: {
+              name: "textbox",
+              inputType: "float",
+              inputLimit: 4,
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
           },
-        },
-      ]);
+        ],
+      );
 
-      buildStandardContainer(questsSettingsParent, "Quest Gather Interrupt", "Choose which quest givers may interrupt gathering when a required mob respawns.", [
-        ...[
-          ["polar_bear", "Polar Bear"],
-          ["brown_bear", "Brown Bear"],
-          ["black_bear", "Black Bear"],
-          ["honey_bee", "Honey Bee"],
-          ["bucko_bee", "Bucko Bee"],
-          ["riley_bee", "Riley Bee"],
-          ["panda_bear", "Panda Bear"],
-          ["science_bear", "Science Bear"],
-          ["mother_bear", "Mother Bear"],
-          ["onett", "Onett"],
-          ["spirit_bear", "Spirit Bear"],
-        ].map(([key, label]) => ({
-          id: `${key}_quest_gather_interrupt`,
-          title: label,
-          desc: `Interrupt gathering for mobs required by ${label}'s active quest`,
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        })),
-      ]);
+      buildStandardContainer(
+        questsSettingsParent,
+        "Quest Gather Interrupt",
+        "Choose which quest givers may interrupt gathering when a required mob respawns.",
+        [
+          ...[
+            ["polar_bear", "Polar Bear"],
+            ["brown_bear", "Brown Bear"],
+            ["black_bear", "Black Bear"],
+            ["honey_bee", "Honey Bee"],
+            ["bucko_bee", "Bucko Bee"],
+            ["riley_bee", "Riley Bee"],
+            ["panda_bear", "Panda Bear"],
+            ["science_bear", "Science Bear"],
+            ["mother_bear", "Mother Bear"],
+            ["onett", "Onett"],
+            ["spirit_bear", "Spirit Bear"],
+          ].map(([key, label]) => ({
+            id: `${key}_quest_gather_interrupt`,
+            title: label,
+            desc: `Interrupt gathering for mobs required by ${label}'s active quest`,
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
+          })),
+        ],
+      );
 
-      buildStandardContainer(questsSettingsParent, "Quest Items", "Items quests may use up. Anything switched off stays yours to do, and you get a ping.", [
-        {
-          id: "quest_use_jelly_beans",
-          title: "Jelly Beans",
-          desc: "Share Jelly Beans at the hub when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+      buildStandardContainer(
+        questsSettingsParent,
+        "Quest Items",
+        "Items quests may use up. Anything switched off stays yours to do, and you get a ping.",
+        [
+          {
+            id: "quest_use_jelly_beans",
+            title: "Jelly Beans",
+            desc: "Share Jelly Beans at the hub when a quest asks for it",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_use_magic_beans",
-          title: "Magic Beans",
-          desc: "Use Magic Beans while gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_use_magic_beans",
+            title: "Magic Beans",
+            desc: "Use Magic Beans while gathering when a quest asks for it",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_use_field_dice",
-          title: "Field Dice",
-          desc: "Use Field Dice while converting when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_use_field_dice",
+            title: "Field Dice",
+            desc: "Use Field Dice while converting when a quest asks for it",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_use_cloud_vials",
-          title: "Cloud Vials",
-          desc: "Use Cloud Vials while gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_use_cloud_vials",
+            title: "Cloud Vials",
+            desc: "Use Cloud Vials while gathering when a quest asks for it",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_use_extracts",
-          title: "Red and Blue Extracts",
-          desc: "Use Extracts before gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_use_extracts",
+            title: "Red and Blue Extracts",
+            desc: "Use Extracts before gathering when a quest asks for it",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_donate_wind_shrine",
-          title: "Wind Shrine Donations",
-          desc: "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_donate_wind_shrine",
+            title: "Wind Shrine Donations",
+            desc: "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_play_memory_match",
-          title: "Memory Match",
-          desc: "Play Memory Match for quest pairs, even if the Memory Matches are off",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_play_memory_match",
+            title: "Memory Match",
+            desc: "Play Memory Match for quest pairs, even if the Memory Matches are off",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_hunt_vicious",
-          title: "Vicious Bees",
-          desc: "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
+          {
+            id: "quest_hunt_vicious",
+            title: "Vicious Bees",
+            desc: "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveProfileTriggerFunction,
+            },
           },
-        },
-        {
-          id: "quest_blender_item",
-          title: "Blender Crafts",
-          desc: "Item to craft when a quest asks for blender crafts. None leaves those to you",
-          type: {
-            name: "dropdown",
-            data: toImgArray(blenderIcons),
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
+          {
+            id: "quest_blender_item",
+            title: "Blender Crafts",
+            desc: "Item to craft when a quest asks for blender crafts. None leaves those to you",
+            type: {
+              name: "dropdown",
+              data: toImgArray(blenderIcons),
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
           },
-        },
-      ]);
+        ],
+      );
 
-      buildStandardContainer(questsSettingsParent, "Petal Gather", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [
-        {
-          id: "petal_quest_gather_mins",
-          title: "Gather Until Mins",
-          desc: "Gather time for petal objectives. Set to 0 to use the field time.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
+      buildStandardContainer(
+        questsSettingsParent,
+        "Petal Gather",
+        "Petal objectives use BloomsAI by default. Individual objective settings take priority.",
+        [
+          {
+            id: "petal_quest_gather_mins",
+            title: "Gather Until Mins",
+            desc: "Gather time for petal objectives. Set to 0 to use the field time.",
+            type: {
+              name: "textbox",
+              inputType: "float",
+              inputLimit: 4,
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
           },
-        },
-        {
-          id: "petal_quest_gather_return",
-          title: "Return To Hive",
-          desc: "Return behavior for petal objectives",
-          type: {
-            name: "dropdown",
-            data: questReturnOptions,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
+          {
+            id: "petal_quest_gather_return",
+            title: "Return To Hive",
+            desc: "Return behavior for petal objectives",
+            type: {
+              name: "dropdown",
+              data: questReturnOptions,
+              triggerFunction: saveProfileTriggerFunction,
+              length: 16,
+            },
           },
-        },
-        {
-          id: "ignore_petal_quests",
-          title: "Ignore Petal Quests",
-          desc: "Skip known petal quest titles instead of gathering bloom petals",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
+          {
+            id: "ignore_petal_quests",
+            title: "Ignore Petal Quests",
+            desc: "Skip known petal quest titles instead of gathering bloom petals",
+            type: {
+              name: "checkbox",
+              triggerFunction: saveGeneralTriggerFunction,
+            },
           },
-        },
-      ]);
+        ],
+      );
     </script>
   </div>
 
