@@ -328,12 +328,12 @@ class EventDetectionMixin:
         return None
 
     def scanBuffBarBoost(self):
-        """Move the TAD alts to a field boost that shows up on the buff bar, unless they are already on that field."""
+        """Move the alts to a field boost that shows up on the buff bar, unless they are already on that field."""
         color = str(self.setdat.get("tad_alt_buff_bar_boost", "off")).lower()
         if color not in BUFF_BAR_BOOST_FIELDS or not self.tadAltSync._enabled_webhooks() or self.status.value == "rejoining":
             return
         if self.setdat.get("macro_mode", "normal") == "alt":
-            return #alt instances don't drive the TAD alts, same as at start
+            return #alt instances don't drive the alts, same as at start
         if time.time() < self.buffBarBoostPausedUntil:
             return #the macro is claiming a booster and will move the alts itself
         screen = self.captureBuffBand()

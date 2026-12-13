@@ -106,7 +106,7 @@ def enabled_alt_webhooks(settings):
 
 
 class TadAltSync:
-    """Synchronize Discord-remote-controlled TAD alt macros with field boosts."""
+    """Synchronize Discord-remote-controlled alt macros with field boosts."""
 
     def __init__(self, settings, logger=None, use_glitter=None):
         self.settings = settings
@@ -323,7 +323,7 @@ class TadAltSync:
             time.sleep(remaining)
         failures = self._send_all(webhooks, "?start")
         if failures:
-            self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
     def restart_after_cancel(self, webhooks, restart_delay=None):
         """Start alts a cancelled Stop restart left stopped, without sending them to a field.
@@ -375,7 +375,7 @@ class TadAltSync:
                         time.sleep(remaining)
                 failures = self._send_all(targets, "?start")
             if failures:
-                self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+                self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
         threading.Thread(target=start, name="tad-alt-sync-recover", daemon=True).start()
 
@@ -499,11 +499,11 @@ class TadAltSync:
             if failures is None:
                 return
             if failures:
-                self._log("TAD Alt Sync", f"Could not initialize TAD alt(s): {', '.join(map(str, failures))}", "red")
+                self._log("Alt Sync", f"Could not initialize alt(s): {', '.join(map(str, failures))}", "red")
             else:
-                self._log("TAD Alt Sync", f"TAD alt(s) started in {default_field.title()}", "bright green")
+                self._log("Alt Sync", f"Alt(s) started in {default_field.title()}", "bright green")
         except Exception:
-            self._log("TAD Alt Sync", "Could not initialize TAD alt(s)", "red")
+            self._log("Alt Sync", "Could not initialize alt(s)", "red")
         finally:
             with self._lock:
                 if generation == self._generation:
@@ -518,7 +518,7 @@ class TadAltSync:
             return f"Unknown field: {field or 'none'}"
         webhooks = [entry for entry in self._enabled_webhooks() if entry[0] == number]
         if not webhooks:
-            return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
+            return f"Alt {number} is off, has no webhook, or Alt Sync is off."
         held_at = time.time()
         manual_token = None
         with self._lock:
@@ -530,7 +530,7 @@ class TadAltSync:
             if manual_token is not None:
                 with self._lock:
                     self._manual_sends.discard(manual_token)
-            return f"Could not save the TAD alt {number} hold, so nothing was sent."
+            return f"Could not save the alt {number} hold, so nothing was sent."
         try:
             threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation, manual_token), name="tad-alt-sync-send", daemon=True).start()
         except RuntimeError:
@@ -556,9 +556,9 @@ class TadAltSync:
             self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
             return
         if failures:
-            self._log("TAD Alt Sync", f"Could not send TAD alt {number} to {field.title()}", "red")
+            self._log("Alt Sync", f"Could not send alt {number} to {field.title()}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt {number} sent to {field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt {number} sent to {field.title()}", "bright green")
 
     def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0):
         webhooks = self._enabled_webhooks()
@@ -576,9 +576,9 @@ class TadAltSync:
         if failures is None:
             return False
         if failures:
-            self._log("TAD Alt Sync", f"Could not update TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not update alt(s): {', '.join(map(str, failures))}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt(s) moved to {field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt(s) moved to {field.title()}", "bright green")
 
         duration = max(0, float(self.settings.get("tad_alt_boost_duration", 900) or 0))
         if extend_with_glitter is None:
@@ -610,12 +610,12 @@ class TadAltSync:
                     self.use_glitter(glitter_slot)
                     glitter_used = True
                     self._log(
-                        "TAD Alt Sync",
+                        "Alt Sync",
                         f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
                         "bright green",
                     )
                 except Exception:
-                    self._log("TAD Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
+                    self._log("Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
             if not self._wait_for_command_delay(duration + lead if glitter_used else lead, generation):
                 return
         elif not self._wait_for_command_delay(duration + max(0, extension_duration), generation):
@@ -636,9 +636,9 @@ class TadAltSync:
         if failures is None:
             return
         if failures:
-            self._log("TAD Alt Sync", f"Could not restore TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not restore alt(s): {', '.join(map(str, failures))}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt(s) returned to {default_field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt(s) returned to {default_field.title()}", "bright green")
 
 
 # Account roles. The main posts these messages to the field alt webhook, and each
