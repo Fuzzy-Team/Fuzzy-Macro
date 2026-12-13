@@ -26,6 +26,7 @@ from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
+from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these two scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
@@ -1166,12 +1167,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         return False
 
 @eel.expose
-def loadFuzzyAITokenRanking(field_name, model="standard"):
-    return settingsManager.loadFuzzyAITokenRanking(field_name, model)
+def loadFuzzyAITokenRanking(field_name):
+    return settingsManager.loadFuzzyAITokenRanking(field_name)
 
 @eel.expose
-def saveFuzzyAITokenRanking(field_name, ranking, model="standard"):
-    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking, model)
+def saveFuzzyAITokenRanking(field_name, ranking):
+    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking)
 
 
 @eel.expose
@@ -1552,6 +1553,15 @@ eel.expose(settingsManager.saveProfileSetting)
 eel.expose(settingsManager.saveGeneralSetting)
 eel.expose(settingsManager.saveDictProfileSettings)
 
+@eel.expose
+def getSystemFonts():
+    """Installed font families for Config > Appearance > Font, without macOS's hidden system fonts. Only macOS lists them; elsewhere the Font setting is hidden."""
+    if sys.platform != "darwin":
+        return []
+    from AppKit import NSFontManager
+    families = NSFontManager.sharedFontManager().availableFontFamilies()
+    return sorted((str(name) for name in families if not str(name).startswith(".")), key=str.casefold)
+
 # Profile management functions
 eel.expose(settingsManager.listProfiles)
 eel.expose(settingsManager.getCurrentProfile)
@@ -1604,6 +1614,14 @@ _run_state = 3
 def setRunState(state):
     global _run_state
     _run_state = state
+    # A launcher that starts the macro names a file here to follow the run state.
+    stateFile = os.environ.get("FUZZY_RUN_STATE_FILE")
+    if stateFile:
+        try:
+            with open(stateFile, "w") as f:
+                f.write(str(state))
+        except OSError:
+            pass
 
 def getRunState():
     return _run_state
@@ -1698,6 +1716,20 @@ def launch():
     except EnvironmentError:
         print("Chrome/Chromium could not be found. Opening in default browser...")
         openInDefaultBrowser()
+
+
+@eel.expose
+def sendTadAltToField(number, field):
+    """Send one TAD alt to a field now."""
+    sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
+    error = sync.send_to_field(int(number), field)
+    return {"ok": error is None, "message": error or ""}
+
+
+@eel.expose
+def getTadAltStatus():
+    """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
+    return tadAltSync.read_status()
 
 
 @eel.expose

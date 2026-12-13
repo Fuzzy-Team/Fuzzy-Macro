@@ -29,6 +29,10 @@ async function switchConfigTab(target) {
 async function loadConfig() {
   const settings = await loadAllSettings();
   setDropdownData("hidden_patterns", await eel.getPatterns()());
+  // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere
+  const fonts = await eel.getSystemFonts()();
+  setDropdownData("gui_font", [{ label: "Default (Poppins)", value: "default" }, ...fonts]);
+  document.getElementById("gui_font").closest("form").style.display = fonts.length ? "flex" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
   await loadModelStatus();
@@ -113,10 +117,6 @@ function formatModelSize(sizeBytes) {
 const MODEL_PRESENTATION = {
   "token_detection_standard.mlmodelc": { group: "Standard", label: "Token Detection" },
   "sprinkler_detection_standard.mlmodelc": { group: "Standard", label: "Sprinkler Detection" },
-  "token_detection_small.mlmodelc": { group: "Small", label: "Token Detection" },
-  "loot_detection_small.mlmodelc": { group: "Small", label: "Loot Detection" },
-  "token_detection_mini.mlmodelc": { group: "Mini", label: "Token Detection" },
-  "loot_detection_mini.mlmodelc": { group: "Mini", label: "Loot Detection" },
   "bloom_detection_standard.mlmodelc": { group: "Standard", label: "Bloom Detection" },
   "bloom_detection_light.mlmodelc": { group: "Small", label: "Bloom Detection" },
   "bloom_detection_mini.mlmodelc": { group: "Mini", label: "Bloom Detection" },

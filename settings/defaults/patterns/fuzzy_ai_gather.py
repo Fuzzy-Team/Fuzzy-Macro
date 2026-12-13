@@ -105,37 +105,6 @@ LABELS_TOKENS = {
     128: "Unactivated Target", 129: "White Boost",
 }
 
-LABELS_TOKENS_LIGHT = {
-    0: "Baby Love", 1: "Bear Morph", 2: "Bomb", 3: "Boost",
-    4: "Festive Gift Token", 5: "Focus", 6: "Summon Frog Token",
-    7: "Fuzz Bombs Token", 8: "Haste", 9: "Honey Token",
-    10: "Inflate Balloons", 11: "Inspire Token", 12: "Loot",
-    13: "Mark", 14: "Melody", 15: "Party Balloons",
-    16: "Tabby Love", 17: "Token Link",
-}
-
-LABELS_TOKENS_MINI = {
-    0: "Balloon", 1: "Bear Morph", 2: "Bomb", 3: "Boost",
-    4: "Summon Frog Token", 5: "Haste", 6: "Inspire Token",
-    7: "Long Buff", 8: "Loot", 9: "Mark", 10: "Token Link",
-}
-
-LABELS_LOOT_LIGHT = {
-    0: "Beans", 1: "Berry", 2: "Buffs", 3: "Consumables",
-    4: "Eggs", 5: "Fruits", 6: "Passes", 7: "Rare Items",
-    8: "Tickets", 9: "Token Link", 10: "Waxes",
-}
-
-LABELS_LOOT_MINI = {
-    0: "Token Link", 1: "Loot",
-}
-
-TOKEN_MODEL_OPTIONS = {
-    "standard": ("Standard", None, LABELS_TOKENS, INPUT_WIDTH, INPUT_HEIGHT),
-    "light": ("Light", "token_detection_small.mlmodelc", LABELS_TOKENS_LIGHT, 768, 416),
-    "mini": ("Mini", "token_detection_mini.mlmodelc", LABELS_TOKENS_MINI, 768, 416),
-}
-
 
 (
     SPRINKLER_CONFIDENCE_THRESHOLD,
@@ -304,6 +273,7 @@ def _annotate_recording_frame(runtime, frame):
 
 
 def _scan_tokens_once(runtime):
+    stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
     screenshot_start = time.time()
     full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
@@ -327,6 +297,9 @@ def _scan_tokens_once(runtime):
             for box, class_id, confidence in detections
         ]
     postprocess_elapsed = time.time() - postprocess_start
+    # A scan that outlived its scanner being stopped must not store a target for the next gather.
+    if agc.scan_stopped(stop_event):
+        return detections, None
     scoring_start = time.time()
     target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
     scoring_elapsed = time.time() - scoring_start
@@ -341,6 +314,8 @@ def _scan_tokens_once(runtime):
 
     now = time.time()
     with agc.scan_lock_for(runtime):
+        if agc.scan_stopped(stop_event):
+            return detections, target
         runtime["latest_detections"] = detections
         runtime["latest_target"] = target
         runtime["latest_scan_time"] = now
@@ -532,7 +507,8 @@ def _execute_sprinkler_idle_square(runtime):
     runtime["last_no_target_sweep_time"] = now
     current_x = runtime.get("current_x", 0.0)
     current_y = runtime.get("current_y", 0.0)
-    current_dist = math.hypot(current_x, current_y)
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, 0.0, 0.0)
+    current_dist = math.hypot(current_x - spot_x, current_y - spot_y)
     if current_dist > SPRINKLER_ARRIVAL_THRESHOLD:
         if now - runtime.get("last_idle_return_time", 0.0) >= IDLE_RETURN_INTERVAL:
             runtime["last_idle_return_time"] = now
@@ -735,12 +711,13 @@ def _recalibrate(runtime):
         return False
 
     tx, ty, distance, _label, _confidence = result[:5]
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty)
     if distance >= SPRINKLER_ARRIVAL_THRESHOLD:
         _debug_log(f"returning to sprinkler: move=({tx:.2f},{ty:.2f}) distance={distance:.2f}")
         _execute_movement(tx, ty)
 
-    runtime["current_x"] = 0.0
-    runtime["current_y"] = 0.0
+    runtime["current_x"] = spot_x
+    runtime["current_y"] = spot_y
     runtime["movement_count"] = 0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
@@ -773,22 +750,6 @@ def _fallback_pattern():
 def _initialise_runtime():
     agc.require_vision_deps()
 
-    requested_model = agc.coerce_text(globals().get("pattern_ai_gather_model"), "Standard").strip().lower()
-    requested_label, requested_filename, requested_labels, requested_width, requested_height = TOKEN_MODEL_OPTIONS.get(
-        requested_model, TOKEN_MODEL_OPTIONS["standard"]
-    )
-    requested_filename_override = agc.coerce_text(globals().get("pattern_ai_gather_model_file"), "")
-    if requested_filename_override:
-        requested_filename = requested_filename_override
-        if requested_filename_override == "loot_detection_small.mlmodelc":
-            requested_label = "Light Loot"
-            requested_labels = LABELS_LOOT_LIGHT
-        elif requested_filename_override == "loot_detection_mini.mlmodelc":
-            requested_label = "Mini Loot"
-            requested_labels = LABELS_LOOT_MINI
-        elif requested_filename_override.startswith("loot_detection_"):
-            requested_label = f"{requested_label} Loot"
-            requested_labels = {0: "Loot"}
     coreml_ok = agc.coreml_available()
     standard_candidates = [
         (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
@@ -796,31 +757,20 @@ def _initialise_runtime():
     ]
     if not coreml_ok:
         standard_candidates.reverse()
-    token_candidates = []
-    if requested_filename is not None and coreml_ok:
-        token_candidates.append((MODEL_DIR / requested_filename, "coreml", requested_labels, requested_label, requested_width, requested_height))
-    token_candidates.extend(standard_candidates)
-    token_candidates = [candidate for candidate in token_candidates if candidate[0].exists()]
+    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     download_result = {}
     if not token_candidates:
-        missing_model_names = []
-        if requested_filename is not None and coreml_ok:
-            missing_model_names.append(requested_filename)
-        missing_model_names.append("token_detection_standard.onnx")
+        missing_model_names = ["token_detection_standard.onnx"]
         if coreml_ok:
             missing_model_names.append("token_detection_standard.mlmodelc")
         download_result = agc.check_missing_models("fuzzy_ai_gather", missing_model_names)
-        token_candidates = []
-        if requested_filename is not None and coreml_ok:
-            token_candidates.append((MODEL_DIR / requested_filename, "coreml", requested_labels, requested_label, requested_width, requested_height))
-        token_candidates.extend(standard_candidates)
-        token_candidates = [candidate for candidate in token_candidates if candidate[0].exists()]
+        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     if not token_candidates:
         failures = download_result.get("failures", {})
         detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
         raise FileNotFoundError(
             f"No usable token AI model was found after attempting to download it. "
-            f"Checked selected {requested_label} model and Standard models in {MODEL_DIR}.{detail}"
+            f"Checked Standard models in {MODEL_DIR}.{detail}"
         )
     token_path, token_model_kind, token_labels, token_model_label, token_input_width, token_input_height = token_candidates[0]
     if token_model_kind == "coreml":
@@ -865,10 +815,6 @@ def _initialise_runtime():
                 token_session, token_input, token_output = agc.load_onnx_model(candidate_path)
             else:
                 token_session, token_input, token_output = agc.load_coreml_model(candidate_path)
-            if candidate_label != requested_label:
-                print(
-                    f"[fuzzy_ai_gather] {requested_label} model failed or was unavailable; falling back to Standard ({candidate_path.name})"
-                )
             token_path = candidate_path
             token_model_kind = candidate_kind
             token_labels = candidate_labels
@@ -965,6 +911,9 @@ elif warmup_only:
     _debug_log("warmup complete; movement skipped", min_interval=0.5, key="warmup")
 else:
     try:
+        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
+        runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
+        runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
         agc.start_scanners(
             runtime, _scan_tokens_once, CONTINUOUS_SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log
         )

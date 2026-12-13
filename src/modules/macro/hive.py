@@ -405,11 +405,12 @@ class HiveMixin:
             
             mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8):
-                self.canDetectNight = False
-                try:
-                    self.memoryMatch.solveMemoryMatch(self.latestMM, self.memoryMatchRewards())
-                finally:
-                    self.canDetectNight = True
+                if is_stopped():
+                    return _finish_reset(False)
+                # latestMM can be another board's type; close the popup instead of
+                # solving it with the wrong reward list. The reset keys below use ESC too.
+                self.keyboard.press("esc")
+                time.sleep(0.3)
             print(f"checked memory match popup: {time.time()-st}")
 
             blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
@@ -585,7 +586,9 @@ class HiveMixin:
             #failed to detect, spin
             for _ in range(4):
                 self.keyboard.press(".")
-            time.sleep(0.1)
+            # A half turn takes a moment to finish. Checking sooner reads the old view, so a correct turn
+            # looks like a miss and the next spin undoes it.
+            time.sleep(0.35)
         return False
 
     def walkHiveSlots(self, direction, slots):

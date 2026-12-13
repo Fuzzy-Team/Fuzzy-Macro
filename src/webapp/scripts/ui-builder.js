@@ -223,7 +223,9 @@ function buildInput(id, type) {
       : "";
     const showTileLabel = String(type.variant || "").split(/\s+/).includes("report-buffs");
     const maxSelectionsAttr = type.maxSelections ? ` data-max-selections="${type.maxSelections}"` : "";
-    let html = `<div id="${id}" class="multi-checklist${variantClass}"${maxSelectionsAttr} style="margin-top: 0.6rem;">`;
+    // inverted: a lit tile means enabled, and the saved list holds the tiles left unlit
+    const invertAttr = type.inverted ? ` data-inverted="true"` : "";
+    let html = `<div id="${id}" class="multi-checklist${variantClass}"${maxSelectionsAttr}${invertAttr} style="margin-top: 0.6rem;">`;
     for (let i = 0; i < type.data.length; i++) {
       const item = type.data[i];
       let value = item;
@@ -265,7 +267,7 @@ function buildInput(id, type) {
         : (firstType ? `${display} - first found in ${firstType}` : display);
       const badgeHtml = badgeText ? `<span class="multi-check-badge">${badgeText}</span>` : "";
       html += `<div class="multi-check-option" onclick="toggleMultiCheckOption(this, event)" onmousedown="event.stopPropagation()">
-        <input type="checkbox" value="${value}" onchange="${triggerFunction}" tabindex="-1">
+        <input type="checkbox" value="${value}" onchange="${triggerFunction}" tabindex="-1"${type.inverted ? " checked" : ""}>
         <span class="multi-check-tile" title="${title}">${imageHtml}${badgeHtml}</span>
       </div>`;
     }

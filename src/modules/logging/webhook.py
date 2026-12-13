@@ -43,6 +43,9 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         # add embed object to webhook
         webhook.add_embed(embed)
         response = webhook.execute()
+        if response is not None and not response.ok:
+            print(f"Webhook Error: Discord rejected the message (HTTP {response.status_code}). Check the webhook URL.")
+            return None
         # Store message ID and channel ID for potential pinning
         if response and hasattr(response, 'json'):
             response_data = response.json()

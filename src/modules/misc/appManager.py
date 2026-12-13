@@ -158,7 +158,7 @@ def closeApp(app):
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():
         virtual_display.state(require_window=True)
-        return 0, 0, virtual_display.WIDTH, virtual_display.HEIGHT
+        return (0, 0) + virtual_display.size()
     import Quartz
     
     windowList = Quartz.CGWindowListCopyWindowInfo(

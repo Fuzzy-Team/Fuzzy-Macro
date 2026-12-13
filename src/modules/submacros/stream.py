@@ -395,7 +395,8 @@ class cloudflaredStream:
                 try:
                     if virtual_display.active():
                         x, y = virtual_display.origin()
-                        monitor = {"left": x, "top": y, "width": 1920, "height": 1080}
+                        width, height = virtual_display.size()
+                        monitor = {"left": x, "top": y, "width": width, "height": height}
                     screen = np.array(sct.grab(monitor), dtype=np.uint8)
                     
                     #resolution scaling if needed
@@ -435,8 +436,7 @@ class cloudflaredStream:
         frames_since_gc = 0
         
         #JPEG encoding parameters
-        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality,
-                       int(cv2.IMWRITE_JPEG_OPTIMIZE), 1]
+        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
         
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.

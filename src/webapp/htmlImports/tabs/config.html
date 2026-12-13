@@ -247,20 +247,6 @@
           },
         },
         {
-          id: "ai_gather_model",
-          title: "AI Gather Model",
-          desc: "Choose the token detection model used by AI Gathering. Light and Mini automatically fall back to Standard if they cannot load.",
-          type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Light (macOS 12+)", value: "Light" },
-              { label: "Mini (macOS 12+)", value: "Mini" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
           id: "blooms_ai_model",
           title: "BloomsAI Model",
           desc: "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.",
@@ -685,12 +671,26 @@
       buildStandardContainer(parentOther, "Display", "", [
         {
           id: "use_1080p_virtual_display",
-          title: "Use 1080p virtual display",
-          desc: "Runs Roblox with a 1920×1080 game area for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
+          title: "Use virtual display",
+          desc: "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
+        {
+          id: "virtual_display_resolution",
+          title: "Virtual Display Resolution",
+          desc: "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "1920×1080", value: "1920x1080" },
+              { label: "1600×900", value: "1600x900" },
+              { label: "1366×768", value: "1366x768" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use 1080p virtual display");
+      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",
@@ -722,6 +722,27 @@
           type: {
             name: "dropdown",
             data: GUI_THEMES,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "gui_font",
+          title: "Font",
+          desc: "The font used across the macro window, picked from the fonts installed on this Mac.",
+          type: {
+            name: "dropdown",
+            data: [{ label: "Default (Poppins)", value: "default" }],
+            length: 16,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "font_scale",
+          title: "Text Size",
+          desc: "Makes the text and layout in the macro window larger or smaller.",
+          type: {
+            name: "dropdown",
+            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
@@ -936,7 +957,7 @@
         {
           id: "discord_channel_id",
           title: "Channel ID",
-          desc: "Default Discord channel ID used for bot-sent notifications.",
+          desc: "Default Discord channel ID (or channel link) used for bot-sent notifications.",
           type: {
             name: "textbox",
             inputType: "string",
@@ -1208,7 +1229,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Notification Routes",
-        "Optional category-specific destinations. Paste a Discord webhook URL or a Discord channel ID.",
+        "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...), a numeric Discord channel ID, or a channel link (right-click a channel, Copy Link).",
         discordRouteCategories.map(([routeId, title, desc]) => ({
           id: routeId,
           title,

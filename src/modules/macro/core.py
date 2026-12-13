@@ -178,8 +178,6 @@ class macro(
         self.hotbarLock = threading.Lock()
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
-        self.windBoostedField = None  # set by watchWindShrineBoost after a donation
-        self.windBoostedAt = 0
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
         self.buffBarBoostPausedUntil = 0
@@ -248,6 +246,11 @@ class macro(
                 with self._fieldBoosterGlitterLock:
                     self._fieldBoosterGlitterGeneration += 1
             self.tadAltSync.update_settings(self.setdat)
+            if profileChanged:
+                # Queued alt commands and the boost restore timer belong to the old profile's alts.
+                self.tadAltSync.cancel()
+                if self.setdat.get("macro_mode", "normal") != "alt":
+                    self.tadAltSync.initialize_alts()
             self.fieldSettings = copy.deepcopy(profile["fields"])
             # Update logger with new webhook settings
             pingSettings = {key: self.setdat.get(key, False) for key in PING_SETTING_KEYS}
@@ -498,7 +501,7 @@ class macro(
             except virtual_display.DisplayError as error:
                 self.keyboard.releaseMovement()
                 mouse.mouseUp()
-                self.logger.webhook("1080p Display Error", str(error), "red")
+                self.logger.webhook("Virtual Display Error", str(error), "red")
                 if self.run is not None:
                     self.run.value = 0
                 return

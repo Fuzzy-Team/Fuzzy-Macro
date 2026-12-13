@@ -224,21 +224,6 @@ class SproutMixin:
             slot = max(1, min(7, int(self.setdat.get("sprouts_magic_bean_slot", 1) or 1)))
         except Exception:
             slot = 1
-        sproutAIModel = str(self.setdat.get("sprouts_ai_model", "Standard") or "Standard")
-        sproutAIModelKey = sproutAIModel.strip().lower().replace(" ", "_").replace("-", "_")
-        sproutModelConfig = {
-            "standard": ("Standard", ""),
-            "loot_light": ("Light", "loot_detection_small.mlmodelc"),
-            "light": ("Light", "loot_detection_small.mlmodelc"),
-            "token_light": ("Light", ""),
-            "loot_mini": ("Mini", "loot_detection_mini.mlmodelc"),
-            "mini": ("Mini", "loot_detection_mini.mlmodelc"),
-            "token_mini": ("Mini", ""),
-        }
-        sproutModelName, sproutModelFile = sproutModelConfig.get(
-            sproutAIModelKey,
-            ("Standard", ""),
-        )
         try:
             sproutPatternWidth = max(1, min(10, int(self.setdat.get("sprouts_pattern_width", 5) or 5)))
         except Exception:
@@ -259,8 +244,6 @@ class SproutMixin:
             "plant_sprout": True,
             "sprout_magic_bean_slot": slot,
             "sprout_max_beans_per_gather": gatherLimit,
-            "ai_gather_model": sproutModelName,
-            "ai_gather_model_file": sproutModelFile,
             "fuzzy_ai_preferred_tokens": self.buildSproutTokenPriority(field),
             "fuzzy_ai_ignored_tokens": str(self.setdat.get("sprouts_ignored_tokens", "") or ""),
         }
