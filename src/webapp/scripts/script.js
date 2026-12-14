@@ -755,6 +755,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
       kill_coconut_crab: "Coconut Crab",
       kill_king_beetle: "King Beetle",
       kill_tunnel_bear: "Tunnel Bear",
+      kill_commando_chick: "Commando Chick",
       mondo_buff: "Mondo",
       stinger_hunt: "Stinger Hunt",
       auto_field_boost: "Auto Field Boost",
