@@ -133,10 +133,6 @@ class SproutMixin:
     def sproutReplantFallbackSeconds(self, rarity):
         return SPROUT_REPLANT_FALLBACK_SECONDS.get(rarity or "", 120)
 
-    def blueSproutMessageVisible(self):
-        text = self.readBlueText()
-        return "sprout" in text
-
     def buildSproutTokenPriority(self, field):
         configuredPriority = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
         if configuredPriority:

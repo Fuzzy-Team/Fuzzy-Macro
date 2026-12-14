@@ -12,7 +12,6 @@ from modules.controls.keyboard import keyboard
 from modules.controls.sleep import (
     sleep,
     set_run_state,
-    pauseable_sleep,
     set_resume_callback,
     set_interrupt_action,
     get_interrupt_action,
