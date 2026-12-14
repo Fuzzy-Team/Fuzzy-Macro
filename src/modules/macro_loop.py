@@ -505,6 +505,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.closeQuestMenu()
                 macro.stingerHunt()
                 taskCompleted = True
+            if (not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
+                    and modeRuns("fireflies_sweep") and macro.fireflySweepDue()):
+                macro.closeQuestMenu()
+                macro.fireflySweep()
+                taskCompleted = True
             if not is_stopped() and (
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("mondo_buff")

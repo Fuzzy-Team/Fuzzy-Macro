@@ -160,6 +160,8 @@ class macro(
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
         self.beesmas = False   # set by checkBeesmas() when the macro starts
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
+        self.nightConfirmedAt = 0 #nightEndsAt of the night confirmNight last confirmed
+        self.fireflyNight = 0 #nightEndsAt of the night the fireflies were last swept
         self.location = "spawn"
 
         self.planterCooldowns = {}
@@ -292,7 +294,8 @@ class macro(
         """State derived from settings, rebuilt whenever settings reload."""
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
         self.collectCooldowns["sticker_printer"] = 1*60*60
-        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False))
+        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False)
+                                         or self.setdat.get("fireflies_sweep", False))
         #fields vic can appear in, filtered to the ones the player enabled
         vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]

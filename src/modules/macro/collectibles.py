@@ -31,7 +31,38 @@ fieldBoosterCandidateFields = {
 }
 
 
+#fields fireflies land in, nearest first by the time each cannon route takes to land (spider is shortest, pineapple longest)
+FIREFLY_FIELDS = ("spider", "strawberry", "cactus", "bamboo", "rose", "pineapple")
+FIREFLY_GATHER_MINUTES = 0.5
+
+
 class CollectiblesMixin:
+    def fireflySweepDue(self):
+        """Fireflies sweep is on and tonight's has not run. Night is only known from detection, so it stops at nightEndsAt."""
+        return bool(self.setdat.get("fireflies_sweep", False) and self.nightEndsAt
+                    and time.time() < self.nightEndsAt and self.fireflyNight != self.nightEndsAt)
+
+    def fireflySweep(self):
+        """Gather briefly in each field fireflies can land in, to touch them and collect their Moon Charms,
+        until the night ends. Runs once a night."""
+        night = self.nightEndsAt
+        self.fireflyNight = night
+        if self.nightConfirmedAt != night and not self.confirmNight():
+            return False
+        visited = 0
+        for field in FIREFLY_FIELDS:
+            if is_stopped() or time.time() >= night:
+                break
+            self.gather(field, {
+                "mins": FIREFLY_GATHER_MINUTES, "return": "reset", "infinite_gather": False, "plant_sprout": False,
+                "skip_travel": False, "goo": False, "honey_wreath_return": False,
+            })
+            visited += 1
+        if is_stopped():
+            return False
+        self.logger.webhook("Fireflies", f"Swept {visited} of {len(FIREFLY_FIELDS)} fields for Moon Charms", "purple")
+        return True
+
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
