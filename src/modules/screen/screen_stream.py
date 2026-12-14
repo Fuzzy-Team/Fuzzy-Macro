@@ -1,0 +1,192 @@
+"""Screen capture from a ScreenCaptureKit stream on macOS 12.3+.
+
+An mss screenshot waits about 14 ms for the window server however small the region is. A stream
+keeps each display's newest frame in memory, so grab() is a copy out of it (microseconds).
+
+The macro process calls start() once it is running. Until then, and whenever the stream can't
+serve a region (older macOS, ScreenCaptureKit not installed, a region that isn't on one display,
+the stream stopping), grab() returns None and the caller takes an mss screenshot instead.
+"""
+import sys
+import threading
+
+_lock = threading.Lock()
+_enabled = False
+_displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
+_streams = {}  # display id -> _Stream, or None once it failed for this process
+
+
+def start():
+    """Let grab() serve captures from streams. Returns False where ScreenCaptureKit is unavailable."""
+    global _enabled, _displays
+    if sys.platform != "darwin":
+        return False
+    with _lock:
+        if _displays is None:
+            try:
+                _displays = _queryDisplays()
+            except Exception as error:
+                print(f"[screen stream] ScreenCaptureKit is unavailable, using mss: {error}")
+                _displays = []
+        _enabled = bool(_displays)
+        return _enabled
+
+
+def grab(x, y, w, h):
+    """BGRA array of a global-coordinate region, the same shape and pixels an mss grab gives, or None."""
+    if not _enabled:
+        return None
+    x, y, w, h = int(x), int(y), int(w), int(h)
+    stream = _streamFor(x, y, w, h)
+    return stream.crop(x, y, w, h) if stream else None
+
+
+def _streamFor(x, y, w, h):
+    for (left, top, width, height), display in _displays:
+        if left <= x and top <= y and x + w <= left + width and y + h <= top + height:
+            break
+    else:
+        return None
+    key = display.displayID()
+    stream = _streams.get(key, False)
+    if stream is False:
+        with _lock:
+            stream = _streams.get(key, False)
+            if stream is False:
+                try:
+                    stream = _Stream(display, (left, top, width, height))
+                except Exception as error:
+                    print(f"[screen stream] Could not stream display {key}, using mss: {error}")
+                    stream = None
+                _streams[key] = stream
+    if stream is not None and stream.failed:
+        _streams[key] = None
+        stream.stream.stopCaptureWithCompletionHandler_(None)
+        return None
+    return stream
+
+
+def _wait(start):
+    """Run an async ScreenCaptureKit call and return its completion handler's arguments."""
+    done = threading.Event()
+    result = []
+
+    def handler(*args):
+        result.extend(args)
+        done.set()
+
+    start(handler)
+    if not done.wait(5):
+        raise TimeoutError("ScreenCaptureKit did not answer")
+    return result
+
+
+def _queryDisplays():
+    import objc
+    import Quartz
+    import ScreenCaptureKit
+    with objc.autorelease_pool():
+        content, error = _wait(ScreenCaptureKit.SCShareableContent.getShareableContentWithCompletionHandler_)
+        if content is None:
+            raise RuntimeError(error)
+        displays = []
+        for display in content.displays():
+            bounds = Quartz.CGDisplayBounds(display.displayID())
+            displays.append(((int(bounds.origin.x), int(bounds.origin.y), int(bounds.size.width), int(bounds.size.height)), display))
+        return displays
+
+
+def _pixelScale(left, top):
+    """Pixels per point in an mss capture of this display, so stream crops match mss in size."""
+    import mss
+    with mss.mss() as sct:
+        return sct.grab({"left": left, "top": top, "width": 8, "height": 8}).width // 8
+
+
+_outputClass = None
+
+
+def _output_class():
+    """The SCStreamOutput/SCStreamDelegate class, defined once (Objective-C classes can't be redefined)."""
+    global _outputClass
+    if _outputClass is None:
+        import objc
+        import CoreMedia
+        import Foundation
+        import ScreenCaptureKit
+
+        class FuzzyScreenStreamOutput(Foundation.NSObject, protocols=[objc.protocolNamed("SCStreamOutput"), objc.protocolNamed("SCStreamDelegate")]):
+            def stream_didOutputSampleBuffer_ofType_(self, stream, sample, kind):
+                if kind != ScreenCaptureKit.SCStreamOutputTypeScreen:
+                    return
+                # Idle frames (nothing on screen changed) carry no image; keep the last one.
+                attachments = CoreMedia.CMSampleBufferGetSampleAttachmentsArray(sample, False)
+                if attachments:
+                    status = attachments[0].get(ScreenCaptureKit.SCStreamFrameInfoStatus)
+                    if status is not None and int(status) != ScreenCaptureKit.SCFrameStatusComplete:
+                        return
+                buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample)
+                if buffer is not None:
+                    self.owner.latest = buffer
+                    self.owner.firstFrame.set()
+
+            def stream_didStopWithError_(self, stream, error):
+                print(f"[screen stream] Stream stopped, using mss: {error}")
+                self.owner.failed = True
+
+        _outputClass = FuzzyScreenStreamOutput
+    return _outputClass
+
+
+class _Stream:
+    def __init__(self, display, bounds):
+        import CoreMedia
+        import Quartz
+        import ScreenCaptureKit
+        left, top, width, height = bounds
+        self.left, self.top = left, top
+        self.scale = _pixelScale(left, top)
+        self.width, self.height = width * self.scale, height * self.scale
+        self.latest = None
+        self.failed = False
+        self.firstFrame = threading.Event()
+
+        config = ScreenCaptureKit.SCStreamConfiguration.alloc().init()
+        config.setWidth_(self.width)
+        config.setHeight_(self.height)
+        config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 60))
+        config.setQueueDepth_(4)
+        config.setShowsCursor_(False)
+        contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingWindows_(display, [])
+        self.output = _output_class().alloc().init()
+        self.output.owner = self
+        self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, self.output)
+        added, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
+            self.output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)
+        if not added:
+            raise RuntimeError(error)
+        error, = _wait(self.stream.startCaptureWithCompletionHandler_)
+        if error is not None:
+            raise RuntimeError(error)
+        if not self.firstFrame.wait(2):
+            raise TimeoutError("no frame arrived")
+
+    def crop(self, x, y, w, h):
+        import numpy as np
+        import Quartz
+        buffer = self.latest
+        if Quartz.CVPixelBufferGetWidth(buffer) != self.width or Quartz.CVPixelBufferGetHeight(buffer) != self.height:
+            # The display mode changed under the stream.
+            self.failed = True
+            return None
+        s = self.scale
+        Quartz.CVPixelBufferLockBaseAddress(buffer, Quartz.kCVPixelBufferLock_ReadOnly)
+        try:
+            rowBytes = Quartz.CVPixelBufferGetBytesPerRow(buffer)
+            pixels = Quartz.CVPixelBufferGetBaseAddress(buffer).as_buffer(rowBytes * self.height)
+            frame = np.frombuffer(pixels, dtype=np.uint8).reshape(self.height, rowBytes // 4, 4)
+            top, left = (y - self.top) * s, (x - self.left) * s
+            return frame[top:top + h * s, left:left + w * s].copy()
+        finally:
+            Quartz.CVPixelBufferUnlockBaseAddress(buffer, Quartz.kCVPixelBufferLock_ReadOnly)
