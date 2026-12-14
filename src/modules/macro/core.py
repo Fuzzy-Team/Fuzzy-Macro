@@ -143,6 +143,8 @@ class macro(
         )
         self.mainBoost = None #(field, time) the main last sent the field alts to
         self.mainBoostEndSent = None
+        self.fieldBoost = None #(field, time) of the last field boost this macro collected
+        self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
         self._fieldBoosterGlitterGeneration = 0
         self._fieldBoosterGlitterLock = threading.Lock()
         self._inventoryInteractionLock = threading.RLock()
@@ -431,6 +433,16 @@ class macro(
         with self.hotbarLock:
             self._useHotbar(tapping)
 
+    def hotbarBoostDue(self, slot):
+        boost = self.fieldBoost
+        return bool(
+            boost
+            and getattr(self, "isGathering", False)
+            and str(self.location).lower() == str(boost[0]).strip().lower()
+            and time.time() - boost[1] < 15 * 60
+            and self.hotbarBoostFired.get(slot) != boost[1]
+        )
+
     def _useHotbar(self, tapping):
         if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
             return
@@ -456,6 +468,12 @@ class macro(
             # prevents hotbar items being used while preparing/traveling to
             # a field before the gather actually begins.
             elif slotUseWhen == "gathering" and not getattr(self, "isGathering", False):
+                continue
+            # "field": gathering in the field chosen for this slot
+            elif slotUseWhen == "field" and not (getattr(self, "isGathering", False) and str(self.location).lower() == str(self.setdat.get(f"hotbar{i}_field", "pine tree")).strip().lower()):
+                continue
+            # "boost": once per field boost, while gathering in the boosted field. A boost lasts 15 minutes.
+            elif slotUseWhen == "boost" and not self.hotbarBoostDue(i):
                 continue
             elif slotUseWhen == "converting" and not self.status.value == "converting":
                 continue
@@ -492,6 +510,8 @@ class macro(
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
+            if slotUseWhen == "boost":
+                self.hotbarBoostFired[i] = self.fieldBoost[1]
             #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
