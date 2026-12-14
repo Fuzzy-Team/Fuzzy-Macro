@@ -286,6 +286,11 @@ function syncMemoryMatchBoardRewardTiles() {
 // Refresh the currently visible tab content after backend-triggered profile swaps
 window.refreshCurrentTabContent = async function () {
   try {
+    // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
+    if (typeof restoreAlarms === "function") {
+      await restoreAlarms();
+    }
+
     // SSA Roller settings are profile data outside loadInputs; refresh them even
     // when another main tab is visible, since switchTab does not reload tab data.
     if (typeof restoreSsaRollerSettings === "function") {
@@ -293,9 +298,6 @@ window.refreshCurrentTabContent = async function () {
     }
     if (typeof restoreMutationRollingSettings === "function") {
       await restoreMutationRollingSettings();
-    }
-    if (typeof restoreAlarms === "function") {
-      await restoreAlarms();
     }
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
