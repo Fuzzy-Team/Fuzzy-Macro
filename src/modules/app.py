@@ -810,6 +810,7 @@ def runApp(macroTarget):
             if run.value == 1:
                 run.value = 2
                 showRunState(2)
+                gui.startAlarmsWithMacro()
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None

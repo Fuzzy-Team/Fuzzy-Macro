@@ -20,6 +20,7 @@ import time
 import threading
 import platform
 from bottle import abort, hook, request, route, static_file
+from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
@@ -403,6 +404,9 @@ class HotbarBuffRunner:
         self._stop_event = threading.Event()
         self._thread = None
         self._status = self._fresh_status()
+        # When the tool started, for the slots' start delays, and when it was paused, if it is.
+        self._started_at = 0.0
+        self._paused_at = None
 
     def _fresh_status(self):
         return {
@@ -411,6 +415,23 @@ class HotbarBuffRunner:
             "message": "Ready. Start with F4 by default and stop with the macro stop hotkey.",
             "last_slot": None,
         }
+
+    def toggle_pause(self):
+        """Pause the timers, or resume them so each slot has the same time left as when it paused."""
+        with self._lock:
+            if not (self._thread and self._thread.is_alive()) or self._stop_event.is_set():
+                return {"ok": False, "message": "The tool is not running."}
+            if self._paused_at is None:
+                self._paused_at = time.time()
+                self._status.update(state="paused", message="Hotbar buff tool paused. Pause again to resume.")
+                return {"ok": True, "message": "Hotbar buff tool paused."}
+            paused_for = time.time() - self._paused_at
+            timings = self._load_timings()
+            self._save_timings({slot: used + paused_for if used else used for slot, used in timings.items()})
+            self._started_at += paused_for
+            self._paused_at = None
+            self._status.update(state="running", message="Hotbar buff tool resumed.")
+            return {"ok": True, "message": "Hotbar buff tool resumed."}
 
     def get_status(self):
         with self._lock:
@@ -449,6 +470,8 @@ class HotbarBuffRunner:
             if run_state != 3:
                 return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
+            self._started_at = time.time()
+            self._paused_at = None
             self._status = self._fresh_status()
             self._status.update(
                 {
@@ -517,9 +540,19 @@ class HotbarBuffRunner:
             interval *= 60
         return max(0, interval)
 
+    def _slot_delay_seconds(self, settings, slot):
+        try:
+            return max(0.0, float(settings.get(f"hotbar_buff_tool_slot{slot}_delay", 0)))
+        except Exception:
+            return 0.0
+
     def _run(self):
         try:
             while not self._stop_event.is_set():
+                if self._paused_at is not None:
+                    if self._stop_event.wait(0.2):
+                        break
+                    continue
                 settings = settingsManager.loadAllSettings()
                 timings = self._load_timings()
                 used_slot = None
@@ -532,6 +565,8 @@ class HotbarBuffRunner:
                         continue
                     enabled_count += 1
 
+                    if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
                         continue
@@ -1416,6 +1451,36 @@ def stopHotbarBuffTool():
 @eel.expose
 def getHotbarBuffStatus():
     return _hotbar_buff_runner.get_status()
+
+@eel.expose
+def toggleHotbarBuffPause():
+    return _hotbar_buff_runner.toggle_pause()
+
+# Alarms run on their own, so they are not part of isAnyToolRunning or stopAllTools.
+_alarm_clock = AlarmClock()
+
+@eel.expose
+def startAlarm(alarm_id):
+    return _alarm_clock.start(alarm_id)
+
+@eel.expose
+def pauseAlarm(alarm_id):
+    return _alarm_clock.pause(alarm_id)
+
+@eel.expose
+def resetAlarm(alarm_id):
+    return _alarm_clock.reset(alarm_id)
+
+@eel.expose
+def silenceAlarm(alarm_id):
+    return _alarm_clock.silence(alarm_id)
+
+@eel.expose
+def getAlarmStatus():
+    return _alarm_clock.status()
+
+def startAlarmsWithMacro():
+    _alarm_clock.start_with_macro()
 
 _keybind_recording = False
 

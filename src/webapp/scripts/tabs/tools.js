@@ -444,6 +444,11 @@ async function refreshToolStopHotkey() {
       hotbarBuffStartHotkey.textContent = settings.hotbar_buff_start_keybind || "F4";
     }
 
+    const hotbarBuffPauseHotkey = document.getElementById("hotbar-buff-pause-hotkey");
+    if (hotbarBuffPauseHotkey) {
+      hotbarBuffPauseHotkey.textContent = settings.pause_keybind || "F2";
+    }
+
     const hotbarBuffStopHotkey = document.getElementById("hotbar-buff-stop-hotkey");
     if (hotbarBuffStopHotkey) {
       hotbarBuffStopHotkey.textContent = stopKey;
@@ -1055,8 +1060,13 @@ function renderHotbarBuffStatus(status) {
   const lastSlot = document.getElementById("hotbar-buff-last-slot");
   const message = document.getElementById("hotbar-buff-message");
   const startButton = document.getElementById("hotbar-buff-start");
+  const pauseButton = document.getElementById("hotbar-buff-pause");
   const stopButton = document.getElementById("hotbar-buff-stop");
 
+  if (pauseButton) {
+    pauseButton.textContent = status.state === "paused" ? "Resume" : "Pause";
+    pauseButton.style.display = status.running || status.state === "paused" ? "" : "none";
+  }
   if (state) state.textContent = status.state || "idle";
   if (lastSlot) lastSlot.textContent = status.last_slot ? `Slot ${status.last_slot}` : "None";
   if (message) message.textContent = status.message || "Ready";
@@ -1114,9 +1124,187 @@ async function stopHotbarBuffTool() {
   }
 }
 
+async function toggleHotbarBuffPause() {
+  if (!window.eel || typeof eel.toggleHotbarBuffPause !== "function") return;
+
+  try {
+    await eel.toggleHotbarBuffPause()();
+    await refreshHotbarBuffStatus();
+  } catch (error) {
+    console.error("Failed to pause hotbar buff tool:", error);
+  }
+}
+
 function initializeHotbarBuffTool() {
   refreshHotbarBuffStatus();
   switchHotbarBuffToolSlot(1);
+}
+
+// Alarms. The list is kept in the profile's `alarms` setting; the backend counts down and alerts.
+const ALARM_UNITS = [
+  ["hrs", 3600],
+  ["mins", 60],
+  ["secs", 1],
+];
+let alarmList = [];
+
+function saveAlarms() {
+  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
+  eel.saveProfileSetting("alarms", alarmList)().catch((error) => {
+    console.error("Failed to save alarms:", error);
+  });
+}
+
+function formatAlarmTime(seconds) {
+  const total = Math.max(0, Math.ceil(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (value) => String(value).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function escapeAlarmText(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+function renderAlarmRows() {
+  document.getElementById("alarm-rows").innerHTML = alarmList
+    .map((alarm) => {
+      // show the duration in the largest unit that divides it evenly
+      const [unit, size] = ALARM_UNITS.find(([, size]) => alarm.duration % size === 0) || ALARM_UNITS[2];
+      const unitOptions = ALARM_UNITS.map(
+        ([name]) => `<option value="${name}"${name === unit ? " selected" : ""}>${name[0].toUpperCase() + name.slice(1)}</option>`
+      ).join("");
+      const alertOptions = ["sound", "voice", "off"]
+        .map((name) => `<option value="${name}"${name === alarm.alert ? " selected" : ""}>${name[0].toUpperCase() + name.slice(1)}</option>`)
+        .join("");
+      return `
+        <div data-alarm-id="${alarm.id}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
+          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeAlarmText(alarm.name)}" aria-label="Alarm name" style="width:11rem;" />
+          <input class="textbox" data-field="duration" type="number" min="1" step="any" value="${alarm.duration / size}" aria-label="Alarm time" style="width:5rem;" />
+          <select class="textbox bond-calc-select" data-field="unit" aria-label="Alarm time unit" style="width:5.5rem;">${unitOptions}</select>
+          <select class="textbox bond-calc-select" data-field="alert" aria-label="Alert" style="width:5.5rem;">${alertOptions}</select>
+          <label style="display:flex; align-items:center; gap:0.35rem;"><input type="checkbox" data-field="repeat"${alarm.repeat ? " checked" : ""} />Repeat</label>
+          <label style="display:flex; align-items:center; gap:0.35rem;"><input type="checkbox" data-field="start_with_macro"${alarm.start_with_macro ? " checked" : ""} />Start with macro</label>
+          ${buildInput(`alarm-keybind-${alarm.id}`, { name: "keybind", triggerFunction: "saveAlarmKeybind(this)", length: 8 })}
+          <strong class="alarm-time" style="min-width:4.5rem;"></strong>
+          <button type="button" class="purple-button alarm-toggle" onclick="toggleAlarm('${alarm.id}')">Start</button>
+          <button type="button" class="purple-button" onclick="resetAlarm('${alarm.id}')">Reset</button>
+          <button type="button" class="purple-button alarm-silence" onclick="silenceAlarm('${alarm.id}')" style="display:none;">Silence</button>
+          <button type="button" class="purple-button" onclick="deleteAlarm('${alarm.id}')">Delete</button>
+        </div>`;
+    })
+    .join("");
+
+  for (const alarm of alarmList) {
+    const keybind = document.getElementById(`alarm-keybind-${alarm.id}`);
+    keybind.dataset.keybind = alarm.keybind || "";
+    if (alarm.keybind) keybind.querySelector(".keybind-display").textContent = keybindDisplayText(alarm.keybind);
+  }
+  refreshAlarmStatus();
+}
+
+function addAlarm() {
+  alarmList.push({
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    name: "Alarm",
+    duration: 60,
+    repeat: false,
+    alert: "sound",
+    keybind: "",
+    start_with_macro: false,
+  });
+  saveAlarms();
+  renderAlarmRows();
+}
+
+function deleteAlarm(id) {
+  alarmList = alarmList.filter((alarm) => alarm.id !== id);
+  saveAlarms();
+  renderAlarmRows();
+}
+
+function saveAlarmKeybind(element) {
+  const alarm = alarmList.find((entry) => entry.id === element.closest("[data-alarm-id]").dataset.alarmId);
+  alarm.keybind = element.dataset.keybind || "";
+  saveAlarms();
+}
+
+// Copy a row's inputs into its alarm and save.
+function onAlarmEdited(row) {
+  const alarm = alarmList.find((entry) => entry.id === row.dataset.alarmId);
+  const field = (name) => row.querySelector(`[data-field="${name}"]`);
+  const size = ALARM_UNITS.find(([name]) => name === field("unit").value)[1];
+  alarm.name = field("name").value.trim() || "Alarm";
+  alarm.duration = Math.max(1, Math.round((parseFloat(field("duration").value) || 0) * size));
+  alarm.alert = field("alert").value;
+  alarm.repeat = field("repeat").checked;
+  alarm.start_with_macro = field("start_with_macro").checked;
+  saveAlarms();
+}
+
+async function callAlarm(name, id) {
+  if (!window.eel || typeof eel[name] !== "function") return;
+  try {
+    await eel[name](id)();
+    await refreshAlarmStatus();
+  } catch (error) {
+    console.error(`Failed to ${name}:`, error);
+  }
+}
+
+function toggleAlarm(id) {
+  const running = document.querySelector(`[data-alarm-id="${id}"] .alarm-toggle`).textContent === "Pause";
+  return callAlarm(running ? "pauseAlarm" : "startAlarm", id);
+}
+
+function resetAlarm(id) {
+  return callAlarm("resetAlarm", id);
+}
+
+function silenceAlarm(id) {
+  return callAlarm("silenceAlarm", id);
+}
+
+async function refreshAlarmStatus() {
+  if (!window.eel || typeof eel.getAlarmStatus !== "function") return;
+  try {
+    for (const status of await eel.getAlarmStatus()()) {
+      const row = document.querySelector(`[data-alarm-id="${status.id}"]`);
+      if (!row) continue;
+      row.querySelector(".alarm-time").textContent = status.alerting ? "ALARM!" : formatAlarmTime(status.remaining);
+      row.querySelector(".alarm-toggle").textContent = status.running ? "Pause" : "Start";
+      row.querySelector(".alarm-silence").style.display = status.alerting ? "" : "none";
+    }
+  } catch (error) {
+    console.error("Failed to refresh alarms:", error);
+  }
+}
+
+// Also runs when the profile changes, since each profile has its own alarms.
+async function restoreAlarms() {
+  if (!document.getElementById("alarm-rows")) return;
+  try {
+    const saved = (await loadAllSettings()).alarms;
+    alarmList = Array.isArray(saved) ? saved : [];
+  } catch (error) {
+    // Keep the list as it is without saving, so a failed read can't overwrite the saved alarms.
+    console.error("Failed to load alarms:", error);
+    return;
+  }
+  renderAlarmRows();
+}
+
+function initializeAlarms() {
+  const panel = document.getElementById("tools-alarms-tab");
+  if (!panel || panel.dataset.ready) return;
+  panel.dataset.ready = "true";
+  panel.addEventListener("change", (event) => {
+    const row = event.target.closest("[data-alarm-id]");
+    if (row && event.target.dataset.field) onAlarmEdited(row);
+  });
+  restoreAlarms();
 }
 
 function switchHotbarBuffToolSlot(slot) {
@@ -1172,6 +1360,7 @@ function switchToolsTab(target) {
 const TOOL_STATUS_POLLERS = [
   ["tools-autoclicker-tab", refreshAutoClickerStatus],
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
+  ["tools-alarms-tab", refreshAlarmStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-night-hop-tab", refreshNightHopStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
@@ -1203,6 +1392,7 @@ async function loadTools() {
   initializeSsaRollerTool();
   initializeMutationRollingTool();
   initializeHotbarBuffTool();
+  initializeAlarms();
 
   switchToolsTab(
     document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))

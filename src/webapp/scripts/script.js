@@ -294,6 +294,9 @@ window.refreshCurrentTabContent = async function () {
     if (typeof restoreMutationRollingSettings === "function") {
       await restoreMutationRollingSettings();
     }
+    if (typeof restoreAlarms === "function") {
+      await restoreAlarms();
+    }
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab
@@ -1166,7 +1169,8 @@ function keybindFromEvent(event) {
 }
 
 function getKeybindConflict(keybind, currentId) {
-  return keybindIds.find((id) => id !== currentId &&
+  const alarmKeybindIds = Array.from(document.querySelectorAll("[data-trigger-function^='saveAlarmKeybind']")).map((element) => element.id);
+  return [...keybindIds, ...alarmKeybindIds].find((id) => id !== currentId &&
     normalizeKeybindString(document.getElementById(id)?.dataset.keybind) === keybind);
 }
 
@@ -1176,7 +1180,7 @@ function keybindValidationError(keybind, currentId) {
   if (!nonModifierKeys.length) return "Include a non-modifier key in the keybind.";
 
   const conflictId = getKeybindConflict(keybind, currentId);
-  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId]}.`;
+  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId] || "an alarm"}.`;
 
   if (nonModifierKeys.some((key) => macroReservedKeybindKeys.has(key))) {
     return "That key is used by the macro while it runs. Choose a different keybind.";

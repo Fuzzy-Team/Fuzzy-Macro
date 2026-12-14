@@ -742,6 +742,9 @@ async function refreshAllSettings() {
     if (typeof restoreMutationRollingSettings === "function") {
       await restoreMutationRollingSettings();
     }
+    if (typeof restoreAlarms === "function") {
+      await restoreAlarms();
+    }
 
     console.log("All settings refreshed for new profile");
   } catch (error) {
