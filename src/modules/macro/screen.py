@@ -253,6 +253,43 @@ class ScreenMixin:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
 
+    def playerHealth(self):
+        """The player's health as 0-1 read from the bar at the top right, or None when it can't be read.
+        The game draws the bar only while the player is hurt, and its fill grows from the left over a grey
+        track. The right end of the track is found with a crop of the empty-bar image (so the bar is only
+        found below about 70% health), then the fill is measured against that track's own saturation, so no
+        fixed fill colour is needed. A bar with no fill found reads None, never 0, so a bad frame can't retreat."""
+        template = self.adjustImage("./images/menu", "emptyhealth_new")[:, :, :3]
+        tH, tW = template.shape[:2]
+        endW = tW // 4
+        w = self.robloxWindow
+        screen = captureRegionBGR(w.mx + (w.mw - 150), w.my, 150, 60)
+        found = locateImageInScreen(template[:, tW - endW:], screen, 0.8, return_scale=True)
+        if found is None or found[2] != 1.0:
+            return None
+        x, y = found[1]
+        left, right, top, bottom = x - (tW - endW), x + endW, y + tH * 0.3, y + tH * 0.7
+        if left < 0:
+            return None
+        hsv = cv2.cvtColor(screen[int(top):int(bottom), left:right], cv2.COLOR_BGR2HSV)
+        saturation = np.median(hsv[:, :, 1], axis=0).astype(np.int16)
+        inner = saturation[int(tW * 0.04):-int(tW * 0.04)]
+        track = np.median(saturation[-endW + int(tW * 0.04):-int(tW * 0.04)])
+        fill = np.median(inner[:6])
+        #a fill is about as saturated as the game's green, yellow or red; the track is grey
+        if fill - track < 60:
+            return None
+        filled = inner > track + (fill - track) / 2
+        gap = end = 0
+        for i, isFill in enumerate(filled):
+            if isFill:
+                end, gap = i + 1, 0
+            else:
+                gap += 1
+                if gap > 3:
+                    break
+        return end / len(inner)
+
     #returns the coordinates of the keep old text
     def keepOldCheck(self):
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup

@@ -90,6 +90,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'spider_min_kill_interval': 0,
  'werewolf_loot': True,
  'werewolf_min_kill_interval': 0,
+ 'bug_run_retreat_health': 30,
  'stinger_spider': True,
  'stinger_cactus': True,
  'stinger_rose': True,
