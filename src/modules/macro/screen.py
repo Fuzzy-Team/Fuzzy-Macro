@@ -252,6 +252,8 @@ class ScreenMixin:
         time.sleep(0.08)
         mouse.moveBy(1,1)
         time.sleep(0.1)
+        if is_stopped():
+            return False
         mouse.click()
         return True
 
@@ -276,6 +278,8 @@ class ScreenMixin:
             if res:
                 mouse.moveTo(w.mx + (res[1][0] + closeImg.shape[1] // 2) // w.multi, w.my + (res[1][1] + closeImg.shape[0] // 2) // w.multi)
                 time.sleep(0.1)
+                if is_stopped():
+                    return
                 mouse.click()
                 self.logger.webhook("", f"Closed a pop-up ({name})", "orange", "screen")
 
