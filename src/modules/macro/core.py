@@ -171,6 +171,9 @@ class macro(
         self.questCollectBackoff = {}
         # Away from the user's own server hunting vicious bees for a quest.
         self.questVicHopped = False
+        self.vicHops = ("", 0) #(night, servers joined that night) for the Vic Hop budget
+        self.vicBackoffUntil = 0 #no hop before this time, after a lost fight
+        self.vicServerStart = 0 #when the current Vic Hop server was joined
         self.lastBlueTextScan = 0
         self.guidingStarLastAnnounced = {}
         # serverGeneration is bumped on each rejoin; a scan that began on the old server must not publish its detections
