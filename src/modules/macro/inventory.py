@@ -446,7 +446,8 @@ class InventoryMixin:
             for bbox, (text, _conf) in boxes:
                 rowText = key(text)
                 title = re.sub(r"x?\d+$", "", rowText)
-                matches = query in rowText
+                # A short name only counts as the whole title ("Treat", not "Star Treat" or "Atomic Treat").
+                matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
                 if not matches and typoThreshold is not None:
                     matches = self.getStringSimilarity(query, title) >= typoThreshold
                 if not matches:

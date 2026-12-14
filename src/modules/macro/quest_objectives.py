@@ -65,7 +65,7 @@ class QuestObjectiveMixin:
             # Challenge patterns (check first - specific mini-games like Ant Challenge)
             (r'.*\b(get|earn|achieve)\b.*\b(score|amulet)\b.*\b(challenge)\b.*', 'challenge', r'.*'),
             # Feed patterns (check first as they have specific targets)
-            (r'.*\b(feed|give)\b.*\b(blueberr\w*|strawberr\w*)\b.*', 'feed', r'blueberr\w*|strawberr\w*'),
+            (r'.*\b(feed|give)\b.*\b(blueberr\w*|strawberr\w*|treats?|sunflower\s+seeds?)\b.*', 'feed', r'blueberr\w*|strawberr\w*|treats?|sunflower\s+seeds?'),
             # Pollen collection patterns (color-specific pollen)
             (r'.*\b(collect|get)\b.*\b(\d+)\b.*\b(blue|red|white)\b.*\b(pollen)\b.*', 'pollen', r'blue|red|white'),
             # Token patterns
@@ -266,7 +266,7 @@ class QuestObjectiveMixin:
             elif 'strawberr' in target:
                 normalizedTarget = 'strawberry'
             elif 'sunflower' in target and 'seed' in target:
-                normalizedTarget = 'sunflower_seed'
+                normalizedTarget = 'sunflower seed'  # spelled as the quest catalog has it
             elif 'treat' in target:
                 normalizedTarget = 'treat'
             elif 'pineapple' in target:
