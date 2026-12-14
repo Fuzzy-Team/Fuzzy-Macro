@@ -1062,10 +1062,13 @@ async function triggerBetaUpdate() {
   const el = document.getElementById("beta_commit_hash");
   if (!el) return alert("Beta commit input not found.");
   const hash = el.value.trim();
-  const re = /^[0-9a-fA-F]{7}$/;
-  if (!re.test(hash)) return alert("Please enter a valid 7-character hex commit hash.");
+  const isLatest = hash.toLowerCase() === "latest";
+  if (!isLatest && !/^[0-9a-fA-F]{7}$/.test(hash)) {
+    return alert('Please enter a valid 7-character hex commit hash, or "latest".');
+  }
 
-  if (!confirm(`Update macro from commit ${hash}? This will backup and apply files.`)) return;
+  const target = isLatest ? "the latest main" : `commit ${hash}`;
+  if (!confirm(`Update macro from ${target}? This will backup and apply files.`)) return;
 
   try {
     if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
