@@ -622,6 +622,7 @@ class GatherMixin:
         # AI patterns steer themselves, and the hive hub has no pattern walk to get blocked
         stuckWatchActive = pattern not in aiPatternLabels and not isHiveHubField and not isSproutGather
         stuckEvent = threading.Event()
+        stuckThread = None
 
         # Add goo status to webhook message
         gooStatus = " - Goo Enabled" if fieldSetting.get("goo", False) else ""
@@ -690,6 +691,8 @@ class GatherMixin:
                             self.keyboard.press(",")
                         else:
                             stuckEvent.set()
+                            if stuckWatchActive:
+                                self.keyboard.cutWalks(True)
                             return
                 except Exception:
                     view = None
@@ -738,6 +741,10 @@ class GatherMixin:
             gooTimerActive = False  # Stop the goo timer thread
             inactiveHoneyTimerActive = False
             stuckWatchActive = False
+            # Let a camera turn finish before the walk home, then give walks back to the reset
+            if stuckThread is not None:
+                stuckThread.join(3)
+            self.keyboard.cutWalks(False)
             try:
                 # Inventory can be paused while holding its interaction lock. Only
                 # serialize input state here, never wait for the inventory operation.
@@ -765,8 +772,10 @@ class GatherMixin:
             if inactiveHoneyResetEnabled:
                 inactiveHoneyThread = threading.Thread(target=inactiveHoneyTimerThread, daemon=True)
                 inactiveHoneyThread.start()
+            self.keyboard.cutWalks(False)
             if stuckWatchActive:
-                threading.Thread(target=stuckWatchThread, daemon=True).start()
+                stuckThread = threading.Thread(target=stuckWatchThread, daemon=True)
+                stuckThread.start()
             if not self.acquireInventoryForGather():
                 stopGather()
                 return

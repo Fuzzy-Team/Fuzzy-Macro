@@ -41,6 +41,8 @@ else:
 
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
+# Set by the stuck detector to end the running pattern's walks at once, so a reset starts right away.
+_cutWalks = threading.Event()
 
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
@@ -70,7 +72,7 @@ def _holdFor(duration, until=None):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
     until() is checked every 10 ms and ends the wait early when it returns True."""
     end = time.perf_counter() + duration
-    while not is_stopped():
+    while not is_stopped() and not _cutWalks.is_set():
         end += _pausePoint()
         if until and until():
             return
@@ -120,7 +122,7 @@ class keyboard:
         Returns False if until() ended it."""
         last = time.perf_counter()
         speed = self.currentSpeed()
-        while distance > 0 and not is_stopped():
+        while distance > 0 and not is_stopped() and not _cutWalks.is_set():
             last += _pausePoint()
             if until and until():
                 return False
@@ -221,7 +223,7 @@ class keyboard:
         prevTime = st
         prevSpeed = self.getMoveSpeed()
 
-        while traveledDistance < target_distance and prevTime-st < maxTime and not is_stopped():
+        while traveledDistance < target_distance and prevTime-st < maxTime and not is_stopped() and not _cutWalks.is_set():
             paused = _pausePoint()
             st += paused
             prevTime += paused
@@ -272,6 +274,14 @@ class keyboard:
             for key in reversed(key_list):
                 keyboard.keyUp(key, False)
         return True
+
+    #end every walk at once until cutWalks(False); the gather clears it when it stops
+    @staticmethod
+    def cutWalks(on):
+        if on:
+            _cutWalks.set()
+        else:
+            _cutWalks.clear()
 
     #whether a walk is holding a movement key right now
     @staticmethod
