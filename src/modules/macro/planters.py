@@ -6,7 +6,7 @@ import threading
 from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterGrowthData
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
