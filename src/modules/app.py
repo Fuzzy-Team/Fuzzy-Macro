@@ -205,6 +205,7 @@ def runApp(macroTarget):
         except Exception as e:
             print(f"Error during shutdown cleanup: {e!r}")
         displaySession.close()
+        gui.closeWindow()
         # Reset timed bear quest states on exit so macro resumes checking next run
         try:
             settingsManager.saveSettingFile("brown_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))

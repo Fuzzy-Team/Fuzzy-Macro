@@ -86,8 +86,8 @@ runPython() {
     $1 main.py
 }
 
-# The app opens a Chrome window that stays open after the app exits. Close only the one this
-# launch started: it is still in this script's process group, so a Chrome of your own is left alone.
+# The app opens a browser window that stays open after the app exits. Close only the one this
+# launch started: it is still in this script's process group, so a browser of your own is left alone.
 close_macro_window() {
     my_group=$(ps -o pgid= -p $$ | tr -d ' ')
     ps -axo pid=,pgid=,command= | while read -r pid group command; do
