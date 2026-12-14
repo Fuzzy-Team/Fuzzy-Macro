@@ -1085,8 +1085,11 @@ class MobMixin:
 
     def commandoChick(self):
         # Needs a recorded walk from the cannon to the edge of the hideout's last stair
-        if not os.path.isfile("../paths/boss/commando_chick.py"):
+        walk = "../paths/boss/commando_chick"
+        if not (os.path.isfile(walk + ".py") or os.path.exists(walk + ".workflow")):
             self.logger.webhook("", "Commando Chick: paths/boss/commando_chick.py is missing, skipping", "red")
+            # Wait out the normal 30 minutes so the task isn't picked again straight away
+            self.saveTiming("commando_chick")
             return
         try:
             maxFightTime = max(1, float(self.setdat.get("commando_chick_max_kill_time", 15))) * 60
