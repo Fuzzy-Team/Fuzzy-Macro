@@ -1606,6 +1606,14 @@ def updateGUI():
 def toggleStartStop():
     eel.toggleStartStop()
 
+def closeWindow():
+    """Ask the app window to close itself, then give the message a moment to reach it."""
+    try:
+        eel.closeWindow()
+        eel.sleep(0.5)
+    except Exception:
+        pass
+
 # Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
 _run_state = 3

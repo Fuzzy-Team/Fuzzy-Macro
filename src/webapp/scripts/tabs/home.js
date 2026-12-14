@@ -89,6 +89,12 @@ async function toggleStartStop() {
   }
 }
 
+// The app asks its window to close when it exits, whichever browser the window is in.
+eel.expose(closeWindow);
+function closeWindow() {
+  window.close();
+}
+
 // Match the backend's 100-entry history (app.py) so the log DOM cannot grow all session.
 const MAX_LOG_ENTRIES = 100;
 
