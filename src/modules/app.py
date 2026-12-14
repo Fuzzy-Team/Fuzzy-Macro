@@ -707,6 +707,8 @@ def runApp(macroTarget):
             prevRunState = run.value
 
         if run.value == 1:
+            # Taken first so a start that fails below can't leave the request for the next start.
+            nightHopRun = gui.takeNightHopRequest()
             disconnectDetected = False
             missingPerms = missingPermissions()
             if missingPerms:
@@ -767,7 +769,6 @@ def runApp(macroTarget):
                 continue
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
             #macro proc; the Night Hop tool asks for a one-off night-hop run, which the macro process reads from the environment
-            nightHopRun = gui.takeNightHopRequest()
             if nightHopRun:
                 os.environ["FUZZY_NIGHT_HOP"] = "1"
             else:

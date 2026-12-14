@@ -613,11 +613,9 @@ _night_hop_active = False
 @eel.expose
 def startNightHopTool():
     global _night_hop_requested
-    _night_hop_requested = True
-    result = start()
-    if not result["ok"]:
-        _night_hop_requested = False
-    return result
+    if run.value == 3 and not isAnyToolRunning():
+        _night_hop_requested = True
+    return start()
 
 def takeNightHopRequest():
     global _night_hop_requested, _night_hop_active
@@ -630,6 +628,8 @@ def getNightHopStatus():
 
 @eel.expose
 def stop():
+    global _night_hop_requested
+    _night_hop_requested = False
     try:
         stopAllTools()
     except Exception:
