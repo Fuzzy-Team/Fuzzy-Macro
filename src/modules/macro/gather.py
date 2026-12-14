@@ -670,7 +670,7 @@ class GatherMixin:
             #Jump, then turn the camera a notch, then reset to the hive. Every step is logged with the readings.
             watch = StuckWatch()
             view = None
-            while stuckWatchActive:
+            while stuckWatchActive and not is_stopped():
                 try:
                     if self.isInactiveHoneyResetPaused() or not self.keyboard.movementHeld():
                         view = None
@@ -679,7 +679,7 @@ class GatherMixin:
                         continue
                     view, change = self.viewChange(view)
                     step = watch.update(change, time.time()) if change is not None else None
-                    if step:
+                    if step and not is_stopped():
                         readings = f"view change {change:.2f}, usual {watch.usual_change():.2f}"
                         self.logger.webhook("Gathering: stuck", f"{step.title()} in {field.title()} ({readings})", "orange", route_category="gathering")
                         view = None
@@ -688,6 +688,8 @@ class GatherMixin:
                         elif step == "turn":
                             self.keyboard.press(".")
                             time.sleep(1.5)
+                            if is_stopped():
+                                return
                             self.keyboard.press(",")
                         else:
                             stuckEvent.set()
