@@ -547,6 +547,15 @@ class ViciousMixin:
                 self.ensure_shift_lock_off(reason="Vic Hop cleanup")
 
 
+    def nightHop(self):
+        """Join one public server; stop the macro there if it is night."""
+        if self.checkPauseAndWait():
+            return
+        if self.rejoin(rejoinMsg="Night Hop", usePrivateServer=False, nightOnly=True, claimHive=False):
+            self.logger.webhook("Night Hop", "Found a night server", "bright green", "screen", ping_category="ping_night")
+            if self.run is not None:
+                self.run.value = 0
+
     def stingerHunt(self, forced_convert_balloon=False):
         if not self.vicFields:
             self.night = False

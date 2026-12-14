@@ -130,6 +130,9 @@ class RejoinMixin:
                 seen.add(normalized)
         return links
 
+    def _hopTitle(self):
+        return "Night Hop" if self.setdat.get("macro_mode") == "night" else "Vic Hop"
+
     def _publicServerDeeplink(self, placeId):
         """Consume random Bee Swarm instance IDs, keeping the last five out."""
         plainLink = f"roblox://placeID={placeId}"
@@ -160,7 +163,7 @@ class RejoinMixin:
             except (requests.RequestException, ValueError, KeyError, TypeError):
                 self._publicFetchFailures += 1
                 delay = (15, 30, 60)[min(self._publicFetchFailures - 1, 2)]
-                self.logger.webhook("Vic Hop", f"Could not fetch public servers; waiting {delay}s before a normal public join", "orange")
+                self.logger.webhook(self._hopTitle(), f"Could not fetch public servers; waiting {delay}s before a normal public join", "orange")
                 time.sleep(delay)
                 return plainLink
         serverId = random.choice(self._publicServerIds)
@@ -722,10 +725,11 @@ class RejoinMixin:
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
                 if not self.viciousSkyIsNight():
-                    self.logger.webhook("Vic Hop", "Daytime, moving to the next server", "light blue", "screen")
+                    self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
                 self.recordVicStat("nights")
-                self.logger.webhook("Vic Hop", "Night detected, claiming a hive", "dark brown", "screen")
+                if claimHive:
+                    self.logger.webhook(self._hopTitle(), "Night detected, claiming a hive", "dark brown", "screen")
             if not claimHive:
                 mouse.click()
                 return self._finish_rejoin(True)
