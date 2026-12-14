@@ -22,10 +22,12 @@ def _alert_command(alert, name):
     if sys.platform == "darwin":
         return ["say", "--", name] if alert == "voice" else ["afplay", MAC_SOUND]
     if alert == "voice":
-        # The name is a PowerShell string literal, never program text.
-        literal = name.replace("'", "''")
+        # Only base64 characters enter the script, so the name is never program text. Quoting it
+        # instead would break on the curly quotes PowerShell also treats as quote marks.
+        literal = base64.b64encode(name.encode("utf-8")).decode("ascii")
         script = ("Add-Type -AssemblyName System.Speech; "
-                  f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{literal}')")
+                  "(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak("
+                  f"[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{literal}')))")
     else:
         script = "[System.Media.SystemSounds]::Exclamation.Play(); Start-Sleep -Milliseconds 900"
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
@@ -44,7 +46,10 @@ class AlarmClock:
 
     def _config(self):
         alarms = settingsManager.loadAllSettings().get("alarms")
-        return {a["id"]: a for a in alarms if isinstance(a, dict) and a.get("id")} if isinstance(alarms, list) else {}
+        if not isinstance(alarms, list):
+            return {}
+        # An imported profile can hold anything, so only entries with a text id count.
+        return {a["id"]: a for a in alarms if isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"]}
 
     @staticmethod
     def _duration(alarm):
@@ -85,11 +90,13 @@ class AlarmClock:
 
     def reset(self, alarm_id):
         """Silence the alarm and count down again from its full duration."""
-        self.silence(alarm_id)
         alarm = self._config().get(alarm_id)
         if not alarm:
+            self.silence(alarm_id)
             return {"ok": False, "message": "Alarm not found."}
+        # Silencing and restarting in one hold, so an alert can't start between them.
         with self._lock:
+            self._alerting.pop(alarm_id, None)
             self._runtime[alarm_id] = {"remaining": self._duration(alarm), "deadline": None}
         return self.start(alarm_id)
 
@@ -144,7 +151,8 @@ class AlarmClock:
                 if self._alerting and not (self._alert_thread and self._alert_thread.is_alive()):
                     self._alert_thread = threading.Thread(target=self._alert_loop, daemon=True)
                     self._alert_thread.start()
-                idle = not any(state["deadline"] is not None for state in self._runtime.values())
+                # Keep going while an alert plays, so a deleted alarm's alert is still pruned.
+                idle = not self._alerting and not any(state["deadline"] is not None for state in self._runtime.values())
                 if idle:
                     self._tick_thread = None
                     return

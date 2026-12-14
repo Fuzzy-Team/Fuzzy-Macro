@@ -447,6 +447,10 @@ class HotbarBuffRunner:
 
     def _update_status(self, **kwargs):
         with self._lock:
+            if self._paused_at is not None:
+                # a pass that was still finishing must not turn "paused" back into "running"
+                kwargs.pop("state", None)
+                kwargs.pop("message", None)
             self._status.update(kwargs)
 
     def start(self, run_state=3):
@@ -559,7 +563,7 @@ class HotbarBuffRunner:
                 enabled_count = 0
 
                 for slot in range(1, 8):
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() or self._paused_at is not None:
                         break
                     if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
                         continue
@@ -578,8 +582,11 @@ class HotbarBuffRunner:
                         if self._stop_event.wait(0.4):
                             break
 
-                    timings[slot] = time.time()
-                    self._save_timings(timings)
+                    # reload under the lock so a pause that was resumed meanwhile keeps its shift
+                    with self._lock:
+                        timings = self._load_timings()
+                        timings[slot] = time.time()
+                        self._save_timings(timings)
                     used_slot = slot
                     self._update_status(
                         running=True,

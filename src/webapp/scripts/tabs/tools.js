@@ -1147,9 +1147,15 @@ const ALARM_UNITS = [
   ["secs", 1],
 ];
 let alarmList = [];
+// True once the current profile's alarms have been read. Until then nothing is saved, so a failed
+// read can't write another profile's list over them.
+let alarmsLoaded = false;
+// Numbers each read, so only the newest one fills the list.
+let alarmRestoreId = 0;
+let alarmRestoring = false;
 
 function saveAlarms() {
-  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
+  if (!alarmsLoaded || !window.eel || typeof eel.saveProfileSetting !== "function") return;
   eel.saveProfileSetting("alarms", alarmList)().catch((error) => {
     console.error("Failed to save alarms:", error);
   });
@@ -1164,13 +1170,18 @@ function formatAlarmTime(seconds) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+// For text and attribute values. A profile can be imported, so none of it is trusted.
 function escapeAlarmText(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function alarmRow(id) {
+  return Array.from(document.querySelectorAll("#alarm-rows > [data-alarm-id]")).find((row) => row.dataset.alarmId === id);
 }
 
 function renderAlarmRows() {
   document.getElementById("alarm-rows").innerHTML = alarmList
-    .map((alarm) => {
+    .map((alarm, index) => {
       // show the duration in the largest unit that divides it evenly
       const [unit, size] = ALARM_UNITS.find(([, size]) => alarm.duration % size === 0) || ALARM_UNITS[2];
       const unitOptions = ALARM_UNITS.map(
@@ -1180,32 +1191,33 @@ function renderAlarmRows() {
         .map((name) => `<option value="${name}"${name === alarm.alert ? " selected" : ""}>${name[0].toUpperCase() + name.slice(1)}</option>`)
         .join("");
       return `
-        <div data-alarm-id="${alarm.id}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
-          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeAlarmText(alarm.name)}" aria-label="Alarm name" style="width:11rem;" />
+        <div data-alarm-id="${escapeAlarmText(alarm.id)}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
+          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeAlarmText(alarm.name ?? "Alarm")}" aria-label="Alarm name" style="width:11rem;" />
           <input class="textbox" data-field="duration" type="number" min="1" step="any" value="${alarm.duration / size}" aria-label="Alarm time" style="width:5rem;" />
           <select class="textbox bond-calc-select" data-field="unit" aria-label="Alarm time unit" style="width:5.5rem;">${unitOptions}</select>
           <select class="textbox bond-calc-select" data-field="alert" aria-label="Alert" style="width:5.5rem;">${alertOptions}</select>
           <label style="display:flex; align-items:center; gap:0.35rem;"><input type="checkbox" data-field="repeat"${alarm.repeat ? " checked" : ""} />Repeat</label>
           <label style="display:flex; align-items:center; gap:0.35rem;"><input type="checkbox" data-field="start_with_macro"${alarm.start_with_macro ? " checked" : ""} />Start with macro</label>
-          ${buildInput(`alarm-keybind-${alarm.id}`, { name: "keybind", triggerFunction: "saveAlarmKeybind(this)", length: 8 })}
+          ${buildInput(`alarm-keybind-${index}`, { name: "keybind", triggerFunction: "saveAlarmKeybind(this)", length: 8 })}
           <strong class="alarm-time" style="min-width:4.5rem;"></strong>
-          <button type="button" class="purple-button alarm-toggle" onclick="toggleAlarm('${alarm.id}')">Start</button>
-          <button type="button" class="purple-button" onclick="resetAlarm('${alarm.id}')">Reset</button>
-          <button type="button" class="purple-button alarm-silence" onclick="silenceAlarm('${alarm.id}')" style="display:none;">Silence</button>
-          <button type="button" class="purple-button" onclick="deleteAlarm('${alarm.id}')">Delete</button>
+          <button type="button" class="purple-button alarm-toggle" data-action="toggle">Start</button>
+          <button type="button" class="purple-button" data-action="reset">Reset</button>
+          <button type="button" class="purple-button alarm-silence" data-action="silence" style="display:none;">Silence</button>
+          <button type="button" class="purple-button" data-action="delete">Delete</button>
         </div>`;
     })
     .join("");
 
-  for (const alarm of alarmList) {
-    const keybind = document.getElementById(`alarm-keybind-${alarm.id}`);
+  alarmList.forEach((alarm, index) => {
+    const keybind = document.getElementById(`alarm-keybind-${index}`);
     keybind.dataset.keybind = alarm.keybind || "";
     if (alarm.keybind) keybind.querySelector(".keybind-display").textContent = keybindDisplayText(alarm.keybind);
-  }
+  });
   refreshAlarmStatus();
 }
 
 function addAlarm() {
+  if (!alarmsLoaded) return;
   alarmList.push({
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     name: "Alarm",
@@ -1220,6 +1232,7 @@ function addAlarm() {
 }
 
 function deleteAlarm(id) {
+  if (!alarmsLoaded) return;
   alarmList = alarmList.filter((alarm) => alarm.id !== id);
   saveAlarms();
   renderAlarmRows();
@@ -1227,6 +1240,7 @@ function deleteAlarm(id) {
 
 function saveAlarmKeybind(element) {
   const alarm = alarmList.find((entry) => entry.id === element.closest("[data-alarm-id]").dataset.alarmId);
+  if (!alarm) return;
   alarm.keybind = element.dataset.keybind || "";
   saveAlarms();
 }
@@ -1234,6 +1248,7 @@ function saveAlarmKeybind(element) {
 // Copy a row's inputs into its alarm and save.
 function onAlarmEdited(row) {
   const alarm = alarmList.find((entry) => entry.id === row.dataset.alarmId);
+  if (!alarm) return;
   const field = (name) => row.querySelector(`[data-field="${name}"]`);
   const size = ALARM_UNITS.find(([name]) => name === field("unit").value)[1];
   alarm.name = field("name").value.trim() || "Alarm";
@@ -1254,24 +1269,24 @@ async function callAlarm(name, id) {
   }
 }
 
-function toggleAlarm(id) {
-  const running = document.querySelector(`[data-alarm-id="${id}"] .alarm-toggle`).textContent === "Pause";
+function runAlarmAction(action, id) {
+  if (action === "delete") return deleteAlarm(id);
+  if (action === "reset") return callAlarm("resetAlarm", id);
+  if (action === "silence") return callAlarm("silenceAlarm", id);
+  const running = alarmRow(id)?.querySelector(".alarm-toggle").textContent === "Pause";
   return callAlarm(running ? "pauseAlarm" : "startAlarm", id);
-}
-
-function resetAlarm(id) {
-  return callAlarm("resetAlarm", id);
-}
-
-function silenceAlarm(id) {
-  return callAlarm("silenceAlarm", id);
 }
 
 async function refreshAlarmStatus() {
   if (!window.eel || typeof eel.getAlarmStatus !== "function") return;
+  // A read that failed is tried again here, once a second while the page is open.
+  if (!alarmsLoaded) {
+    if (!alarmRestoring) restoreAlarms();
+    return;
+  }
   try {
     for (const status of await eel.getAlarmStatus()()) {
-      const row = document.querySelector(`[data-alarm-id="${status.id}"]`);
+      const row = alarmRow(status.id);
       if (!row) continue;
       row.querySelector(".alarm-time").textContent = status.alerting ? "ALARM!" : formatAlarmTime(status.remaining);
       row.querySelector(".alarm-toggle").textContent = status.running ? "Pause" : "Start";
@@ -1285,14 +1300,27 @@ async function refreshAlarmStatus() {
 // Also runs when the profile changes, since each profile has its own alarms.
 async function restoreAlarms() {
   if (!document.getElementById("alarm-rows")) return;
+  const request = ++alarmRestoreId;
+  alarmsLoaded = false;
+  alarmRestoring = true;
+  let saved;
   try {
-    const saved = (await loadAllSettings()).alarms;
-    alarmList = Array.isArray(saved) ? saved : [];
+    saved = (await loadAllSettings()).alarms;
   } catch (error) {
-    // Keep the list as it is without saving, so a failed read can't overwrite the saved alarms.
     console.error("Failed to load alarms:", error);
+    if (request === alarmRestoreId) {
+      alarmRestoring = false;
+      document.getElementById("alarm-rows").textContent = "Could not load this profile's alarms. Trying again.";
+    }
     return;
   }
+  if (request !== alarmRestoreId) return;
+  alarmRestoring = false;
+  // An imported profile can hold anything, so keep only entries that can be shown.
+  alarmList = (Array.isArray(saved) ? saved : []).filter(
+    (alarm) => alarm && typeof alarm === "object" && typeof alarm.id === "string" && alarm.id && Number.isFinite(alarm.duration) && alarm.duration > 0
+  );
+  alarmsLoaded = true;
   renderAlarmRows();
 }
 
@@ -1303,6 +1331,11 @@ function initializeAlarms() {
   panel.addEventListener("change", (event) => {
     const row = event.target.closest("[data-alarm-id]");
     if (row && event.target.dataset.field) onAlarmEdited(row);
+  });
+  panel.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action]");
+    const row = button && button.closest("[data-alarm-id]");
+    if (row) runAlarmAction(button.dataset.action, row.dataset.alarmId);
   });
   restoreAlarms();
 }
