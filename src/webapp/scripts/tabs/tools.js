@@ -1154,9 +1154,13 @@ let alarmsLoaded = false;
 let alarmRestoreId = 0;
 let alarmRestoring = false;
 
+// The profile the list was read from. The backend refuses the save if another profile is active
+// by then, which covers a switch the page didn't start.
+let alarmProfile = "";
+
 function saveAlarms() {
-  if (!alarmsLoaded || !window.eel || typeof eel.saveProfileSetting !== "function") return;
-  eel.saveProfileSetting("alarms", alarmList)().catch((error) => {
+  if (!alarmsLoaded || !window.eel || typeof eel.saveAlarmList !== "function") return;
+  eel.saveAlarmList(alarmProfile, alarmList)().catch((error) => {
     console.error("Failed to save alarms:", error);
   });
 }
@@ -1307,8 +1311,12 @@ async function restoreAlarms() {
   rows.inert = true;
   alarmRestoring = true;
   let saved;
+  let profile;
   try {
+    profile = await eel.getCurrentProfile()();
     saved = (await loadAllSettings()).alarms;
+    // A switch in the middle of the read would pair one profile's alarms with another's name.
+    if (profile !== (await eel.getCurrentProfile()())) throw new Error("Profile changed while reading alarms");
   } catch (error) {
     console.error("Failed to load alarms:", error);
     if (request === alarmRestoreId) {
@@ -1323,6 +1331,7 @@ async function restoreAlarms() {
   alarmList = (Array.isArray(saved) ? saved : []).filter(
     (alarm) => alarm && typeof alarm === "object" && typeof alarm.id === "string" && alarm.id && Number.isFinite(alarm.duration) && alarm.duration > 0
   );
+  alarmProfile = profile;
   alarmsLoaded = true;
   renderAlarmRows();
   rows.inert = false;
