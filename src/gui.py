@@ -1469,10 +1469,7 @@ _alarm_clock = AlarmClock()
 @eel.expose
 def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
-    if settingsManager.getCurrentProfile() != profile:
-        return False
-    settingsManager.saveProfileSetting("alarms", alarms)
-    return True
+    return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
 
 @eel.expose
 def startAlarm(alarm_id):
