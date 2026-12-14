@@ -1240,7 +1240,7 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     loadCurrentProfile()
     if profileName != profile:
         return False
-    _getMacroProfileStore().apply_change(profileName, "profile", setting, value)
+    _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
 def saveDictProfileSettings(dict):
