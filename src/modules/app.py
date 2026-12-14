@@ -707,6 +707,8 @@ def runApp(macroTarget):
             prevRunState = run.value
 
         if run.value == 1:
+            # Taken first so a start that fails below can't leave the request for the next start.
+            nightHopRun = gui.takeNightHopRequest()
             disconnectDetected = False
             missingPerms = missingPermissions()
             if missingPerms:
@@ -766,14 +768,18 @@ def runApp(macroTarget):
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
-            #macro proc
+            #macro proc; the Night Hop tool asks for a one-off night-hop run, which the macro process reads from the environment
+            if nightHopRun:
+                os.environ["FUZZY_NIGHT_HOP"] = "1"
+            else:
+                os.environ.pop("FUZZY_NIGHT_HOP", None)
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
             nextRestartAt = 0.0
             crashRestartCount = 0
 
             macro_version = settingsManager.getMacroVersion()
-            macro_mode = str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
+            macro_mode = "night" if nightHopRun else str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
             mode_names = {
                 "normal": "Normal Mode",
                 "alt": "Alt Mode",
@@ -783,6 +789,7 @@ def runApp(macroTarget):
                 "boost": "Boost Mode",
                 "resources": "Resources Mode",
                 "vic": "Vic Hop Mode",
+                "night": "Night Hop",
             }
             start_details = [
                 f"Fuzzy Macro v{macro_version}",
@@ -846,7 +853,7 @@ def runApp(macroTarget):
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
-            if not had_macro_proc or standbyState.active:
+            if not had_macro_proc or standbyState.active or nightHopRun:
                 continue
 
             # Generate and send final report AFTER stopping inputs

@@ -606,8 +606,30 @@ def start():
     run.value = 1
     return {"ok": True}
     
+# The Night Hop tool sets this; the main loop takes it when the macro starts.
+_night_hop_requested = False
+_night_hop_active = False
+
+@eel.expose
+def startNightHopTool():
+    global _night_hop_requested
+    if run.value == 3 and not isAnyToolRunning():
+        _night_hop_requested = True
+    return start()
+
+def takeNightHopRequest():
+    global _night_hop_requested, _night_hop_active
+    _night_hop_active, _night_hop_requested = _night_hop_requested, False
+    return _night_hop_active
+
+@eel.expose
+def getNightHopStatus():
+    return {"running": (_night_hop_requested or _night_hop_active) and getRunState() != 3}
+
 @eel.expose
 def stop():
+    global _night_hop_requested
+    _night_hop_requested = False
     try:
         stopAllTools()
     except Exception:

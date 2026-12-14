@@ -495,7 +495,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks.
             if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic")
+                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
                 and macro.setdat["stinger_hunt"]
                 and ((getattr(macro, "_viciousAttackTarget", None)
@@ -506,7 +506,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.stingerHunt()
                 taskCompleted = True
             if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic")
+                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("mondo_buff")
                 and macro.setdat["mondo_buff"]
                 and macro.hasMondoRespawned()
@@ -524,7 +524,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not is_stopped():
                     macro.reset(convert=True)
                 taskCompleted = True
-            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "vic") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
+            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
                 if macro.rejoin("Rejoining (Scheduled)"):
                     macro.saveTiming("rejoin_every")
                 taskCompleted = True
@@ -1125,6 +1125,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         if macro.setdat.get("macro_mode", "normal") == "vic":
             runTask(macro.viciousHop, resetAfter=False, allowAFB=False)
+            continue
+
+        if macro.setdat.get("macro_mode", "normal") == "night":
+            runTask(macro.nightHop, resetAfter=False, allowAFB=False)
             continue
 
         if macro.setdat.get("macro_mode", "normal") == "alt":
