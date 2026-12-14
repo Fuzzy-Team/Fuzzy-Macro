@@ -120,7 +120,7 @@ class HiveMixin:
             conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
             convertBalloon = (conv_setting == "always") or \
                     self.isBalloonEveryDue() or \
-                    (conv_setting == "every_gather" and forced_convert_balloon is True)
+                    (conv_setting != "never" and forced_convert_balloon is True)
         
             if conv_setting == "balloon_blessing":
                 convertBalloon = self.hasRespawned(
