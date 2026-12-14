@@ -5,7 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import INTERRUPT_NONE, InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
-    pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
+    pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition, StuckWatch,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt
@@ -619,6 +619,9 @@ class GatherMixin:
         inactiveHoneyResetEnabled = bool(self.setdat.get("inactive_honey_reset", False)) and not isHiveHubField
         inactiveHoneyTimerActive = True
         inactiveHoneyEvent = threading.Event()
+        # AI patterns steer themselves, and the hive hub has no pattern walk to get blocked
+        stuckWatchActive = pattern not in aiPatternLabels and not isHiveHubField and not isSproutGather
+        stuckEvent = threading.Event()
 
         # Add goo status to webhook message
         gooStatus = " - Goo Enabled" if fieldSetting.get("goo", False) else ""
@@ -661,6 +664,38 @@ class GatherMixin:
                     inactive.update(False, time.time())
                 time.sleep(1)
 
+        def stuckWatchThread():
+            #while a pattern walk holds a movement key, a view that stops changing means the character is blocked.
+            #Jump, then turn the camera a notch, then reset to the hive. Every step is logged with the readings.
+            watch = StuckWatch()
+            view = None
+            while stuckWatchActive:
+                try:
+                    if self.isInactiveHoneyResetPaused() or not self.keyboard.movementHeld():
+                        view = None
+                        watch.update(None, time.time())
+                        time.sleep(0.5)
+                        continue
+                    view, change = self.viewChange(view)
+                    step = watch.update(change, time.time()) if change is not None else None
+                    if step:
+                        readings = f"view change {change:.2f}, usual {watch.usual_change():.2f}"
+                        self.logger.webhook("Gathering: stuck", f"{step.title()} in {field.title()} ({readings})", "orange", route_category="gathering")
+                        view = None
+                        if step == "jump":
+                            self.keyboard.press("space")
+                        elif step == "turn":
+                            self.keyboard.press(".")
+                            time.sleep(1.5)
+                            self.keyboard.press(",")
+                        else:
+                            stuckEvent.set()
+                            return
+                except Exception:
+                    view = None
+                    print(traceback.format_exc())
+                time.sleep(0.5)
+
         mouse.moveBy(10,5)
         self.keyboard.releaseMovement()
 
@@ -696,12 +731,13 @@ class GatherMixin:
         endedForFullBag = False
         gatherStopped = False
         def stopGather():
-            nonlocal gooTimerActive, inactiveHoneyTimerActive, questMenuKeptOpen, badgeMenuKeptOpen, gatherStopped
+            nonlocal gooTimerActive, inactiveHoneyTimerActive, stuckWatchActive, questMenuKeptOpen, badgeMenuKeptOpen, gatherStopped
             if gatherStopped:
                 return
             gatherStopped = True
             gooTimerActive = False  # Stop the goo timer thread
             inactiveHoneyTimerActive = False
+            stuckWatchActive = False
             try:
                 # Inventory can be paused while holding its interaction lock. Only
                 # serialize input state here, never wait for the inventory operation.
@@ -729,6 +765,8 @@ class GatherMixin:
             if inactiveHoneyResetEnabled:
                 inactiveHoneyThread = threading.Thread(target=inactiveHoneyTimerThread, daemon=True)
                 inactiveHoneyThread.start()
+            if stuckWatchActive:
+                threading.Thread(target=stuckWatchThread, daemon=True).start()
             if not self.acquireInventoryForGather():
                 stopGather()
                 return
@@ -862,6 +900,11 @@ class GatherMixin:
                 if inactiveHoneyEvent.is_set():
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
+                    self.reset()
+                    return
+                elif stuckEvent.is_set():
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Character stuck", "orange", "screen")
                     self.reset()
                     return
                 elif not altMode and fieldSetting.get("plant_sprout", False):

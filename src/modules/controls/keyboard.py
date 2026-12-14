@@ -273,6 +273,11 @@ class keyboard:
                 keyboard.keyUp(key, False)
         return True
 
+    #whether a walk is holding a movement key right now
+    @staticmethod
+    def movementHeld():
+        return any(k in _held for k in "wasd")
+
     #release all movement keys (wasd, space)
     @staticmethod
     def releaseMovement():

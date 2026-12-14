@@ -2,6 +2,7 @@
 
 import dis
 import os
+from collections import deque
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
@@ -159,6 +160,49 @@ class HeldCondition:
         if self._since is None:
             self._since = now
         return self.seconds > 0 and now - self._since >= self.seconds
+
+
+class StuckWatch:
+    """Tells a blocked character from a walking one while a movement key is held.
+
+    update() takes how much the view changed since the last sample (None when no key is held or the
+    gather is paused). A sample is still when the change is under still_ratio of the usual change while
+    walking, which is the 90th percentile of recent samples, so the cut needs no fixed pixel value.
+    It never fires before a walk has been seen (the usual change is under min_motion).
+    Each time the view stays still for `seconds` it returns the next step: jump, turn, then reset.
+    The steps start over after RESET_AFTER seconds without one."""
+
+    STEPS = ("jump", "turn", "reset")
+    RESET_AFTER = 30
+
+    def __init__(self, seconds=4, still_ratio=0.2, min_motion=2.0, memory=120):
+        self._still = HeldCondition(seconds)
+        self.still_ratio = still_ratio
+        self.min_motion = min_motion
+        self._changes = deque(maxlen=memory)
+        self._step = 0
+        self._fired_at = None
+
+    def usual_change(self):
+        ordered = sorted(self._changes)
+        return ordered[int(len(ordered) * 0.9)] if ordered else 0.0
+
+    def update(self, change, now):
+        if change is None:
+            self._still.update(False, now)
+            return None
+        self._changes.append(change)
+        usual = self.usual_change()
+        still = usual >= self.min_motion and change < usual * self.still_ratio
+        if not self._still.update(still, now):
+            return None
+        self._still.update(False, now)
+        if self._fired_at is not None and now - self._fired_at > self.RESET_AFTER:
+            self._step = 0
+        self._fired_at = now
+        step = self.STEPS[self._step]
+        self._step = min(self._step + 1, len(self.STEPS) - 1)
+        return step
 
 
 class GatherSession:

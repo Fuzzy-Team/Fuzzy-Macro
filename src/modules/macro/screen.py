@@ -43,6 +43,15 @@ class ScreenMixin:
             return False
         return False
 
+    def viewChange(self, previous):
+        """(small grayscale of the middle of the game view, mean change from `previous`, or None for the first)."""
+        w = self.robloxWindow
+        frame = mssScreenshotNP(w.mx + w.mw // 4, w.my + w.mh // 4, w.mw // 2, w.mh // 2)
+        small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY), (64, 36), interpolation=cv2.INTER_AREA)
+        if previous is None:
+            return small, None
+        return small, float(np.mean(cv2.absdiff(small, previous)))
+
     def convertCyrillic(self, original):
         out = ""
         for x in original:
