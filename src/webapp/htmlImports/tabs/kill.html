@@ -37,12 +37,6 @@
         ...regularMobSettings("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]),
         ...regularMobSettings("spider", "Spider", "Kill and loot the spider", null),
         ...regularMobSettings("werewolf", "Werewolf", "Kill and loot the werewolf", null),
-        {
-          id: "bug_run_retreat_health",
-          title: "Retreat At Health (%)",
-          desc: "Leave a bug fight and reset when your health bar falls to this percent. Up to 50. 0 turns it off.",
-          type: { name: "textbox", inputType: "int", inputLimit: 2, triggerFunction: saveProfileTriggerFunction },
-        },
       ]);
 
       buildStandardContainer(regularMobsParent, "Respawn Time Modifiers", "", [

@@ -305,28 +305,17 @@ class MobMixin:
         else:
             timeout = 40
 
-        # The bar can flicker for a frame, so health has to stay at the retreat line for a few reads in a row.
-        retreatAt = min(max(float(self.setdat.get("bug_run_retreat_health", 0) or 0), 0), 50) / 100
-        lowReads = 0
         while self.mobRunStatus == "attacking" and not is_stopped():
             if wait_while_paused():
                 break
             screen = self.blueTextScreen()
             if is_stopped():
                 break
-            try:
-                health = self.playerHealth() if retreatAt else None
-            except Exception:
-                health = None  # a failed read must not end this thread, which also enforces the timeout
-            lowReads = lowReads + 1 if health is not None and health <= retreatAt else 0
             if self.blueTextImageSearch("died", screen=screen):
                 self.mobRunStatus = "dead"
                 break
             elif self.blueTextImageSearch("defeated", screen=screen):
                 self.mobRunStatus = "looting"
-                break
-            elif lowReads >= 3:
-                self.mobRunStatus = "retreat"
                 break
             elif time.time() - st - (paused_seconds() - pausedAtStart) > timeout:
                 self.mobRunStatus = "timeout"
@@ -519,13 +508,6 @@ class MobMixin:
             return
         if self.mobRunStatus == "dead":
             self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
-            updateHourlyTime()
-            self.clear_task_status()
-            return
-        elif self.mobRunStatus == "retreat":
-            #the task's reset that follows brings health back; the timers restart so the same bug isn't fought again at once
-            self.setMobTimer(field, killed=False)
-            self.logger.webhook("","Low health: leaving {} ({}) to avoid dying".format(mobName.title(), field.title()), "orange", "screen")
             updateHourlyTime()
             self.clear_task_status()
             return
