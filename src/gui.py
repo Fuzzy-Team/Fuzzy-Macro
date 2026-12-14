@@ -1,6 +1,5 @@
 import eel
 from modules.gather_session import PATTERN_FIELDS, pattern_controls
-import eel.chrome
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -11,6 +10,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
+import modules.misc.appBrowser as appBrowser
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -18,7 +18,6 @@ import ast
 import json
 import time
 import threading
-import plistlib
 import platform
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
@@ -1693,28 +1692,11 @@ def launch():
         time.sleep(2)
         webbrowser.open(start_url, new=2)
 
-    # Chrome that needs a newer macOS crashes on launch without eel noticing, so check its minimum first
-    def chromeNeedsNewerMacOS():
-        path = eel.chrome.find_path()
-        if not path or ".app/" not in path:
-            return False
-        try:
-            with open(os.path.join(path.split(".app/")[0] + ".app", "Contents", "Info.plist"), "rb") as f:
-                minimum = plistlib.load(f).get("LSMinimumSystemVersion", "0")
-        except Exception:
-            return False
-        version = lambda s: tuple(int(part) for part in s.split(".")[:2] if part.isdigit())
-        return version(platform.mac_ver()[0]) < version(minimum)
-
-    if sys.platform == "darwin" and chromeNeedsNewerMacOS():
-        print(f"The installed Google Chrome needs a newer version of macOS than {platform.mac_ver()[0]}. Opening in default browser...")
-        openInDefaultBrowser()
-        return
-
-    try:
-        eel.start('index.html', mode = "chrome", app_mode = True, block = False, port=port, cmdline_args=["--incognito", f"--app={start_url}"])
-    except EnvironmentError:
-        print("Chrome/Chromium could not be found. Opening in default browser...")
+    browser = appBrowser.find()
+    if browser:
+        eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=appBrowser.command(browser, start_url))
+    else:
+        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be found. Opening in default browser...")
         openInDefaultBrowser()
 
 
