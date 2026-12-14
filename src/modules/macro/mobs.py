@@ -1083,14 +1083,20 @@ class MobMixin:
         self.saveTiming("tunnel_bear")
         self.reset()
 
-    def commandoChick(self):
-        # Needs a recorded walk from the cannon to the edge of the hideout's last stair
+    def commandoChickReady(self):
+        """On, 30 minutes since the last visit, and its recorded walk (cannon to the edge of the hideout's
+        last stair) exists. A missing walk is reported once and keeps the task from running."""
+        if not self.setdat.get("commando_chick", False):
+            return False
         walk = "../paths/boss/commando_chick"
         if not (os.path.isfile(walk + ".py") or os.path.exists(walk + ".workflow")):
-            self.logger.webhook("", "Commando Chick: paths/boss/commando_chick.py is missing, skipping", "red")
-            # Wait out the normal 30 minutes so the task isn't picked again straight away
-            self.saveTiming("commando_chick")
-            return
+            if not self.commandoWalkWarned:
+                self.commandoWalkWarned = True
+                self.logger.webhook("", "Commando Chick: paths/boss/commando_chick.py is missing, so it won't run", "red")
+            return False
+        return self.hasRespawned("commando_chick", 30*60)
+
+    def commandoChick(self):
         try:
             maxFightTime = max(1, float(self.setdat.get("commando_chick_max_kill_time", 15))) * 60
         except (TypeError, ValueError):

@@ -203,8 +203,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Selected planters a drop could not find in the inventory, left out of drops until the macro restarts
     missingDropPlanters = set()
     bossCooldowns = {"coconut_crab": 36*60*60, "king_beetle": 24*60*60,
-                     "tunnel_bear": 48*60*60, "stump_snail": 96*60*60,
-                     "commando_chick": 30*60}
+                     "tunnel_bear": 48*60*60, "stump_snail": 96*60*60}
     
     taskCompleted = True
     questCache = {}
@@ -1015,7 +1014,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif mob == "stump_snail" and macro.stumpSnailHeld():
                     continue
-                elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=mob != "commando_chick"):
+                elif mob == "commando_chick":
+                    if macro.commandoChickReady():
+                        return True
+                elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                     return True
             elif task.startswith("collect_") and mode != "bug":
                 item = task[8:]
@@ -1300,7 +1302,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     continue
 
                 if mob == "commando_chick":
-                    if macro.setdat["commando_chick"] and macro.hasRespawned(mob, bossCooldowns[mob]):
+                    if macro.commandoChickReady():
                         runTask(macro.commandoChick)
                         executedTasks.add(taskId)
                     continue
@@ -1527,7 +1529,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Commando Chick respawns 30 minutes after a capture
                 if mob == "commando_chick":
-                    if macro.setdat["commando_chick"] and macro.hasRespawned(mob, bossCooldowns[mob]):
+                    if macro.commandoChickReady():
                         runTask(macro.commandoChick)
                         executedTasks.add(taskId)
                         return True

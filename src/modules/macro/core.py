@@ -192,6 +192,7 @@ class macro(
         self.lastSproutBeanLimitLog = 0
 
         self.isGathering = False
+        self.commandoWalkWarned = False #the missing Commando Chick walk was reported this run
         # The quest menu can stay open between a scan and the work it chose. The step counts
         # scroll notches from the top, and each giver's step is where its quest was last seen.
         self.questMenuOpen = False
