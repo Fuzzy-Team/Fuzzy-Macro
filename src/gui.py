@@ -1612,7 +1612,7 @@ def closeWindow():
         eel.closeWindow()
         eel.sleep(0.5)
     except Exception:
-        pass
+        pass  # the window is already gone or never connected, so there is nothing to close
 
 # Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
@@ -1701,10 +1701,12 @@ def launch():
         webbrowser.open(start_url, new=2)
 
     browser = appBrowser.find()
-    if browser:
+    try:
+        if not browser:
+            raise EnvironmentError("no browser found")
         eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=appBrowser.command(browser, start_url))
-    else:
-        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be found. Opening in default browser...")
+    except EnvironmentError:
+        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
         openInDefaultBrowser()
 
 
