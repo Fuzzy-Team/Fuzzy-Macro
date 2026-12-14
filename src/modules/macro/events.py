@@ -249,7 +249,6 @@ class EventDetectionMixin:
         for _ in range(4):
             self.keyboard.press("pagedown")
         if isNight:
-            self.nightConfirmedAt = self.nightEndsAt
             self.logger.webhook("", "Confirmed night", "dark brown", "screen")
         else:
             self.logger.webhook("", "Not night, skipping the night tasks", "dark brown", "screen")

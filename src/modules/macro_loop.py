@@ -505,10 +505,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.closeQuestMenu()
                 macro.stingerHunt()
                 taskCompleted = True
-            if not is_stopped() and macro.fireflySweepDue():
-                macro.closeQuestMenu()
-                macro.fireflySweep()
-                taskCompleted = True
             if not is_stopped() and (
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("mondo_buff")
@@ -1558,6 +1554,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Check if this field is enabled in gather tab
                 entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                fireflyField = macro.fireflyField(fieldName) if entries and not is_field_alt(macro.setdat) else None
+                if fireflyField:
+                    macro.logger.webhook("Fireflies", f"Night: gathering in {fireflyField.title()} instead of {fieldName.title()}", "purple")
+                    entries = gather_entries(macro.setdat, macro.fieldSettings, fireflyField)
+                    executedTasks.add(f"gather_{fireflyField.replace(' ', '_')}")
                 if entries:
                     # A field alt gathers in the main's field while the main has one, using that field's settings.
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None

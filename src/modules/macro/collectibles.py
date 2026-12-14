@@ -7,6 +7,7 @@ import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.gather_session import gather_entries
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
@@ -31,42 +32,17 @@ fieldBoosterCandidateFields = {
 }
 
 
-#fields fireflies land in, nearest first by the time each cannon route takes to land (spider is shortest, pineapple longest)
-FIREFLY_FIELDS = ("spider", "strawberry", "cactus", "bamboo", "rose", "pineapple")
-FIREFLY_GATHER_MINUTES = 0.5
+#fields fireflies land in at night, leaving Moon Charms for whoever touches them
+FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
 
 
 class CollectiblesMixin:
-    def fireflySweepDue(self):
-        """Fireflies sweep is on, the mode runs it and tonight's has not run. Night is only known from detection, so it stops at nightEndsAt."""
-        mode = self.setdat.get("macro_mode", "normal")
-        return bool(self.setdat.get("fireflies_sweep", False) and mode not in ("quest", "alt", "vic", "night")
-                    and settingsManager.modeRunsTask(mode, "fireflies_sweep")
-                    and self.nightEndsAt and time.time() < self.nightEndsAt and self.fireflyNight != self.nightEndsAt)
-
-    def fireflySweep(self):
-        """Gather briefly in the fields fireflies can land in, to touch them and collect their Moon Charms,
-        until the night ends. Runs once a night. A night only fits two or three fields, so each night
-        starts at the first field the last one didn't reach."""
-        night = self.nightEndsAt
-        self.fireflyNight = night
-        if self.nightConfirmedAt != night and not self.confirmNight():
-            return False
-        order = FIREFLY_FIELDS[self.fireflyStart:] + FIREFLY_FIELDS[:self.fireflyStart]
-        visited = []
-        for field in order:
-            if is_stopped() or time.time() >= night:
-                break
-            self.gather(field, {
-                "mins": FIREFLY_GATHER_MINUTES, "return": "reset", "infinite_gather": False, "plant_sprout": False,
-                "skip_travel": False, "goo": False, "honey_wreath_return": False,
-            })
-            visited.append(field.title())
-        self.fireflyStart = (self.fireflyStart + len(visited)) % len(FIREFLY_FIELDS)
-        if is_stopped():
-            return False
-        self.logger.webhook("Fireflies", f"Swept {', '.join(visited) or 'no fields'} for Moon Charms", "purple")
-        return True
+    def fireflyField(self, field):
+        """With Fireflies on and night detected, the first firefly field in the gather list to gather in
+        instead of `field`. None when `field` already is one, or the list has none."""
+        if not (self.setdat.get("fireflies", False) and self.night) or field in FIREFLY_FIELDS:
+            return None
+        return next((name for name, _ in gather_entries(self.setdat, self.fieldSettings) if name in FIREFLY_FIELDS), None)
 
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
