@@ -306,7 +306,7 @@ class MobMixin:
             timeout = 40
 
         # The bar can flicker for a frame, so health has to stay at the retreat line for a few reads in a row.
-        retreatAt = min(max(float(self.setdat.get("bug_run_retreat_health", 30) or 0), 0), 50) / 100
+        retreatAt = min(max(float(self.setdat.get("bug_run_retreat_health", 0) or 0), 0), 50) / 100
         lowReads = 0
         while self.mobRunStatus == "attacking" and not is_stopped():
             if wait_while_paused():
