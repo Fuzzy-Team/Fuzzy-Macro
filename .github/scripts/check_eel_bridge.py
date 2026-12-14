@@ -29,8 +29,13 @@ pyExposed, pyCalls, scanned = set(), {}, None
 for path in SRC.rglob("*.py"):
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if any(isEel(d, "expose") or (isinstance(d, ast.Call) and isEel(d.func, "expose")) for d in node.decorator_list):
-                pyExposed.add(node.name)
+            for d in node.decorator_list:
+                if isEel(d, "expose"):
+                    pyExposed.add(node.name)
+                elif isinstance(d, ast.Call) and isEel(d.func, "expose"):
+                    # @eel.expose("name") registers the function under that name
+                    alias = d.args[0] if d.args else None
+                    pyExposed.add(alias.value if isinstance(alias, ast.Constant) else node.name)
         elif isinstance(node, ast.Call) and isEel(node.func):
             if node.func.attr == "expose" and node.args:
                 alias = node.args[1] if len(node.args) > 1 else None
@@ -46,7 +51,13 @@ for path in SRC.rglob("*.py"):
 if scanned is None:
     sys.exit("could not find eel.init(..., allowed_extensions=[...]) with a literal list in src")
 
-webFiles = {p: p.read_text(encoding="utf-8") for p in WEBAPP.rglob("*") if p.suffix in (".js", ".html") and p.name != "jquery.js"}
+
+def activeLines(text):
+    """Web file text without whole-line // comments, so commented-out calls don't count."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+
+
+webFiles = {p: activeLines(p.read_text(encoding="utf-8")) for p in WEBAPP.rglob("*") if p.suffix in (".js", ".html") and p.name != "jquery.js"}
 jsExposed, errors = set(), []
 for path, text in webFiles.items():
     names = {alias or target.split(".")[-1] for target, alias in JS_EXPOSE.findall(text)}
