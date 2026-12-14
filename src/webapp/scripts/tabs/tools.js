@@ -1299,9 +1299,12 @@ async function refreshAlarmStatus() {
 
 // Also runs when the profile changes, since each profile has its own alarms.
 async function restoreAlarms() {
-  if (!document.getElementById("alarm-rows")) return;
+  const rows = document.getElementById("alarm-rows");
+  if (!rows) return;
   const request = ++alarmRestoreId;
   alarmsLoaded = false;
+  // The rows can't be edited while the read is pending, so no edit is lost when it replaces the list.
+  rows.inert = true;
   alarmRestoring = true;
   let saved;
   try {
@@ -1310,7 +1313,7 @@ async function restoreAlarms() {
     console.error("Failed to load alarms:", error);
     if (request === alarmRestoreId) {
       alarmRestoring = false;
-      document.getElementById("alarm-rows").textContent = "Could not load this profile's alarms. Trying again.";
+      rows.textContent = "Could not load this profile's alarms. Trying again.";
     }
     return;
   }
@@ -1322,6 +1325,7 @@ async function restoreAlarms() {
   );
   alarmsLoaded = true;
   renderAlarmRows();
+  rows.inert = false;
 }
 
 function initializeAlarms() {
