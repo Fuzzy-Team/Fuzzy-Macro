@@ -19,7 +19,7 @@ from modules.macro.game_data import (
     startLocationDimensions,
     windShrineDonationItems,
 )
-from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen
+from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen, locateTransparentImagesOnScreen
 from modules.screen.screenshot import mssScreenshot
 
 
@@ -1046,6 +1046,41 @@ class CollectiblesMixin:
         self.closeBlenderGUI()
         return True
 
+    def stickerOnKeepList(self):
+        """After a sticker is clicked, read its "Add X Sticker?" question. Returns the kept name it names, or "unreadable question" when no question text is read, so anything unclear is answered No. Empty means it may be stacked. An empty keep list skips the check."""
+        if not str(self.setdat.get("sticker_stack_keep", "")).strip():
+            return ""
+        w = self.robloxWindow
+        text = ""
+        for _ in range(3):
+            time.sleep(0.5)
+            screen = mssScreenshot(w.mx+w.mw//2-290, w.my+w.mh//2-180, 580, 360)
+            text = re.sub(r"[^a-z]", "", ''.join([x[1][0] for x in ocr.ocrRead(screen)]).lower())
+            if "sticker" in text or "stack" in text:
+                break
+        else:
+            return "unreadable question"
+        for name in str(self.setdat.get("sticker_stack_keep", "")).split(","):
+            letters = re.sub(r"[^a-z]", "", name.lower())
+            if len(letters) >= 4 and letters in text:
+                return name.strip()
+        return ""
+
+    def clickStickerNo(self):
+        noImg = self.adjustImage("./images/menu", "no")
+        w = self.robloxWindow
+        res = locateImageOnScreen(noImg, w.mx+w.mw/2-300, w.my+w.mh*0.35, 650, w.mh*0.4, 0.8)
+        if not res:
+            return False
+        x, y = [j//w.multi for j in res[1]]
+        mouse.moveTo(w.mx+w.mw/2-300+x, w.my+w.mh*0.35+y)
+        time.sleep(0.1)
+        mouse.moveBy(1,1)
+        time.sleep(0.1)
+        mouse.click()
+        time.sleep(0.5)
+        return True
+
     def claimStickerStack(self):
         time.sleep(1)
         if is_stopped():
@@ -1080,11 +1115,12 @@ class CollectiblesMixin:
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
             hiveSticker = self.adjustImage("images/sticker_stack", "hivesticker")
-            stickerLoc = locateTransparentImageOnScreen(regularSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if self.setdat["hive_skin"] and stickerLoc is None: #cant find regular sticker, use hive skin
-                stickerLoc = locateTransparentImageOnScreen(hiveSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if stickerLoc: #found a available sticker
-                xr, yr = [j//self.robloxWindow.multi for j in stickerLoc[1]]
+            stickers = locateTransparentImagesOnScreen(regularSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
+            if self.setdat["hive_skin"] and not stickers: #cant find regular sticker, use hive skin
+                stickers = locateTransparentImagesOnScreen(hiveSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
+            keptReason = ""
+            for _, stickerLoc in stickers[:8]: #best match first; a sticker on the keep list is answered No and the next one is tried
+                xr, yr = [j//self.robloxWindow.multi for j in stickerLoc]
 
                 if is_stopped():
                     return False
@@ -1093,11 +1129,19 @@ class CollectiblesMixin:
                 mouse.moveBy(3,-3)
                 time.sleep(0.2)
                 mouse.click()
-                stickerUsed = True
-            elif not "/" in self.setdat["sticker_stack_item"]:
+                kept = self.stickerOnKeepList()
+                if not kept:
+                    stickerUsed = True
+                    break
+                keptReason = kept
+                self.logger.webhook("", f"Sticker Stack: answered No ({kept})", "orange", "screen")
+                if not self.clickStickerNo():
+                    self.keyboard.press("e")
+                    return False
+            if not stickerUsed and not "/" in self.setdat["sticker_stack_item"]:
                 if is_stopped():
                     return False
-                self.logger.webhook("", "No Stickers left to stack, Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
+                self.logger.webhook("", "No Stickers left to stack" + (f" except the ones you keep ({keptReason})" if keptReason else "") + ", Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
                 self.updateGUI.value = 1
                 self.setdat["sticker_stack"] = False
                 settingsManager.saveProfileSetting("sticker_stack", False)
