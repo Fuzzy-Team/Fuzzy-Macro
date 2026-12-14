@@ -12,6 +12,8 @@ jobs:
   compile:
     name: Compile (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    # setup-python has no 3.9 build for current Ubuntu runners; the official image still does
+    container: python:${{ matrix.python }}-slim
     strategy:
       fail-fast: false
       matrix:
@@ -19,9 +21,6 @@ jobs:
         python: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
       # path and settings files run through exec, so a syntax error there only shows up mid-run
       - run: python -W error::SyntaxWarning -m compileall -q src paths settings
 
