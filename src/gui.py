@@ -136,12 +136,12 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
     except Exception:
         pass
 
@@ -183,12 +183,12 @@ def _handle_ssa_roller_event(event_name, payload=None):
                 f"Roll {rolls} matches. Approve to stop here and keep this result open, or deny to keep rolling.\n"
                 f"{payload['text']}\n"
                 "Use the buttons, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
-                "purple", image_path=payload["image"],
+                "purple", image_path=payload["image"], route_category="default",  # OCR text must not pick the channel
             )
         else:
             roll_text = f"Roll {rolls}. {payload['honey_spent_b']}b honey spent." if rolls else "The result that was open when the tool started."
             roll_text += f"\n\n{payload['text']}"
-            _send_tool_webhook("SSA Roller", roll_text, "light blue", image_path=payload["image"])
+            _send_tool_webhook("SSA Roller", roll_text, "light blue", image_path=payload["image"], route_category="default")
     elif event_name == "finished":
         result = payload.get("result", "")
         if result == "success":
