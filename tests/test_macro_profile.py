@@ -1,0 +1,57 @@
+from hypothesis import given, strategies as st
+
+from modules.misc import settingsManager
+from modules.misc.macro_profile import MacroProfileStore, _parse_setting
+
+
+@given(st.sampled_from(["quest", "Midnight", "x y"]))
+def test_wrapped_dropdown_value_is_unwrapped(value):
+    """An old GUI bug saved dropdowns as {'source':..., 'value':...}; they loaded as a dict."""
+    raw = repr({"source": "generalsettings.txt", "value": value})
+    parsed, invalid = _parse_setting(raw, "")
+    assert parsed == value
+    assert not invalid
+
+
+def _store(profile_defaults=None, field_defaults=None):
+    return MacroProfileStore("/nonexistent-profiles-dir",
+                             profile_defaults if profile_defaults is not None else settingsManager.getDefaultProfileSettings(),
+                             settingsManager.getDefaultGeneralSettings(),
+                             field_defaults if field_defaults is not None else settingsManager.loadDefaultFields(),
+                             field_normalizer=settingsManager.normalizeFieldSettings)
+
+
+@given(st.sampled_from(["missing", "none", "int", "list"]))
+def test_missing_field_numbers_are_normalized(kind):
+    """A field missing from a profile was copied from string defaults without normalizing, so mins/backpack stayed strings."""
+    defaults = settingsManager.loadDefaultFields()
+    name = next(iter(defaults))
+    defaults[name]["mins"] = "13"
+    defaults[name]["backpack"] = "95"
+    fields = {} if kind == "missing" else {name: {"none": None, "int": 5, "list": []}[kind]}
+    out, _ = _store(field_defaults=defaults)._normalize_fields(fields)
+    assert isinstance(out[name]["mins"], int) and isinstance(out[name]["backpack"], int)
+
+
+TASKS = ["planters", "a", "b", "c", "d", "e", "f"]
+
+
+@given(st.permutations(TASKS), st.data())
+def test_priority_migration_adds_missing_defaults_and_keeps_order(default_order, data):
+    """New default task ids missing from a saved priority order must be added without moving existing entries."""
+    saved = data.draw(st.lists(st.sampled_from(TASKS + ["custom"]), unique=True))
+    store = _store(profile_defaults={"task_priority_order": list(default_order)})
+    profile = {"task_priority_order": list(saved)}
+    store._migrate_priority_tasks(profile, {}, {})
+    result = profile["task_priority_order"]
+    assert set(default_order) <= set(result)
+    assert len(result) == len(set(result))
+    assert [t for t in result if t in saved] == saved  # existing entries keep their order
+
+
+@given(st.one_of(st.none(), st.text(), st.integers()))
+def test_priority_migration_ignores_non_list_order(value):
+    """A priority order that is not a list is left alone by the migration."""
+    profile = {"task_priority_order": value}
+    changed, _ = _store(profile_defaults={"task_priority_order": ["a", "b"]})._migrate_priority_tasks(profile, {}, {})
+    assert profile["task_priority_order"] == value and not changed

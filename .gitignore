@@ -42,3 +42,5 @@ generate_theme_reports.py
 
 # user patterns; seeded from settings/defaults/patterns at startup
 settings/patterns/
+.hypothesis/
+.pytest_cache/
