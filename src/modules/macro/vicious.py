@@ -206,20 +206,20 @@ class ViciousMixin:
             self.logger.webhook("Vic Hop", f"Lost the fight, waiting {int(self.vicBackoffUntil - time.time())}s before the next hop", "orange", "screen")
             if not waitUntil(self.vicBackoffUntil):
                 return False
-        now = datetime.now()
-        night = (now - timedelta(hours=12)).strftime("%Y-%m-%d")
-        if self.vicHops[0] != night:
-            self.vicHops = (night, 0)
+        def nightKey():
+            return (datetime.now() - timedelta(hours=12)).strftime("%Y-%m-%d")
+        if self.vicHops[0] != nightKey():
+            self.vicHops = (nightKey(), 0)
         limit = int(self.setdat.get("vic_hop_per_night", 0) or 0)
         if limit and self.vicHops[1] >= limit:
+            now = datetime.now()
             noon = now.replace(hour=12, minute=0, second=0, microsecond=0)
             if noon <= now:
                 noon += timedelta(days=1)
-            self.logger.webhook("Vic Hop", f"Used all {limit} hops for tonight, waiting until noon", "orange", "screen")
+            self.logger.webhook("Vic Hop", f"Used all {limit} night servers for tonight, waiting until noon", "orange", "screen")
             if not waitUntil(time.time() + (noon - now).total_seconds()):
                 return False
-            self.vicHops = ("", 0)
-        self.vicHops = (self.vicHops[0] or night, self.vicHops[1] + 1)
+            self.vicHops = (nightKey(), 0)
         return True
 
     def viciousSearchRoute(self):
@@ -576,6 +576,8 @@ class ViciousMixin:
             return
         if not self.rejoin(rejoinMsg="Vic Hop", usePrivateServer=False, nightOnly=True):
             return
+        #only night servers count toward the budget; daytime ones are left straight away
+        self.vicHops = (self.vicHops[0], self.vicHops[1] + 1)
         self.vicServerStart = time.time()
         if self.checkPauseAndWait():
             return

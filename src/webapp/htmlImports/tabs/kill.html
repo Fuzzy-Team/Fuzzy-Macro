@@ -147,7 +147,7 @@
         {
           id: "vic_hop_per_night",
           title: "Vic Hop: Servers Per Night",
-          desc: "Vic Hop Mode joins at most this many servers between noon and noon, then waits until noon. 0 has no limit",
+          desc: "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit",
           type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
         },
         {
