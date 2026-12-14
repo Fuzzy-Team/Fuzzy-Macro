@@ -6,6 +6,9 @@ keeps each display's newest frame in memory, so grab() is a copy out of it (micr
 The macro process calls start() once it is running. Until then, and whenever the stream can't
 serve a region (older macOS, ScreenCaptureKit not installed, a region that isn't on one display,
 the stream stopping), grab() returns None and the caller takes an mss screenshot instead.
+
+The stream leaves out notification banners, so captures (and the screenshots sent to webhooks)
+show the game behind them.
 """
 import sys
 import threading
@@ -13,6 +16,9 @@ import threading
 _lock = threading.Lock()
 _enabled = False
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
+_hiddenApps = []  # SCRunningApplications the streams leave out
+# Apps whose windows the streams leave out: macOS notification banners.
+HIDDEN_BUNDLE_IDS = {"com.apple.notificationcenterui"}
 _streams = {}  # display id -> _Stream, or None once it failed for this process
 
 
@@ -82,6 +88,7 @@ def _wait(start):
 
 
 def _queryDisplays():
+    global _hiddenApps
     import objc
     import Quartz
     import ScreenCaptureKit
@@ -89,6 +96,7 @@ def _queryDisplays():
         content, error = _wait(ScreenCaptureKit.SCShareableContent.getShareableContentWithCompletionHandler_)
         if content is None:
             raise RuntimeError(error)
+        _hiddenApps = [app for app in content.applications() if app.bundleIdentifier() in HIDDEN_BUNDLE_IDS]
         displays = []
         for display in content.displays():
             bounds = Quartz.CGDisplayBounds(display.displayID())
@@ -161,7 +169,8 @@ class _Stream:
         config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 60))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
-        contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingWindows_(display, [])
+        contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
+            display, _hiddenApps, [])
         self.output = _output_class().alloc().init()
         self.output.owner = self
         self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, self.output)
