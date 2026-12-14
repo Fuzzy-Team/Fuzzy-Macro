@@ -463,6 +463,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     freshQuestReads.clear()
                     questWatchContext = None
                     return None
+            # No task has asked for an answer yet, so a Yes/No box or a shop pop-up here is a stray one
+            macro.clearBlockingPopups()
             #execute the task
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()

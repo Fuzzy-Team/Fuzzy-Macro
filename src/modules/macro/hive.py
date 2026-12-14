@@ -438,18 +438,8 @@ class HiveMixin:
                 time.sleep(0.2)
                 mouse.click()
 
-            noImg = self.adjustImage("./images/menu", "no") #yes/no popup
-            x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
-            y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
-            res = locateImageOnScreen(noImg, x, y, 650, h, 0.8)
+            self.clickNo() #yes/no popup
             print(f"checked yes/no popup: {time.time()-st}")
-            if res:
-                x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
-                mouse.moveTo(x+x2, y+y2)
-                time.sleep(0.08)
-                mouse.moveBy(1,1)
-                time.sleep(0.1)
-                mouse.click()
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
