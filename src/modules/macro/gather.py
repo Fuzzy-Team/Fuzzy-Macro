@@ -917,6 +917,12 @@ class GatherMixin:
                     self.logger.webhook("Gathering: interrupted","Stinger Hunt","orange")
                     self.reset(convert=False)
                     break
+                elif self.fireflySweepDue():
+                    #the sweep runs from main once this gather ends, while the night lasts
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted","Fireflies","orange")
+                    self.reset(convert=False)
+                    break
                 elif (
                     self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
                     and self.setdat["mondo_buff"]

@@ -162,6 +162,7 @@ class macro(
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.nightConfirmedAt = 0 #nightEndsAt of the night confirmNight last confirmed
         self.fireflyNight = 0 #nightEndsAt of the night the fireflies were last swept
+        self.fireflyStart = 0 #index in FIREFLY_FIELDS the next sweep starts at
         self.location = "spawn"
 
         self.planterCooldowns = {}
