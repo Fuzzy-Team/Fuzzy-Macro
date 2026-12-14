@@ -53,8 +53,8 @@ def stop():
     for stream in streams:
         try:
             stream.stream.stopCaptureWithCompletionHandler_(None)
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"[screen stream] Could not stop a stream: {error}")
     if streams:
         # Let ScreenCaptureKit finish tearing down on its own queues before Python does.
         time.sleep(0.3)
