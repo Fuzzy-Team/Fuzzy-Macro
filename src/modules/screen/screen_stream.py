@@ -10,8 +10,10 @@ the stream stopping), grab() returns None and the caller takes an mss screenshot
 The stream leaves out notification banners, so captures (and the screenshots sent to webhooks)
 show the game behind them.
 """
+import atexit
 import sys
 import threading
+import time
 
 _lock = threading.Lock()
 _enabled = False
@@ -34,8 +36,28 @@ def start():
             except Exception as error:
                 print(f"[screen stream] ScreenCaptureKit is unavailable, using mss: {error}")
                 _displays = []
+        if _displays and not _enabled:
+            atexit.register(stop)
         _enabled = bool(_displays)
         return _enabled
+
+
+def stop():
+    """Stop every stream. Runs at exit: a stream still delivering frames while Python shuts down
+    calls back into a dead interpreter and crashes the process."""
+    global _enabled
+    with _lock:
+        _enabled = False
+        streams = [stream for stream in _streams.values() if stream is not None]
+        _streams.clear()
+    for stream in streams:
+        try:
+            stream.stream.stopCaptureWithCompletionHandler_(None)
+        except Exception:
+            pass
+    if streams:
+        # Let ScreenCaptureKit finish tearing down on its own queues before Python does.
+        time.sleep(0.3)
 
 
 def grab(x, y, w, h):
