@@ -181,11 +181,13 @@ def _handle_ssa_roller_event(event_name, payload=None):
             _send_tool_webhook(
                 "SSA Roller Review",  # the Discord bot adds buttons to messages with this title
                 f"Roll {rolls} matches. Approve to stop here and keep this result open, or deny to keep rolling.\n"
+                f"{payload['text']}\n"
                 "Use the buttons, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
                 "purple", image_path=payload["image"],
             )
         else:
             roll_text = f"Roll {rolls}. {payload['honey_spent_b']}b honey spent." if rolls else "The result that was open when the tool started."
+            roll_text += f"\n\n{payload['text']}"
             _send_tool_webhook("SSA Roller", roll_text, "light blue", image_path=payload["image"])
     elif event_name == "finished":
         result = payload.get("result", "")
