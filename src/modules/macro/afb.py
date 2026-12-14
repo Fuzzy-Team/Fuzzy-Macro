@@ -513,6 +513,7 @@ class AFBMixin:
 
                             if boostedField is not None:
                                 self.logger.webhook("", f"Boosted Field: {boostedField}", "bright green", "blue")
+                                self.fieldBoost = (boostedField, time.time())
                                 returnVal = targetFields
                                 self.keyboard.press("pagedown")
                                 for _ in range(3):
@@ -531,6 +532,7 @@ class AFBMixin:
 
                         if targetBoostedFields:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(targetBoostedFields)}", "blue")
+                            self.fieldBoost = (targetBoostedFields[0], time.time())
                             returnVal = targetFields
                             self.keyboard.press("pagedown")
                             for _ in range(3):

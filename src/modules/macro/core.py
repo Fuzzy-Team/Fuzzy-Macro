@@ -143,7 +143,7 @@ class macro(
         )
         self.mainBoost = None #(field, time) the main last sent the field alts to
         self.mainBoostEndSent = None
-        self.fieldBoost = None #(field, time) of the last field boost this macro collected
+        self.fieldBoost = None #(field, time) of the last field boost from a booster or Auto Field Boost
         self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
         self._fieldBoosterGlitterGeneration = 0
         self._fieldBoosterGlitterLock = threading.Lock()
