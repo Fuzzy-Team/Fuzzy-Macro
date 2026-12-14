@@ -779,7 +779,9 @@ class RejoinMixin:
             if not newHiveNumber:
                 if reason == "stopped":
                     return self._finish_rejoin(False)
-                self.hiveClaimMisses += 1
+                #Vic Hop's night-only public hops often land in full servers, so only other joins count as misses
+                if not nightOnly:
+                    self.hiveClaimMisses += 1
                 self.logger.webhook("", f"Failed to claim hive ({reason}); retrying rejoin", "orange", "screen")
                 if self.hiveClaimMisses >= HIVE_CLAIM_MISS_LIMIT:
                     # Retrying forever hammers the servers and hides a real problem (full server, wrong
