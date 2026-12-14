@@ -119,11 +119,14 @@ def _output_class():
             def stream_didOutputSampleBuffer_ofType_(self, stream, sample, kind):
                 if kind != ScreenCaptureKit.SCStreamOutputTypeScreen:
                     return
-                # Idle frames (nothing on screen changed) carry no image; keep the last one.
+                # Idle frames (nothing on screen changed) carry no image, so the last one still holds.
+                # Any other status (a blank or suspended display) means it no longer shows the screen.
                 attachments = CoreMedia.CMSampleBufferGetSampleAttachmentsArray(sample, False)
                 if attachments:
                     status = attachments[0].get(ScreenCaptureKit.SCStreamFrameInfoStatus)
                     if status is not None and int(status) != ScreenCaptureKit.SCFrameStatusComplete:
+                        if int(status) != ScreenCaptureKit.SCFrameStatusIdle:
+                            self.owner.latest = None
                         return
                 buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample)
                 if buffer is not None:
@@ -176,6 +179,8 @@ class _Stream:
         import numpy as np
         import Quartz
         buffer = self.latest
+        if buffer is None:
+            return None
         if Quartz.CVPixelBufferGetWidth(buffer) != self.width or Quartz.CVPixelBufferGetHeight(buffer) != self.height:
             # The display mode changed under the stream.
             self.failed = True
