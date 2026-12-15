@@ -1,0 +1,44 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    # setup-python has no 3.9 build for current Ubuntu runners; the official image still does
+    container: python:${{ matrix.python }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest and newest Python the macro supports
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      # path and settings files run through exec, so a syntax error there only shows up mid-run
+      - run: python -W error::SyntaxWarning -m compileall -q src paths settings
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.8.4
+      # bugs only, no style rules. paths and settings are skipped: they use names the macro injects at runtime
+      - name: Ruff
+        run: ruff check --select F,E9,FA102 --target-version py39 --output-format github src .github/scripts
+      - name: Web UI and Python eel calls match
+        run: python .github/scripts/check_eel_bridge.py
+      - name: Web UI scripts parse
+        run: find src/webapp -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Shellcheck
+        run: shellcheck -S warning run_macro.command install_dependencies.command

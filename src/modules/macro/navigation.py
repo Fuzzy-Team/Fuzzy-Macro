@@ -2,7 +2,8 @@ import os
 import sys
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+# path files run by runPath use time and sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
     HIVE_HUB_PLACE_ID,

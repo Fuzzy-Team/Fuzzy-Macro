@@ -18,7 +18,6 @@ import ast
 import json
 import time
 import threading
-import platform
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
