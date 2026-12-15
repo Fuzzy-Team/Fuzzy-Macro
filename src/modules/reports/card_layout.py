@@ -211,7 +211,8 @@ class CardLayoutMixin:
             return labels, f"{labels[0]} - {labels[-1]}", f"{base:%B} {base.day}, {base.year}"
         sessionTime = max(0, sessionTime)
         # clock labels run from the saved session start, so a report regenerated later keeps its real times
-        end = datetime.fromtimestamp(startTime + sessionTime) if startTime else datetime.now()
+        # an estimated length could land on the wrong side of midnight, so without a stop time the date is the start's
+        end = datetime.fromtimestamp(startTime + (sessionTime if endKnown else 0)) if startTime else datetime.now()
         if not startTime or sessionTime < 3600 or not endKnown:
             # Short sessions, ones without a saved start, and ones whose length was estimated from
             # samples (no saved stop time) use elapsed time like the legacy layout.
