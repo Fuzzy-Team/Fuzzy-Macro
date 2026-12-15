@@ -12,7 +12,7 @@ requests
 pynput
 psutil
 discord.py
-aiohttp==3.10.5
+aiohttp==3.14.4
 mss==9.0.1
 opencv-python-headless<4.11
 ocrmac
