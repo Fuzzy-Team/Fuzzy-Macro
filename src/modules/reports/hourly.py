@@ -545,6 +545,8 @@ class HourlyReport():
             self.loadHourlyReportData()
         except Exception as exc:
             print(f"Could not load previous report statistics: {exc}")
+        from modules.reports.interactive import archiveSession
+        archiveSession(self)
         from modules.reports.vicious import METRICS
         if self.sessionReportStats.get("vic_servers", 0):
             self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}

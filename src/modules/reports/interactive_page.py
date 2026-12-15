@@ -33,13 +33,13 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .bar .grow { flex: 1 1 12rem; min-width: 0; }
-.tabs, .tools { display: flex; gap: 4px; padding: 3px; background: var(--panel); border: 1px solid var(--outline); border-radius: 10px; }
-.tabs button, .tools button, .chip, .link {
+.tabs, .tools, .seg { display: flex; gap: 4px; padding: 3px; background: var(--panel); border: 1px solid var(--outline); border-radius: 10px; }
+.tabs button, .tools button, .seg button, .chip, .link {
   border: 0; background: transparent; border-radius: 7px; padding: 6px 14px; cursor: pointer; color: var(--dim);
   transition: background-color .15s, color .15s;
 }
-.tabs button:hover, .tools button:hover, .link:hover { background: var(--outline); color: var(--text); }
-.tabs button[aria-selected="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
+.tabs button:hover, .tools button:hover, .seg button:hover, .link:hover { background: var(--outline); color: var(--text); }
+.tabs button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
 .tools button { padding: 6px 11px; }
 .tools button[hidden] { display: none; }
 .status { color: var(--dim); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
@@ -88,6 +88,20 @@ canvas.mini { height: 70px; }
 .counts { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; }
 .counts dt { color: var(--dim); } .counts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--outline); }
+th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+thead th { font-weight: 600; color: var(--dim); padding: 0; }
+thead th button { width: 100%; border: 0; background: transparent; padding: 8px 10px; cursor: pointer; text-align: inherit; color: inherit; border-radius: 6px; }
+thead th button:hover { color: var(--text); background: var(--outline); }
+tbody th { font-weight: 500; text-align: left; }
+tr.live th, tr.live td { background: rgba(255, 255, 255, .03); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; background: var(--outline); }
+.tag { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gather); margin-left: 6px; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+select { background: var(--graph); color: var(--text); border: 1px solid var(--outline); border-radius: 7px; padding: 5px 8px; font: inherit; }
+.lg { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 12px; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 #tip {
   position: fixed; z-index: 10; pointer-events: none; min-width: 190px; max-width: 280px;
   background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px;
@@ -97,6 +111,9 @@ canvas.mini { height: 70px; }
 #tip .t { font-weight: 700; margin-bottom: 4px; }
 #tip .r { display: flex; justify-content: space-between; gap: 12px; }
 #tip .r span:first-child { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tip .c { margin-top: 4px; }
+#tip .c .n { color: var(--dim); }
+#tip .c .v { padding-left: 16px; }
 .empty { text-align: center; color: var(--dim); padding: 32px 16px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -108,6 +125,7 @@ canvas.mini { height: 70px; }
     <div class="tabs" role="tablist" aria-label="Report">
       <button type="button" role="tab" id="tab-hourly" data-kind="hourly" aria-selected="true">Hourly</button>
       <button type="button" role="tab" id="tab-session" data-kind="session" aria-selected="false">Session</button>
+      <button type="button" role="tab" id="tab-compare" data-kind="compare" aria-selected="false">Compare</button>
     </div>
     <div class="tools" role="group" aria-label="Zoom">
       <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
@@ -149,6 +167,35 @@ canvas.mini { height: 70px; }
       </aside>
     </div>
   </div>
+
+  <div id="compare" hidden>
+    <div class="col">
+      <section class="panel">
+        <header>
+          <h2>Past Reports</h2>
+          <div class="seg" role="group" aria-label="Report type">
+            <button type="button" id="scope-sessions" data-scope="sessions" aria-pressed="true">Sessions</button>
+            <button type="button" id="scope-hours" data-scope="hours" aria-pressed="false">Hours</button>
+          </div>
+        </header>
+        <p class="note" id="cmp-note" style="margin:0 0 10px;color:var(--dim)"></p>
+        <div class="tablewrap"><table id="cmp-table"></table></div>
+      </section>
+      <ul class="lg" id="cmp-legend" aria-label="Selected reports"></ul>
+      <section class="panel">
+        <header><h2>Honey per Second</h2><span class="note">Aligned by time since the start &middot; drag to zoom</span></header>
+        <canvas class="big" id="o-honey" tabindex="0" role="img" aria-label="Honey per second for the selected reports"></canvas>
+      </section>
+      <section class="panel">
+        <header><h2>Backpack</h2></header>
+        <canvas class="bp" id="o-bp" tabindex="0" role="img" aria-label="Backpack fill for the selected reports"></canvas>
+      </section>
+      <section class="panel">
+        <header><h2>Buff Uptime</h2><label>Buff <select id="cmp-buff"></select></label></header>
+        <canvas class="bp" id="o-buff" tabindex="0" role="img" aria-label="Buff uptime for the selected reports"></canvas>
+      </section>
+    </div>
+  </div>
 </div>
 <div id="tip" hidden></div>
 <div class="sr" id="live" aria-live="polite"></div>
@@ -161,17 +208,19 @@ const NF = new Intl.NumberFormat(undefined, { notation: "compact", maximumFracti
 const fmt = (n) => NF.format(n || 0);
 const pct = (n) => Math.round(n) + "%";
 
-let DATA = null, kind = location.hash === "#session" ? "session" : "hourly";
+const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[location.hash] || "hourly";
+let DATA = null, kind = kindFromHash();
 let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "";
 let hidden = new Set();
 try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
 const saveHidden = () => { try { localStorage.setItem("fuzzyReportHidden", JSON.stringify([...hidden])); } catch (e) {} };
 
-const rep = () => DATA && DATA.reports[kind];
+const rep = () => (DATA && kind !== "compare" ? DATA.reports[kind] : null);
 const C = () => DATA ? DATA.theme : {};
 
 /* ---------- time ---------- */
 function view() {
+  if (kind === "compare") return zoom || [0, Math.max(60, ...pickedEntries().map((e) => e.to))];
   const r = rep();
   let a = r.from, b = r.to;
   if (b - a < 60) b = a + 60;
@@ -194,10 +243,11 @@ function clock(epoch, seconds) {
 }
 function axisLabel(t, span) {
   const r = rep();
-  return r.clock ? clock(r.origin + t, span < 600) : fmtDur(t);
+  return r && r.clock ? clock(r.origin + t, span < 600) : fmtDur(t);
 }
 function tipTime(t) {
   const r = rep();
+  if (!r) return fmtDur(t) + " in";
   return r.clock ? clock(r.origin + t, true) : fmtDur(t) + " in · " + clock(r.origin + t, false);
 }
 function at(t0, step, arr, t) {
@@ -208,7 +258,7 @@ function at(t0, step, arr, t) {
 }
 
 /* ---------- buff helpers ---------- */
-const buffAt = (row, s, t) => at(rep().buffs.t0, rep().buffs.step, s.data, t);
+const buffAt = (row, s, t, grid) => { const b = grid || rep().buffs; return at(b.t0, b.step, s.data, t); };
 function activeAt(row, idx) {
   return row.series.some((s) => (s.data[idx] || 0) > 0);
 }
@@ -225,10 +275,10 @@ function buffStats(row) {
   }
   return { up: n ? on / n * 100 : 0, gup: gn ? gon / gn * 100 : null, n };
 }
-function buffText(row, t) {
+function buffText(row, t, grid) {
   const parts = [];
   for (const s of row.series) {
-    const v = buffAt(row, s, t);
+    const v = buffAt(row, s, t, grid);
     if (!v) continue;
     const label = row.binary ? "On" : "×" + v;
     parts.push(s.name ? s.name.split(" ")[0] + " " + label : label);
@@ -282,16 +332,31 @@ function drawChart(ch) {
   g.fillStyle = th.dim; g.strokeStyle = th.grid; g.lineWidth = 1;
 
   let yMax = 1, ticks = [], sets = [];
-  if (ch.type === "honey") {
-    const hn = r.honey, rate = hn.total.map((v, i) => i ? Math.max(0, v - hn.total[i - 1]) / hn.step : 0);
-    ch.rate = rate;
-    for (let i = 0; i < rate.length; i++) { const t = hn.t0 + i * hn.step; if (t >= v0 - hn.step && t <= v1 + hn.step) yMax = Math.max(yMax, rate[i]); }
+  const honeySets = (list) => {
+    for (const x of list) {
+      const rate = rateOf(x.h);
+      for (let i = 0; i < rate.length; i++) { const t = x.h.t0 + i * x.h.step; if (t >= v0 - x.h.step && t <= v1 + x.h.step) yMax = Math.max(yMax, rate[i]); }
+      sets.push({ t0: x.h.t0, step: x.h.step, arr: rate, color: x.color, stepped: false });
+    }
     yMax *= 1.1;
     ticks = [0, .25, .5, .75, 1].map((f) => [f * yMax, fmt(f * yMax)]);
-    sets = [{ t0: hn.t0, step: hn.step, arr: rate, color: th.honey, stepped: false }];
-  } else if (ch.type === "bp") {
+  };
+  if (ch.type === "honey") honeySets([{ h: r.honey, color: th.honey }]);
+  else if (ch.type === "ohoney") honeySets(pickedEntries().map((e) => ({ h: e.honey, color: e.color })));
+  else if (ch.type === "bp") {
     yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
     sets = [{ t0: r.backpack.t0, step: r.backpack.step, arr: r.backpack.values, color: "grad", stepped: false }];
+  } else if (ch.type === "obp") {
+    yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
+    sets = pickedEntries().map((e) => ({ t0: e.backpack.t0, step: e.backpack.step, arr: e.backpack.values, color: e.color, stepped: false }));
+  } else if (ch.type === "obuff") {
+    for (const e of pickedEntries()) {
+      const row = e.buffs.rows.find((x) => x.key === cmp.buff);
+      if (!row) continue;
+      yMax = row.max;
+      sets.push({ t0: e.buffs.t0, step: e.buffs.step, arr: combine(row), color: e.color, stepped: true });
+    }
+    ticks = [[0, "0"], [yMax / 2, "\u00d7" + yMax / 2], [yMax, "\u00d7" + yMax]];
   } else {
     yMax = ch.row.max;
     sets = ch.row.series.map((s) => ({ t0: r.buffs.t0, step: r.buffs.step, arr: s.data, color: s.color, stepped: true }));
@@ -321,7 +386,7 @@ function drawChart(ch) {
     }
     for (const run of runs(s.t0, s.step, s.arr, X, Y, s.stepped, v0, v1)) {
       any = any || run.length > 1;
-      area(g, run, Y(0), color, ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
+      area(g, run, Y(0), color, ch.type[0] === "o" ? .1 : ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
     }
   }
   if (drag) {
@@ -360,7 +425,9 @@ function draw() {
   queued = true;
   requestAnimationFrame(() => {
     queued = false;
-    if (!DATA || !rep()) return;
+    if (!DATA) return;
+    if (kind === "compare") { ocharts.forEach(drawChart); updateReadouts(); return; }
+    if (!rep()) return;
     for (const ch of charts) if (!ch.card || !ch.card.hidden) drawChart(ch);
     drawDonut();
     updateReadouts();
@@ -369,12 +436,13 @@ function draw() {
 
 /* ---------- readouts ---------- */
 function updateReadouts() {
-  for (const ch of charts) {
+  for (const ch of kind === "compare" ? [] : charts) {
     if (!ch.card) continue;
     ch.val.textContent = hover !== null ? buffText(ch.row, hover) : "";
   }
   const tip = $("#tip");
   if (hover === null || drag) { tip.hidden = true; return; }
+  if (kind === "compare") { compareTip(tip); return; }
   const r = rep(), th = C(), rows = [];
   const hv = at(r.honey.t0, r.honey.step, r.honey.total, hover);
   const i = Math.round((hover - r.honey.t0) / r.honey.step);
@@ -477,12 +545,15 @@ function refreshSubs() {
 }
 function refresh() {
   if (!DATA) return;
-  const empty = !DATA.hasData;
-  $("#empty").hidden = !empty; $("#main").hidden = empty;
-  if (empty) return;
-  renderStatic(); buildBuffs(); refreshSubs();
-  $("#zreset").hidden = !zoom;
+  const comparing = kind === "compare";
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
+  $("#compare").hidden = !comparing;
+  $("#empty").hidden = comparing || DATA.hasData;
+  $("#main").hidden = comparing || !DATA.hasData;
+  $("#zreset").hidden = !zoom;
+  if (comparing) { renderCompare(); draw(); return; }
+  if (!DATA.hasData) return;
+  renderStatic(); buildBuffs(); refreshSubs();
   draw();
 }
 function applyTheme() {
@@ -506,9 +577,140 @@ async function load() {
     if (!res.ok) throw new Error(res.status);
     DATA = await res.json(); fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
+    if (kind === "compare") loadHistory();
   } catch (e) { failed = true; }
   setStatus();
 }
+
+/* ---------- compare ---------- */
+const MAX_PICKS = 5;
+const PALETTE = ["#f4ba1b", "#5ec8f2", "#c58bff", "#ff7a6b", "#7ee081"];
+const cmp = { scope: "sessions", list: { sessions: [], hours: [] }, picks: { sessions: null, hours: null }, cache: {}, sort: { key: "start", dir: -1 }, buff: "boost", pending: {} };
+const ocharts = [];
+const liveKey = () => (cmp.scope === "sessions" ? "session" : "hourly");
+const dateFmt = {};
+function dateLabel(epoch) {
+  dateFmt.f = dateFmt.f || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: DATA.timeFormat === 12 ? "h12" : "h23" });
+  return dateFmt.f.format(new Date(epoch * 1000));
+}
+function liveSummary() {
+  const r = DATA && DATA.hasData ? DATA.reports[liveKey()] : null;
+  if (!r) return null;
+  const duration = cmp.scope === "sessions" ? r.sessionTime : Math.max(0, (r.honey.total.length - 1) * r.honey.step);
+  return { id: "live-" + liveKey(), live: true, start: r.origin, duration, earned: r.earned,
+    perHour: cmp.scope === "sessions" ? r.perHour : (duration ? r.earned / (duration / 3600) : 0), counts: r.counts };
+}
+function summaries() {
+  const live = liveSummary();
+  return (live ? [live] : []).concat(cmp.list[cmp.scope]);
+}
+function entryFor(id) {
+  if (id.startsWith("live-")) return DATA && DATA.reports[id.slice(5)] || null;
+  return cmp.cache[id] || null;
+}
+function picks() {
+  // the first choice waits for the saved list so it can include the newest past reports
+  if (cmp.picks[cmp.scope] === null && cmp.loaded) cmp.picks[cmp.scope] = summaries().slice(0, 3).map((x) => x.id);
+  if (cmp.picks[cmp.scope] === null) return summaries().slice(0, 1).map((x) => x.id);
+  const known = new Set(summaries().map((x) => x.id));
+  return cmp.picks[cmp.scope].filter((id) => known.has(id));
+}
+function pickedEntries() {
+  if (!DATA) return [];
+  const out = [];
+  picks().forEach((id, i) => {
+    const e = entryFor(id);
+    if (!e) return;
+    out.push(Object.assign({}, e, { color: PALETTE[i % PALETTE.length], label: id.startsWith("live-") ? "Live" : dateLabel(e.origin) }));
+  });
+  return out;
+}
+const combine = (row) => (row.series.length === 1 ? row.series[0].data :
+  row.series[0].data.map((_, i) => (row.series.every((s) => s.data[i] === null) ? null : row.series.reduce((a, s) => a + (s.data[i] || 0), 0))));
+const rateOf = (h) => h.total.map((v, i) => (i ? Math.max(0, v - h.total[i - 1]) / h.step : 0));
+async function loadHistory() {
+  try {
+    const res = await fetch("report/history", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    cmp.list = await res.json();
+    cmp.loaded = true;
+    if (kind === "compare") renderCompare();
+  } catch (e) { /* the list stays as it was */ }
+}
+function fetchEntries() {
+  for (const id of picks()) {
+    if (id.startsWith("live-") || cmp.cache[id] || cmp.pending[id]) continue;
+    cmp.pending[id] = true;
+    fetch("report/history/" + id, { cache: "no-store" })
+      .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
+      .then((entry) => { cmp.cache[id] = entry; })
+      .catch(() => {})
+      .finally(() => { delete cmp.pending[id]; if (kind === "compare") renderCompare(); });
+  }
+}
+const SORTS = [["start", "Started"], ["duration", "Length"], ["earned", "Honey"], ["perHour", "Per Hour"], ["bosses", "Bosses"], ["bugs", "Bugs"], ["quests", "Quests"], ["disconnects", "Disconnects"]];
+function sortValue(x, key) { return key in x ? x[key] : (x.counts ? x.counts[key] : 0); }
+function renderCompare() {
+  if (!DATA) return;
+  const chosen = picks(), full = chosen.length >= MAX_PICKS;
+  const rows = summaries().slice().sort((a, b) => (a.live ? -1 : b.live ? 1 : (sortValue(a, cmp.sort.key) - sortValue(b, cmp.sort.key)) * cmp.sort.dir));
+  const head = SORTS.map(([key, label]) => '<th scope="col" aria-sort="' + (cmp.sort.key === key ? (cmp.sort.dir > 0 ? "ascending" : "descending") : "none") +
+    '"><button type="button" data-sort="' + key + '">' + label + (cmp.sort.key === key ? (cmp.sort.dir > 0 ? " ▲" : " ▼") : "") + "</button></th>").join("");
+  $("#cmp-table").innerHTML = '<thead><tr><th scope="col"><span class="sr">Compare</span></th>' + head + "</tr></thead><tbody>" +
+    rows.map((x) => {
+      const idx = chosen.indexOf(x.id), label = x.live ? "Live" : dateLabel(x.start);
+      const c = x.counts;
+      return '<tr class="' + (x.live ? "live" : "") + '"><td><input type="checkbox" data-id="' + esc(x.id) + '" aria-label="Compare ' + esc(label) + '"' +
+        (idx >= 0 ? " checked" : "") + (full && idx < 0 ? " disabled" : "") + '></td><th scope="row"><i class="sw"' + (idx >= 0 ? ' style="background:' + PALETTE[idx % PALETTE.length] + '"' : "") + "></i>" +
+        esc(x.live ? dateLabel(x.start) : label) + (x.live ? '<span class="tag">Live</span>' : "") + "</th><td>" + fmtDur(x.duration) + "</td><td>" + fmt(x.earned) + "</td><td>" + fmt(x.perHour) +
+        "</td><td>" + c.bosses + "</td><td>" + c.bugs + "</td><td>" + c.quests + "</td><td>" + c.disconnects + "</td></tr>";
+    }).join("") + "</tbody>";
+  $("#cmp-note").textContent = rows.length ? "Tick up to " + MAX_PICKS + " to draw them on the same graphs. The last " + (cmp.scope === "sessions" ? "10 sessions" : "24 hours") + " are kept." :
+    "Nothing saved yet. " + (cmp.scope === "sessions" ? "A session is saved when the next one starts, if it ran at least 5 minutes." : "An hour is saved at the top of each hour while the macro runs.");
+  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scope === cmp.scope)));
+  fetchEntries();
+  const entries = pickedEntries();
+  $("#cmp-legend").innerHTML = entries.map((e) => '<li><i class="sw" style="background:' + e.color + '"></i>' + esc(e.label) + " · " + fmt(e.earned) + " honey</li>").join("");
+  const keys = new Map();
+  entries.forEach((e) => e.buffs.rows.forEach((r) => keys.set(r.key, r.name)));
+  if (!keys.has(cmp.buff)) cmp.buff = keys.keys().next().value || "";
+  const select = $("#cmp-buff"), options = [...keys].map(([k, n]) => '<option value="' + esc(k) + '">' + esc(n) + "</option>").join("");
+  if (select.dataset.options !== options) { select.innerHTML = options; select.dataset.options = options; }
+  select.value = cmp.buff;
+  draw();
+}
+function compareTip(tip) {
+  const rows = pickedEntries().map((e) => {
+    const parts = [];
+    const hv = at(e.honey.t0, e.honey.step, e.honey.total, hover);
+    const i = Math.round((hover - e.honey.t0) / e.honey.step);
+    if (hv !== null) parts.push(fmt(i > 0 ? Math.max(0, hv - e.honey.total[i - 1]) / e.honey.step : 0) + "/s");
+    const bp = at(e.backpack.t0, e.backpack.step, e.backpack.values, hover);
+    if (bp !== null) parts.push(pct(bp));
+    const row = e.buffs.rows.find((x) => x.key === cmp.buff);
+    if (row) { const text = buffText(row, hover, e.buffs); if (text) parts.push(text); }
+    return '<div class="c"><div class="n"><i class="sw" style="background:' + e.color + '"></i>' + esc(e.label) + '</div><div class="v">' + esc(parts.join(" · ") || "No data") + "</div></div>";
+  });
+  tip.innerHTML = '<div class="t">' + esc(fmtDur(hover) + " in") + "</div>" + (rows.join("") || '<div class="r"><span>Pick reports to compare</span></div>');
+  tip.hidden = false;
+  placeTip();
+}
+$("#cmp-table").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sort]");
+  if (!b) return;
+  cmp.sort = { key: b.dataset.sort, dir: cmp.sort.key === b.dataset.sort ? -cmp.sort.dir : -1 };
+  renderCompare();
+});
+$("#cmp-table").addEventListener("change", (e) => {
+  const box = e.target.closest("input[data-id]");
+  if (!box) return;
+  const list = picks().filter((id) => id !== box.dataset.id);
+  if (box.checked) list.push(box.dataset.id);
+  cmp.picks[cmp.scope] = list.slice(0, MAX_PICKS);
+  renderCompare();
+});
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { cmp.scope = b.dataset.scope; zoom = null; renderCompare(); }));
+$("#cmp-buff").addEventListener("change", (e) => { cmp.buff = e.target.value; draw(); });
 
 /* ---------- interaction ---------- */
 function timeAt(ch, clientX) {
@@ -517,7 +719,7 @@ function timeAt(ch, clientX) {
   return g.v0 + Math.min(1, Math.max(0, f)) * (g.v1 - g.v0);
 }
 function track(canvas) {
-  const find = () => charts.find((c) => c.canvas === canvas);
+  const find = () => charts.concat(ocharts).find((c) => c.canvas === canvas);
   canvas.addEventListener("pointermove", (e) => {
     const ch = find(); if (!ch || !ch.geo) return;
     pointer = { x: e.clientX, y: e.clientY };
@@ -556,7 +758,9 @@ function track(canvas) {
   });
 }
 function setZoom(z) {
-  const r = rep(), full = [r.from, Math.max(r.to, r.from + 60)];
+  const full = kind === "compare" ? view().slice() : [rep().from, Math.max(rep().to, rep().from + 60)];
+  if (kind === "compare" && zoom) full[1] = Math.max(60, ...pickedEntries().map((e) => e.to));
+  if (kind === "compare") full[0] = 0;
   if (z) {
     const a = Math.max(full[0], z[0]), b = Math.min(full[1], z[1]);
     z = b - a < 30 || (a <= full[0] && b >= full[1]) ? null : [a, b];
@@ -571,21 +775,27 @@ function zoomBy(factor) {
 function setKind(k) {
   if (k === kind) return;
   kind = k; zoom = null; hover = null;
+  if (k === "compare") loadHistory();
   history.replaceState(null, "", "#" + k);
   refresh();
 }
 
 $("#tab-hourly").addEventListener("click", () => setKind("hourly"));
 $("#tab-session").addEventListener("click", () => setKind("session"));
+$("#tab-compare").addEventListener("click", () => setKind("compare"));
 $("#zin").addEventListener("click", () => zoomBy(.5));
 $("#zout").addEventListener("click", () => zoomBy(2));
 $("#zreset").addEventListener("click", () => setZoom(null));
-window.addEventListener("hashchange", () => setKind(location.hash === "#session" ? "session" : "hourly"));
+window.addEventListener("hashchange", () => setKind(kindFromHash()));
 window.addEventListener("resize", draw);
 window.addEventListener("pointermove", (e) => { if (drag) pointer = { x: e.clientX, y: e.clientY }; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 charts.push({ type: "honey", canvas: $("#c-honey") }, { type: "bp", canvas: $("#c-bp") });
 track($("#c-honey")); track($("#c-bp"));
+for (const [id, type] of [["#o-honey", "ohoney"], ["#o-bp", "obp"], ["#o-buff", "obuff"]]) {
+  ocharts.push({ type, canvas: $(id) });
+  track($(id));
+}
 new ResizeObserver(draw).observe(document.body);
 load();
 setInterval(() => { if (!document.hidden) load(); }, 15000);

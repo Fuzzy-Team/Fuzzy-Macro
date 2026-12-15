@@ -547,6 +547,16 @@ class cloudflaredStream:
                     except Exception as error:
                         print(f"Interactive report data failed: {error}")
                         self._send(500, "application/json", b'{"error": "report data unavailable"}')
+                elif path == "/report/history":
+                    from modules.reports.interactive import listHistory
+                    self._send(200, "application/json", json.dumps(listHistory()).encode())
+                elif path.startswith("/report/history/"):
+                    from modules.reports.interactive import loadEntry
+                    entry = loadEntry(path[len("/report/history/"):])
+                    if entry is None:
+                        self._send(404, "application/json", b'{"error": "not found"}')
+                    else:
+                        self._send(200, "application/json", json.dumps(entry).encode())
                 elif path.startswith("/report/icon/"):
                     from modules.reports.interactive import iconPath
                     icon = iconPath(path[len("/report/icon/"):])

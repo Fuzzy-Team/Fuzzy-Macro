@@ -4,7 +4,10 @@ Everything is read from the saved report data, so the page works while the
 macro runs, after it stops, and without a screen capture.
 """
 
+import json
 import os
+import re
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -292,6 +295,117 @@ def buildReportPayload(setdat=None):
                 print(f"Interactive report could not read the saved data: {error}")
         _cache = (time.monotonic(), payload)
         return payload
+
+
+# ---------- saved history ----------
+# The newest sessions and hours are kept as finished report pages so they can be
+# compared later. Sessions are written by the app, hours by the macro process,
+# so each kind has its own index file.
+
+HISTORY_LIMITS = {"session": 10, "hourly": 24}
+MIN_SESSION_SECONDS = 300
+ENTRY_ID = re.compile(r"^(session|hourly)-\d+$")
+_historyLock = threading.Lock()
+
+
+def _historyDir():
+    return os.path.join(settingsManager.getUserDataDir(), "report_history")
+
+
+def _writeJson(path, value):
+    handle, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as f:
+            json.dump(value, f, separators=(",", ":"))
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _readIndex(kind):
+    try:
+        with open(os.path.join(_historyDir(), f"{kind}.index.json")) as f:
+            index = json.load(f)
+        return index if isinstance(index, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _summary(entry):
+    honey = entry["honey"]["total"]
+    if entry["kind"] == "hourly":
+        duration = max(0, (len(honey) - 1) * HONEY_STEP)
+        perHour = entry["earned"] / (duration / 3600) if duration else 0
+    else:
+        duration, perHour = entry["sessionTime"], entry["perHour"]
+    return {"id": entry["id"], "kind": entry["kind"], "start": entry["origin"], "duration": duration,
+            "earned": entry["earned"], "perHour": perHour, "counts": entry["counts"]}
+
+
+def _saveEntry(kind, entry):
+    entry["id"] = f"{kind}-{int(entry['origin'])}"
+    with _historyLock:
+        os.makedirs(_historyDir(), exist_ok=True)
+        _writeJson(os.path.join(_historyDir(), entry["id"] + ".json"), entry)
+        index = [item for item in _readIndex(kind) if item.get("id") != entry["id"]] + [_summary(entry)]
+        index.sort(key=lambda item: item.get("start", 0), reverse=True)
+        limit = HISTORY_LIMITS[kind]
+        _writeJson(os.path.join(_historyDir(), f"{kind}.index.json"), index[:limit])
+        for old in index[limit:]:
+            try:
+                os.remove(os.path.join(_historyDir(), old["id"] + ".json"))
+            except OSError:
+                pass
+
+
+def _selectionFor(setdat):
+    return normalizeUptimeBuffSelection(setdat.get("hourly_report_uptime_buffs", ""), DEFAULT_UPTIME_BUFFS)
+
+
+def archiveSession(report, setdat=None):
+    """Keep the session in the report data as a past session; call before it is reset."""
+    try:
+        setdat = setdat if isinstance(setdat, dict) else _loadSettings()
+        savedAt = os.path.getmtime(settingsManager.getUserDataPath("hourly_report_stats.pkl"))
+        session = _session(report, setdat, savedAt, _selectionFor(setdat))
+        if session["duration"] < MIN_SESSION_SECONDS or len(session["honey"]["total"]) < 5:
+            return
+        entry = _finish("session", session, session)
+        entry["end"] = savedAt
+        _saveEntry("session", entry)
+    except Exception as error:
+        print(f"Could not save the session to the report history: {error}")
+
+
+def archiveHour(report, setdat=None):
+    """Keep the hour that just ended; call at the top of the hour before the hourly stats reset."""
+    try:
+        setdat = setdat if isinstance(setdat, dict) else _loadSettings()
+        selection = _selectionFor(setdat)
+        hourEnd = datetime.fromtimestamp(time.time()).replace(minute=0, second=0, microsecond=0).timestamp()
+        hourly = _hourly(report, setdat, hourEnd - 1, selection)
+        if len(hourly["honey"]["total"]) < 2:
+            return
+        entry = _finish("hourly", hourly, _session(report, setdat, time.time(), selection))
+        entry["end"] = hourEnd
+        _saveEntry("hourly", entry)
+    except Exception as error:
+        print(f"Could not save the hour to the report history: {error}")
+
+
+def listHistory():
+    return {"sessions": _readIndex("session"), "hours": _readIndex("hourly")}
+
+
+def loadEntry(entryId):
+    if not ENTRY_ID.match(entryId or ""):
+        return None
+    try:
+        with open(os.path.join(_historyDir(), entryId + ".json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def iconPath(name):
