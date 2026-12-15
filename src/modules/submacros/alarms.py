@@ -37,7 +37,8 @@ def _alert_command(alert, name):
 class AlarmClock:
     def __init__(self):
         self._lock = threading.RLock()
-        # id -> {"remaining": seconds left while stopped, "deadline": monotonic end while running or None}
+        # id -> {"remaining": seconds left while stopped, "deadline": monotonic end while running or None,
+        # "created": when the entry was made}
         self._runtime = {}
         # id -> (name, alert) for each alarm that has finished and not been silenced
         self._alerting = {}
@@ -68,7 +69,8 @@ class AlarmClock:
         if not alarm:
             return {"ok": False, "message": "Alarm not found."}
         with self._lock:
-            state = self._runtime.setdefault(alarm_id, {"remaining": self._duration(alarm), "deadline": None})
+            state = self._runtime.setdefault(
+                alarm_id, {"remaining": self._duration(alarm), "deadline": None, "created": time.monotonic()})
             if state["deadline"] is None:
                 state["remaining"] = state["remaining"] if state["remaining"] > 0 else self._duration(alarm)
                 state["deadline"] = time.monotonic() + state["remaining"]
@@ -97,7 +99,7 @@ class AlarmClock:
         # Silencing and restarting in one hold, so an alert can't start between them.
         with self._lock:
             self._alerting.pop(alarm_id, None)
-            self._runtime[alarm_id] = {"remaining": self._duration(alarm), "deadline": None}
+            self._runtime[alarm_id] = {"remaining": self._duration(alarm), "deadline": None, "created": time.monotonic()}
         return self.start(alarm_id)
 
     def start_with_macro(self):
@@ -128,13 +130,15 @@ class AlarmClock:
             # Settings are a file read, so look for edits once a second rather than every tick.
             refresh = time.monotonic() - loaded_at >= 1
             if refresh:
-                config, loaded_at = self._config(), time.monotonic()
+                loaded_at = time.monotonic()
+                config = self._config()
             with self._lock:
                 if refresh:
-                    # Only a fresh read can say an alarm was deleted; the copy from a moment ago may predate a new one.
-                    for alarm_id in set(self._runtime) - set(config):
+                    # Only a fresh read can say an alarm was deleted. An entry made after the read began
+                    # may belong to an alarm the read didn't see, so it stays.
+                    for alarm_id in [i for i, state in self._runtime.items() if i not in config and state["created"] < loaded_at]:
                         del self._runtime[alarm_id]
-                    for alarm_id in set(self._alerting) - set(config):
+                    for alarm_id in set(self._alerting) - set(config) - set(self._runtime):
                         del self._alerting[alarm_id]
                 now = time.monotonic()
                 for alarm_id, state in self._runtime.items():

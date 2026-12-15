@@ -1160,9 +1160,16 @@ let alarmProfile = "";
 
 function saveAlarms() {
   if (!alarmsLoaded || !window.eel || typeof eel.saveAlarmList !== "function") return;
-  eel.saveAlarmList(alarmProfile, alarmList)().catch((error) => {
-    console.error("Failed to save alarms:", error);
-  });
+  eel.saveAlarmList(alarmProfile, alarmList)().then(
+    (saved) => {
+      if (saved) return;
+      // Another profile is active now, so this edit was not saved. Show that profile's alarms instead.
+      alarmsLoaded = false;
+      document.getElementById("alarm-rows").textContent = "The profile changed, so that edit wasn't saved. Loading its alarms.";
+      restoreAlarms();
+    },
+    (error) => console.error("Failed to save alarms:", error)
+  );
 }
 
 function formatAlarmTime(seconds) {
@@ -1328,12 +1335,24 @@ async function restoreAlarms() {
   if (request !== alarmRestoreId) return;
   alarmRestoring = false;
   // An imported profile can hold anything, so keep only entries that can be shown.
-  alarmList = (Array.isArray(saved) ? saved : []).filter(
-    (alarm) => alarm && typeof alarm === "object" && typeof alarm.id === "string" && alarm.id && Number.isFinite(alarm.duration) && alarm.duration > 0
-  );
+  alarmList = (Array.isArray(saved) ? saved : [])
+    .filter((alarm) => alarm && typeof alarm === "object" && typeof alarm.id === "string" && alarm.id && Number.isFinite(alarm.duration) && alarm.duration > 0)
+    .map((alarm) => ({
+      ...alarm,
+      name: typeof alarm.name === "string" ? alarm.name : "Alarm",
+      keybind: typeof alarm.keybind === "string" ? alarm.keybind : "",
+    }));
   alarmProfile = profile;
   alarmsLoaded = true;
-  renderAlarmRows();
+  try {
+    renderAlarmRows();
+  } catch (error) {
+    // Stay locked and try again from the status poll rather than showing half a list.
+    console.error("Failed to show alarms:", error);
+    alarmsLoaded = false;
+    rows.textContent = "Could not show this profile's alarms. Trying again.";
+    return;
+  }
   rows.inert = false;
 }
 
