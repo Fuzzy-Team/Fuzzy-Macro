@@ -810,6 +810,10 @@ def runApp(macroTarget):
             if run.value == 1:
                 run.value = 2
                 showRunState(2)
+                try:
+                    gui.startAlarmsWithMacro()
+                except Exception as error:
+                    print(f"Could not start alarms with the macro: {error}")
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None

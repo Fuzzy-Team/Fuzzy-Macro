@@ -1234,6 +1234,14 @@ def saveProfileSetting(setting, value):
     loadCurrentProfile()
     _getMacroProfileStore().apply_change(profileName, "profile", setting, value)
 
+def saveProfileSettingIfCurrent(profile, setting, value):
+    """Save only if `profile` is the selected profile, re-read from disk (another process may have switched it). Returns whether it saved."""
+    loadCurrentProfile()
+    if profileName != profile:
+        return False
+    _getMacroProfileStore().apply_change(profile, "profile", setting, value)
+    return True
+
 def saveDictProfileSettings(dict):
     loadCurrentProfile()
     _getMacroProfileStore().apply_changes(profileName, "profile", dict)

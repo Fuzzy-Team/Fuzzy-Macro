@@ -186,6 +186,14 @@ def watch_for_hotkeys(run):
                             show_message(title, result.get("message", f"Could not start {title}."))
                         return
 
+                # an alarm's key silences it and counts down again, whatever the macro is doing
+                alarms = settings.get("alarms")
+                for alarm in alarms if isinstance(alarms, list) else []:
+                    if isinstance(alarm, dict) and keys_match_keybind(alarm.get("keybind")):
+                        if not debounced(f"alarm {alarm.get('id')}"):
+                            gui_call("resetAlarm", alarm.get("id"))
+                        return
+
                 if keys_match_keybind(settings.get("pause_keybind", "F2")):
                     if debounced("pause"):
                         return
@@ -195,6 +203,8 @@ def watch_for_hotkeys(run):
                         release_inputs()
                     elif run.value == 6:
                         run.value = 2
+                    elif run.value == 3:
+                        gui_call("toggleHotbarBuffPause")
             except Exception as e:
                 print(f"Error in on_press: {e}")
 

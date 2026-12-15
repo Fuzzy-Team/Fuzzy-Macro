@@ -683,6 +683,11 @@ async function switchToProfile(profileName) {
 
 async function refreshAllSettings() {
   try {
+    // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
+    if (typeof restoreAlarms === "function") {
+      await restoreAlarms();
+    }
+
     // Load all settings from the new profile
     const settings = await loadAllSettings();
 

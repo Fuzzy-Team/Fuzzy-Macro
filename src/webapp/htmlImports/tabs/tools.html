@@ -2,6 +2,7 @@
   <div id="tools-nav" class="sub-nav-bar">
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
+    <div id="tools-alarms" class="tools-tab-item">Alarms</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
@@ -91,6 +92,8 @@
           <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
             Start hotkey:
             <span id="hotbar-buff-start-hotkey" style="font-weight:600;">F4</span>.
+            Pause/resume hotkey:
+            <span id="hotbar-buff-pause-hotkey" style="font-weight:600;">F2</span>.
             Stop hotkey:
             <span id="hotbar-buff-stop-hotkey" style="font-weight:600;">F3</span>.
           </p>
@@ -99,6 +102,9 @@
           <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
             <button id="hotbar-buff-start" class="purple-button" onclick="startHotbarBuffTool()">
               Start
+            </button>
+            <button id="hotbar-buff-pause" class="purple-button" onclick="toggleHotbarBuffPause()" style="display:none;">
+              Pause
             </button>
             <button id="hotbar-buff-stop" class="purple-button" onclick="stopHotbarBuffTool()" style="display:none;">
               Stop
@@ -176,10 +182,33 @@
               }).replace("0.6rem", "0")}
               </div>
             </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label>Start Delay (secs)</label>
+                <p>Wait this long after the tool starts before using this slot the first time.</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_delay`, {
+                name: "textbox",
+                inputType: "float",
+                triggerFunction: saveProfileTriggerFunction,
+                length: 8,
+              })}
+            </form>
           </div>
         `;
       }
     </script>
+  </div>
+
+  <div id="tools-alarms-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Alarms</h2>
+      <p style="font-weight:500; font-size:1rem;">Countdown timers that play a sound or say their name when they finish. They run on their own, with or without the macro.</p>
+      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">A finished alarm keeps alerting until you silence or reset it. An alarm's hotkey silences it and starts it again from the full time.</p>
+      <div class="seperator"></div>
+      <button type="button" class="purple-button" onclick="addAlarm()">+ New Alarm</button>
+      <div id="alarm-rows" style="margin-top:1rem; display:flex; flex-direction:column; gap:0.75rem;"></div>
+    </div>
   </div>
 
   <div id="tools-bond-calculator-tab" class="sub-tab-panel">
