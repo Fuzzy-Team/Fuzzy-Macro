@@ -463,7 +463,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     freshQuestReads.clear()
                     questWatchContext = None
                     return None
-            # No task has asked for an answer yet, so a Yes/No box or a shop pop-up here is a stray one.
+            # No task has asked for an answer yet, so a Yes/No box here is a stray one.
             # The empty pass between loops has nothing to clear the way for.
             if func is not None:
                 macro.clearBlockingPopups()

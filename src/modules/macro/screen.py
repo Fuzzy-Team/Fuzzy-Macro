@@ -257,31 +257,11 @@ class ScreenMixin:
         mouse.click()
         return True
 
-    # Close buttons of pop-ups that cover the screen, as images in images/menu. A name with no image file is skipped.
-    POPUP_CLOSE_IMAGES = ("shopclose", "promoclose")
-
     def clearBlockingPopups(self):
-        """Close what is covering the screen between tasks, so the next task isn't stuck behind it.
-        A Yes/No box nothing asked for is answered No. Shop and promo pop-ups are closed by their own close button.
+        """Answer No to a Yes/No box nothing asked for, so the next task isn't stuck behind it.
         Only runs where no task is waiting on an answer, so never while the macro means to click Yes."""
-        w = self.robloxWindow
         if self.clickYes(detectOnly=True) and self.clickNo():
             self.logger.webhook("", "Answered No to a Yes/No box nothing asked for", "orange", "screen")
-        for name in self.POPUP_CLOSE_IMAGES:
-            if is_stopped():
-                return
-            try:
-                closeImg = self.adjustImage("./images/menu", name)
-            except FileNotFoundError:
-                continue
-            res = locateImageOnScreen(closeImg, w.mx, w.my, w.mw, w.mh, 0.8)
-            if res:
-                mouse.moveTo(w.mx + (res[1][0] + closeImg.shape[1] // 2) // w.multi, w.my + (res[1][1] + closeImg.shape[0] // 2) // w.multi)
-                time.sleep(0.1)
-                if is_stopped():
-                    return
-                mouse.click()
-                self.logger.webhook("", f"Closed a pop-up ({name})", "orange", "screen")
 
     def blueTextScreen(self):
         """Screenshot the blue text area once, to check several messages against the same frame."""
