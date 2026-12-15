@@ -49,6 +49,11 @@ def main():
         if version != args.tag.lstrip("v"):
             sys.exit(f"src/webapp/version.txt is {version!r} but the release tag is {args.tag!r}")
 
+    checkout = os.path.realpath(".")
+    target = os.path.realpath(folder)
+    if checkout == target or checkout.startswith(target + os.sep):
+        sys.exit(f"Output folder {folder} contains the checkout; pick another --out")
+
     # A leftover file from an earlier build would end up in the zip, so a failed cleanup must stop the build
     if os.path.lexists(folder):
         shutil.rmtree(folder)
