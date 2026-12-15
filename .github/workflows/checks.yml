@@ -42,3 +42,18 @@ jobs:
         run: find src/webapp -name '*.js' -print0 | xargs -0 -n1 node --check
       - name: Shellcheck
         run: shellcheck -S warning run_macro.command install_dependencies.command
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    # pyautogui and pynput need a display to import
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: >
+          pip install -r tests/requirements.txt "numpy<2" pyautogui pillow discord-webhook pypresence fuzzywuzzy
+          python-Levenshtein gevent eel requests pynput psutil discord.py mss opencv-python-headless
+      - run: xvfb-run -a python -m pytest tests -q
