@@ -536,6 +536,11 @@ def runApp(macroTarget):
         dialog.get()
         processStandbyCommands()
 
+    # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
+    # macro starts the way /start does instead of waiting for someone to press Start.
+    if os.environ.get("FUZZY_AUTOSTART") == "1" and run.value == 3:
+        run.value = 1
+
     while True:
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
