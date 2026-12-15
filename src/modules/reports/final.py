@@ -359,6 +359,9 @@ class FinalReport:
         
         # Use session-wide stats for final report cards and charts.
         hourlyReportStats = copy.deepcopy(sourceStats)
+        # sessionReportStats carries no start_time; the saved start is in the hourly stats
+        if not hourlyReportStats.get("start_time"):
+            hourlyReportStats["start_time"] = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         timeBreakdown = self._buildSessionTimeBreakdown(sourceStats, sessionTime)
         
         # Add session summary stats

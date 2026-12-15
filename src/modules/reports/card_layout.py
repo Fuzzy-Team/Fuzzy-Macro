@@ -430,7 +430,8 @@ class CardLayoutMixin:
                 delta = round((honeyThisHour / previousHour - 1) * 100)
                 chip, color = f"{delta:+d}% vs last hour", self.gatherColor if delta >= 0 else BAD_COLOR
             else:
-                chip, color = "no previous hour yet", self.subtleColor
+                # None means no history; 0 is a real hour with no honey, which has no percentage to show
+                chip, color = ("no previous hour yet" if previousHour is None else "no honey last hour"), self.subtleColor
             chipW = self._font("bold", 17).getlength(chip) / SCALE + 44
             self._rect(x, y + 159, chipW, 32, _mix(self.baseBackgroundColor, color, 0.22), radius=16)
             if previousHour:
