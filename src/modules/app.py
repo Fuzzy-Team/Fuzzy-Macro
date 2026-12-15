@@ -363,6 +363,8 @@ def runApp(macroTarget):
             return True
 
         def postStreamStarted(url):
+            # The announced link must open the screen, which publicURL alone does not.
+            url = stream.streamURL or url
             logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
 
             # If bot is enabled, request pinning of the stream message

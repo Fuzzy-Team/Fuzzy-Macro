@@ -19,6 +19,7 @@ import ast
 import math
 import time
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
@@ -3241,7 +3242,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     break
                 await asyncio.sleep(1)
             if url:
-                await interaction.followup.send(f"📊 **Interactive Report:**\n{url.rstrip('/')}/report", ephemeral=True)
+                # The file holds the screen-stream link, whose key must not reach a report-only user.
+                parts = urlsplit(url)
+                await interaction.followup.send(f"📊 **Interactive Report:**\n{parts.scheme}://{parts.netloc}/report", ephemeral=True)
             else:
                 await interaction.followup.send("❌ The link did not open in time. Cloudflared must be installed; check the macro's terminal for details.")
         except Exception as e:

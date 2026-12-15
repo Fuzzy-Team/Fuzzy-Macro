@@ -11,9 +11,16 @@ import gc
 import shutil
 import socket
 import sys
+import hmac
+import secrets
 from collections import deque
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
+
+
+VIDEO_COOKIE = "fzk"
 
 
 class _TunnelLaunch:
@@ -51,6 +58,10 @@ class cloudflaredStream:
         self.reportUntil = 0.0
         self.serverThread = None
         self.publicURL = None
+        # The screen stream needs this key (in its link, then a cookie); the report
+        # does not, so a report link cannot open the video. It changes whenever the
+        # tunnel is retired or the video is stopped.
+        self.videoKey = secrets.token_urlsafe(16)
         self.cfProc = None
         self.cfToken = None
         # The latest launch, so a bind failure can report the launch that
@@ -521,18 +532,41 @@ class cloudflaredStream:
         stream = self
 
         class Handler(BaseHTTPRequestHandler):
-            def _send(self, status, contentType, body=b""):
+            def _send(self, status, contentType, body=b"", cookie=False):
                 self.send_response(status)
                 self.send_header("Content-Type", contentType)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
+                if cookie:
+                    self.send_header("Set-Cookie", f"{VIDEO_COOKIE}={stream.videoKey}; Path=/; HttpOnly; SameSite=Lax")
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _holdsKey(self):
+                """Returns (holds the screen-stream key, it came in the link)."""
+                key = stream.videoKey.encode()
+                inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
+                if hmac.compare_digest(inLink.encode(), key):
+                    return True, True
+                cookies = SimpleCookie()
+                try:
+                    cookies.load(self.headers.get("Cookie", ""))
+                except CookieError:
+                    return False, False
+                morsel = cookies.get(VIDEO_COOKIE)
+                return bool(morsel) and hmac.compare_digest(morsel.value.encode(), key), False
+
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
+                setCookie = False
+                if path != "/report" and not path.startswith("/report/"):
+                    # Everything outside the report is the screen stream.
+                    allowed, setCookie = self._holdsKey()
+                    if not allowed:
+                        self._send(403, "text/plain", b"Forbidden")
+                        return
                 if path == "/":
-                    self._send(200, "text/html; charset=utf-8", stream.index().encode("utf-8"))
+                    self._send(200, "text/html; charset=utf-8", stream.index().encode("utf-8"), cookie=setCookie)
                 elif path == "/fps":
                     self._send(200, "application/json", json.dumps({"fps": stream.current_fps}).encode())
                 elif path == "/cooldowns":
@@ -820,9 +854,10 @@ class cloudflaredStream:
                             or self.cfProc is not proc or self.publicURL):
                         continue
                     self.publicURL = url
-                    self._writeStreamURLFile(url)
+                    streamURL = self.streamURL
+                    self._writeStreamURLFile(streamURL)
                 publishedURL = url
-                print("Cloudflare URL:", url)
+                print("Cloudflare URL:", streamURL)
         finally:
             # Every exit path retires the local child, so cloudflared is never left
             # running without a reader.
@@ -895,10 +930,18 @@ class cloudflaredStream:
             except subprocess.TimeoutExpired:
                 pass
 
+    @property
+    def streamURL(self):
+        """The public link that opens the screen stream; publicURL alone opens only the report."""
+        if not self.publicURL:
+            return None
+        return f"{self.publicURL}/?k={self.videoKey}"
+
     def _retireTunnelLocked(self):
         """Invalidate the current tunnel; the caller reaps the returned proc outside _cfLock."""
         self.cfToken = None
         self.publicURL = None
+        self.videoKey = secrets.token_urlsafe(16)
         proc = self.cfProc
         self.cfProc = None
         self._clearStreamURLFile()
@@ -958,7 +1001,7 @@ class cloudflaredStream:
         if not self.serverThread or not self.serverThread.is_alive():
             self.serverThread = threading.Thread(target=self._run_server, daemon=True)
             self.serverThread.start()
-            print(f"Stream started on http://localhost:8081 (Target: {self.target_fps} FPS)")
+            print(f"Stream started on http://localhost:8081/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:
@@ -1011,6 +1054,8 @@ class cloudflaredStream:
         if not self.videoEnabled:
             return
         self.videoEnabled = False
+        # Links shared for the video stop working; the report link is unaffected.
+        self.videoKey = secrets.token_urlsafe(16)
         with self.frame_condition:
             self.frame_condition.notify_all()
         thread = self.capture_thread
