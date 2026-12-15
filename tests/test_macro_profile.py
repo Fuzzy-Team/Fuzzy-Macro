@@ -1,7 +1,7 @@
 from hypothesis import given, strategies as st
 
 from modules.misc import settingsManager
-from modules.misc.macro_profile import MacroProfileStore, _parse_setting
+from modules.misc.macro_profile import MacroProfileStore, _parse_setting, fileLock
 
 
 @given(st.sampled_from(["quest", "Midnight", "x y"]))
@@ -55,3 +55,12 @@ def test_priority_migration_ignores_non_list_order(value):
     profile = {"task_priority_order": value}
     changed, _ = _store(profile_defaults={"task_priority_order": ["a", "b"]})._migrate_priority_tasks(profile, {}, {})
     assert profile["task_priority_order"] == value and not changed
+
+
+def test_profile_lock_can_be_reacquired_after_write(tmp_path):
+    lock = tmp_path / "profile.lock"
+    profile = tmp_path / "settings.txt"
+    with fileLock(lock, timeout=1):
+        profile.write_text("field=clover")
+    with fileLock(lock, timeout=1):
+        assert profile.read_text() == "field=clover"

@@ -44,3 +44,6 @@ generate_theme_reports.py
 settings/patterns/
 .hypothesis/
 .pytest_cache/
+
+/.venv/
+/.venv-macos/
