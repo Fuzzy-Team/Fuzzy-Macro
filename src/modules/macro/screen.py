@@ -239,6 +239,30 @@ class ScreenMixin:
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))
 
+    def clickNo(self):
+        """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""
+        noImg = self.adjustImage("./images/menu", "no")
+        x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
+        y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
+        res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8)
+        if not res:
+            return False
+        x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
+        mouse.moveTo(x+x2, y+y2)
+        time.sleep(0.08)
+        mouse.moveBy(1,1)
+        time.sleep(0.1)
+        if is_stopped():
+            return False
+        mouse.click()
+        return True
+
+    def clearBlockingPopups(self):
+        """Answer No to a Yes/No box nothing asked for, so the next task isn't stuck behind it.
+        Only runs where no task is waiting on an answer, so never while the macro means to click Yes."""
+        if self.clickYes(detectOnly=True) and self.clickNo():
+            self.logger.webhook("", "Answered No to a Yes/No box nothing asked for", "orange", "screen")
+
     def blueTextScreen(self):
         """Screenshot the blue text area once, to check several messages against the same frame."""
         return captureRegionBGR(*self._blueTextRegion())
