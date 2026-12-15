@@ -115,6 +115,23 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
 #tip .c .n { color: var(--dim); }
 #tip .c .v { padding-left: 16px; }
 .empty { text-align: center; color: var(--dim); padding: 32px 16px; }
+[hidden] { display: none !important; }
+.pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pick select { flex: 1 1 220px; min-width: 0; max-width: 460px; }
+.pick button { border: 1px solid var(--outline); background: var(--panel); border-radius: 7px; padding: 5px 11px; cursor: pointer; color: var(--text); }
+.pick button:hover:not(:disabled) { background: var(--outline); }
+.pick button:disabled { opacity: .4; cursor: default; }
+.pick .note { color: var(--dim); font-size: .85rem; }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; color: var(--dim); }
+.row label { display: flex; align-items: center; gap: 8px; }
+.seg.modes { align-self: flex-start; }
+.sidegrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 900px) { .sidegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.sidepane { display: flex; flex-direction: column; gap: 8px; }
+.sidepane header { margin-bottom: 0; flex-wrap: nowrap; align-items: center; }
+.sidepane .sel { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.sidepane .sel select { flex: 1 1 auto; min-width: 0; }
+.sidepane .stat { margin: 0; color: var(--dim); font-size: .85rem; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -133,6 +150,13 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
       <button type="button" id="zreset" hidden>Reset Zoom</button>
     </div>
     <div class="status" role="status"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
+  </div>
+
+  <div class="pick" id="pick" hidden>
+    <button type="button" id="pick-older" aria-label="Older report">&#9664;</button>
+    <select id="pick-sel" aria-label="Report to view"></select>
+    <button type="button" id="pick-newer" aria-label="Newer report">&#9654;</button>
+    <span class="note" id="pick-note"></span>
   </div>
 
   <div id="empty" class="panel empty" hidden>No report data yet. Start the macro and give it a few minutes to collect samples.</div>
@@ -170,6 +194,11 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
 
   <div id="compare" hidden>
     <div class="col">
+      <div class="seg modes" role="group" aria-label="Compare layout">
+        <button type="button" data-mode="overlay" aria-pressed="true">Overlay</button>
+        <button type="button" data-mode="side" aria-pressed="false">Side by side</button>
+      </div>
+      <div class="col" id="cmp-overlay">
       <section class="panel">
         <header>
           <h2>Past Reports</h2>
@@ -194,6 +223,14 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
         <header><h2>Buff Uptime</h2><label>Buff <select id="cmp-buff"></select></label></header>
         <canvas class="bp" id="o-buff" tabindex="0" role="img" aria-label="Buff uptime for the selected reports"></canvas>
       </section>
+      </div>
+      <div class="col" id="side" hidden>
+        <div class="row">
+          <label>Buff <select id="side-buff"></select></label>
+          <span>Pick any hour or session in each box. Both honey graphs share one scale.</span>
+        </div>
+        <div class="sidegrid" id="sidegrid"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -211,21 +248,29 @@ const pct = (n) => Math.round(n) + "%";
 const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[location.hash] || "hourly";
 let DATA = null, kind = kindFromHash();
 let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "";
+const viewId = { hourly: "live", session: "live" };
 let hidden = new Set();
 try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
 const saveHidden = () => { try { localStorage.setItem("fuzzyReportHidden", JSON.stringify([...hidden])); } catch (e) {} };
 
-const rep = () => (DATA && kind !== "compare" ? DATA.reports[kind] : null);
+function rep() {
+  if (!DATA || kind === "compare") return null;
+  if (viewId[kind] !== "live") return cmp.cache[viewId[kind]] || null;
+  return DATA.hasData ? DATA.reports[kind] || null : null;
+}
 const C = () => DATA ? DATA.theme : {};
 
 /* ---------- time ---------- */
-function view() {
-  if (kind === "compare") return zoom || [0, Math.max(60, ...pickedEntries().map((e) => e.to))];
-  const r = rep();
-  let a = r.from, b = r.to;
-  if (b - a < 60) b = a + 60;
-  return zoom || [a, b];
+function fullRange(ch) {
+  if (kind !== "compare") { const r = rep(); return [r.from, Math.max(r.to, r.from + 60)]; }
+  const list = shown();
+  if (cmp.mode !== "side") return [0, Math.max(60, ...list.map((e) => e.to))];
+  const own = ch && ch.slot ? list.filter((e) => e.slot === ch.slot) : list, set = own.length ? own : list;
+  if (!set.length) return [0, 60];
+  const lo = Math.min(...set.map((e) => e.from));
+  return [lo, Math.max(lo + 60, ...set.map((e) => e.to))];
 }
+const view = (ch) => zoom || fullRange(ch);
 function fmtDur(s) {
   s = Math.max(0, Math.round(s));
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -241,8 +286,7 @@ function clock(epoch, seconds) {
   });
   return clockFmt[key].format(new Date(epoch * 1000));
 }
-function axisLabel(t, span) {
-  const r = rep();
+function axisLabel(t, span, r) {
   return r && r.clock ? clock(r.origin + t, span < 600) : fmtDur(t);
 }
 function tipTime(t) {
@@ -322,10 +366,11 @@ function runs(t0, step, arr, X, Y, stepped, v0, v1) {
 }
 function drawChart(ch) {
   const r = rep(), th = C();
+  const ents = ch.type[0] !== "o" ? [] : ch.slot ? sideEntries().filter((e) => e.slot === ch.slot) : pickedEntries();
   const [g, w, h] = prep(ch.canvas);
   const big = ch.type !== "buff";
   const L = big ? 54 : 2, R = big ? 10 : 2, T = big ? 10 : 4, B = big ? 24 : 2;
-  const pw = w - L - R, ph = h - T - B, [v0, v1] = view();
+  const pw = w - L - R, ph = h - T - B, [v0, v1] = view(ch);
   const X = (t) => L + (t - v0) / (v1 - v0) * pw;
   ch.geo = { L, R, pw, v0, v1 };
   g.font = "11px system-ui, sans-serif";
@@ -336,21 +381,21 @@ function drawChart(ch) {
     for (const x of list) {
       const rate = rateOf(x.h);
       for (let i = 0; i < rate.length; i++) { const t = x.h.t0 + i * x.h.step; if (t >= v0 - x.h.step && t <= v1 + x.h.step) yMax = Math.max(yMax, rate[i]); }
-      sets.push({ t0: x.h.t0, step: x.h.step, arr: rate, color: x.color, stepped: false });
+      if (!x.skip) sets.push({ t0: x.h.t0, step: x.h.step, arr: rate, color: x.color, stepped: false });
     }
     yMax *= 1.1;
     ticks = [0, .25, .5, .75, 1].map((f) => [f * yMax, fmt(f * yMax)]);
   };
   if (ch.type === "honey") honeySets([{ h: r.honey, color: th.honey }]);
-  else if (ch.type === "ohoney") honeySets(pickedEntries().map((e) => ({ h: e.honey, color: e.color })));
+  else if (ch.type === "ohoney") honeySets(ch.slot ? sideEntries().map((e) => ({ h: e.honey, color: e.color, skip: e.slot !== ch.slot })) : ents.map((e) => ({ h: e.honey, color: e.color })));
   else if (ch.type === "bp") {
     yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
     sets = [{ t0: r.backpack.t0, step: r.backpack.step, arr: r.backpack.values, color: "grad", stepped: false }];
   } else if (ch.type === "obp") {
     yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
-    sets = pickedEntries().map((e) => ({ t0: e.backpack.t0, step: e.backpack.step, arr: e.backpack.values, color: e.color, stepped: false }));
+    sets = ents.map((e) => ({ t0: e.backpack.t0, step: e.backpack.step, arr: e.backpack.values, color: e.color, stepped: false }));
   } else if (ch.type === "obuff") {
-    for (const e of pickedEntries()) {
+    for (const e of ents) {
       const row = e.buffs.rows.find((x) => x.key === cmp.buff);
       if (!row) continue;
       yMax = row.max;
@@ -371,7 +416,7 @@ function drawChart(ch) {
     for (let k = 0; k < 5; k++) {
       const t = v0 + (v1 - v0) * k / 4;
       g.textAlign = k === 0 ? "left" : k === 4 ? "right" : "center";
-      g.fillText(axisLabel(t, v1 - v0), X(t), h - 7);
+      g.fillText(axisLabel(t, v1 - v0, ch.slot ? ents[0] : r), X(t), h - 7);
     }
   } else {
     g.beginPath(); g.moveTo(L, T + ph - .5); g.lineTo(L + pw, T + ph - .5); g.stroke();
@@ -386,7 +431,7 @@ function drawChart(ch) {
     }
     for (const run of runs(s.t0, s.step, s.arr, X, Y, s.stepped, v0, v1)) {
       any = any || run.length > 1;
-      area(g, run, Y(0), color, ch.type[0] === "o" ? .1 : ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
+      area(g, run, Y(0), color, ch.type[0] === "o" && !ch.slot ? .1 : ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
     }
   }
   if (drag) {
@@ -426,7 +471,7 @@ function draw() {
   requestAnimationFrame(() => {
     queued = false;
     if (!DATA) return;
-    if (kind === "compare") { ocharts.forEach(drawChart); updateReadouts(); return; }
+    if (kind === "compare") { ocharts.filter((c) => !!c.slot === (cmp.mode === "side")).forEach(drawChart); updateReadouts(); return; }
     if (!rep()) return;
     for (const ch of charts) if (!ch.card || !ch.card.hidden) drawChart(ch);
     drawDonut();
@@ -500,8 +545,12 @@ function renderStatic() {
   $("#bp-note").textContent = "Green is empty, red is full";
 }
 function buildBuffs() {
-  const rows = rep().buffs.rows, key = kind + rows.map((x) => x.key).join();
-  if (key === builtKey) return;
+  const rows = rep().buffs.rows, key = kind + viewId[kind] + rows.map((x) => x.key).join();
+  if (key === builtKey) {
+    // a live refresh brings new data for the same buffs
+    for (const ch of charts) if (ch.row) ch.row = rows.find((x) => x.key === ch.row.key) || ch.row;
+    return;
+  }
   builtKey = key;
   charts.length = 2;
   const chips = $("#chips"), cards = $("#cards");
@@ -547,12 +596,14 @@ function refresh() {
   if (!DATA) return;
   const comparing = kind === "compare";
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
+  const r = rep();
   $("#compare").hidden = !comparing;
-  $("#empty").hidden = comparing || DATA.hasData;
-  $("#main").hidden = comparing || !DATA.hasData;
+  $("#empty").hidden = comparing || !!r;
+  $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
+  renderPick();
   if (comparing) { renderCompare(); draw(); return; }
-  if (!DATA.hasData) return;
+  if (!r) return;
   renderStatic(); buildBuffs(); refreshSubs();
   draw();
 }
@@ -577,7 +628,7 @@ async function load() {
     if (!res.ok) throw new Error(res.status);
     DATA = await res.json(); fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
-    if (kind === "compare") loadHistory();
+    loadHistory();
   } catch (e) { failed = true; }
   setStatus();
 }
@@ -585,7 +636,7 @@ async function load() {
 /* ---------- compare ---------- */
 const MAX_PICKS = 5;
 const PALETTE = ["#f4ba1b", "#5ec8f2", "#c58bff", "#ff7a6b", "#7ee081"];
-const cmp = { scope: "sessions", list: { sessions: [], hours: [] }, picks: { sessions: null, hours: null }, cache: {}, sort: { key: "start", dir: -1 }, buff: "boost", pending: {} };
+const cmp = { scope: "sessions", list: { sessions: [], hours: [] }, picks: { sessions: null, hours: null }, cache: {}, sort: { key: "start", dir: -1 }, buff: "boost", pending: {}, bad: {}, mode: "overlay", side: { a: null, b: null } };
 const ocharts = [];
 const liveKey = () => (cmp.scope === "sessions" ? "session" : "hourly");
 const dateFmt = {};
@@ -593,15 +644,15 @@ function dateLabel(epoch) {
   dateFmt.f = dateFmt.f || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: DATA.timeFormat === 12 ? "h12" : "h23" });
   return dateFmt.f.format(new Date(epoch * 1000));
 }
-function liveSummary() {
-  const r = DATA && DATA.hasData ? DATA.reports[liveKey()] : null;
+function liveSummary(key) {
+  const r = DATA && DATA.hasData ? DATA.reports[key] : null;
   if (!r) return null;
-  const duration = cmp.scope === "sessions" ? r.sessionTime : Math.max(0, (r.honey.total.length - 1) * r.honey.step);
-  return { id: "live-" + liveKey(), live: true, start: r.origin, duration, earned: r.earned,
-    perHour: cmp.scope === "sessions" ? r.perHour : (duration ? r.earned / (duration / 3600) : 0), counts: r.counts };
+  const duration = key === "session" ? r.sessionTime : Math.max(0, (r.honey.total.length - 1) * r.honey.step);
+  return { id: "live-" + key, live: true, start: r.origin, duration, earned: r.earned,
+    perHour: key === "session" ? r.perHour : (duration ? r.earned / (duration / 3600) : 0), counts: r.counts };
 }
 function summaries() {
-  const live = liveSummary();
+  const live = liveSummary(liveKey());
   return (live ? [live] : []).concat(cmp.list[cmp.scope]);
 }
 function entryFor(id) {
@@ -615,6 +666,39 @@ function picks() {
   const known = new Set(summaries().map((x) => x.id));
   return cmp.picks[cmp.scope].filter((id) => known.has(id));
 }
+// side by side: any hour or session in either box
+function sideOptions() {
+  const out = [], add = (group, live, list, key) => {
+    const l = liveSummary(key);
+    if (l) out.push({ id: l.id, group, s: l, text: live });
+    for (const x of list) out.push({ id: x.id, group, s: x, text: dateLabel(x.start) + (key === "session" ? " \u00b7 " + fmtDur(x.duration) : "") + " \u00b7 " + fmt(x.earned) + " honey" });
+  };
+  add("Hours", "This hour (live)", cmp.list.hours, "hourly");
+  add("Sessions", "This session (live)", cmp.list.sessions, "session");
+  return out;
+}
+function sideIds() {
+  const ids = sideOptions().map((o) => o.id), s = cmp.side;
+  const a = ids.includes(s.a) ? s.a : ids[0] || null;
+  const b = ids.includes(s.b) ? s.b : ids.find((id) => id !== a) || null;
+  // the first choice waits for the saved list so it can start from the last hour
+  if (cmp.loaded) { s.a = a; s.b = b; }
+  return { a, b };
+}
+function labelFor(id, e) {
+  if (id === "live-hourly") return "This hour";
+  if (id === "live-session") return "This session";
+  return (e.kind === "hourly" ? "Hour " : "Session ") + dateLabel(e.origin);
+}
+function sideEntries() {
+  const ids = sideIds(), out = [];
+  ["a", "b"].forEach((slot, i) => {
+    const e = ids[slot] && entryFor(ids[slot]);
+    if (e) out.push(Object.assign({}, e, { slot, color: PALETTE[i], label: labelFor(ids[slot], e) }));
+  });
+  return out;
+}
+const shown = () => (cmp.mode === "side" ? sideEntries() : pickedEntries());
 function pickedEntries() {
   if (!DATA) return [];
   const out = [];
@@ -634,24 +718,53 @@ async function loadHistory() {
     if (!res.ok) throw new Error(res.status);
     cmp.list = await res.json();
     cmp.loaded = true;
-    if (kind === "compare") renderCompare();
+    if (kind === "compare") renderCompare(); else renderPick();
   } catch (e) { /* the list stays as it was */ }
 }
+function fetchEntry(id) {
+  if (id.startsWith("live-") || cmp.cache[id]) return Promise.resolve(cmp.cache[id] || null);
+  if (cmp.pending[id]) return cmp.pending[id];
+  return (cmp.pending[id] = fetch("report/history/" + id, { cache: "no-store" })
+    .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
+    .then((entry) => (cmp.cache[id] = entry))
+    .catch(() => { cmp.bad[id] = true; return null; })
+    .finally(() => { delete cmp.pending[id]; }));
+}
 function fetchEntries() {
-  for (const id of picks()) {
-    if (id.startsWith("live-") || cmp.cache[id] || cmp.pending[id]) continue;
-    cmp.pending[id] = true;
-    fetch("report/history/" + id, { cache: "no-store" })
-      .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
-      .then((entry) => { cmp.cache[id] = entry; })
-      .catch(() => {})
-      .finally(() => { delete cmp.pending[id]; if (kind === "compare") renderCompare(); });
+  const ids = cmp.mode === "side" ? Object.values(sideIds()).filter(Boolean) : picks();
+  for (const id of ids) {
+    if (id.startsWith("live-") || cmp.cache[id] || cmp.pending[id] || cmp.bad[id]) continue;
+    fetchEntry(id).then(() => { if (kind === "compare") renderCompare(); });
   }
 }
 const SORTS = [["start", "Started"], ["duration", "Length"], ["earned", "Honey"], ["perHour", "Per Hour"], ["bosses", "Bosses"], ["bugs", "Bugs"], ["quests", "Quests"], ["disconnects", "Disconnects"]];
 function sortValue(x, key) { return key in x ? x[key] : (x.counts ? x.counts[key] : 0); }
+function syncBuffSelect(select, entries) {
+  const keys = new Map();
+  entries.forEach((e) => e.buffs.rows.forEach((r) => keys.set(r.key, r.name)));
+  if (!keys.has(cmp.buff)) cmp.buff = keys.keys().next().value || "";
+  const options = [...keys].map(([k, n]) => '<option value="' + esc(k) + '">' + esc(n) + "</option>").join("");
+  if (select.dataset.options !== options) { select.innerHTML = options; select.dataset.options = options; }
+  select.value = cmp.buff;
+}
+function renderSide() {
+  const opts = sideOptions(), ids = sideIds();
+  for (const slot of ["a", "b"]) {
+    const sel = $("#side-" + slot);
+    const html = ["Hours", "Sessions"].map((g) => ({ g, list: opts.filter((o) => o.group === g) })).filter((x) => x.list.length)
+      .map((x) => '<optgroup label="' + x.g + '">' + x.list.map((o) => '<option value="' + esc(o.id) + '">' + esc(o.text) + "</option>").join("") + "</optgroup>").join("");
+    if (sel.dataset.options !== html) { sel.innerHTML = html; sel.dataset.options = html; }
+    sel.value = ids[slot] || "";
+    const o = opts.find((x) => x.id === ids[slot]);
+    $("#stat-" + slot).textContent = o ? fmt(o.s.earned) + " honey \u00b7 " + fmtDur(o.s.duration) + " \u00b7 " + fmt(o.s.perHour) + " per hour" : "Nothing saved yet";
+  }
+}
 function renderCompare() {
   if (!DATA) return;
+  const side = cmp.mode === "side";
+  $("#cmp-overlay").hidden = side; $("#side").hidden = !side;
+  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === cmp.mode)));
+  if (side) { renderSide(); fetchEntries(); syncBuffSelect($("#side-buff"), sideEntries()); draw(); return; }
   const chosen = picks(), full = chosen.length >= MAX_PICKS;
   const rows = summaries().slice().sort((a, b) => (a.live ? -1 : b.live ? 1 : (sortValue(a, cmp.sort.key) - sortValue(b, cmp.sort.key)) * cmp.sort.dir));
   const head = SORTS.map(([key, label]) => '<th scope="col" aria-sort="' + (cmp.sort.key === key ? (cmp.sort.dir > 0 ? "ascending" : "descending") : "none") +
@@ -667,20 +780,15 @@ function renderCompare() {
     }).join("") + "</tbody>";
   $("#cmp-note").textContent = rows.length ? "Tick up to " + MAX_PICKS + " to draw them on the same graphs. The last " + (cmp.scope === "sessions" ? "10 sessions" : "24 hours") + " are kept." :
     "Nothing saved yet. " + (cmp.scope === "sessions" ? "A session is saved when the next one starts, if it ran at least 5 minutes." : "An hour is saved at the top of each hour while the macro runs.");
-  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scope === cmp.scope)));
+  document.querySelectorAll(".seg button[data-scope]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scope === cmp.scope)));
   fetchEntries();
   const entries = pickedEntries();
   $("#cmp-legend").innerHTML = entries.map((e) => '<li><i class="sw" style="background:' + e.color + '"></i>' + esc(e.label) + " · " + fmt(e.earned) + " honey</li>").join("");
-  const keys = new Map();
-  entries.forEach((e) => e.buffs.rows.forEach((r) => keys.set(r.key, r.name)));
-  if (!keys.has(cmp.buff)) cmp.buff = keys.keys().next().value || "";
-  const select = $("#cmp-buff"), options = [...keys].map(([k, n]) => '<option value="' + esc(k) + '">' + esc(n) + "</option>").join("");
-  if (select.dataset.options !== options) { select.innerHTML = options; select.dataset.options = options; }
-  select.value = cmp.buff;
+  syncBuffSelect($("#cmp-buff"), entries);
   draw();
 }
 function compareTip(tip) {
-  const rows = pickedEntries().map((e) => {
+  const rows = shown().map((e) => {
     const parts = [];
     const hv = at(e.honey.t0, e.honey.step, e.honey.total, hover);
     const i = Math.round((hover - e.honey.t0) / e.honey.step);
@@ -709,8 +817,44 @@ $("#cmp-table").addEventListener("change", (e) => {
   cmp.picks[cmp.scope] = list.slice(0, MAX_PICKS);
   renderCompare();
 });
-document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { cmp.scope = b.dataset.scope; zoom = null; renderCompare(); }));
-$("#cmp-buff").addEventListener("change", (e) => { cmp.buff = e.target.value; draw(); });
+document.querySelectorAll(".seg button[data-scope]").forEach((b) => b.addEventListener("click", () => { cmp.scope = b.dataset.scope; zoom = null; renderCompare(); }));
+document.querySelectorAll(".seg button[data-mode]").forEach((b) => b.addEventListener("click", () => { cmp.mode = b.dataset.mode; zoom = null; hover = null; refresh(); }));
+for (const id of ["#cmp-buff", "#side-buff"]) $(id).addEventListener("change", (e) => { cmp.buff = e.target.value; renderCompare(); });
+
+/* ---------- viewing a saved hour or session ---------- */
+function pickOptions() {
+  const sess = kind === "session";
+  return [{ id: "live", text: sess ? "This session (live)" : "This hour (live)" }].concat(cmp.list[sess ? "sessions" : "hours"].map((x) => ({
+    id: x.id, text: dateLabel(x.start) + (sess ? " \u00b7 " + fmtDur(x.duration) : "") + " \u00b7 " + fmt(x.earned) + " honey" })));
+}
+function renderPick() {
+  const box = $("#pick");
+  const opts = kind === "compare" || !DATA ? [] : pickOptions();
+  box.hidden = opts.length < 2;
+  if (box.hidden) { if (kind !== "compare") viewId[kind] = "live"; return; }
+  if (!opts.some((o) => o.id === viewId[kind])) viewId[kind] = "live";
+  const sel = $("#pick-sel"), html = opts.map((o) => '<option value="' + esc(o.id) + '">' + esc(o.text) + "</option>").join("");
+  if (sel.dataset.options !== html) { sel.innerHTML = html; sel.dataset.options = html; }
+  sel.value = viewId[kind];
+  const i = opts.findIndex((o) => o.id === viewId[kind]);
+  $("#pick-newer").disabled = i <= 0; $("#pick-older").disabled = i >= opts.length - 1;
+  $("#pick-note").textContent = viewId[kind] === "live" ? "" : "Saved report";
+}
+async function choosePick(id) {
+  const k = kind;
+  if (id === viewId[k]) return;
+  if (id !== "live" && !(await fetchEntry(id))) { renderPick(); return; }
+  viewId[k] = id;
+  if (k !== kind) return;
+  zoom = null; hover = null; refresh();
+}
+const stepPick = (d) => {
+  const opts = pickOptions(), i = opts.findIndex((o) => o.id === viewId[kind]), n = opts[i + d];
+  if (n) choosePick(n.id);
+};
+$("#pick-sel").addEventListener("change", (e) => choosePick(e.target.value));
+$("#pick-older").addEventListener("click", () => stepPick(1));
+$("#pick-newer").addEventListener("click", () => stepPick(-1));
 
 /* ---------- interaction ---------- */
 function timeAt(ch, clientX) {
@@ -747,7 +891,7 @@ function track(canvas) {
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("dblclick", () => setZoom(null));
   canvas.addEventListener("keydown", (e) => {
-    const [v0, v1] = view(), step = (v1 - v0) / 80;
+    const [v0, v1] = view(find()), step = (v1 - v0) / 80;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       const base = hover === null ? (v0 + v1) / 2 : hover;
@@ -758,9 +902,7 @@ function track(canvas) {
   });
 }
 function setZoom(z) {
-  const full = kind === "compare" ? view().slice() : [rep().from, Math.max(rep().to, rep().from + 60)];
-  if (kind === "compare" && zoom) full[1] = Math.max(60, ...pickedEntries().map((e) => e.to));
-  if (kind === "compare") full[0] = 0;
+  const full = fullRange();
   if (z) {
     const a = Math.max(full[0], z[0]), b = Math.min(full[1], z[1]);
     z = b - a < 30 || (a <= full[0] && b >= full[1]) ? null : [a, b];
@@ -795,6 +937,20 @@ track($("#c-honey")); track($("#c-bp"));
 for (const [id, type] of [["#o-honey", "ohoney"], ["#o-bp", "obp"], ["#o-buff", "obuff"]]) {
   ocharts.push({ type, canvas: $(id) });
   track($(id));
+}
+$("#sidegrid").innerHTML = ["a", "b"].map((s, i) => {
+  const who = i ? "second" : "first", canvas = (id, cls, what) => '<canvas class="' + cls + '" id="s-' + s + "-" + id + '" tabindex="0" role="img" aria-label="' + what + " for the " + who + ' report"></canvas>';
+  return '<section class="panel sidepane"><header><label class="sel"><i class="sw" style="background:' + PALETTE[i] + '"></i><select id="side-' + s + '" aria-label="' + (i ? "Second" : "First") + ' report"></select></label></header>' +
+    '<p class="stat" id="stat-' + s + '"></p><h2>Honey per Second</h2>' + canvas("honey", "big", "Honey per second") +
+    "<h2>Backpack</h2>" + canvas("bp", "bp", "Backpack fill") + "<h2>Buff Uptime</h2>" + canvas("buff", "bp", "Buff uptime") + "</section>";
+}).join("");
+for (const s of ["a", "b"]) {
+  for (const [id, type] of [["honey", "ohoney"], ["bp", "obp"], ["buff", "obuff"]]) {
+    const canvas = $("#s-" + s + "-" + id);
+    ocharts.push({ type, slot: s, canvas });
+    track(canvas);
+  }
+  $("#side-" + s).addEventListener("change", (e) => { cmp.side[s] = e.target.value; zoom = null; hover = null; renderCompare(); });
 }
 new ResizeObserver(draw).observe(document.body);
 load();
