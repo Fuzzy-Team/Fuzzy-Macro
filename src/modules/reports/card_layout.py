@@ -1,6 +1,6 @@
 """The card report layout: a big honey chart, a graph card for every buff and a stats sidebar."""
 import math
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import lru_cache
 
 import numpy as np
@@ -203,7 +203,7 @@ class CardLayoutMixin:
     def _clock(self, moment):
         return moment.strftime("%I:%M %p" if self.time_format == 12 else "%H:%M")
 
-    def _cardTimeInfo(self, isSession, sessionTime, startTime=0):
+    def _cardTimeInfo(self, isSession, sessionTime, startTime=0, endKnown=False):
         """Seven axis labels plus the range and date shown above the honey total."""
         if not isSession:
             labels = self._timeLabels()
@@ -211,13 +211,14 @@ class CardLayoutMixin:
             return labels, f"{labels[0]} - {labels[-1]}", f"{base:%B} {base.day}, {base.year}"
         sessionTime = max(0, sessionTime)
         # clock labels run from the saved session start, so a report regenerated later keeps its real times
-        start = datetime.fromtimestamp(startTime) if startTime else None
-        end = start + timedelta(seconds=sessionTime) if start else datetime.now()
-        if start is None or sessionTime < 3600:
-            # Short sessions, or ones without a saved start, use elapsed time like the legacy layout.
+        end = datetime.fromtimestamp(startTime + sessionTime) if startTime else datetime.now()
+        if not startTime or sessionTime < 3600 or not endKnown:
+            # Short sessions, ones without a saved start, and ones whose length was estimated from
+            # samples (no saved stop time) use elapsed time like the legacy layout.
             labels = self._elapsedTimeLabels(sessionTime)
         else:
-            labels =[self._clock(start + timedelta(seconds=sessionTime * i / 6)) for i in range(7)]
+            # offsets are added to the timestamp, so a clock change mid-session keeps the labels right
+            labels = [self._clock(datetime.fromtimestamp(startTime + sessionTime * i / 6)) for i in range(7)]
         return labels, f"{labels[0]} - {labels[-1]}", f"{end:%B} {end.day}, {end.year}"
 
     def _drawTimeAxis(self, x, w, y, labels):
@@ -231,7 +232,7 @@ class CardLayoutMixin:
                         buffGatherIntervals, configuredUptimeBuffs, configuredHourlyBuffs, sessionStats):
         isSession = reportTitle == "Session Report"
         source = sessionStats or {}
-        labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime, hourlyReportStats.get("start_time"))
+        labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime, hourlyReportStats.get("start_time"), getattr(self, "sessionEndKnown", False))
         buffKeys = self.normalizeUptimeBuffList(configuredUptimeBuffs)[:MAX_CARDS]
         rows = (len(buffKeys) + 2) // 3
         # the honey chart keeps its two-row size; rows past that make the page taller

@@ -409,6 +409,8 @@ class FinalReport:
         self.drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
+        # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
+        self.drawer.sessionEndKnown = bool(stop_time)
 
         # Draw the comprehensive final report
         try:
