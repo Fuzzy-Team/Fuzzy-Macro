@@ -81,6 +81,8 @@ def _streamFor(x, y, w, h):
         with _lock:
             stream = _streams.get(key, False)
             if stream is False:
+                if not _enabled:
+                    return None  # stop() ran since grab() checked, and would never stop this stream
                 try:
                     stream = _Stream(display, (left, top, width, height))
                 except Exception as error:
@@ -200,11 +202,16 @@ class _Stream:
             self.output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)
         if not added:
             raise RuntimeError(error)
-        error, = _wait(self.stream.startCaptureWithCompletionHandler_)
-        if error is not None:
-            raise RuntimeError(error)
-        if not self.firstFrame.wait(2):
-            raise TimeoutError("no frame arrived")
+        try:
+            error, = _wait(self.stream.startCaptureWithCompletionHandler_)
+            if error is not None:
+                raise RuntimeError(error)
+            if not self.firstFrame.wait(2):
+                raise TimeoutError("no frame arrived")
+        except BaseException:
+            # A stream that may have started must not keep delivering frames once nothing holds it.
+            self.stream.stopCaptureWithCompletionHandler_(None)
+            raise
 
     def crop(self, x, y, w, h):
         import numpy as np
