@@ -1,4 +1,5 @@
-import signal
+import re
+import threading
 
 from hypothesis import example, given, strategies as st
 
@@ -23,24 +24,18 @@ def test_sleep_command_converts_milliseconds_to_seconds(ms, comma):
     assert convertSleep(statement) == f"sleep(({ms}) / 1000)"
 
 
-class _Hung(Exception):
-    pass
-
-
 def _convert(ahk):
-    """Run the converter with an alarm so an infinite loop fails instead of hanging."""
-    def boom(*_):
-        raise _Hung("ahkPatternToPython did not finish")
-    old = signal.signal(signal.SIGALRM, boom)
-    signal.alarm(5)
-    try:
-        return ahkPatternToPython(ahk)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, old)
+    """Run the converter in a thread so an infinite loop fails instead of hanging."""
+    result = []
+    worker = threading.Thread(target=lambda: result.append(ahkPatternToPython(ahk)), daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive(), "ahkPatternToPython did not finish"
+    return result[0]
 
 
-@given(st.text(alphabet="{}ab 12\"downp,", max_size=30))
+# repeat counts stay small: the converter expands each count into separate commands
+@given(st.text(alphabet="{}ab 12\"downp,", max_size=30).filter(lambda t: not re.search(r"\d{3}", t)))
 @example("}{a 2}")
 @example("{}")
 @example("}")
