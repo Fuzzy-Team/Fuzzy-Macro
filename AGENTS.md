@@ -14,6 +14,10 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 - Give new settings defaults. For new tasks, migrate a temporary copy of an older profile. Verify the new task appears in `task_priority_order` and existing tasks retain their custom order.
 - For new `eel.expose` calls, choose a script matched by `allowed_extensions` in `src/gui.py` or update that list. Eel skips other scripts.
 
+## Releases
+
+- Releases ship every tracked file except those in `.fuzzignore`. When you add a file or folder that users don't need, such as tests, tooling, docs or dev assets, add it to `.fuzzignore`. Never list anything the macro reads at runtime.
+
 ## Verification
 
 - Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full macOS suite.
