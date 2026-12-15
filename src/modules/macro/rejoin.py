@@ -22,6 +22,9 @@ from modules.screen.color_check import percent_pixels_similar_to_color
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot
 
+HIVE_CLAIM_MISS_LIMIT = 5
+HIVE_CLAIM_BACKOFF_SECS = 300
+
 
 class RejoinMixin:
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
@@ -776,9 +779,25 @@ class RejoinMixin:
             if not newHiveNumber:
                 if reason == "stopped":
                     return self._finish_rejoin(False)
+                self.hiveClaimMisses += 1
                 self.logger.webhook("", f"Failed to claim hive ({reason}); retrying rejoin", "orange", "screen")
+                if self.hiveClaimMisses >= HIVE_CLAIM_MISS_LIMIT:
+                    # Retrying forever hammers the servers and hides a real problem (full server, wrong
+                    # window, lost focus). Tell the user, wait, then try again.
+                    self.hiveClaimMisses = 0
+                    self.logger.webhook(
+                        "Hive claim failing",
+                        f"Missed the hive {HIVE_CLAIM_MISS_LIMIT} times in a row (last: {reason}). "
+                        f"Waiting {HIVE_CLAIM_BACKOFF_SECS // 60} minutes before trying again.",
+                        "red", "screen", ping_category="ping_critical_errors")
+                    backoffEnd = time.time() + HIVE_CLAIM_BACKOFF_SECS
+                    while time.time() < backoffEnd:
+                        if is_stopped():
+                            return self._finish_rejoin(False)
+                        time.sleep(1)
                 continue
 
+            self.hiveClaimMisses = 0
             self.logger.webhook("", f"Claimed hive {newHiveNumber}", "bright green", "screen", ping_category="ping_critical_errors")
             self.setdat["hive_number"] = newHiveNumber
             settingsManager.saveGeneralSetting("hive_number", newHiveNumber)

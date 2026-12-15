@@ -550,7 +550,7 @@ class BuffDetector():
         cropped = screen[int(y1):int(y2), max(int(x1),0):int(x2)]
 
         if cropped is None or cropped.size == 0:
-            print(f"Image is blank")
+            print("Image is blank")
             print(f"Image Size: {screen.size}")
             print(f"Crop info: {(x1,y1,x2,y2)}")
             return []

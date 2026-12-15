@@ -1,0 +1,43 @@
+from hypothesis import given, example, strategies as st
+
+from modules.discord_bot.discordBot import parse_standby_duration, parse_tad_alt_sync_command
+
+MAX = 7 * 86400
+
+
+@given(st.text())
+@example("9" * 5000 + "s")
+@example("30m 999")
+@example("1h,30m")
+def test_standby_duration_never_crashes_and_stays_in_bounds(text):
+    """Any standby text returns seconds within 1s..7d or an error, never an exception."""
+    seconds, error = parse_standby_duration(text)
+    assert (seconds is None) or (1 <= seconds <= MAX)
+    if seconds is not None:
+        assert error is None
+
+
+@given(st.lists(st.tuples(st.integers(0, 50), st.sampled_from("smhd")), min_size=1, max_size=4))
+def test_standby_duration_sums_valid_parts(parts):
+    """Well-formed durations add up exactly."""
+    unit = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    total = sum(n * unit[u] for n, u in parts)
+    seconds, error = parse_standby_duration(" ".join(f"{n}{u}" for n, u in parts))
+    if total == 0:
+        assert seconds is None and error
+    elif total > MAX:
+        assert seconds is None and error
+    else:
+        assert seconds == total and error is None
+
+
+@given(st.text(alphabet="abcdefghij_ ", min_size=1).filter(lambda s: s.strip(" _")))
+@example("blue_flower")
+@example("mountain  top")
+def test_tad_alt_sync_field_names_use_single_spaces(name):
+    """TAD Alt Sync field names with underscores never matched the macro's space-separated names."""
+    kind, field = parse_tad_alt_sync_command(f"?set FieldName1 {name}")
+    assert kind == "set_field_1"
+    assert "_" not in field
+    assert "  " not in field
+    assert field == field.strip() == field.lower()

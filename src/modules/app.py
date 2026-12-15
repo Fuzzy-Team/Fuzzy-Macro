@@ -536,6 +536,11 @@ def runApp(macroTarget):
         dialog.get()
         processStandbyCommands()
 
+    # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
+    # macro starts the way /start does instead of waiting for someone to press Start.
+    if os.environ.get("FUZZY_AUTOSTART") == "1" and run.value == 3:
+        run.value = 1
+
     while True:
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
@@ -810,6 +815,10 @@ def runApp(macroTarget):
             if run.value == 1:
                 run.value = 2
                 showRunState(2)
+                try:
+                    gui.startAlarmsWithMacro()
+                except Exception as error:
+                    print(f"Could not start alarms with the macro: {error}")
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None

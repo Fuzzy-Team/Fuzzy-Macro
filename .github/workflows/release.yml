@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  # Rebuild and re-upload the zip for an existing release
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build release folder
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - run: python .github/scripts/build_release.py "$TAG" --out dist
+      # The updater looks for this exact asset name and falls back to the source archive without it
+      - run: gh release upload "$TAG" "dist/Fuzzy-Macro-$TAG.zip" --clobber

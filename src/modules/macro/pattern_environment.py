@@ -3,6 +3,7 @@
 Pattern files run with these names as globals. Removing or renaming one can break
 a user's pattern file, so treat this list as a public interface.
 """
+# ruff: noqa: F401, F403
 import modules.screen.ocr as ocr
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
