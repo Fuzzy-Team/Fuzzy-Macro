@@ -49,7 +49,9 @@ def main():
         if version != args.tag.lstrip("v"):
             sys.exit(f"src/webapp/version.txt is {version!r} but the release tag is {args.tag!r}")
 
-    shutil.rmtree(folder, ignore_errors=True)
+    # A leftover file from an earlier build would end up in the zip, so a failed cleanup must stop the build
+    if os.path.lexists(folder):
+        shutil.rmtree(folder)
     for path in files:
         if os.path.islink(path):
             sys.exit(f"Refusing to ship symlink {path}")
