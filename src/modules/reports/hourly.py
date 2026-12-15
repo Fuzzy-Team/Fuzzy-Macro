@@ -336,7 +336,6 @@ class HourlyReport():
 
         avgHoney = max(0, sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0
         currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
-        totalTime = max(1, hourlyReportStats.get("gathering_time", 0) + hourlyReportStats.get("converting_time", 0) + hourlyReportStats.get("bug_run_time", 0) + hourlyReportStats.get("misc_time", 0))
 
         fields = []
 

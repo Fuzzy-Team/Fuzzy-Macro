@@ -96,5 +96,5 @@ class DisplayColorProfile:
             profile_name = urllib.parse.unquote(profile_path.split("/")[-1])
             return profile_name
 
-        except Exception as e:
+        except Exception:
             return None

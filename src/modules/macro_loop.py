@@ -463,6 +463,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     freshQuestReads.clear()
                     questWatchContext = None
                     return None
+            # No task has asked for an answer yet, so a Yes/No box here is a stray one.
+            # The empty pass between loops has nothing to clear the way for.
+            if func is not None:
+                macro.clearBlockingPopups()
             #execute the task
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -495,7 +499,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks.
             if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic")
+                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
                 and macro.setdat["stinger_hunt"]
                 and ((getattr(macro, "_viciousAttackTarget", None)
@@ -506,7 +510,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.stingerHunt()
                 taskCompleted = True
             if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic")
+                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("mondo_buff")
                 and macro.setdat["mondo_buff"]
                 and macro.hasMondoRespawned()
@@ -524,7 +528,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not is_stopped():
                     macro.reset(convert=True)
                 taskCompleted = True
-            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "vic") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
+            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
                 if macro.rejoin("Rejoining (Scheduled)"):
                     macro.saveTiming("rejoin_every")
                 taskCompleted = True
@@ -1127,6 +1131,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             runTask(macro.viciousHop, resetAfter=False, allowAFB=False)
             continue
 
+        if macro.setdat.get("macro_mode", "normal") == "night":
+            runTask(macro.nightHop, resetAfter=False, allowAFB=False)
+            continue
+
         if macro.setdat.get("macro_mode", "normal") == "alt":
             if not altHostAuthorized:
                 status.value = "alt_waiting_for_host"
@@ -1550,6 +1558,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Check if this field is enabled in gather tab
                 entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                fireflyField = macro.fireflyField(fieldName) if entries and not is_field_alt(macro.setdat) else None
+                if fireflyField:
+                    macro.logger.webhook("Fireflies", f"Night: gathering in {fireflyField.title()} instead of {fieldName.title()}", "purple")
+                    entries = gather_entries(macro.setdat, macro.fieldSettings, fireflyField)
+                    executedTasks.add(f"gather_{fireflyField.replace(' ', '_')}")
                 if entries:
                     # A field alt gathers in the main's field while the main has one, using that field's settings.
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None

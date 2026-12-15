@@ -1,6 +1,5 @@
 import eel
 from modules.gather_session import PATTERN_FIELDS, pattern_controls
-import eel.chrome
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -11,6 +10,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
+import modules.misc.appBrowser as appBrowser
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -18,9 +18,8 @@ import ast
 import json
 import time
 import threading
-import plistlib
-import platform
 from bottle import abort, hook, request, route, static_file
+from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
@@ -137,12 +136,12 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
     except Exception:
         pass
 
@@ -182,12 +181,14 @@ def _handle_ssa_roller_event(event_name, payload=None):
             _send_tool_webhook(
                 "SSA Roller Review",  # the Discord bot adds buttons to messages with this title
                 f"Roll {rolls} matches. Approve to stop here and keep this result open, or deny to keep rolling.\n"
+                f"{payload['text']}\n"
                 "Use the buttons, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
-                "purple", image_path=payload["image"],
+                "purple", image_path=payload["image"], route_category="default",  # OCR text must not pick the channel
             )
         else:
             roll_text = f"Roll {rolls}. {payload['honey_spent_b']}b honey spent." if rolls else "The result that was open when the tool started."
-            _send_tool_webhook("SSA Roller", roll_text, "light blue", image_path=payload["image"])
+            roll_text += f"\n\n{payload['text']}"
+            _send_tool_webhook("SSA Roller", roll_text, "light blue", image_path=payload["image"], route_category="default")
     elif event_name == "finished":
         result = payload.get("result", "")
         if result == "success":
@@ -402,6 +403,9 @@ class HotbarBuffRunner:
         self._stop_event = threading.Event()
         self._thread = None
         self._status = self._fresh_status()
+        # When the tool started, for the slots' start delays, and when it was paused, if it is.
+        self._started_at = 0.0
+        self._paused_at = None
 
     def _fresh_status(self):
         return {
@@ -410,6 +414,23 @@ class HotbarBuffRunner:
             "message": "Ready. Start with F4 by default and stop with the macro stop hotkey.",
             "last_slot": None,
         }
+
+    def toggle_pause(self):
+        """Pause the timers, or resume them so each slot has the same time left as when it paused."""
+        with self._lock:
+            if not (self._thread and self._thread.is_alive()) or self._stop_event.is_set():
+                return {"ok": False, "message": "The tool is not running."}
+            if self._paused_at is None:
+                self._paused_at = time.time()
+                self._status.update(state="paused", message="Hotbar buff tool paused. Pause again to resume.")
+                return {"ok": True, "message": "Hotbar buff tool paused."}
+            paused_for = time.time() - self._paused_at
+            timings = self._load_timings()
+            self._save_timings({slot: used + paused_for if used else used for slot, used in timings.items()})
+            self._started_at += paused_for
+            self._paused_at = None
+            self._status.update(state="running", message="Hotbar buff tool resumed.")
+            return {"ok": True, "message": "Hotbar buff tool resumed."}
 
     def get_status(self):
         with self._lock:
@@ -425,6 +446,10 @@ class HotbarBuffRunner:
 
     def _update_status(self, **kwargs):
         with self._lock:
+            if self._paused_at is not None:
+                # a pass that was still finishing must not turn "paused" back into "running"
+                kwargs.pop("state", None)
+                kwargs.pop("message", None)
             self._status.update(kwargs)
 
     def start(self, run_state=3):
@@ -448,6 +473,8 @@ class HotbarBuffRunner:
             if run_state != 3:
                 return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
+            self._started_at = time.time()
+            self._paused_at = None
             self._status = self._fresh_status()
             self._status.update(
                 {
@@ -516,21 +543,33 @@ class HotbarBuffRunner:
             interval *= 60
         return max(0, interval)
 
+    def _slot_delay_seconds(self, settings, slot):
+        try:
+            return max(0.0, float(settings.get(f"hotbar_buff_tool_slot{slot}_delay", 0)))
+        except Exception:
+            return 0.0
+
     def _run(self):
         try:
             while not self._stop_event.is_set():
+                if self._paused_at is not None:
+                    if self._stop_event.wait(0.2):
+                        break
+                    continue
                 settings = settingsManager.loadAllSettings()
                 timings = self._load_timings()
                 used_slot = None
                 enabled_count = 0
 
                 for slot in range(1, 8):
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() or self._paused_at is not None:
                         break
                     if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
                         continue
                     enabled_count += 1
 
+                    if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
                         continue
@@ -542,8 +581,11 @@ class HotbarBuffRunner:
                         if self._stop_event.wait(0.4):
                             break
 
-                    timings[slot] = time.time()
-                    self._save_timings(timings)
+                    # reload under the lock so a pause that was resumed meanwhile keeps its shift
+                    with self._lock:
+                        timings = self._load_timings()
+                        timings[slot] = time.time()
+                        self._save_timings(timings)
                     used_slot = slot
                     self._update_status(
                         running=True,
@@ -607,8 +649,30 @@ def start():
     run.value = 1
     return {"ok": True}
     
+# The Night Hop tool sets this; the main loop takes it when the macro starts.
+_night_hop_requested = False
+_night_hop_active = False
+
+@eel.expose
+def startNightHopTool():
+    global _night_hop_requested
+    if run.value == 3 and not isAnyToolRunning():
+        _night_hop_requested = True
+    return start()
+
+def takeNightHopRequest():
+    global _night_hop_requested, _night_hop_active
+    _night_hop_active, _night_hop_requested = _night_hop_requested, False
+    return _night_hop_active
+
+@eel.expose
+def getNightHopStatus():
+    return {"running": (_night_hop_requested or _night_hop_active) and getRunState() != 3}
+
 @eel.expose
 def stop():
+    global _night_hop_requested
+    _night_hop_requested = False
     try:
         stopAllTools()
     except Exception:
@@ -1394,6 +1458,41 @@ def stopHotbarBuffTool():
 def getHotbarBuffStatus():
     return _hotbar_buff_runner.get_status()
 
+@eel.expose
+def toggleHotbarBuffPause():
+    return _hotbar_buff_runner.toggle_pause()
+
+# Alarms run on their own, so they are not part of isAnyToolRunning or stopAllTools.
+_alarm_clock = AlarmClock()
+
+@eel.expose
+def saveAlarmList(profile, alarms):
+    """Save the alarms only if they were read from the profile that is active now."""
+    return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
+
+@eel.expose
+def startAlarm(alarm_id):
+    return _alarm_clock.start(alarm_id)
+
+@eel.expose
+def pauseAlarm(alarm_id):
+    return _alarm_clock.pause(alarm_id)
+
+@eel.expose
+def resetAlarm(alarm_id):
+    return _alarm_clock.reset(alarm_id)
+
+@eel.expose
+def silenceAlarm(alarm_id):
+    return _alarm_clock.silence(alarm_id)
+
+@eel.expose
+def getAlarmStatus():
+    return _alarm_clock.status()
+
+def startAlarmsWithMacro():
+    _alarm_clock.start_with_macro()
+
 _keybind_recording = False
 
 @eel.expose
@@ -1607,6 +1706,14 @@ def updateGUI():
 def toggleStartStop():
     eel.toggleStartStop()
 
+def closeWindow():
+    """Ask the app window to close itself, then give the message a moment to reach it."""
+    try:
+        eel.closeWindow()
+        eel.sleep(0.5)
+    except Exception:
+        pass  # the window is already gone or never connected, so there is nothing to close
+
 # Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
 _run_state = 3
@@ -1693,28 +1800,13 @@ def launch():
         time.sleep(2)
         webbrowser.open(start_url, new=2)
 
-    # Chrome that needs a newer macOS crashes on launch without eel noticing, so check its minimum first
-    def chromeNeedsNewerMacOS():
-        path = eel.chrome.find_path()
-        if not path or ".app/" not in path:
-            return False
-        try:
-            with open(os.path.join(path.split(".app/")[0] + ".app", "Contents", "Info.plist"), "rb") as f:
-                minimum = plistlib.load(f).get("LSMinimumSystemVersion", "0")
-        except Exception:
-            return False
-        version = lambda s: tuple(int(part) for part in s.split(".")[:2] if part.isdigit())
-        return version(platform.mac_ver()[0]) < version(minimum)
-
-    if sys.platform == "darwin" and chromeNeedsNewerMacOS():
-        print(f"The installed Google Chrome needs a newer version of macOS than {platform.mac_ver()[0]}. Opening in default browser...")
-        openInDefaultBrowser()
-        return
-
+    browser = appBrowser.find()
     try:
-        eel.start('index.html', mode = "chrome", app_mode = True, block = False, port=port, cmdline_args=["--incognito", f"--app={start_url}"])
+        if not browser:
+            raise EnvironmentError("no browser found")
+        eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=appBrowser.command(browser, start_url))
     except EnvironmentError:
-        print("Chrome/Chromium could not be found. Opening in default browser...")
+        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
         openInDefaultBrowser()
 
 

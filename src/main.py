@@ -33,8 +33,8 @@ def exitForMissingDependencies(message):
 if __name__ == "__main__":
     try:
         # only checks that dependencies are installed
-        import requests
-        from modules.misc.ColorProfile import DisplayColorProfile
+        import requests  # noqa: F401
+        from modules.misc.ColorProfile import DisplayColorProfile  # noqa: F401
     except ModuleNotFoundError:
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")
 

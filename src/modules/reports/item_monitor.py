@@ -527,7 +527,7 @@ class ItemReportDrawer:
 
         self._drawPanel(items_region, "Items Gained")
         self._drawPanel(this_hour_region, "This Hour" if report_type == "hourly" else "This Session")
-        self._drawPanel(info_region, f"ItemMonitor")
+        self._drawPanel(info_region, "ItemMonitor")
 
         self._drawItemCards(items_region, sorted_items)
         self._drawTimeline(items_region, timeline, report_type, timeline_is_session, session_duration)

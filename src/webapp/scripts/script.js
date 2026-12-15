@@ -286,6 +286,11 @@ function syncMemoryMatchBoardRewardTiles() {
 // Refresh the currently visible tab content after backend-triggered profile swaps
 window.refreshCurrentTabContent = async function () {
   try {
+    // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
+    if (typeof restoreAlarms === "function") {
+      await restoreAlarms();
+    }
+
     // SSA Roller settings are profile data outside loadInputs; refresh them even
     // when another main tab is visible, since switchTab does not reload tab data.
     if (typeof restoreSsaRollerSettings === "function") {
@@ -1166,7 +1171,8 @@ function keybindFromEvent(event) {
 }
 
 function getKeybindConflict(keybind, currentId) {
-  return keybindIds.find((id) => id !== currentId &&
+  const alarmKeybindIds = Array.from(document.querySelectorAll("[data-trigger-function^='saveAlarmKeybind']")).map((element) => element.id);
+  return [...keybindIds, ...alarmKeybindIds].find((id) => id !== currentId &&
     normalizeKeybindString(document.getElementById(id)?.dataset.keybind) === keybind);
 }
 
@@ -1176,7 +1182,7 @@ function keybindValidationError(keybind, currentId) {
   if (!nonModifierKeys.length) return "Include a non-modifier key in the keybind.";
 
   const conflictId = getKeybindConflict(keybind, currentId);
-  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId]}.`;
+  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId] || "an alarm"}.`;
 
   if (nonModifierKeys.some((key) => macroReservedKeybindKeys.has(key))) {
     return "That key is used by the macro while it runs. Choose a different keybind.";

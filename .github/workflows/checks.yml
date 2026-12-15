@@ -1,0 +1,68 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    # setup-python has no 3.9 build for current Ubuntu runners; the official image still does
+    container: python:${{ matrix.python }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest and newest Python the macro supports
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      # path and settings files run through exec, so a syntax error there only shows up mid-run
+      - run: python check.py compile
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tests/requirements-dev.txt
+      - run: python check.py lint
+
+  windows:
+    name: Windows portable tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python check.py test
+
+  release-build:
+    name: Release build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python .github/scripts/build_release.py --out dist
+      - name: Release folder leaves out the .fuzzignore files
+        run: test ! -e dist/Fuzzy-Macro-dev/tests && test -f dist/Fuzzy-Macro-dev/src/main.py
+
+  tests:
+    name: Tests
+    # Some tests import AppKit and Quartz during collection.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - run: python -m pip install -r tests/requirements-macos.txt
+      - run: python check.py test --full

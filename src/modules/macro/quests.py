@@ -1590,9 +1590,11 @@ class QuestMixin:
                 objectiveData = objectives[panelRow].split("_") if panelRow is not None else []
                 if objectiveData and objectiveData[0] == "feed":
                     amount = 0
-                    if "/" in textChunk:
-                        split = textChunk.split("/")[1].replace(",", "").replace(".", "")
-                        amount = int(split) if split.isdigit() else 0
+                    #"99/100" feeds the 1 left, not the total
+                    progress = re.search(r"([\d,.]*)\s*/\s*([\d,.]+)", textChunk)
+                    if progress:
+                        done, total = (int(re.sub(r"\D", "", part) or 0) for part in progress.groups())
+                        amount = total - done if 0 < done < total else total
                     if not amount:
                         words = textChunk.split(" ")
                         for word in words:

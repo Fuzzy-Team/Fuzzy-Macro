@@ -3,6 +3,7 @@ import threading
 import traceback
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import INTERRUPT_NONE, InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
@@ -206,7 +207,7 @@ class GatherMixin:
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
-        defaults = settingsManager.FUZZY_AI_RUNTIME_DEFAULTS
+        defaults = FUZZY_AI_RUNTIME_DEFAULTS
         ranking = settingsManager.loadFuzzyAITokenRanking(field)
         sprinklerLabels = {
             "basic": "Sprinkler",
@@ -1162,13 +1163,14 @@ class GatherMixin:
                         return False
                     if not converted:
                         self.logger.webhook("","Whirligig fallback failed, resetting", "orange", "screen")
-                        self.reset()
+                        self.reset(forced_convert_balloon=True)
                     else:
                         # whirligig succeeded — perform non-converting reset behavior
                         self.reset(convert=False)
                 else:
                     self.logger.webhook("","Can't find hive, resetting", "orange", "screen")
-                    self.reset()
+                    # The reset empties the backpack, so wait on the balloon instead of leaving at once.
+                    self.reset(forced_convert_balloon=True)
                 return False
             return True
 
