@@ -16,5 +16,5 @@ Support Windows 10+, macOS 10.12+ (13+ on Apple Silicon) and Python 3.9–3.12.
 ## Verification
 
 - Ask before running the live macro or controlling the keyboard or mouse.
-- Run the relevant checks from `.github/workflows/checks.yml` at the repo root. For platform changes, report which systems you tested and what remains unverified.
+- Run `python check.py` from the repo root. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full macOS suite. For platform changes, report which systems you tested and what remains unverified.
 - For Eel changes, run the bridge check. Eel discovers `eel.expose` calls only in scripts matched by `allowed_extensions` in `src/gui.py`. Use a matched script or update that list.

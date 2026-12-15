@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # path and settings files run through exec, so a syntax error there only shows up mid-run
-      - run: python -W error::SyntaxWarning -m compileall -q src paths settings
+      - run: python check.py compile
 
   lint:
     name: Lint
@@ -32,16 +32,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ruff==0.8.4
-      # bugs only, no style rules. paths and settings are skipped: they use names the macro injects at runtime
-      - name: Ruff
-        run: ruff check --select F,E9,FA102 --target-version py39 --output-format github src .github/scripts
-      - name: Web UI and Python eel calls match
-        run: python .github/scripts/check_eel_bridge.py
-      - name: Web UI scripts parse
-        run: find src/webapp -name '*.js' -print0 | xargs -0 -n1 node --check
-      - name: Shellcheck
-        run: shellcheck -S warning run_macro.command install_dependencies.command
+      - run: python -m pip install -r tests/requirements-dev.txt
+      - run: python check.py lint
+
+  windows:
+    name: Windows portable tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python check.py test
 
   tests:
     name: Tests
@@ -52,9 +55,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
-      - run: >
-          pip install -r tests/requirements.txt "numpy<2" pyautogui pillow discord-webhook pypresence fuzzywuzzy
-          python-Levenshtein gevent eel requests pynput psutil discord.py aiohttp==3.10.5 mss==9.0.1
-          "opencv-python-headless<4.11" ocrmac pyobjc-framework-CoreML pyobjc-framework-ScreenCaptureKit
-          "pyobjc-framework-ColorSync<12.0" pyobjc-framework-ApplicationServices pyobjc-framework-Quartz
-      - run: python -m pytest tests -q
+      - run: python -m pip install -r tests/requirements-macos.txt
+      - run: python check.py test --full
