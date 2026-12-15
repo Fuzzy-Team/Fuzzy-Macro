@@ -48,7 +48,7 @@ jobs:
 
   tests:
     name: Tests
-    # the macro imports macOS frameworks (AppKit, Quartz) at load time
+    # Some tests import AppKit and Quartz during collection.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

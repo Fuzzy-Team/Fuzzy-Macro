@@ -26,7 +26,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 
 ## Contributing
 
-[Set up local checks](CONTRIBUTING.md) or [explore how the macro works](ARCHITECTURE.md).
+[Set up local checks](CONTRIBUTING.md) or [trace how the macro runs a task](ARCHITECTURE.md).
 
 ## Features
 

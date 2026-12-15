@@ -1,8 +1,8 @@
-## What changed and why?
+## What changed?
 
-<!-- Describe the problem and the effect of this change. -->
+<!-- What problem does this solve? How does it affect someone using the macro? -->
 
-## How did you verify it?
+## How did you test it?
 
-<!-- List checks and results, steps to reproduce, systems tested and anything still unverified.
-For UI changes, include a screenshot. Remove tokens, webhook URLs and private server links. -->
+<!-- List the checks you ran, which platforms you tried and what you couldn't verify.
+For UI changes, include a screenshot. Hide tokens, webhook URLs and private server links. -->

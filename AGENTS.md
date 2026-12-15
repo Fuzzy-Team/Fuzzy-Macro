@@ -1,20 +1,20 @@
 # Fuzzy Macro
 
-## Platform support
+Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 through 3.12. Apple Silicon requires macOS 13+.
 
-Support Windows 10+, macOS 10.12+ (13+ on Apple Silicon) and Python 3.9–3.12.
+## Platform changes
 
-- Keep macro logic shared. Isolate native input in `src/modules/controls` and capture, OCR and window handling in `src/modules/screen`.
-- Check Windows and macOS explicitly so a future Linux build falls into neither branch. Load native imports and show permission prompts only on the relevant OS. Keep features like the macOS virtual display platform-specific unless asked to port them.
-- For dependency or startup changes, check both platforms' installers and launchers. Keep the installers parallel, listing each platform's dependencies directly in its `.bat` or `.command` file.
+- Keep macro logic shared. Put native input in `src/modules/controls` and capture, OCR and window handling in `src/modules/screen`.
+- Check each OS explicitly before native imports and permission prompts. Leave Linux outside both branches for future support. Port OS-specific features such as the macOS virtual display only on request.
+- For startup or dependency changes, check both launchers and installers. Keep the installers parallel and declare each platform's dependencies directly in its `.bat` or `.command` file.
 
-## Paths and profiles
+## Runtime behavior
 
-- When several paths or patterns fail alike, check the engine first. Before removing imports, check whether scripts in `paths/` or `settings/` use those names through `exec`.
-- Give new settings defaults. When adding a task, test migration on a temporary copy of an older profile. Verify that `task_priority_order` includes the new task and preserves the user's custom order.
+- If several paths or patterns fail alike, trace the shared engine first. Before removing imports, check which names scripts in `paths/` and `settings/` inherit through `exec`.
+- Give new settings defaults. For new tasks, migrate a temporary copy of an older profile. Verify the new task appears in `task_priority_order` and existing tasks retain their custom order.
+- For new `eel.expose` calls, choose a script matched by `allowed_extensions` in `src/gui.py` or update that list. Eel skips other scripts.
 
 ## Verification
 
-- Ask before running the live macro or controlling the keyboard or mouse.
-- Run `python check.py` from the repo root. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full macOS suite. For platform changes, report which systems you tested and what remains unverified.
-- For Eel changes, run the bridge check. Eel discovers `eel.expose` calls only in scripts matched by `allowed_extensions` in `src/gui.py`. Use a matched script or update that list.
+- Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full macOS suite.
+- Report which platforms you tested and what remains unverified. Ask before running the live macro or controlling the keyboard or mouse.

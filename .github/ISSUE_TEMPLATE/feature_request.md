@@ -5,8 +5,8 @@ about: Suggest a change to Fuzzy Macro
 
 ## What are you trying to do?
 
-Describe your current workflow and where it falls short.
+How do you handle it today? Where do you get stuck?
 
-## What should change?
+## How should it work?
 
-Give an example of the behavior you want. Mention any Windows or macOS differences that matter.
+Walk through an example. Mention anything that should work differently on Windows and macOS.

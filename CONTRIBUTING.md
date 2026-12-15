@@ -1,10 +1,10 @@
 # Contributing to Fuzzy Macro
 
-Read the [architecture guide](ARCHITECTURE.md) to find the code behind a feature. For platform and profile conventions, see [AGENTS.md](AGENTS.md).
+The [architecture guide](ARCHITECTURE.md) shows how a setting reaches a task and where to look when a route or screen check fails.
 
 ## Run checks without launching the macro
 
-Install Python 3.12 and Node.js. From the repository root, create a virtual environment.
+Install Python 3.12 and Node.js. Open a terminal at the repository root and follow the steps for your OS.
 
 **Windows PowerShell**
 
@@ -20,14 +20,14 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
-On either platform, install the check tools once and run the checks.
+With the environment active, install the tools once and run the checks.
 
 ```sh
 python -m pip install -r tests/requirements-dev.txt
 python check.py
 ```
 
-Run `python check.py` again after changes. It stops at the first failing group. To rerun one group, use:
+After each change, run `python check.py`. It stops at the first failure. You can rerun just the group that failed.
 
 - `python check.py compile` for Python syntax, including paths and patterns.
 - `python check.py lint` for Ruff, the Eel bridge, JavaScript syntax and ShellCheck.
@@ -46,6 +46,6 @@ python check.py test --full
 
 ## Submit a change
 
-Keep fixes focused. For a regression, add a test alongside the affected tests and use temporary files for profile data. Match the surrounding code style.
+For a regression, add a test that fails before the fix and passes afterward. Use a temporary profile so the test leaves your settings alone. See [AGENTS.md](AGENTS.md) for platform and migration rules.
 
 Use a short title such as `[UI] Fix settings search on Windows`. Explain how to reproduce the problem and what changed. List the checks you ran and any platform behavior you couldn't verify. For UI changes, include a screenshot with private information removed.

@@ -1,4 +1,4 @@
-"""Run Fuzzy Macro checks without launching the desktop app."""
+"""Check Fuzzy Macro without starting the app."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -18,7 +18,7 @@ def run(*command):
     try:
         subprocess.run(command, cwd=ROOT, check=True)
     except FileNotFoundError:
-        sys.exit(f"Missing {command[0]}. See CONTRIBUTING.md for setup.")
+        sys.exit(f"Could not find {command[0]}. Follow the setup steps in CONTRIBUTING.md.")
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
 
@@ -37,7 +37,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("group", nargs="?", default="all",
                         choices=["all", "compile", "lint", "test"])
-    parser.add_argument("--full", action="store_true", help="Run the full macOS test suite")
+    parser.add_argument("--full", action="store_true", help="Run all macOS tests instead of the portable tests")
     args = parser.parse_args()
     if args.group in ("all", "compile"):
         run(PYTHON, "-W", "error::SyntaxWarning", "-m", "compileall", "-q",

@@ -1,23 +1,25 @@
 ---
 name: Bug report
-about: Report a reproducible problem with Fuzzy Macro
+about: Tell us what went wrong in Fuzzy Macro
 ---
 
-## What happened?
+## What went wrong?
 
-Describe what you expected and what happened instead.
+What did you expect the macro to do? What happened instead?
 
-## Steps to reproduce
+## How can we reproduce it?
 
-1.
+1. Which settings or pattern did you use?
+2. What did you do next?
+3. When did the problem appear?
 
-## Setup
+## Your setup
 
 - Fuzzy Macro version or commit:
-- OS and version:
+- Windows or macOS version:
 - Python version, if known:
-- For screen issues, resolution and display scaling:
+- Screen resolution and scaling, for display issues:
 
-## Evidence
+## Logs or screenshots
 
-Include relevant log lines or screenshots. Remove tokens, webhook URLs and private server links.
+Share the lines around the error or a screenshot. Remove tokens, webhook URLs and private server links first.
