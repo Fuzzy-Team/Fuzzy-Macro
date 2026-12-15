@@ -91,7 +91,9 @@ def _streamFor(x, y, w, h):
                 _streams[key] = stream
     if stream is not None and stream.failed:
         _streams[key] = None
-        stream.stream.stopCaptureWithCompletionHandler_(None)
+        # Mid-run, so unlike stop() at exit a completion handler is safe here.
+        stream.stream.stopCaptureWithCompletionHandler_(
+            lambda error: print(f"[screen stream] Could not stop the failed stream: {error}") if error else None)
         return None
     return stream
 
