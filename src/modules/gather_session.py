@@ -174,7 +174,7 @@ class StuckWatch:
 
     STEPS = ("jump", "turn", "reset")
 
-    def __init__(self, seconds=4, still_ratio=0.2, min_motion=2.0, memory=120):
+    def __init__(self, seconds=4, still_ratio=0.3, min_motion=2.0, memory=120):
         self._still = HeldCondition(seconds)
         self._moving = HeldCondition(seconds)
         self.still_ratio = still_ratio
