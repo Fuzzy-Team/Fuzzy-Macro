@@ -23,6 +23,9 @@ INSTALLED_FILES_MANIFEST = os.path.join("src", "data", "user", "installed_files.
 # remove a file here when a previous update installed it and it is unedited.
 USER_EXTENSIBLE_FOLDERS = {"paths"}
 
+GITHUB_RELEASES_API = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
+RELEASE_DOWNLOAD_PREFIX = "https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/download/"
+
 # Preserve this flag across importlib.reload().  It prevents the freshly
 # loaded updater from handing off to itself a second time.
 if "_UPDATER_HANDOFF_ACTIVE" not in globals():
@@ -62,6 +65,39 @@ def _is_remote_newer(local_v, remote_v):
         return False
     # both have letters: compare lexicographically
     return rv[3] > lv[3]
+
+
+def _select_release(releases, update_channel):
+    """Return the newest release the channel accepts, or None.
+
+    The beta channel takes any release; stable skips prereleases.
+    """
+    for release in releases or []:
+        if not release.get("tag_name"):
+            continue
+        if update_channel == "beta" or not release.get("prerelease"):
+            return release
+    return None
+
+
+def _release_zip_link(release):
+    """Return the CI-built release folder zip, or the source archive without one.
+
+    Releases that predate the CI build, or whose upload hasn't finished, have no
+    asset and still install from the tag's source archive.
+    """
+    tag = release["tag_name"]
+    asset_name = f"Fuzzy-Macro-{tag}.zip"
+    for asset in release.get("assets") or []:
+        link = asset.get("browser_download_url") or ""
+        if (
+            asset.get("name") == asset_name
+            and asset.get("state") == "uploaded"
+            and link.startswith(RELEASE_DOWNLOAD_PREFIX)
+        ):
+            return link
+    print(f"[updater] {tag} has no built release zip; using the source archive")
+    return f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/refs/tags/{tag}.zip"
 
 
 def _report_update_progress(progress_callback, percent, message):
@@ -310,7 +346,7 @@ def _read_ignore_rules(extracted, destination=None):
                 continue
             if (
                 line != line.strip()
-                or line.startswith("!")
+                or line.startswith("!!")
                 or "**" in line
                 or "\\" in line
             ):
@@ -324,9 +360,13 @@ def _read_ignore_rules(extracted, destination=None):
 
 
 def _is_gitignored(relative_path, rules, is_directory=False):
-    """Match root .gitignore file and directory patterns."""
+    """Match root .gitignore file and directory patterns; the last matching rule wins."""
     parts = relative_path.split("/")
+    ignored = False
     for rule in rules:
+        negated = rule.startswith("!")
+        if negated:
+            rule = rule[1:]
         directory_only = rule.endswith("/")
         rule = rule.strip("/")
         if not rule:
@@ -337,8 +377,8 @@ def _is_gitignored(relative_path, rules, is_directory=False):
         if "/" not in rule:
             candidates = [candidate.rsplit("/", 1)[-1] for candidate in candidates]
         if any(fnmatch.fnmatchcase(candidate, rule) for candidate in candidates):
-            return True
-    return False
+            ignored = not negated
+    return ignored
 
 
 def _load_ignore_rules(extracted, destination=None):
@@ -879,9 +919,6 @@ def update(t="main", update_channel="stable", progress_callback=None):
     if refreshed_result is not None:
         return refreshed_result[1]
 
-    # remote version URL and zip link
-    # Use GitHub releases API with channel filtering
-    github_releases_api = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
     backup_path = os.path.join(destination, "backup_macro.zip")
 
     # read local version
@@ -904,36 +941,22 @@ def update(t="main", update_channel="stable", progress_callback=None):
         "Accept": "application/vnd.github.v3+json",
     }
     
-    remote_version = None
+    release = None
     try:
         _report_update_progress(progress_callback, 25, "Checking latest version")
-        r = requests.get(github_releases_api, timeout=10, headers=headers)
+        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=headers)
         r.raise_for_status()
-        releases = r.json()
-        
-        if releases:
-            # Filter releases based on channel preference
-            if update_channel == "beta":
-                # Beta channel: accept any release (prerelease or stable)
-                # Get the first one (most recent)
-                if releases[0].get("tag_name"):
-                    remote_version = releases[0].get("tag_name").lstrip("v")
-            else:
-                # Stable channel: only non-prerelease versions
-                for rel in releases:
-                    if not rel.get("prerelease") and rel.get("tag_name"):
-                        remote_version = rel.get("tag_name").lstrip("v")
-                        break
+        release = _select_release(r.json(), update_channel)
     except Exception:
         pass
-    
-    if not remote_version:
+
+    if not release:
         _report_update_progress(progress_callback, 100, "Update failed: could not fetch remote version")
         msgBox("Update failed", "Could not fetch remote version. Update aborted.")
         return False
 
-    # Construct zip link using the fetched remote_version
-    zip_link = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/refs/tags/{remote_version}.zip"
+    remote_version = release["tag_name"].lstrip("v")
+    zip_link = _release_zip_link(release)
 
     if not _is_remote_newer(local_version, remote_version):
         _report_update_progress(progress_callback, 100, "No update available")
@@ -1173,7 +1196,6 @@ def check_for_updates_silent(update_channel="stable"):
             local_version = "0.0.0"
         
         # Query GitHub releases API
-        github_releases_api = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
         headers = {
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
@@ -1181,30 +1203,13 @@ def check_for_updates_silent(update_channel="stable"):
             "Accept": "application/vnd.github.v3+json",
         }
         
-        r = requests.get(github_releases_api, timeout=10, headers=headers)
+        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=headers)
         r.raise_for_status()
-        releases = r.json()
-        
-        if not releases:
+        release = _select_release(r.json(), update_channel)
+        if not release:
             return None
-        
-        # Filter releases based on channel preference
-        remote_version = None
-        if update_channel == "beta":
-            # Beta channel: accept any release (prerelease or stable)
-            # Just get the first one (most recent)
-            if releases[0].get("tag_name"):
-                remote_version = releases[0].get("tag_name").lstrip("v")
-        else:
-            # Stable channel: only non-prerelease versions
-            for rel in releases:
-                if not rel.get("prerelease") and rel.get("tag_name"):
-                    remote_version = rel.get("tag_name").lstrip("v")
-                    break
-        
-        if not remote_version:
-            return None
-        
+        remote_version = release["tag_name"].lstrip("v")
+
         # Check if remote is newer
         is_newer = _is_remote_newer(local_version, remote_version)
         
