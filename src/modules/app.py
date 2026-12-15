@@ -437,6 +437,15 @@ def runApp(macroTarget):
         showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
         return False
 
+    def retireUnpublishedReport(launch):
+        # The Discord reply gives up after STREAM_URL_WAIT_SECONDS, so a tunnel with no link by then is closed.
+        deadline = time.monotonic() + STREAM_URL_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            if stream.publicURL or launch.done.is_set():
+                return
+        stream._abandonTunnel(launch.token, launch, keepPublished=True)
+
     def processStreamControlCommands(settings):
         stream.expireReport()
         while not streamControlQueue.empty():
@@ -447,8 +456,15 @@ def runApp(macroTarget):
 
             action = str(command.get("action", "")).lower()
             if action == "report":
-                # Discord /interactivereport: bring the server and tunnel up without the video
-                stream.startReport()
+                # Discord /interactivereport: bring the server and tunnel up without the video.
+                # A request older than the command's wait already got its failure reply, so it opens nothing.
+                requestedAt = command.get("requested_at")
+                if requestedAt and time.time() - float(requestedAt) > STREAM_URL_WAIT_SECONDS:
+                    continue
+                alreadyUp = stream.streaming
+                launch = stream.startReport()
+                if not alreadyUp and launch is not None:
+                    Thread(target=retireUnpublishedReport, args=(launch,), daemon=True).start()
             elif action == "enable":
                 if run.value in (2, 4, 6):
                     startStreamIfNeeded(settings)

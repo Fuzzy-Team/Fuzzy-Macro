@@ -1005,19 +1005,21 @@ class cloudflaredStream:
 
     def stopVideo(self):
         """Stop sharing the screen; a report tunnel that is still wanted stays up."""
-        if self.streaming and self.videoEnabled and time.monotonic() < self.reportUntil:
-            self.videoEnabled = False
-            with self.frame_condition:
-                self.frame_condition.notify_all()
-            thread = self.capture_thread
-            if thread and thread.is_alive():
-                thread.join(timeout=1.0)
-            with self.frame_condition:
-                self.frame_buffer = None
-                self.frame_condition.notify_all()
-            print("Stream video stopped; the report link stays up.")
-        else:
+        if not self.streaming or time.monotonic() >= self.reportUntil:
             self.stop()
+            return
+        if not self.videoEnabled:
+            return
+        self.videoEnabled = False
+        with self.frame_condition:
+            self.frame_condition.notify_all()
+        thread = self.capture_thread
+        if thread and thread.is_alive():
+            thread.join(timeout=1.0)
+        with self.frame_condition:
+            self.frame_buffer = None
+            self.frame_condition.notify_all()
+        print("Stream video stopped; the report link stays up.")
 
     def stop(self):
         self.reportUntil = 0.0

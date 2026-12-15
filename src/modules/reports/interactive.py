@@ -66,7 +66,7 @@ def _loadReport():
     from modules.reports.hourly import HourlyReport
     if _report is None:
         _report = HourlyReport()
-    _report.loadHourlyReportData()
+    _report.loadHourlyReportData(quarantine=False)
     return _report
 
 
