@@ -12,7 +12,7 @@ import os
 import tempfile
 import subprocess
 from modules.screen.screenData import getScreenData
-from modules.screen import virtual_display
+from modules.screen import virtual_display, screen_stream
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
 
@@ -65,6 +65,10 @@ def mssScreenshotNP(x,y,w,h, save = False):
         return screen_bgra
 
     else:
+        if not save and not virtual_display.active():
+            screen = screen_stream.grab(x, y, w, h)
+            if screen is not None:
+                return screen
         with mss.mss() as sct:
             # The screen part to capture
             monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
@@ -89,6 +93,12 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
     else:
+        if not virtual_display.active():
+            screen = screen_stream.grab(x, y, w, h)
+            if screen is not None:
+                img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
+                if save: img.save(filename if filename else f"screen-{time.time()}.png")
+                return img
         with mss.mss() as sct:
             # The screen part to capture
             monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
@@ -132,6 +142,8 @@ def benchmarkMSS():
                 usePillow = True
             else:
                 print(f"MSS is fast enough: {duration:.2f}s")
+                if not virtual_display.active():
+                    screen_stream.start()
                 return True
     except Exception as e:
         print(f"[ERROR] MSS failed: {e} — switching to Pillow.")
@@ -144,7 +156,11 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     heartbeat()
     if virtual_display.active() or usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
+    w, h = int(mw if w is None else w), int(mh if h is None else h)
+    screen = screen_stream.grab(x, y, w, h)
+    if screen is not None:
+        return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGBA))
     with mss.mss() as sct:
-        monitor = {"left": int(x), "top": int(y), "width": int(mw if w is None else w), "height": int(mh if h is None else h)}
+        monitor = {"left": int(x), "top": int(y), "width": w, "height": h}
         shot = sct.grab(monitor)
         return Image.frombytes("RGBA", shot.size, shot.bgra, "raw", "BGRA")

@@ -268,7 +268,7 @@ fi
 if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && version_at_least "$os_ver" "12.0.0"; }; then
 	# This installs the latest opencv-headless below 4.11.
 	# Core ML models run through the system framework, so coremltools is not needed
-	packages="$packages opencv-python-headless<4.11 ocrmac pyobjc-framework-CoreML pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
+	packages="$packages opencv-python-headless<4.11 ocrmac pyobjc-framework-CoreML pyobjc-framework-ScreenCaptureKit pyobjc-framework-ColorSync<12.0 pyobjc-framework-ApplicationServices"
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
 	# scipy/PyWavelets (came with ImageHash), coremltools and what it pulled in, Flask (stream.py
 	# uses the standard library), and the dependencies of matplotlib, httpx and torch.

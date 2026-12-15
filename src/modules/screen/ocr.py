@@ -58,7 +58,7 @@ def loadOcrEngine():
 
         if lib is None:
             try:
-                import skimage.io
+                import skimage.io  # noqa: F401
             except ImportError:
                 # easyocr imports skimage.io only to read image files, and the macro passes it arrays.
                 # scikit-image isn't installed below macOS 10.15 (its wheels bundle a libomp that

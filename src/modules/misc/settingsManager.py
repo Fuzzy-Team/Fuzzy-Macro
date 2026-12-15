@@ -29,7 +29,6 @@ from .settings_defaults import (
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
-    FUZZY_AI_RUNTIME_DEFAULTS,
     deepcopy_default,
 )
 

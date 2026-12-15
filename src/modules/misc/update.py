@@ -1031,7 +1031,10 @@ def update(t="main", update_channel="stable", progress_callback=None):
 
 
 def update_from_commit(commit_hash, progress_callback=None):
-    """Update the macro from a specific commit hash (zip at /archive/<hash>.zip)."""
+    """Update the macro from a specific commit hash (zip at /archive/<hash>.zip).
+
+    "latest" installs the current tip of main.
+    """
     _report_update_progress(progress_callback, 0, f"Starting update to {commit_hash}")
     protected_folders = [
         os.path.join("src", "data", "user"),
@@ -1059,7 +1062,8 @@ def update_from_commit(commit_hash, progress_callback=None):
 
     msgBox("Update in progress", f"Updating to commit {commit_hash}... Do not close terminal")
 
-    remote_zip = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/{commit_hash}.zip"
+    ref = "main" if commit_hash.lower() == "latest" else commit_hash
+    remote_zip = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/{ref}.zip"
     backup_path = os.path.join(destination, "backup_macro.zip")
 
     try:
@@ -1127,7 +1131,8 @@ def update_from_commit(commit_hash, progress_callback=None):
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             with open(webapp_commit, "w") as fh:
-                fh.write(commit_hash[:7])
+                # GitHub stores the commit SHA in the zip comment, which names what "latest" fetched.
+                fh.write((zipf.comment.decode("ascii", "ignore").strip() or commit_hash)[:7])
         except Exception:
             pass
         # Attempt to run install dependencies script (non-blocking). Fail silently.

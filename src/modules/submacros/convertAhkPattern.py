@@ -483,7 +483,7 @@ def ahkPatternToPython(ahk):
                 openB = lineCopy.find("{")
                 closeB = lineCopy.find("}", openB + 1) if openB != -1 else -1
                 if openB == -1 or closeB == -1:
-                    identation = leading_spaces = len(e) - len(e.lstrip())
+                    identation = len(e) - len(e.lstrip())
                     out[i] = e.replace(line, "\n{}".format(identation*"\t").join(cmds))
                     break
                 add = lineCopy[openB:closeB+1]
