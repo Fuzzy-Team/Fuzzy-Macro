@@ -42,3 +42,19 @@ jobs:
         run: find src/webapp -name '*.js' -print0 | xargs -0 -n1 node --check
       - name: Shellcheck
         run: shellcheck -S warning run_macro.command install_dependencies.command
+
+  tests:
+    name: Tests
+    # the macro imports macOS frameworks (AppKit, Quartz) at load time
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - run: >
+          pip install -r tests/requirements.txt "numpy<2" pyautogui pillow discord-webhook pypresence fuzzywuzzy
+          python-Levenshtein gevent eel requests pynput psutil discord.py aiohttp==3.10.5 mss==9.0.1
+          "opencv-python-headless<4.11" ocrmac pyobjc-framework-CoreML pyobjc-framework-ScreenCaptureKit
+          "pyobjc-framework-ColorSync<12.0" pyobjc-framework-ApplicationServices pyobjc-framework-Quartz
+      - run: python -m pytest tests -q
