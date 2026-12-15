@@ -49,10 +49,15 @@ def main():
         if version != args.tag.lstrip("v"):
             sys.exit(f"src/webapp/version.txt is {version!r} but the release tag is {args.tag!r}")
 
-    checkout = os.path.realpath(".")
-    target = os.path.realpath(folder)
-    if checkout == target or checkout.startswith(target + os.sep):
-        sys.exit(f"Output folder {folder} contains the checkout; pick another --out")
+    # samefile, not a path comparison: different spellings can name one folder on case-insensitive disks
+    if os.path.exists(folder):
+        parent = os.path.realpath(".")
+        while True:
+            if os.path.samefile(parent, folder):
+                sys.exit(f"Output folder {folder} contains the checkout; pick another --out")
+            if os.path.dirname(parent) == parent:
+                break
+            parent = os.path.dirname(parent)
 
     # A leftover file from an earlier build would end up in the zip, so a failed cleanup must stop the build
     if os.path.lexists(folder):
