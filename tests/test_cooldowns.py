@@ -3,7 +3,6 @@ from hypothesis import HealthCheck, given, settings as hsettings, strategies as 
 NO_FIXTURE_CHECK = hsettings(suppress_health_check=[HealthCheck.function_scoped_fixture])  # the patches are idempotent
 
 from modules.misc import cooldowns, settingsManager
-import modules.macro.game_data  # noqa: F401
 
 
 def _rows(monkeypatch, settings, timings):
