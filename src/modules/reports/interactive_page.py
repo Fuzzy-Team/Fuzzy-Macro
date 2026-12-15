@@ -1,0 +1,596 @@
+"""The interactive report page, served by the stream server at /report."""
+
+PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1715">
+<title>Fuzzy Macro Report</title>
+<style>
+:root {
+  --bg: #1b1715; --panel: #392c26; --outline: #48372f; --graph: #261e19; --grid: #50403b;
+  --text: #dfdcda; --dim: #a69a92; --accent: #ab8062; --honey: #f4ba1b;
+  --gather: #a8f678; --convert: #fac541; --other: #8f969e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px));
+  -webkit-tap-highlight-color: transparent;
+}
+body.dragging { user-select: none; -webkit-user-select: none; cursor: ew-resize; }
+h1, h2 { margin: 0; text-wrap: balance; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+button { font: inherit; color: inherit; touch-action: manipulation; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.bar .grow { flex: 1 1 12rem; min-width: 0; }
+.tabs, .tools { display: flex; gap: 4px; padding: 3px; background: var(--panel); border: 1px solid var(--outline); border-radius: 10px; }
+.tabs button, .tools button, .chip, .link {
+  border: 0; background: transparent; border-radius: 7px; padding: 6px 14px; cursor: pointer; color: var(--dim);
+  transition: background-color .15s, color .15s;
+}
+.tabs button:hover, .tools button:hover, .link:hover { background: var(--outline); color: var(--text); }
+.tabs button[aria-selected="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
+.tools button { padding: 6px 11px; }
+.tools button[hidden] { display: none; }
+.status { color: var(--dim); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.dot.live { background: var(--gather); }
+.dot.err { background: #e5625a; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.tile, .panel { background: var(--panel); border: 1px solid var(--outline); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.tile .big { font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; overflow-wrap: anywhere; }
+.tile .sub { color: var(--dim); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.up { color: var(--gather); } .down { color: #e5625a; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr) 300px; } }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.panel header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; }
+.panel header .note { color: var(--dim); font-size: .8rem; }
+canvas { display: block; width: 100%; background: var(--graph); border-radius: 8px; touch-action: pan-y; cursor: crosshair; }
+canvas.big { height: 230px; }
+canvas.bp { height: 150px; }
+canvas.mini { height: 70px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--outline); background: var(--graph); }
+.chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+.chip[aria-pressed="false"] { opacity: .55; }
+.chip:hover { background: var(--outline); }
+.chip img, .bhead img { width: 18px; height: 18px; object-fit: contain; }
+.link { padding: 4px 8px; font-size: .85rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.card { background: var(--graph); border: 1px solid var(--outline); border-radius: 10px; padding: 8px; min-width: 0; }
+.card[hidden] { display: none; }
+.card canvas { background: transparent; height: 64px; }
+.bhead { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 4px; }
+.bname { font-weight: 600; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bval { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bsub { color: var(--dim); font-size: .78rem; font-variant-numeric: tabular-nums; }
+
+.donutwrap { display: flex; align-items: center; gap: 16px; }
+.donutwrap canvas { width: 130px; height: 130px; flex: none; background: transparent; cursor: default; touch-action: auto; }
+.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 0; }
+.legend li { display: flex; align-items: flex-start; gap: 8px; font-variant-numeric: tabular-nums; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; margin-top: 5px; }
+.legend .d { color: var(--dim); font-size: .85rem; }
+.counts { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; }
+.counts dt { color: var(--dim); } .counts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+
+#tip {
+  position: fixed; z-index: 10; pointer-events: none; min-width: 190px; max-width: 280px;
+  background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: .82rem; font-variant-numeric: tabular-nums;
+}
+#tip[hidden] { display: none; }
+#tip .t { font-weight: 700; margin-bottom: 4px; }
+#tip .r { display: flex; justify-content: space-between; gap: 12px; }
+#tip .r span:first-child { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { text-align: center; color: var(--dim); padding: 32px 16px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <h1 class="grow">Fuzzy Macro Report</h1>
+    <div class="tabs" role="tablist" aria-label="Report">
+      <button type="button" role="tab" id="tab-hourly" data-kind="hourly" aria-selected="true">Hourly</button>
+      <button type="button" role="tab" id="tab-session" data-kind="session" aria-selected="false">Session</button>
+    </div>
+    <div class="tools" role="group" aria-label="Zoom">
+      <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
+      <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
+      <button type="button" id="zreset" hidden>Reset Zoom</button>
+    </div>
+    <div class="status" role="status"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
+  </div>
+
+  <div id="empty" class="panel empty" hidden>No report data yet. Start the macro and give it a few minutes to collect samples.</div>
+
+  <div id="main" hidden>
+    <section class="tiles" aria-label="Summary" id="tiles"></section>
+    <div class="layout" style="margin-top:16px">
+      <div class="col">
+        <section class="panel">
+          <header><h2>Honey per Second</h2><span class="note">Drag across any graph to zoom &middot; arrow keys move the readout</span></header>
+          <canvas class="big" id="c-honey" tabindex="0" role="img" aria-label="Honey per second over time"></canvas>
+        </section>
+        <section class="panel">
+          <header><h2>Backpack</h2><span class="note" id="bp-note"></span></header>
+          <canvas class="bp" id="c-bp" tabindex="0" role="img" aria-label="Backpack fill over time"></canvas>
+        </section>
+        <section class="panel">
+          <header><h2>Buff Uptime</h2><span class="note">Click a buff to show or hide it</span></header>
+          <div class="chips" id="chips" role="group" aria-label="Buffs"></div>
+          <div class="cards" id="cards"></div>
+        </section>
+      </div>
+      <aside class="col">
+        <section class="panel">
+          <header><h2>Time Split</h2><span class="note" id="split-note"></span></header>
+          <div class="donutwrap"><canvas id="c-donut" role="img" aria-label="Share of time gathering, converting and other"></canvas><ul class="legend" id="legend"></ul></div>
+        </section>
+        <section class="panel">
+          <header><h2>Activity</h2></header>
+          <dl class="counts" id="counts"></dl>
+        </section>
+      </aside>
+    </div>
+  </div>
+</div>
+<div id="tip" hidden></div>
+<div class="sr" id="live" aria-live="polite"></div>
+<noscript>This page needs JavaScript.</noscript>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const NF = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
+const fmt = (n) => NF.format(n || 0);
+const pct = (n) => Math.round(n) + "%";
+
+let DATA = null, kind = location.hash === "#session" ? "session" : "hourly";
+let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "";
+let hidden = new Set();
+try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
+const saveHidden = () => { try { localStorage.setItem("fuzzyReportHidden", JSON.stringify([...hidden])); } catch (e) {} };
+
+const rep = () => DATA && DATA.reports[kind];
+const C = () => DATA ? DATA.theme : {};
+
+/* ---------- time ---------- */
+function view() {
+  const r = rep();
+  let a = r.from, b = r.to;
+  if (b - a < 60) b = a + 60;
+  return zoom || [a, b];
+}
+function fmtDur(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  if (h) return h + "h " + m + "m";
+  return m ? m + "m" + (x ? " " + x + "s" : "") : x + "s";
+}
+const clockFmt = {};
+function clock(epoch, seconds) {
+  const key = (seconds ? "s" : "m") + DATA.timeFormat;
+  clockFmt[key] = clockFmt[key] || new Intl.DateTimeFormat(undefined, {
+    hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined,
+    hourCycle: DATA.timeFormat === 12 ? "h12" : "h23",
+  });
+  return clockFmt[key].format(new Date(epoch * 1000));
+}
+function axisLabel(t, span) {
+  const r = rep();
+  return r.clock ? clock(r.origin + t, span < 600) : fmtDur(t);
+}
+function tipTime(t) {
+  const r = rep();
+  return r.clock ? clock(r.origin + t, true) : fmtDur(t) + " in · " + clock(r.origin + t, false);
+}
+function at(t0, step, arr, t) {
+  const i = Math.round((t - t0) / step);
+  if (i < 0 || i >= arr.length) return null;
+  const v = arr[i];
+  return v === null || v === undefined ? null : v;
+}
+
+/* ---------- buff helpers ---------- */
+const buffAt = (row, s, t) => at(rep().buffs.t0, rep().buffs.step, s.data, t);
+function activeAt(row, idx) {
+  return row.series.some((s) => (s.data[idx] || 0) > 0);
+}
+function buffStats(row) {
+  const b = rep().buffs, [v0, v1] = view();
+  let n = 0, on = 0, gn = 0, gon = 0;
+  for (let i = 0; i < b.gather.length; i++) {
+    const t = b.t0 + i * b.step;
+    if (t < v0 || t > v1) continue;
+    if (row.series[0].data[i] === null) continue;
+    const act = activeAt(row, i);
+    n++; if (act) on++;
+    if (b.gather[i] === 1) { gn++; if (act) gon++; }
+  }
+  return { up: n ? on / n * 100 : 0, gup: gn ? gon / gn * 100 : null, n };
+}
+function buffText(row, t) {
+  const parts = [];
+  for (const s of row.series) {
+    const v = buffAt(row, s, t);
+    if (!v) continue;
+    const label = row.binary ? "On" : "×" + v;
+    parts.push(s.name ? s.name.split(" ")[0] + " " + label : label);
+  }
+  return parts.join(" · ");
+}
+
+/* ---------- drawing ---------- */
+const charts = [];
+function prep(c) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+function area(g, pts, base, color, alpha, line) {
+  if (!pts.length) return;
+  g.beginPath(); g.moveTo(pts[0][0], base);
+  for (const p of pts) g.lineTo(p[0], p[1]);
+  g.lineTo(pts[pts.length - 1][0], base); g.closePath();
+  g.fillStyle = color; g.globalAlpha = alpha; g.fill(); g.globalAlpha = 1;
+  g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  g.strokeStyle = color; g.lineWidth = line || 1.5; g.lineJoin = "round"; g.stroke();
+}
+// consecutive samples (value !== null) become separate runs of points
+function runs(t0, step, arr, X, Y, stepped, v0, v1) {
+  const out = []; let cur = [];
+  const flush = () => { if (cur.length) out.push(cur); cur = []; };
+  for (let i = 0; i < arr.length; i++) {
+    const t = t0 + i * step;
+    if (t < v0 - step * 2 || t > v1 + step) { flush(); continue; }
+    const v = arr[i];
+    if (v === null || v === undefined) { flush(); continue; }
+    if (stepped) { cur.push([X(t), Y(v)], [X(t + step), Y(v)]); } else cur.push([X(t), Y(v)]);
+  }
+  flush();
+  return out;
+}
+function drawChart(ch) {
+  const r = rep(), th = C();
+  const [g, w, h] = prep(ch.canvas);
+  const big = ch.type !== "buff";
+  const L = big ? 54 : 2, R = big ? 10 : 2, T = big ? 10 : 4, B = big ? 24 : 2;
+  const pw = w - L - R, ph = h - T - B, [v0, v1] = view();
+  const X = (t) => L + (t - v0) / (v1 - v0) * pw;
+  ch.geo = { L, R, pw, v0, v1 };
+  g.font = "11px system-ui, sans-serif";
+  g.fillStyle = th.dim; g.strokeStyle = th.grid; g.lineWidth = 1;
+
+  let yMax = 1, ticks = [], sets = [];
+  if (ch.type === "honey") {
+    const hn = r.honey, rate = hn.total.map((v, i) => i ? Math.max(0, v - hn.total[i - 1]) / hn.step : 0);
+    ch.rate = rate;
+    for (let i = 0; i < rate.length; i++) { const t = hn.t0 + i * hn.step; if (t >= v0 - hn.step && t <= v1 + hn.step) yMax = Math.max(yMax, rate[i]); }
+    yMax *= 1.1;
+    ticks = [0, .25, .5, .75, 1].map((f) => [f * yMax, fmt(f * yMax)]);
+    sets = [{ t0: hn.t0, step: hn.step, arr: rate, color: th.honey, stepped: false }];
+  } else if (ch.type === "bp") {
+    yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
+    sets = [{ t0: r.backpack.t0, step: r.backpack.step, arr: r.backpack.values, color: "grad", stepped: false }];
+  } else {
+    yMax = ch.row.max;
+    sets = ch.row.series.map((s) => ({ t0: r.buffs.t0, step: r.buffs.step, arr: s.data, color: s.color, stepped: true }));
+  }
+  const Y = (v) => T + ph - Math.min(1, Math.max(0, v / yMax)) * ph;
+  if (big) {
+    for (const [v, label] of ticks) {
+      g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1;
+      g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(label, L - 8, Y(v));
+    }
+    g.textBaseline = "alphabetic";
+    for (let k = 0; k < 5; k++) {
+      const t = v0 + (v1 - v0) * k / 4;
+      g.textAlign = k === 0 ? "left" : k === 4 ? "right" : "center";
+      g.fillText(axisLabel(t, v1 - v0), X(t), h - 7);
+    }
+  } else {
+    g.beginPath(); g.moveTo(L, T + ph - .5); g.lineTo(L + pw, T + ph - .5); g.stroke();
+  }
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
+  let any = false;
+  for (const s of sets) {
+    let color = s.color;
+    if (color === "grad") {
+      color = g.createLinearGradient(0, Y(0), 0, Y(100));
+      color.addColorStop(0, "#41ff80"); color.addColorStop(.6, "#feca40"); color.addColorStop(1, "#ff4a3c");
+    }
+    for (const run of runs(s.t0, s.step, s.arr, X, Y, s.stepped, v0, v1)) {
+      any = any || run.length > 1;
+      area(g, run, Y(0), color, ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
+    }
+  }
+  if (drag) {
+    const a = X(Math.min(drag.a, drag.b)), b = X(Math.max(drag.a, drag.b));
+    g.fillStyle = th.accent; g.globalAlpha = .25; g.fillRect(a, T, b - a, ph); g.globalAlpha = 1;
+  }
+  if (hover !== null && hover >= v0 && hover <= v1) {
+    g.strokeStyle = th.text; g.globalAlpha = .75; g.beginPath(); g.moveTo(X(hover) + .5, T); g.lineTo(X(hover) + .5, T + ph); g.stroke(); g.globalAlpha = 1;
+    if (big) {
+      for (const s of sets) {
+        const v = at(s.t0, s.step, s.arr, hover);
+        if (v === null) continue;
+        g.beginPath(); g.arc(X(hover), Y(v), 4, 0, 6.3); g.fillStyle = th.text; g.fill();
+      }
+    }
+  }
+  g.restore();
+  if (!any && big) { g.fillStyle = th.dim; g.textAlign = "center"; g.fillText("Waiting for data…", L + pw / 2, T + ph / 2); }
+}
+function drawDonut() {
+  const r = rep(), th = C(), s = r.split;
+  const [g, w, h] = prep($("#c-donut"));
+  const parts = [["Gather", s.gather, th.gather], ["Convert", s.convert, th.convert], ["Other", s.other, th.other]];
+  const total = parts.reduce((a, p) => a + p[1], 0), cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 4;
+  if (!total) { g.strokeStyle = th.grid; g.lineWidth = 16; g.beginPath(); g.arc(cx, cy, R - 8, 0, 6.3); g.stroke(); return; }
+  let a = -Math.PI / 2;
+  for (const p of parts) {
+    const sweep = p[1] / total * Math.PI * 2;
+    g.beginPath(); g.arc(cx, cy, R - 8, a, a + sweep); g.strokeStyle = p[2]; g.lineWidth = 16; g.stroke();
+    a += sweep;
+  }
+}
+let queued = false;
+function draw() {
+  if (queued || !DATA) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    if (!DATA || !rep()) return;
+    for (const ch of charts) if (!ch.card || !ch.card.hidden) drawChart(ch);
+    drawDonut();
+    updateReadouts();
+  });
+}
+
+/* ---------- readouts ---------- */
+function updateReadouts() {
+  for (const ch of charts) {
+    if (!ch.card) continue;
+    ch.val.textContent = hover !== null ? buffText(ch.row, hover) : "";
+  }
+  const tip = $("#tip");
+  if (hover === null || drag) { tip.hidden = true; return; }
+  const r = rep(), th = C(), rows = [];
+  const hv = at(r.honey.t0, r.honey.step, r.honey.total, hover);
+  const i = Math.round((hover - r.honey.t0) / r.honey.step);
+  if (hv !== null) {
+    const rate = i > 0 ? Math.max(0, hv - r.honey.total[i - 1]) / r.honey.step : 0;
+    rows.push(["Honey / sec", fmt(rate)], ["Total honey", fmt(hv)]);
+  }
+  const bp = at(r.backpack.t0, r.backpack.step, r.backpack.values, hover);
+  if (bp !== null) rows.push(["Backpack", pct(bp)]);
+  for (const row of r.buffs.rows) {
+    if (hidden.has(row.key)) continue;
+    const text = buffText(row, hover);
+    if (text) rows.push([row.name, text]);
+  }
+  const html = '<div class="t">' + esc(tipTime(hover)) + "</div>" +
+    (rows.length ? rows.map((x) => '<div class="r"><span>' + esc(x[0]) + "</span><span>" + esc(x[1]) + "</span></div>").join("") : '<div class="r"><span>No data here</span></div>');
+  tip.innerHTML = html;
+  tip.hidden = false;
+  placeTip();
+  $("#live").textContent = tipTime(hover) + ". " + rows.map((x) => x[0] + " " + x[1]).join(", ");
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let pointer = { x: 0, y: 0 };
+function placeTip() {
+  const tip = $("#tip"), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = pointer.x + 16, y = pointer.y + 16;
+  if (x + w > innerWidth - 8) x = pointer.x - w - 16;
+  if (y + h > innerHeight - 8) y = Math.max(8, innerHeight - h - 8);
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+}
+
+/* ---------- page content ---------- */
+function tile(label, value, sub, cls) {
+  return '<div class="tile"><h2>' + esc(label) + '</h2><div class="big">' + esc(value) + '</div><div class="sub ' + (cls || "") + '">' + sub + "</div></div>";
+}
+function renderStatic() {
+  const r = rep(), isHourly = r.kind === "hourly";
+  let vs = "&nbsp;";
+  if (isHourly) {
+    vs = r.vsLast === null ? "No previous hour yet" :
+      '<span class="' + (r.vsLast >= 0 ? "up" : "down") + '">' + (r.vsLast >= 0 ? "▲ " : "▼ ") + Math.abs(r.vsLast) + "%</span> vs last hour";
+  } else vs = "Since the macro started";
+  $("#tiles").innerHTML =
+    tile("Honey Earned", fmt(r.earned), vs) +
+    tile("Hourly Average", fmt(r.perHour), "Across the session") +
+    tile("Current Honey", fmt(r.current), "Started at " + fmt(r.startHoney)) +
+    tile("Session Time", fmtDur(r.sessionTime), isHourly ? "Hour of " + clock(r.origin, false) : "Elapsed");
+  const s = r.split, total = s.gather + s.convert + s.other, th = C();
+  $("#legend").innerHTML = [["Gather", s.gather, th.gather], ["Convert", s.convert, th.convert], ["Other", s.other, th.other]]
+    .map((p) => '<li><i style="background:' + p[2] + '"></i><div>' + p[0] + '<div class="d">' + (total ? pct(p[1] / total * 100) : "0%") + " · " + fmtDur(p[1]) + "</div></div></li>").join("");
+  $("#split-note").textContent = isHourly ? "This hour" : "Whole session";
+  const c = r.counts;
+  $("#counts").innerHTML = [["Bosses", c.bosses], ["Bugs", c.bugs], ["Vicious Bees", c.vicious], ["Quests", c.quests], ["Disconnects", c.disconnects]]
+    .map((p) => "<dt>" + p[0] + "</dt><dd>" + p[1] + "</dd>").join("");
+  $("#bp-note").textContent = "Green is empty, red is full";
+}
+function buildBuffs() {
+  const rows = rep().buffs.rows, key = kind + rows.map((x) => x.key).join();
+  if (key === builtKey) return;
+  builtKey = key;
+  charts.length = 2;
+  const chips = $("#chips"), cards = $("#cards");
+  chips.innerHTML = ""; cards.innerHTML = "";
+  const mk = (t, cls, text) => { const e = document.createElement(t); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const icon = (row) => { const i = new Image(18, 18); i.alt = ""; i.src = "report/icon/" + row.icon + ".png"; i.addEventListener("error", () => i.remove()); return i; };
+  const bulk = (label, on) => {
+    const b = mk("button", "link", label); b.type = "button";
+    b.addEventListener("click", () => { rows.forEach((x) => on ? hidden.delete(x.key) : hidden.add(x.key)); saveHidden(); syncHidden(); draw(); });
+    return b;
+  };
+  for (const row of rows) {
+    const chip = mk("button", "chip"); chip.type = "button"; chip.dataset.key = row.key;
+    chip.append(icon(row), row.name);
+    chip.addEventListener("click", () => { hidden.has(row.key) ? hidden.delete(row.key) : hidden.add(row.key); saveHidden(); syncHidden(); draw(); });
+    chips.append(chip);
+    const card = mk("div", "card"); card.dataset.key = row.key;
+    const head = mk("div", "bhead"), name = mk("span", "bname", row.name), val = mk("span", "bval");
+    head.append(icon(row), name, val);
+    const canvas = mk("canvas", "mini"); canvas.tabIndex = 0; canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", row.name + " uptime over time");
+    const sub = mk("div", "bsub");
+    card.append(head, canvas, sub); cards.append(card);
+    track(canvas); charts.push({ type: "buff", canvas, row, card, val, sub });
+  }
+  chips.append(bulk("Show All", true), bulk("Hide All", false));
+  if (!rows.length) cards.append(mk("div", "empty", "No buffs are being tracked. Pick some in Config under Report Customization."));
+  syncHidden();
+}
+function syncHidden() {
+  document.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", String(!hidden.has(c.dataset.key))));
+  for (const ch of charts) if (ch.card) ch.card.hidden = hidden.has(ch.row.key);
+  refreshSubs();
+}
+function refreshSubs() {
+  for (const ch of charts) {
+    if (!ch.card || ch.card.hidden) continue;
+    const s = buffStats(ch.row);
+    ch.sub.textContent = s.n ? "Up " + pct(s.up) + (s.gup === null ? "" : " · While gathering " + pct(s.gup)) : "No samples in view";
+  }
+}
+function refresh() {
+  if (!DATA) return;
+  const empty = !DATA.hasData;
+  $("#empty").hidden = !empty; $("#main").hidden = empty;
+  if (empty) return;
+  renderStatic(); buildBuffs(); refreshSubs();
+  $("#zreset").hidden = !zoom;
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
+  draw();
+}
+function applyTheme() {
+  const th = DATA.theme, root = document.documentElement.style;
+  for (const k of Object.keys(th)) root.setProperty("--" + k, th[k]);
+  document.querySelector('meta[name="theme-color"]').content = th.bg;
+}
+function setStatus() {
+  const dot = $("#dot"), s = $("#status");
+  if (failed) { dot.className = "dot err"; s.textContent = "Can’t reach the macro. Retrying…"; return; }
+  if (!DATA) return;
+  if (!DATA.updated) { dot.className = "dot"; s.textContent = "Waiting for the first report"; return; }
+  const ago = Math.max(0, DATA.now - DATA.updated + (Date.now() - fetchedAt) / 1000);
+  const live = ago < 90;
+  dot.className = "dot" + (live ? " live" : "");
+  s.textContent = live ? "Live · updated " + fmtDur(ago) + " ago" : "Macro idle · last saved " + fmtDur(ago) + " ago";
+}
+async function load() {
+  try {
+    const res = await fetch("report/data", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    DATA = await res.json(); fetchedAt = Date.now(); failed = false;
+    applyTheme(); refresh();
+  } catch (e) { failed = true; }
+  setStatus();
+}
+
+/* ---------- interaction ---------- */
+function timeAt(ch, clientX) {
+  const rect = ch.canvas.getBoundingClientRect(), g = ch.geo;
+  const f = (clientX - rect.left - g.L) / g.pw;
+  return g.v0 + Math.min(1, Math.max(0, f)) * (g.v1 - g.v0);
+}
+function track(canvas) {
+  const find = () => charts.find((c) => c.canvas === canvas);
+  canvas.addEventListener("pointermove", (e) => {
+    const ch = find(); if (!ch || !ch.geo) return;
+    pointer = { x: e.clientX, y: e.clientY };
+    hover = timeAt(ch, e.clientX);
+    if (drag) drag.b = hover;
+    draw();
+  });
+  canvas.addEventListener("pointerleave", () => { if (!drag) { hover = null; draw(); } });
+  canvas.addEventListener("pointerdown", (e) => {
+    const ch = find();
+    if (!ch || !ch.geo || e.button !== 0 || e.pointerType === "touch") return;
+    const t = timeAt(ch, e.clientX);
+    drag = { a: t, b: t, x: e.clientX, ch };
+    canvas.setPointerCapture(e.pointerId);
+    document.body.classList.add("dragging");
+  });
+  const end = (e) => {
+    if (!drag) return;
+    const moved = Math.abs(e.clientX - drag.x) > 8, a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b);
+    drag = null; document.body.classList.remove("dragging");
+    if (moved && e.type !== "pointercancel") setZoom([a, Math.max(b, a + 30)]);
+    else draw();
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("dblclick", () => setZoom(null));
+  canvas.addEventListener("keydown", (e) => {
+    const [v0, v1] = view(), step = (v1 - v0) / 80;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const base = hover === null ? (v0 + v1) / 2 : hover;
+      hover = Math.min(v1, Math.max(v0, base + (e.key === "ArrowRight" ? step : -step)));
+      const rect = canvas.getBoundingClientRect(); pointer = { x: rect.left + rect.width / 2, y: rect.top };
+      draw();
+    } else if (e.key === "Escape") { hover = null; draw(); }
+  });
+}
+function setZoom(z) {
+  const r = rep(), full = [r.from, Math.max(r.to, r.from + 60)];
+  if (z) {
+    const a = Math.max(full[0], z[0]), b = Math.min(full[1], z[1]);
+    z = b - a < 30 || (a <= full[0] && b >= full[1]) ? null : [a, b];
+  }
+  zoom = z; refresh();
+}
+function zoomBy(factor) {
+  const [v0, v1] = view(), mid = hover !== null && hover >= v0 && hover <= v1 ? hover : (v0 + v1) / 2;
+  const span = (v1 - v0) * factor, f = (mid - v0) / (v1 - v0);
+  setZoom([mid - span * f, mid + span * (1 - f)]);
+}
+function setKind(k) {
+  if (k === kind) return;
+  kind = k; zoom = null; hover = null;
+  history.replaceState(null, "", "#" + k);
+  refresh();
+}
+
+$("#tab-hourly").addEventListener("click", () => setKind("hourly"));
+$("#tab-session").addEventListener("click", () => setKind("session"));
+$("#zin").addEventListener("click", () => zoomBy(.5));
+$("#zout").addEventListener("click", () => zoomBy(2));
+$("#zreset").addEventListener("click", () => setZoom(null));
+window.addEventListener("hashchange", () => setKind(location.hash === "#session" ? "session" : "hourly"));
+window.addEventListener("resize", draw);
+window.addEventListener("pointermove", (e) => { if (drag) pointer = { x: e.clientX, y: e.clientY }; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+charts.push({ type: "honey", canvas: $("#c-honey") }, { type: "bp", canvas: $("#c-bp") });
+track($("#c-honey")); track($("#c-bp"));
+new ResizeObserver(draw).observe(document.body);
+load();
+setInterval(() => { if (!document.hidden) load(); }, 15000);
+setInterval(setStatus, 5000);
+</script>
+</body>
+</html>
+"""

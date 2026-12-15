@@ -9,6 +9,7 @@ import re
 import os
 import gc
 import shutil
+import socket
 import sys
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,7 +43,12 @@ class _TunnelLaunch:
 
 class cloudflaredStream:
     def __init__(self):
+        # The server and tunnel are up. videoEnabled says whether the screen is also
+        # shared; the interactive report keeps them up with the video off.
         self.streaming = False
+        self.videoEnabled = True
+        # time.monotonic() until which a report-only tunnel stays up (0 = none requested)
+        self.reportUntil = 0.0
         self.serverThread = None
         self.publicURL = None
         self.cfProc = None
@@ -297,10 +303,14 @@ class cloudflaredStream:
         else:
             self.cloudflaredPath = None
 
+    @property
+    def videoActive(self):
+        return self.streaming and self.videoEnabled
+
     def index(self):
         return (self.HTML_PAGE
-                .replace("%%VIDEO%%", self.HTML_STREAMING if self.streaming else self.HTML_STOPPED)
-                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.streaming else ""))
+                .replace("%%VIDEO%%", self.HTML_STREAMING if self.videoActive else self.HTML_STOPPED)
+                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else ""))
 
     def cooldowns(self):
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
@@ -354,7 +364,7 @@ class cloudflaredStream:
             self.viewers += 1
         try:
             # generateFrames only returns once streaming stops; only errors count as restarts
-            while self.streaming and restart_count < max_restarts:
+            while self.videoActive and restart_count < max_restarts:
                 try:
                     yield from self.generateFrames()
                 except Exception as e:
@@ -385,7 +395,7 @@ class cloudflaredStream:
         with mss.mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             
-            while self.streaming:
+            while self.videoActive:
                 iteration_start = time.monotonic()
                 with self.viewers_lock:
                     if self.viewers == 0:
@@ -444,7 +454,7 @@ class cloudflaredStream:
         last_frame_obj = None
         fps_history = deque(maxlen=60)
         
-        while self.streaming:
+        while self.videoActive:
             current_time = time.time()
             elapsed = current_time - last_frame_time
             
@@ -515,6 +525,7 @@ class cloudflaredStream:
                 self.send_response(status)
                 self.send_header("Content-Type", contentType)
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -526,8 +537,26 @@ class cloudflaredStream:
                     self._send(200, "application/json", json.dumps({"fps": stream.current_fps}).encode())
                 elif path == "/cooldowns":
                     self._send(200, "application/json", json.dumps(stream.cooldowns()).encode())
+                elif path == "/report":
+                    from modules.reports.interactive_page import PAGE
+                    self._send(200, "text/html; charset=utf-8", PAGE.encode("utf-8"))
+                elif path == "/report/data":
+                    from modules.reports.interactive import buildReportPayload
+                    try:
+                        self._send(200, "application/json", json.dumps(buildReportPayload()).encode())
+                    except Exception as error:
+                        print(f"Interactive report data failed: {error}")
+                        self._send(500, "application/json", b'{"error": "report data unavailable"}')
+                elif path.startswith("/report/icon/"):
+                    from modules.reports.interactive import iconPath
+                    icon = iconPath(path[len("/report/icon/"):])
+                    if icon:
+                        with open(icon, "rb") as f:
+                            self._send(200, "image/png", f.read())
+                    else:
+                        self._send(404, "text/plain", b"Not found")
                 elif path == "/video_feed":
-                    if not stream.streaming:
+                    if not stream.videoActive:
                         self.send_response(204)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
@@ -881,12 +910,21 @@ class cloudflaredStream:
         except Exception as e:
             print(f"Failed to remove stream URL file: {e}")
 
-    def start(self, resolution=1.0):
-        """Start the server and a tunnel; returns this start's _TunnelLaunch."""
+    def start(self, resolution=1.0, video=True):
+        """Start the server and a tunnel; returns this start's _TunnelLaunch.
+
+        video=False brings them up for the interactive report alone.
+        """
         self.resolution = resolution
         # Restore the default quality alongside the resolution.
         self.jpeg_quality = 60
         with self._cfLock:
+            if video and self.streaming and not self.videoEnabled and self._launch is not None:
+                # A report tunnel is already up: share the screen on the same URL.
+                self.videoEnabled = True
+                self.restart_count = 0
+                return self._launch
+            self.videoEnabled = video
             # This start replaces the previous launch's claim on the stream, so a
             # waiter still watching it must not report that launch's failure.
             if self._launch is not None:
@@ -926,7 +964,53 @@ class cloudflaredStream:
         threading.Thread(target=self._run_cloudflared, args=(token, launch), daemon=True).start()
         return launch
 
+    # How long a tunnel opened only for the report stays up after the last request for it.
+    REPORT_TUNNEL_SECONDS = 60 * 60
+
+    def startReport(self):
+        """Keep the server and a tunnel up for the interactive report, with or without video."""
+        self.reportUntil = time.monotonic() + self.REPORT_TUNNEL_SECONDS
+        if self.streaming:
+            return self._launch
+        return self.start(video=False)
+
+    def ensureServer(self):
+        """Serve the report on this computer only; returns whether the server is answering."""
+        if not self.serverThread or not self.serverThread.is_alive():
+            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
+            self.serverThread.start()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", 8081), timeout=0.5):
+                    return True
+            except OSError:
+                time.sleep(0.1)
+        return False
+
+    def expireReport(self):
+        """Close a tunnel that only the report was using once its time is up."""
+        if self.streaming and not self.videoEnabled and time.monotonic() > self.reportUntil:
+            self.stop()
+
+    def stopVideo(self):
+        """Stop sharing the screen; a report tunnel that is still wanted stays up."""
+        if self.streaming and self.videoEnabled and time.monotonic() < self.reportUntil:
+            self.videoEnabled = False
+            with self.frame_condition:
+                self.frame_condition.notify_all()
+            thread = self.capture_thread
+            if thread and thread.is_alive():
+                thread.join(timeout=1.0)
+            with self.frame_condition:
+                self.frame_buffer = None
+                self.frame_condition.notify_all()
+            print("Stream video stopped; the report link stays up.")
+        else:
+            self.stop()
+
     def stop(self):
+        self.reportUntil = 0.0
         with self._cfLock:
             was_streaming = self.streaming
             # A deliberate stop silences the waiter of a launch that already gave

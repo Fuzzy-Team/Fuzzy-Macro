@@ -134,6 +134,7 @@ def runApp(macroTarget):
     
     #setup stream class
     stream = cloudflaredStream()
+    gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
 
@@ -229,7 +230,7 @@ def runApp(macroTarget):
         except NameError:
             pass
         
-    def stopApp(page= None, sockets = None):
+    def stopApp(page= None, sockets = None, keepReport=False):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
@@ -249,7 +250,11 @@ def runApp(macroTarget):
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
         macroProc = None
-        stream.stop()
+        # a normal Stop leaves a requested report link up so the session report can still be opened
+        if keepReport:
+            stream.stopVideo()
+        else:
+            stream.stop()
         #if discordBotProc.is_alive(): killProcess(discordBotProc)
         releaseInputsSafely()
         releaseInputsSafely()
@@ -354,7 +359,7 @@ def runApp(macroTarget):
         return max(0.0, hours)
 
     def startStreamIfNeeded(settings):
-        if stream.streaming:
+        if stream.videoActive:
             return True
 
         def postStreamStarted(url):
@@ -433,6 +438,7 @@ def runApp(macroTarget):
         return False
 
     def processStreamControlCommands(settings):
+        stream.expireReport()
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()
@@ -440,14 +446,17 @@ def runApp(macroTarget):
                 break
 
             action = str(command.get("action", "")).lower()
-            if action == "enable":
+            if action == "report":
+                # Discord /interactivereport: bring the server and tunnel up without the video
+                stream.startReport()
+            elif action == "enable":
                 if run.value in (2, 4, 6):
                     startStreamIfNeeded(settings)
             elif action == "disable":
-                if stream.streaming:
-                    stream.stop()
+                if stream.videoActive:
+                    stream.stopVideo()
                     logger.webhook("Stream Stopped", "Stream disabled from Discord.", "orange", route_category="stream")
-                else:
+                elif not stream.streaming:
                     stream.stop()
 
     def processStandbyCommands():
@@ -824,7 +833,7 @@ def runApp(macroTarget):
                 except Exception:
                     pass
 
-                stopApp()
+                stopApp(keepReport=True)
                 macroProcStartedAt = 0.0
                 nextRestartAt = 0.0
                 crashRestartCount = 0
