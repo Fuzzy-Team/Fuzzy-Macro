@@ -303,6 +303,27 @@ class HourlyReportDrawer(CardLayoutMixin):
                     planters.append((name, fields[i] if i < len(fields) else "", (harvestTimes[i] if i < len(harvestTimes) else 0) - time.time()))
         return planters
 
+    def _sessionHoneySeries(self, sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels):
+        """Session honey over time with its axis labels; this hour's honey when no session samples were saved."""
+        raw = sessionSource.get("honey_per_min") or []
+        if not raw:
+            return onlyValidHourlyHoney or [0], timeLabels
+        # Match the hourly/final pipeline: repair failed reads, cap OCR spikes,
+        # then drop placeholder zeroes unless the whole series is flat.
+        # FinalReport imports this module, so keep this import local.
+        from modules.reports.final import FinalReport
+        series = FinalReport._normalizeCumulativeHoneySeries(raw, baseline=startHoney or None)
+        if len(set(series)) > 1:
+            series = [value for value in series if value]
+        return series or [0], self._elapsedTimeLabels(sessionTime)
+
+    def _previousHourHoney(self):
+        """Honey earned the hour before this report (history is newest first, saved after the report), or None."""
+        try:
+            return loadUserLiteral("hourly_report_history.txt")[0]["honey"]
+        except (SyntaxError, ValueError, IndexError, KeyError, TypeError):
+            return None
+
     def _activityRows(self, source, fallback=None):
         fallback = source if fallback is None else fallback
         get = lambda key: source.get(key, fallback.get(key, 0))
@@ -514,20 +535,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         sessionSource = sessionStats or {}
         sessionRows = self._activityRows(sessionSource, hourlyReportStats)
         startHoney = sessionSource["start_honey"] if "start_honey" in sessionSource else hourlyReportStats.get("start_honey", 0)
-        sessionHoneyGraphData = onlyValidHourlyHoney or [0]
-        sessionHoneyGraphLabels = timeLabels
-        rawSessionHoney = sessionSource.get("honey_per_min") or []
-        if rawSessionHoney:
-            # Match the hourly/final pipeline: repair failed reads, cap OCR spikes,
-            # then drop placeholder zeroes unless the whole series is flat.
-            # FinalReport imports this module, so keep this import local.
-            from modules.reports.final import FinalReport
-            sourceHoneySeries = FinalReport._normalizeCumulativeHoneySeries(
-                rawSessionHoney, baseline=startHoney or None)
-            if len(set(sourceHoneySeries)) > 1:
-                sourceHoneySeries = [value for value in sourceHoneySeries if value]
-            sessionHoneyGraphData = sourceHoneySeries or [0]
-            sessionHoneyGraphLabels = self._elapsedTimeLabels(sessionTime)
+        sessionHoneyGraphData, sessionHoneyGraphLabels = self._sessionHoneySeries(sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels)
 
         firstCardTitle = "SESSION TOTAL" if reportTitle == "Session Report" else "LAST HOUR"
         self._drawActivityCard(statRegions["lasthour"], firstCardTitle, hourRows, honeyData, timeLabels)
@@ -540,12 +548,8 @@ class HourlyReportDrawer(CardLayoutMixin):
         hourFont = self._fitText(hourHoney, 255, "bold", 60, 36)
         self.draw.text((x + 720, y + 96), hourHoney, font=hourFont, fill=self.bodyColor)
         # Compare with the hour before; history is newest first and this hour is saved after the report.
-        honeyUp = True
-        if reportTitle != "Session Report":
-            try:
-                honeyUp = honeyThisHour >= loadUserLiteral("hourly_report_history.txt")[0]["honey"]
-            except (SyntaxError, ValueError, IndexError, KeyError, TypeError):
-                pass  # no usable previous hour (first report of a run): keep the up arrow
+        previousHourHoney = self._previousHourHoney() if reportTitle != "Session Report" else None
+        honeyUp = previousHourHoney is None or honeyThisHour >= previousHourHoney
         if honeyUp:
             self.draw.polygon([(x + 1020, y + 119), (x + 995, y + 161), (x + 1045, y + 161)], fill=(0, 255, 0))
         else:

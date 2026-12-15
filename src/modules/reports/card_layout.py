@@ -20,6 +20,8 @@ CARD_W, CARD_H = 440, 256
 # graph cards sit three to a row; two rows fit beside the sidebar, a third row grows the page
 MAX_CARDS = 9
 BASE_ROWS = 2
+# the session split and honey graph under an hourly report's honey chart
+SESSION_H = 200
 SIDE_X = 1416
 SIDE_W = 480
 SIDE_TOP = 52
@@ -235,13 +237,16 @@ class CardLayoutMixin:
         # the honey chart keeps its two-row size; rows past that make the page taller
         baseRows = min(rows, BASE_ROWS)
         cardsH = baseRows * CARD_H + (baseRows - 1) * GAP
+        # an hourly report also shows the whole session; a session report already is the session
+        stripH = 0 if isSession else SESSION_H + GAP
+        startHoney = source["start_honey"] if "start_honey" in source else hourlyReportStats.get("start_honey", 0)
 
-        sidebar = self._sidebarSections(isSession, reportTitle, rangeText, dateText, hourlyReportStats, source, sessionTime,
+        sidebar = self._sidebarSections(isSession, reportTitle, rangeText, dateText, hourlyReportStats, source, sessionTime, startHoney,
                                         honeyPerSec, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity,
                                         nectarQuantity, planterData, uptimeBuffsValues, configuredHourlyBuffs)
         sideNatural = sum(h for h, _ in sidebar)
-        pageH = max(MARGIN * 2 + 640 + GAP + cardsH, SIDE_TOP + sideNatural + (len(sidebar) - 1) * 32 + SIDE_BOTTOM)
-        honeyH = pageH - MARGIN * 2 - GAP - cardsH
+        pageH = max(MARGIN * 2 + 640 + GAP + stripH + cardsH, SIDE_TOP + sideNatural + (len(sidebar) - 1) * 32 + SIDE_BOTTOM)
+        honeyH = pageH - MARGIN * 2 - GAP - stripH - cardsH
         pageH += (rows - baseRows) * (CARD_H + GAP)
 
         self.canvasW, self.canvasMaxH = PAGE_W * SCALE, pageH * SCALE
@@ -250,9 +255,13 @@ class CardLayoutMixin:
         self.draw = ImageDraw.Draw(self.canvas)
 
         self._drawHoneyPanel(honeyH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals)
+        belowHoney = MARGIN + honeyH + GAP
+        if stripH:
+            honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
+            self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
         gather = buffGatherIntervals or []
         for i, key in enumerate(buffKeys):
-            self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), MARGIN + honeyH + GAP + (i // 3) * (CARD_H + GAP),
+            self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),
                                uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90)
 
         gap = min(SIDE_MAX_GAP, (pageH - SIDE_TOP - SIDE_BOTTOM - sideNatural) / (len(sidebar) - 1))
@@ -264,7 +273,7 @@ class CardLayoutMixin:
 
     def _drawHoneyPanel(self, panelH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals):
         self._panel(MARGIN, MARGIN, LEFT_W, panelH, fill=self.graphBgColor)
-        gx, gw, gy = 130, 1210, 60
+        gx, gw, gy = 150, 1190, 60
         # the rest of the panel holds the activity ribbon, backpack and time labels
         gh = panelH - 210
         graph = (gx, gy, gw, gh)
@@ -315,8 +324,44 @@ class CardLayoutMixin:
         bp = list(hourlyReportStats.get("backpack_per_min") or [0])
         bp = bp if len(bp) > 1 else bp * 2
         self._gradientArea(self._points(bp, (gx, by, gw, bh), 100), self._u(by + bh), self._backpackColor, 0.95, 0.35, floor=self._u(by))
-        self._text(gx - 14, by + bh / 2 + 6, "backpack", 15, "bold", self.subtleColor, "r")
+        self._text(gx - 52, by + bh / 2 + 6, "backpack", 15, "bold", self.subtleColor, "r")
+        # colour guide: the strip is coloured by how full the backpack is, green when empty to red when full
+        barX, barTop, barH = gx - 10, self._u(by), self._u(bh)
+        for row in range(barH):
+            self.draw.line((self._u(barX), barTop + row, self._u(barX + 6), barTop + row), fill=self._backpackColor(1 - row / (barH - 1)))
+        for pct, tickY in ((100, by + 11), (60, by + bh * 0.4 + 5), (0, by + bh - 1)):
+            self._text(gx - 16, tickY, f"{pct}%", 14, "bold", _lighten(self._backpackColor(pct / 100)), "r")
         self._drawTimeAxis(gx, gw, by + bh + 32, labels)
+
+    def _drawSessionStrip(self, y, rows, honey, labels):
+        """The whole session's time split and honey over time."""
+        x = MARGIN
+        self._panel(x, y, LEFT_W, SESSION_H)
+        self._heading(x + 24, y + 34, "Session")
+        r = 64
+        self._donut(x + 24 + r, y + 108, r, rows)
+        total = max(1, sum(row["seconds"] for row in rows))
+        lx = x + 24 + 2 * r + 30
+        for i, row in enumerate(rows):
+            ly = y + 108 - 40 + 14 + i * 40
+            self._rect(lx, ly - 15, 16, 16, row["color"], radius=3)
+            self._text(lx + 28, ly, row["label"], 20, "bold", self.bodyColor)
+            self._text(lx + 215, ly, _duration(row["seconds"]), 19, "medium", self.subtleColor, "r")
+            self._text(lx + 275, ly, f"{round(row['seconds'] / total * 100)}%", 20, "bold", self.bodyColor, "r")
+
+        gx, gy, gw, gh = x + 600, y + 56, LEFT_W - 600 - 28, 96
+        self._text(gx, y + 34, "honey this session", 15, "bold", self.subtleColor)
+        low = min(honey)
+        span = max(max(honey) - low, 1)
+        for i in range(7):
+            gxi = gx + gw * i / 6
+            self.draw.line((self._u(gxi), self._u(gy), self._u(gxi), self._u(gy + gh)), fill=self.graphGridColor, width=self._u(1.5))
+        for i in range(3):
+            gyi = gy + gh * i / 2
+            self.draw.line((self._u(gx), self._u(gyi), self._u(gx + gw), self._u(gyi)), fill=self.graphGridColor, width=self._u(1.5))
+            self._text(gx - 14, gyi + 6, millify(low + span * (2 - i) / 2, "report"), 18, "bold", self.bodyColor, "r")
+        self._lineChart(_bucket([v - low for v in honey], 120), (gx, gy, gw, gh), span, self.gatherColor)
+        self._drawTimeAxis(gx, gw, gy + gh + 28, labels[::2])
 
     def _drawBuffCard(self, key, x, y, values, gather, labels, points):
         chartType, maxY, colorInfo, asset = BUFF_RENDER_CONFIG[key]
@@ -347,11 +392,10 @@ class CardLayoutMixin:
 
     # ---- sidebar ----
     def _sidebarSections(self, isSession, reportTitle, rangeText, dateText, hourlyReportStats, source, sessionTime,
-                         honeyPerSec, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity,
+                         startHoney, honeyPerSec, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity,
                          planterData, uptimeBuffsValues, configuredHourlyBuffs):
         """(height, draw(y)) pairs for the sidebar, top to bottom."""
         x = SIDE_X
-        startHoney = source["start_honey"] if "start_honey" in source else hourlyReportStats.get("start_honey", 0)
         currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
         avgPerHour = max(0, sessionHoney / (max(sessionTime, 1) / 3600)) if sessionTime > 0 else 0
         peak = max(honeyPerSec or [0])
@@ -373,6 +417,7 @@ class CardLayoutMixin:
         hourlyBuffs = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
         tileKeys = normalizeHourlyBuffSelection(hourlyBuffs)[:MAX_HOURLY_BUFF_OPTIONS]
         planters = self._activePlanters(planterData)
+        previousHour = None if isSession else self._previousHourHoney()
 
         def header(y):
             self._heading(x, y + 14, reportTitle)
@@ -381,17 +426,17 @@ class CardLayoutMixin:
             self._text(x + 89, y + 120, millify(honeyThisHour, "report"), 64, "bold", self.bodyColor)
             if isSession:
                 chip, color = f"{millify(avgPerHour, 'report')} per hour", self.honeyColor
-            elif avgPerHour > 0:
-                delta = round((honeyThisHour / avgPerHour - 1) * 100)
-                chip, color = f"{delta:+d}% vs session average", self.gatherColor if delta >= 0 else BAD_COLOR
+            elif previousHour:
+                delta = round((honeyThisHour / previousHour - 1) * 100)
+                chip, color = f"{delta:+d}% vs last hour", self.gatherColor if delta >= 0 else BAD_COLOR
             else:
-                chip, color = "no session average yet", self.subtleColor
+                chip, color = "no previous hour yet", self.subtleColor
             chipW = self._font("bold", 17).getlength(chip) / SCALE + 44
             self._rect(x, y + 159, chipW, 32, _mix(self.baseBackgroundColor, color, 0.22), radius=16)
-            if not isSession and avgPerHour > 0:
+            if previousHour:
                 tip = (y + 169, y + 181) if delta >= 0 else (y + 181, y + 169)
                 self.draw.polygon([(self._u(x + 15), self._u(tip[0])), (self._u(x + 9), self._u(tip[1])), (self._u(x + 21), self._u(tip[1]))], fill=color)
-            self._text(x + (30 if not isSession and avgPerHour > 0 else 22), y + 181, chip, 17, "bold", color)
+            self._text(x + (30 if previousHour else 22), y + 181, chip, 17, "bold", color)
 
         def statGrid(y):
             for i, (label, value) in enumerate(stats):
