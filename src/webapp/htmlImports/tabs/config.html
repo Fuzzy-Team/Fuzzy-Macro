@@ -944,6 +944,22 @@
           },
         },
         {
+          id: "discord_command_style",
+          title: "Command Style",
+          desc: "",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Slash (/)", value: "slash" },
+              { label: "Prefix (fuzz!)", value: "prefix" },
+            ],
+            default: "slash",
+            length: 13,
+            // refresh after the save, so a rejected save shows the restored value's example
+            triggerFunction: "Promise.resolve(saveSetting(this, 'general')).finally(updateDiscordCommandStyleText);",
+          },
+        },
+        {
           id: "webhook_link",
           title: "Webhook URL",
           desc: "Default webhook used for Discord notifications.",
@@ -975,13 +991,6 @@
           },
         },
       ]);
-
-      // discord.py 1.x (macOS 10.12-10.14) has no slash commands, so the bot uses a text prefix
-      eel.usesLegacyDiscordBot()((legacy) => {
-        if (!legacy) return;
-        const tokenDesc = document.getElementById("discord_bot_token")?.closest("form")?.querySelector("p");
-        if (tokenDesc) tokenDesc.innerHTML += "<br><strong>On this macOS version, bot commands use <code>fuzz!</code> instead of <code>/</code>, e.g. <code>fuzz!status</code>. To use <code>fuzz!</code> commands in guild channels, enable Message Content access in the Discord Developer Portal. If it is unavailable, mention the bot instead, e.g. <code>@Bot status</code>.</strong>";
-      });
 
       buildStandardContainer(parentDiscord, "Messages", "", [
         {

@@ -41,3 +41,15 @@ def test_tad_alt_sync_field_names_use_single_spaces(name):
     assert "_" not in field
     assert "  " not in field
     assert field == field.strip() == field.lower()
+
+
+def test_prefix_commands_follow_the_command_style_setting():
+    """Only the "prefix" style (any case) switches the bot to fuzz! commands on discord.py 2.x."""
+    from modules.discord_bot import legacyCommands
+
+    if legacyCommands.IS_LEGACY:
+        assert legacyCommands.uses_prefix("slash")
+        return
+    assert legacyCommands.uses_prefix("prefix") and legacyCommands.uses_prefix(" Prefix ")
+    assert not legacyCommands.uses_prefix("slash")
+    assert not legacyCommands.uses_prefix(None)
