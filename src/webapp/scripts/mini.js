@@ -40,7 +40,8 @@ const HOTBAR_LABELS = { running: "Running", paused: "Paused", stopping: "Stoppin
 let miniRunState = null;
 let miniHotbarState = "idle";
 let miniAltNumbers = [];
-let miniLastAlt = null;
+let miniPendingAlts = {}; // alt number -> { at: when the send started (seconds), field }
+const ALT_RESULT_WAIT = 30; // seconds before a send with no recorded result is reported as unknown
 
 const keyLabel = (key) => (key ? ` [${key}]` : "");
 
@@ -104,14 +105,25 @@ async function refreshMini() {
 }
 
 async function refreshAltStatus() {
-  if (!miniLastAlt) return;
-  const entry = (await eel.getTadAltStatus()())[miniLastAlt.number];
-  if (!entry?.at || entry.at < miniLastAlt.at) return; // the send is still on its way
-  const field = titleCase(entry.field);
-  miniEls.altStatus.textContent = entry.sent
-    ? `Sent Alt ${miniLastAlt.number} to ${field}.`
-    : `Could not send Alt ${miniLastAlt.number} to ${field}.`;
-  miniLastAlt = null;
+  const pending = Object.entries(miniPendingAlts);
+  if (!pending.length) return;
+  const status = await eel.getTadAltStatus()();
+  const now = Date.now() / 1000;
+  for (const [number, send] of pending) {
+    const entry = status[number];
+    if (entry?.at && entry.at >= send.at) {
+      const field = titleCase(entry.field);
+      miniEls.altStatus.textContent = entry.sent
+        ? `Sent Alt ${number} to ${field}.`
+        : `Could not send Alt ${number} to ${field}.`;
+    } else if (now - send.at > ALT_RESULT_WAIT) {
+      // No result was recorded, e.g. starting the macro cancelled the send. Don't claim it worked.
+      miniEls.altStatus.textContent = `No result for Alt ${number}. It may not have been sent.`;
+    } else {
+      continue; // the send is still on its way
+    }
+    if (miniPendingAlts[number] === send) delete miniPendingAlts[number];
+  }
 }
 
 // Alt Sync's Send To Field, for the alts that are on and have a webhook
@@ -144,9 +156,10 @@ async function loadMiniAlts(settings) {
 async function sendMiniAlt(number, button) {
   button.disabled = true;
   try {
+    const startedAt = Date.now() / 1000;
     const result = await eel.sendTadAltToField(number, miniEls.altField.value)();
     if (result.ok) {
-      miniLastAlt = { number, at: Date.now() / 1000 - 1 };
+      miniPendingAlts[number] = { at: startedAt };
       miniEls.altStatus.textContent = `Sending Alt ${number} to ${titleCase(miniEls.altField.value)}…`;
     } else {
       miniEls.altStatus.textContent = result.message;

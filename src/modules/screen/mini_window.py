@@ -32,6 +32,8 @@ if sys.platform == "win32":
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
     _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
+    # Firefox, the default-browser fallback, adds its name to the page title. Match only that exact form.
+    _BROWSER_SUFFIXES = (" \u2014 Mozilla Firefox", " - Mozilla Firefox")
 
     def _find_windows(*titles):
         found = []
@@ -42,7 +44,7 @@ if sys.platform == "win32":
             if length and _user32.IsWindowVisible(hwnd):
                 text = ctypes.create_unicode_buffer(length + 1)
                 _user32.GetWindowTextW(hwnd, text, length + 1)
-                if text.value in titles:
+                if text.value in titles or text.value in {f"{t}{suffix}" for t in titles for suffix in _BROWSER_SUFFIXES}:
                     found.append(hwnd)
             return True
 
@@ -154,6 +156,7 @@ def open_mini(url, on_top, browser=None, command=None):
     if sys.platform == "darwin":
         if _mac_helper and _mac_helper.poll() is None:
             _send_mac_helper("show")
+            set_on_top(_on_top)
             return
         try:
             import WebKit  # noqa: F401 (only checks the helper can run)
@@ -170,6 +173,7 @@ def open_mini(url, on_top, browser=None, command=None):
             for hwnd in windows:
                 _user32.ShowWindow(hwnd, _SW_RESTORE)
                 _user32.SetForegroundWindow(hwnd)
+            set_on_top(_on_top)
             return
         _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{_height}"])
         threading.Thread(target=_fit_new_mini_window, daemon=True).start()
