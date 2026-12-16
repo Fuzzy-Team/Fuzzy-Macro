@@ -100,6 +100,11 @@ function showSearchResult({ row, path }) {
   let results = [];
   let active = -1;
 
+  //Command on macOS, Control everywhere else (the Windows key is Meta there and shouldn't count)
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  input.placeholder = `Search settings… ${isMac ? "⌘K" : "Ctrl+K"}`;
+  input.setAttribute("aria-keyshortcuts", isMac ? "Meta+K" : "Control+K");
+
   const setActive = (index) => {
     active = index;
     Array.from(list.children).forEach((item, i) => item.classList.toggle("active", i === index));
@@ -184,9 +189,9 @@ function showSearchResult({ row, path }) {
     }
   });
 
-  // Cmd+K / Ctrl+K from anywhere, except while a keybind is being recorded
+  // Cmd+K on macOS, Ctrl+K elsewhere, from anywhere except while a keybind is being recorded
   document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "k" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
     if (typeof keybindRecording !== "undefined" && keybindRecording) return;
     event.preventDefault();
     input.focus();

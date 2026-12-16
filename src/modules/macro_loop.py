@@ -463,6 +463,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     freshQuestReads.clear()
                     questWatchContext = None
                     return None
+            # No task has asked for an answer yet, so a Yes/No box here is a stray one.
+            # The empty pass between loops has nothing to clear the way for.
+            if func is not None:
+                macro.clearBlockingPopups()
             #execute the task
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -1554,6 +1558,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Check if this field is enabled in gather tab
                 entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                fireflyField = macro.fireflyField(fieldName) if entries and not is_field_alt(macro.setdat) else None
+                if fireflyField:
+                    macro.logger.webhook("Fireflies", f"Night: gathering in {fireflyField.title()} instead of {fieldName.title()}", "purple")
+                    entries = gather_entries(macro.setdat, macro.fieldSettings, fireflyField)
+                    executedTasks.add(f"gather_{fireflyField.replace(' ', '_')}")
                 if entries:
                     # A field alt gathers in the main's field while the main has one, using that field's settings.
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None

@@ -2560,6 +2560,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value in (0, 3):
             await interaction.response.send_message("Macro is not running")
             return
+        # Startup gives up when the state stops being 1, so a pause here would leave no macro process to resume.
+        if run.value == 1:
+            await interaction.response.send_message("Macro is still starting, try again in a moment")
+            return
 
         run.value = 6
         await interaction.response.send_message("Macro Paused")

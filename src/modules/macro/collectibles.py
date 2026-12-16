@@ -1,6 +1,5 @@
 from modules.misc.imageManipulation import average_hash
 import math
-import pyautogui as pag
 import re
 from difflib import SequenceMatcher
 import sys
@@ -8,6 +7,7 @@ import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.gather_session import gather_entries
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
@@ -32,7 +32,18 @@ fieldBoosterCandidateFields = {
 }
 
 
+#fields fireflies land in at night, leaving Moon Charms for whoever touches them
+FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
+
+
 class CollectiblesMixin:
+    def fireflyField(self, field):
+        """With Fireflies on and night detected, the first firefly field in the gather list to gather in
+        instead of `field`. None when `field` already is one, or the list has none."""
+        if not (self.setdat.get("fireflies", False) and self.night) or field in FIREFLY_FIELDS:
+            return None
+        return next((name for name, _ in gather_entries(self.setdat, self.fieldSettings) if name in FIREFLY_FIELDS), None)
+
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
@@ -392,7 +403,7 @@ class CollectiblesMixin:
         for _ in range(2):
             if is_stopped():
                 return
-            self.logger.webhook("",f"Travelling: Sticker Printer","light blue")
+            self.logger.webhook("","Travelling: Sticker Printer","light blue")
             if not self.travelViaCannon("Sticker Printer"):
                 return
             if is_stopped():
@@ -408,7 +419,7 @@ class CollectiblesMixin:
                 reached = self.isBesideE(["inspect", "stick", "print"])
                 if reached: break
             if reached: break
-            self.logger.webhook("", f"Failed to reach sticker printer", "orange", "screen")
+            self.logger.webhook("", "Failed to reach sticker printer", "orange", "screen")
             self.reset(convert=False)
         else: return
 
@@ -432,7 +443,7 @@ class CollectiblesMixin:
         time.sleep(1)
         confirmImg = self.adjustImage("./images/menu", "confirm")
         if not locateImageOnScreen(confirmImg, self.robloxWindow.mx+(self.robloxWindow.mw//2+150), self.robloxWindow.my+(4*self.robloxWindow.mh//10+160), 120, 60, 0.7):
-            self.logger.webhook(f"", "Sticker printer on cooldown", "orange", "screen")
+            self.logger.webhook("", "Sticker printer on cooldown", "orange", "screen")
             self.keyboard.press("e")
             self.saveTiming("sticker_printer")
             return
@@ -455,14 +466,14 @@ class CollectiblesMixin:
             self.logger.webhook("", f"No {egg} eggs left, Sticker Printer has been disabled", "red", "screen", ping_category="ping_critical_errors")
             self.updateGUI.value = 1
             self.setdat["sticker_printer"] = False
-            settingsManager.saveProfileSetting(f"sticker_printer", False)
+            settingsManager.saveProfileSetting("sticker_printer", False)
             self.keyboard.press("e")
             return
         #wait for sticker to generate
         time.sleep(7)
         if is_stopped():
             return
-        self.logger.webhook(f"", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
+        self.logger.webhook("", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
         self.saveTiming("sticker_printer")
         #close the inventory
         time.sleep(1)
@@ -681,6 +692,7 @@ class CollectiblesMixin:
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
+                    self.fieldBoost = (boostedField, time.time())
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())

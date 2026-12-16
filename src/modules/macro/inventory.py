@@ -440,13 +440,18 @@ class InventoryMixin:
                 return None
             page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
             boxes = list(ocr.ocrRead(page))
-            #read every row whole as well: easyocr can split a long label into separate boxes
-            boxes += self._mergeOCRBoxesByRow(boxes)
+            #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
+            merged = self._mergeOCRBoxesByRow(boxes)
+            def inMergedRow(bbox):
+                cy = sum(point[1] for point in bbox) / len(bbox)
+                return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
+            boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
             partial = None
             for bbox, (text, _conf) in boxes:
                 rowText = key(text)
                 title = re.sub(r"x?\d+$", "", rowText)
-                matches = query in rowText
+                # A short name only counts as the whole title ("Treat", not "Star Treat" or "Atomic Treat").
+                matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
                 if not matches and typoThreshold is not None:
                     matches = self.getStringSimilarity(query, title) >= typoThreshold
                 if not matches:
