@@ -1832,7 +1832,7 @@ def launch():
 
 @eel.expose
 def sendTadAltToField(number, field):
-    """Send one TAD alt to a field now."""
+    """Send one alt to a field now."""
     sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
     error = sync.send_to_field(int(number), field)
     return {"ok": error is None, "message": error or ""}

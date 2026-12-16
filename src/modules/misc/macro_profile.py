@@ -408,7 +408,7 @@ class MacroProfileStore:
                     if key not in target or (target[key] == defaults[key] and moved != defaults[key]):
                         target[key] = moved
         # Field booster extending now uses the general glitter_slot. Keep the slot the user
-        # chose (0 finds Glitter in the inventory). TAD alts and AFB keep their own slots.
+        # chose (0 finds Glitter in the inventory). Alt Sync alts and AFB keep their own slots.
         for data in (profile_data, general_data):
             if "field_booster_glitter_slot" in data:
                 slot = data.pop("field_booster_glitter_slot")

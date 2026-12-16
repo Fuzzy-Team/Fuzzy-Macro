@@ -66,7 +66,7 @@ def vicious_ground_is_night(bgr):
 
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
-from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
+from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -294,7 +294,8 @@ class EventDetectionMixin:
 
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
-        if not self.setdat.get("ping_gummyball", False) or self.status.value == "rejoining":
+        ping = self.setdat.get("ping_gummyball", False)
+        if self.status.value == "rejoining" or not (ping or self.tadAltSync.buff_states_enabled()):
             return
         level = self.detectGummyballLevel(self.captureBuffBand())
         now = time.time()
@@ -302,9 +303,21 @@ class EventDetectionMixin:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
-                self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+                if ping:
+                    self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
+
+    def syncAltBuffStates(self):
+        """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
+        if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
+            return
+        #a main's boost also counts while the field alts follow it (it lasts 15 minutes from the last message to them)
+        boosted = self.tadAltSync.current_field is not None or (
+            self.setdat.get("account_role") == "main" and self.mainBoost is not None and time.time() - self.mainBoost[1] < BOOST_OVER_SECONDS)
+        states = {"gummyball": self.gummyballLevel is not None, "boost": boosted}
+        #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
+        threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
     def detectGummyballLevel(self, screen):
         """Returns "9x", "8x" or None. 9x is checked first."""
@@ -315,12 +328,12 @@ class EventDetectionMixin:
         return None
 
     def scanBuffBarBoost(self):
-        """Move the TAD alts to a field boost that shows up on the buff bar, unless they are already on that field."""
+        """Move the alts to a field boost that shows up on the buff bar, unless they are already on that field."""
         color = str(self.setdat.get("tad_alt_buff_bar_boost", "off")).lower()
         if color not in BUFF_BAR_BOOST_FIELDS or not self.tadAltSync._enabled_webhooks() or self.status.value == "rejoining":
             return
         if self.setdat.get("macro_mode", "normal") == "alt":
-            return #alt instances don't drive the TAD alts, same as at start
+            return #alt instances don't drive the alts, same as at start
         if time.time() < self.buffBarBoostPausedUntil:
             return #the macro is claiming a booster and will move the alts itself
         screen = self.captureBuffBand()

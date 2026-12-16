@@ -4,9 +4,9 @@ from modules.discord_bot import legacyCommands
 if legacyCommands.IS_LEGACY:
     # discord.py 1.x (Python 3.7): run slash commands as prefix commands
     legacyCommands.install()
-    app_commands = legacyCommands.app_commands
+    slashCommands = legacyCommands.app_commands
 else:
-    from discord import app_commands
+    from discord import app_commands as slashCommands
 import io
 from modules.misc.formatting import timestampedEmbedText
 import subprocess
@@ -24,6 +24,7 @@ from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import settingsManager
+from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
@@ -153,10 +154,12 @@ def _format_bot_response(args, kwargs, add_default_content=True):
     return tuple(args), kwargs
 
 
-def _patch_discord_response_footers():
-    if not getattr(discord.InteractionResponse, "_fuzzy_footer_patched", False):
-        original_send_message = discord.InteractionResponse.send_message
-        original_edit_message = discord.InteractionResponse.edit_message
+def _patch_discord_response_footers(response_class=None):
+    # the class the bot's commands reply through: Discord's own, or the prefix-command adapter
+    response_class = response_class or discord.InteractionResponse
+    if not getattr(response_class, "_fuzzy_footer_patched", False):
+        original_send_message = response_class.send_message
+        original_edit_message = response_class.edit_message
 
         async def send_message_with_footer(self, *args, **kwargs):
             args, kwargs = _format_bot_response(args, kwargs)
@@ -166,9 +169,9 @@ def _patch_discord_response_footers():
             args, kwargs = _format_bot_response(args, kwargs, add_default_content=False)
             return await original_edit_message(self, *args, **kwargs)
 
-        discord.InteractionResponse.send_message = send_message_with_footer
-        discord.InteractionResponse.edit_message = edit_message_with_footer
-        discord.InteractionResponse._fuzzy_footer_patched = True
+        response_class.send_message = send_message_with_footer
+        response_class.edit_message = edit_message_with_footer
+        response_class._fuzzy_footer_patched = True
 
     if not getattr(discord.Webhook, "_fuzzy_footer_patched", False):
         original_webhook_send = discord.Webhook.send
@@ -213,9 +216,11 @@ TAD_ALT_SYNC_HELP_TEXT = (
     "`?set FieldName1 <field>` - Set the alt's first configured field slot.\n"
     "`?set AltGatherSettings <json>` - Apply the host's Default Alt Field gather preset.\n"
     "`?start` - Start the alt macro after its field is updated.\n"
-    "`?help` - Show this TAD compatibility help.\n\n"
+    "`?buff <gummyball|boost> <on|off>` - Fuzzy hosts only, to alts and field alts: the host's buff state, used by hotbar slots set to Use When Main: Gummyball or Main: Field Boost. "
+    "Repeated while active and dropped by the alt after 90 seconds of silence.\n"
+    "`?help` - Show this Alt Sync compatibility help.\n\n"
     "These compatibility commands are accepted only from Discord webhook messages. "
-    "TAD Alt Sync sends them in the order `?stop`, `?set`, then `?start`; Fuzzy must receive the field authorization before starting. "
+    "Alt Sync sends them in the order `?stop`, `?set`, then `?start`; Fuzzy must receive the field authorization before starting. "
     "The host sends that sequence with its default field at startup and whenever the boost field changes. "
     "It also sends the default field when no boost is detected and when the host stops. "
     "When Glitter Extending is enabled, the host uses Glitter shortly before the boost expires (Glitter Lead Time) and keeps the alt in the boost field for a second boost duration. "
@@ -224,7 +229,7 @@ TAD_ALT_SYNC_HELP_TEXT = (
 
 
 def parse_tad_alt_sync_command(content: str):
-    """Parse the webhook commands emitted by the Slymi/Eli TAD Alt Sync tool."""
+    """Parse the webhook commands emitted by the Alt Sync tool."""
     command = str(content or "").strip()
     lowered = command.lower()
     if lowered == "?help":
@@ -233,6 +238,10 @@ def parse_tad_alt_sync_command(content: str):
         return "start", None
     if lowered == "?stop":
         return "stop", None
+
+    buff_parts = lowered.split()
+    if len(buff_parts) == 3 and buff_parts[0] == "?buff" and buff_parts[2] in ("on", "off"):
+        return "set_buff_state", (buff_parts[1], buff_parts[2] == "on")
 
     prefix = "?set fieldname1 "
     if lowered.startswith(prefix):
@@ -691,15 +700,20 @@ def _build_logger_embed(data):
     return embed
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None):
-    _patch_discord_response_footers()
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
+    # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
+    prefixMode = legacyCommands.uses_prefix(command_style)
+    _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
+    app_commands = legacyCommands.app_commands if prefixMode else slashCommands
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
     intents = discord.Intents.default()
     intents.message_content = True
-    bot = commands.Bot(command_prefix="fuzz!", intents=intents)
-    if legacyCommands.IS_LEGACY:
+    if prefixMode:
+        bot = legacyCommands.make_bot(intents)
         legacyCommands.attach(bot)
+    else:
+        bot = commands.Bot(command_prefix="fuzz!", intents=intents)
     
     # Store pin requests queue
     _pin_requests = pin_requests
@@ -847,7 +861,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         # macro state remain restricted to Discord webhook messages.
         if action == "help" and not message.author.bot:
             embed = discord.Embed(
-                title="TAD Alt Sync Commands",
+                title="Alt Sync Commands",
                 description=TAD_ALT_SYNC_HELP_TEXT,
                 color=0x0099ff,
             )
@@ -857,7 +871,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if message.webhook_id is not None:
             if action == "help":
                 embed = discord.Embed(
-                    title="TAD Alt Sync Commands",
+                    title="Alt Sync Commands",
                     description=TAD_ALT_SYNC_HELP_TEXT,
                     color=0x0099ff,
                 )
@@ -869,6 +883,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
             # A field alt follows the main's messages from the field alt webhook.
             if is_field_alt(get_cached_settings()):
+                if action == "set_buff_state":
+                    record_alt_buff_state(*value)
+                    return
                 settings = settingsManager.loadSettings()
                 update = field_alt_update(message.content, settings, time.time())
                 if update is not None:
@@ -889,10 +906,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if run.value == 3:
                     run.value = 1
                 return
+            if action == "set_buff_state":
+                record_alt_buff_state(*value)
+                return
             if action == "set_field_1":
                 valid_fields = settingsManager.loadFields()
                 if value not in valid_fields:
-                    print(f"Ignored TAD Alt Sync field: {value}")
+                    print(f"Ignored Alt Sync field: {value}")
                     return
                 settings = settingsManager.loadSettings()
                 fields = list(settings.get("fields", []))
@@ -967,7 +987,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
-            if data.get("title") == "SSA Roller Review" and not legacyCommands.IS_LEGACY:
+            if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
@@ -3219,7 +3239,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 current_status = status_map.get(run.value, "Unknown")
                 await interaction.response.send_message(
                     f"❌ Cannot swap profiles while macro is {current_status.lower()}. "
-                    f"Please stop the macro first using `/stop` or pressing F3."
+                    f"Please stop the macro first using `{legacyCommands.PREFIX if prefixMode else '/'}stop` or pressing F3."
                 )
                 return
 
@@ -4117,7 +4137,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
         embed.add_field(
-            name="**TAD Alt Sync Compatibility**",
+            name="**Alt Sync Compatibility**",
             value=TAD_ALT_SYNC_HELP_TEXT,
             inline=False,
         )
@@ -4132,7 +4152,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             inline=False,
         )
 
-        if legacyCommands.IS_LEGACY:
+        if prefixMode:
             for index, field in enumerate(embed.fields):
                 embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)
