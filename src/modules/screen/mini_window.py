@@ -34,7 +34,7 @@ if sys.platform == "win32":
     def _find_windows(*titles):
         found = []
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
         def check(hwnd, _):
             length = _user32.GetWindowTextLengthW(hwnd)
             if length and _user32.IsWindowVisible(hwnd):
@@ -55,7 +55,7 @@ if sys.platform == "win32":
         """Size the window so its page area is width x height CSS pixels (None keeps the width)."""
         # The macro is per-monitor DPI aware, so window sizes are in physical pixels.
         scale = (_user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96) / 96
-        window, client = wintypes.RECT(), wintypes.RECT()
+        window, client = ctypes.wintypes.RECT(), ctypes.wintypes.RECT()
         _user32.GetWindowRect(hwnd, ctypes.byref(window))
         _user32.GetClientRect(hwnd, ctypes.byref(client))
         frame_w = (window.right - window.left) - client.right
