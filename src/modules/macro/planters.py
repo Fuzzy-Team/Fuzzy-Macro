@@ -6,7 +6,7 @@ import threading
 from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterGrowthData
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
@@ -51,8 +51,6 @@ class PlanterMixin:
             return False
         if is_stopped():
             return False
-        if afterCannon:
-            afterCannon()
         self.logger.webhook("", f"Travelling: {planter.title()} Planter ({field.title()}), {method.title()}", "light blue")
         if direct:
             self.walkDirectToField(field)
@@ -60,6 +58,9 @@ class PlanterMixin:
             return False
         if is_stopped():
             return False
+        #the search can't run during the walk: its screen reads slow the camera turns and the route drifts
+        if afterCannon:
+            afterCannon()
         #move from center of field to planter spot
         finalKey = None
         path = f"../paths/planters/{field}.py"

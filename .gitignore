@@ -25,7 +25,6 @@ src/latest-badge.png
 src/webhook_nectar.png
 TODO.md
 
-.github
 src/data/user
 src/data/models/
 settings/profiles
@@ -42,3 +41,8 @@ generate_theme_reports.py
 
 # user patterns; seeded from settings/defaults/patterns at startup
 settings/patterns/
+.hypothesis/
+.pytest_cache/
+
+/.venv/
+/.venv-macos/

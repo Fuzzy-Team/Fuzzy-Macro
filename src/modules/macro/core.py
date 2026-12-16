@@ -1,6 +1,7 @@
 import copy
 import json
 import math
+import os
 import sys
 import threading
 import traceback
@@ -116,6 +117,9 @@ class macro(
         self._loadedProfile = profile
         self.setdat = copy.deepcopy(profile["settings"])
         self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
+        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
+        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
+            self.setdat["macro_mode"] = "night"
         self.fieldSettings = copy.deepcopy(profile["fields"])
         self._reportedProfileProblems = []
 
@@ -188,6 +192,7 @@ class macro(
         self.lastSproutBeanLimitLog = 0
 
         self.isGathering = False
+        self.hiveClaimMisses = 0
         # The quest menu can stay open between a scan and the work it chose. The step counts
         # scroll notches from the top, and each giver's step is where its quest was last seen.
         self.questMenuOpen = False
@@ -232,6 +237,9 @@ class macro(
         # Start every pass from the saved settings so quest overrides do not carry over.
         self.setdat = copy.deepcopy(profile["settings"])
         self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
+        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
+        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
+            self.setdat["macro_mode"] = "night"
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
@@ -285,7 +293,8 @@ class macro(
         """State derived from settings, rebuilt whenever settings reload."""
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
         self.collectCooldowns["sticker_printer"] = 1*60*60
-        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False))
+        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False)
+                                         or self.setdat.get("fireflies", False))
         #fields vic can appear in, filtered to the ones the player enabled
         vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
@@ -599,8 +608,8 @@ class macro(
         hourlyReportBackgroundThread = threading.Thread(target=self.hourlyReportBackground, daemon=True)
         hourlyReportBackgroundThread.start()
         
-        # Vic Hop owns joining and checks the sky before acquiring a hive.
-        vicHop = self.setdat.get("macro_mode", "normal") == "vic"
+        # Vic Hop and Night Hop own joining and check the sky before acquiring a hive.
+        vicHop = self.setdat.get("macro_mode", "normal") in ("vic", "night")
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
         if not vicHop:

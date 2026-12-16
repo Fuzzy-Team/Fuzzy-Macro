@@ -1,0 +1,23 @@
+-r requirements.txt
+numpy<2
+pyautogui
+pillow
+discord-webhook
+pypresence
+fuzzywuzzy
+python-Levenshtein
+gevent
+eel
+requests
+pynput
+psutil
+discord.py
+aiohttp==3.10.5
+mss==9.0.1
+opencv-python-headless<4.11
+ocrmac
+pyobjc-framework-CoreML
+pyobjc-framework-ScreenCaptureKit
+pyobjc-framework-ColorSync<12.0
+pyobjc-framework-ApplicationServices
+pyobjc-framework-Quartz

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 
 VENV_NAME="fuzzy-macro-env"
 VENV_PATH="$HOME/$VENV_NAME"
@@ -68,26 +68,23 @@ version_at_least() {
     [ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
 }
 
-python_ver="3.9"
 if [ "$chip" = "i386" ]; then
 	if version_at_least "$os_ver" "10.15.0"; then
-		python_ver="3.8"
 		printf "Correct python ver: 3.8\n"
 	else
-		python_ver="3.7"
 		printf "Correct python ver: 3.7\n"
 	fi
 fi
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 
 runPython() {
     echo "Loading macro with $1..."
     $1 main.py
 }
 
-# The app opens a Chrome window that stays open after the app exits. Close only the one this
-# launch started: it is still in this script's process group, so a Chrome of your own is left alone.
+# The app opens a browser window that stays open after the app exits. Close only the one this
+# launch started: it is still in this script's process group, so a browser of your own is left alone.
 close_macro_window() {
     my_group=$(ps -o pgid= -p $$ | tr -d ' ')
     ps -axo pid=,pgid=,command= | while read -r pid group command; do
@@ -103,7 +100,7 @@ close_macro_window() {
 trap close_macro_window EXIT
 trap 'exit 1' INT TERM HUP
 
-cd src
+cd src || exit 1
 if [ -d "$VENV_PATH" ]; then
     source "$VENV_PATH/bin/activate"
     printf "activating virtual environment\n"

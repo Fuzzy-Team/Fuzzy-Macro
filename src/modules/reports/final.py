@@ -359,6 +359,9 @@ class FinalReport:
         
         # Use session-wide stats for final report cards and charts.
         hourlyReportStats = copy.deepcopy(sourceStats)
+        # sessionReportStats carries no start_time; the saved start is in the hourly stats
+        if not hourlyReportStats.get("start_time"):
+            hourlyReportStats["start_time"] = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         timeBreakdown = self._buildSessionTimeBreakdown(sourceStats, sessionTime)
         
         # Add session summary stats
@@ -406,6 +409,8 @@ class FinalReport:
         self.drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
+        # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
+        self.drawer.sessionEndKnown = bool(stop_time)
 
         # Draw the comprehensive final report
         try:
