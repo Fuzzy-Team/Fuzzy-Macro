@@ -849,6 +849,10 @@ def runApp(macroTarget):
                     gui.startAlarmsWithMacro()
                 except Exception as error:
                     print(f"Could not start alarms with the macro: {error}")
+                try:
+                    gui.hideOnRun()
+                except Exception as error:
+                    print(f"Could not hide the window on run: {error!r}")
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None

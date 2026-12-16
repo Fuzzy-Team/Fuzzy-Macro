@@ -1,0 +1,218 @@
+/* The mini window (mini.html). Laid out for a 340px wide window that is as tall as the panel
+   (mini.js reports the panel's height); style.css gives the tokens, buttons and checkbox. */
+html {
+  color-scheme: dark;
+}
+
+body.mini {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  overflow: auto;
+}
+
+.mini-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+}
+
+.mini-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.mini-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-dim);
+}
+
+[data-run-state="2"] .mini-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.25);
+}
+
+[data-run-state="6"] .mini-dot,
+[data-run-state="1"] .mini-dot,
+[data-run-state="4"] .mini-dot {
+  background: #e0a63c;
+}
+
+.mini-task {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-panel [hidden] {
+  display: none !important;
+}
+
+/* Status on the left, icon buttons on the right */
+.mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.mini-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.mini-controls {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.mini-icon-btn {
+  margin-top: 0;
+  padding: 0;
+  width: 2.4rem;
+  height: 2.4rem;
+  box-sizing: border-box;
+  touch-action: manipulation;
+}
+
+.mini-alt-buttons button {
+  margin-top: 0;
+  height: 2.4rem;
+  box-sizing: border-box;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.mini-panel .purple-button.is-stop {
+  background: transparent;
+  color: var(--text-main);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.mini-panel .purple-button.is-stop:hover {
+  background: rgba(var(--primary-rgb), 0.15);
+}
+
+.mini-panel .btn-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.mini-panel button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.mini-panel .purple-button:disabled:hover {
+  background-color: var(--primary);
+}
+
+.mini-panel .btn-cancel:disabled:hover {
+  background: transparent;
+}
+
+.mini-message {
+  color: #ff8a80;
+  font-size: 0.8rem;
+}
+
+.mini-message:empty {
+  display: none;
+}
+
+.mini-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.mini-section h2 {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.mini-alt-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.mini-alt-row select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 2.4rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--textbox-bg);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.mini-alt-buttons {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.mini-alt-buttons button {
+  padding: 0 0.6rem;
+}
+
+.mini-alt-row + .mini-task:empty {
+  display: none;
+}
+
+.mini-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.mini-on-top {
+  margin-bottom: 0;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.mini-link-btn {
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.mini-link-btn:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.mini-panel button:focus-visible,
+.mini-panel select:focus-visible,
+.mini-on-top input:focus-visible ~ .checkmark {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

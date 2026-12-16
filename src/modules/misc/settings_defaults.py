@@ -993,6 +993,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'rejoin_attempts': 5,
  'gui_theme': 'Brown',
  'top_nav': False,
+ # the mini window stays above other windows
+ 'mini_window_on_top': False,
+ # starting the macro opens the mini window and minimizes the main one
+ 'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
  'gui_font': 'default',
  # size of the macro window's text, in percent
