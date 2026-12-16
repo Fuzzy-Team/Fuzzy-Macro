@@ -4,7 +4,6 @@ import tempfile
 import threading
 import time
 
-import pyautogui as pag
 
 from modules.controls.keyboard import keys
 
@@ -398,6 +397,7 @@ class SsaRollerRunner:
                 key = (tuple(sorted(roll["stats"].items())), tuple(sorted(roll["passives"])))
             if key and key == last_key and key != previous:
                 self._update_status(last_detected_text=" | ".join(texts))
+                roll["text"] = "\n".join(line.strip() for text in texts for line in re.split(r"[|\n]", text) if line.strip())
                 return key, roll
             last_key = key
             self._wait(0.15)
@@ -515,7 +515,7 @@ class SsaRollerRunner:
                     review = matched and config["manual_review"]
                     self._emit(
                         "rolled", rolls=status["rolls"], honey_spent_b=status["honey_spent_b"], review=review,
-                        image=self._save_roll_image(status["rolls"]),
+                        image=self._save_roll_image(status["rolls"]), text=roll["text"],
                     )
                     if matched and (not review or self._wait_for_review()):
                         self._finish(

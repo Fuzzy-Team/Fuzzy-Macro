@@ -366,6 +366,12 @@ class webhookQueue:
                         pass
                 self.queue.task_done()
 
+    def wait(self, timeout):
+        """Block until queued webhooks are sent, or the timeout passes."""
+        deadline = timeModule.time() + timeout
+        while self.queue.unfinished_tasks and timeModule.time() < deadline:
+            timeModule.sleep(0.1)
+
     def add_to_queue(self, data):
         with self._lock:
             self.queue.put(data)

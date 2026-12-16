@@ -2,7 +2,8 @@ import os
 import sys
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+# path files run by runPath use time and sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
     HIVE_HUB_PLACE_ID,
@@ -266,6 +267,8 @@ class NavigationMixin:
         first_attempt_color = None
         for i in range(max_attempts):
             self.walkToRamp()
+            #one more second toward the ramp so the jump lands on it
+            self.keyboard.walk("d", 1)
             #jump onto the ramp and keep walking right until the cannon prompt shows
             try:
                 self.keyboard.keyDown("d", False)
@@ -278,6 +281,7 @@ class NavigationMixin:
                 self.keyboard.keyUp("w", False)
                 foundCannon = False
                 startTime = time.time()
+                lastJump = startTime
                 while time.time() - startTime < 20:
                     pauseStart = time.time()
                     wasPaused = self.run is not None and self.run.value == 6
@@ -285,10 +289,18 @@ class NavigationMixin:
                         return False
                     if wasPaused:
                         startTime += time.time() - pauseStart
+                        lastJump = time.time()
                         self.keyboard.keyDown("d", False)
                     if self.isBesideEImage("cannon"):
                         foundCannon = True
                         break
+                    #the prompt shows about 2 seconds after a jump that landed on the ramp. Without it the jump
+                    #missed and the character is pressed against the ramp, so jump again
+                    if time.time() - lastJump > 3:
+                        self.keyboard.keyDown("space", False)
+                        time.sleep(0.1)
+                        self.keyboard.keyUp("space", False)
+                        lastJump = time.time()
             finally:
                 for key in ("space", "w", "d"):
                     self.keyboard.keyUp(key, False)

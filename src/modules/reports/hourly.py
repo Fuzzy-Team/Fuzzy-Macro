@@ -336,7 +336,6 @@ class HourlyReport():
 
         avgHoney = max(0, sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0
         currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
-        totalTime = max(1, hourlyReportStats.get("gathering_time", 0) + hourlyReportStats.get("converting_time", 0) + hourlyReportStats.get("bug_run_time", 0) + hourlyReportStats.get("misc_time", 0))
 
         fields = []
 
@@ -484,9 +483,10 @@ class HourlyReport():
         displayBuffQuantity = [detectedBuffByKey.get(key, 0) for key in hourly_buffs]
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
+        card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
         # the Custom theme keeps its name while its colours change, so compare the colours too
-        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format:
-            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
+        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
+            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
 
@@ -544,6 +544,8 @@ class HourlyReport():
             self.loadHourlyReportData()
         except Exception as exc:
             print(f"Could not load previous report statistics: {exc}")
+        from modules.reports.interactive import archiveSession
+        archiveSession(self)
         from modules.reports.vicious import METRICS
         if self.sessionReportStats.get("vic_servers", 0):
             self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}
@@ -625,7 +627,7 @@ class HourlyReport():
                 if tmpPath and os.path.exists(tmpPath):
                     os.unlink(tmpPath)
     
-    def loadHourlyReportData(self):
+    def loadHourlyReportData(self, quarantine=True):
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -660,8 +662,10 @@ class HourlyReport():
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                os.replace(path, corruptPath)
-                print(f"Moved corrupt hourly report data to {corruptPath}")
+                # a reader that is not the writer must not move a file the macro may just have replaced
+                if quarantine:
+                    os.replace(path, corruptPath)
+                    print(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 print(f"Warning: Could not quarantine hourly report data: {moveError}")
             self.vicLastSession = {}

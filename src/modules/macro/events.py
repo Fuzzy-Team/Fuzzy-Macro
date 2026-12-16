@@ -270,7 +270,7 @@ class EventDetectionMixin:
             detectors.append((self.detectUnusualSproutAnnouncement, 10))
         if self.setdat.get("ping_windy_bee", False):
             detectors.append((self.detectWindyBeeAnnouncement, 5))
-        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "vic"):
+        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night"):
             detectors.append((self.detectStickerSproutAnnouncement, 5))
         if not detectors:
             return
@@ -419,9 +419,9 @@ class EventDetectionMixin:
             self.logger.webhook("Guiding Star", f"Detected in {field.title()}", "light blue", "screen", ping_category="ping_guiding_star")
 
     def tapsAllowed(self):
-        """Taps are off in Quest, Alt and Vic modes, and in modes that skip the task."""
+        """Taps are off in Quest, Alt, Vic and Night Hop modes, and in modes that skip the task."""
         mode = self.setdat.get("macro_mode", "normal")
-        return mode not in ("quest", "alt", "vic") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
+        return mode not in ("quest", "alt", "vic", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
 
     def stumpTapDue(self):
         """Stump has a Guiding Star that hasn't been tapped or tried yet."""

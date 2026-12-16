@@ -140,6 +140,9 @@ class ReportMixin:
                     history.insert(0,historyObj)
 
                     settingsManager.saveUserLiteral("hourly_report_history.txt", history)
+
+                    from modules.reports.interactive import archiveHour
+                    archiveHour(self.hourlyReport, self.setdat)
                 finally:
                     #reset stats even if the report failed, so this hour's data is not carried forward
                     self.hourlyReport.resetHourlyStats()

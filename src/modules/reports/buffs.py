@@ -60,6 +60,18 @@ BUFF_RENDER_CONFIG = {
 }
 
 
+# Names shown on report cards
+BUFF_LABELS = {
+    "boost": "Boost", "pine_tree_boost": "Pine Tree Boost", "bamboo_boost": "Bamboo Boost",
+    "blue_flower_boost": "Blue Flower Boost", "haste": "Haste", "focus": "Focus", "bomb_combo": "Bomb Combo",
+    "balloon_aura": "Balloon Aura", "inspire": "Inspire", "reindeerfetch": "Reindeer Fetch",
+    "honey_mark": "Honey Mark", "pollen_mark": "Pollen Mark", "festive_mark": "Festive Mark", "popstar": "Pop Star",
+    "scorching_star": "Scorching Star", "gummy_star": "Gummy Star", "melody": "Melody", "bear": "Bear Morph",
+    "baby_love": "Baby Love", "jb_share": "Jelly Bean Share", "guiding": "Guiding Star", "mondo": "Mondo Chick",
+    "blessing": "Balloon Blessing", "bloat": "Bloat", "tide_blessing": "Tide Blessing", "wealth_clock": "Wealth Clock",
+}
+
+
 # Uptime rows for the per-field boost tiles on the buff bar. Each is found by its field icon (the row's asset)
 # and charts the stack count shown on that tile.
 FIELD_BOOST_BUFFS = ("pine_tree_boost", "bamboo_boost", "blue_flower_boost")
@@ -550,7 +562,7 @@ class BuffDetector():
         cropped = screen[int(y1):int(y2), max(int(x1),0):int(x2)]
 
         if cropped is None or cropped.size == 0:
-            print(f"Image is blank")
+            print("Image is blank")
             print(f"Image Size: {screen.size}")
             print(f"Crop info: {(x1,y1,x2,y2)}")
             return []

@@ -24,6 +24,10 @@ Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon) &
 
 Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to get started, if you have any questions or need help feel free to [join our discord](https://discord.gg/rGRVG8Rpsb).
 
+## Contributing
+
+[Set up local checks](CONTRIBUTING.md) or [trace how the macro runs a task](ARCHITECTURE.md).
+
 ## Features
 
 ### Field Management & Gathering

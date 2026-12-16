@@ -19,6 +19,7 @@ import ast
 import math
 import time
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
@@ -365,7 +366,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "reports": {
         "label": "Reports",
         "setting": "discord_permission_reports_ids",
-        "commands": ["hourlyreport", "session", "vicstats"],
+        "commands": ["hourlyreport", "session", "interactivereport", "vicstats"],
     },
 }
 
@@ -2573,6 +2574,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value in (0, 3):
             await interaction.response.send_message("Macro is not running")
             return
+        # Startup gives up when the state stops being 1, so a pause here would leave no macro process to resume.
+        if run.value == 1:
+            await interaction.response.send_message("Macro is still starting, try again in a moment")
+            return
 
         run.value = 6
         await interaction.response.send_message("Macro Paused")
@@ -3232,6 +3237,35 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         except Exception as e:
             await interaction.response.send_message(f"❌ Error getting stream URL: {str(e)}")
+
+    @bot.tree.command(name="interactivereport", description="Get a link to the interactive hourly and session report")
+    @requires_discord_permission("reports")
+    async def interactive_report(interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            if _stream_control_queue is None:
+                await interaction.followup.send("❌ The interactive report is not available right now.")
+                return
+            # the macro opens the server and tunnel; the link appears in the stream URL file
+            _stream_control_queue.put({"action": "report", "requested_at": time.time()})
+            src_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+            stream_url_file = os.path.join(src_dir, "stream_url.txt")
+            url = ""
+            for _ in range(60):
+                if os.path.exists(stream_url_file):
+                    with open(stream_url_file, "r") as f:
+                        url = f.read().strip()
+                if url:
+                    break
+                await asyncio.sleep(1)
+            if url:
+                # The file holds the screen-stream link, whose key must not reach a report-only user.
+                parts = urlsplit(url)
+                await interaction.followup.send(f"📊 **Interactive Report:**\n{parts.scheme}://{parts.netloc}/report", ephemeral=True)
+            else:
+                await interaction.followup.send("❌ The link did not open in time. Cloudflared must be installed; check the macro's terminal for details.")
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error opening the interactive report: {str(e)}")
 
     @bot.tree.command(name="stream", description="Enable, disable, or check the stream")
     @requires_discord_permission("streaming")
@@ -4058,7 +4092,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
