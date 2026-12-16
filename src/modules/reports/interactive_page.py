@@ -149,6 +149,10 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
       <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button type="button" id="zreset" hidden>Reset Zoom</button>
     </div>
+    <div class="tools" role="group" aria-label="Export" id="export">
+      <button type="button" id="x-csv" title="Save this report's numbers as a CSV file">Export CSV</button>
+      <button type="button" id="x-json" title="Save this report's numbers as a JSON file">Export JSON</button>
+    </div>
     <div class="status" role="status"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
   </div>
 
@@ -601,6 +605,7 @@ function refresh() {
   $("#empty").hidden = comparing || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
+  $("#export").hidden = comparing || !r;
   renderPick();
   if (comparing) { renderCompare(); draw(); return; }
   if (!r) return;
@@ -914,6 +919,53 @@ function zoomBy(factor) {
   const span = (v1 - v0) * factor, f = (mid - v0) / (v1 - v0);
   setZoom([mid - span * f, mid + span * (1 - f)]);
 }
+/* ---------- export ---------- */
+const pad2 = (n) => String(n).padStart(2, "0");
+const stamp = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+function reportRows(r) {
+  // one row per sample time; honey and backpack are per minute, buffs every few seconds
+  const cols = [], times = new Set(), cells = new Map();
+  const add = (name, t0, step, arr) => {
+    cols.push(name);
+    arr.forEach((v, i) => {
+      if (v === null || v === undefined) return;
+      const t = Math.round(t0 + i * step);
+      times.add(t);
+      if (!cells.has(t)) cells.set(t, {});
+      cells.get(t)[name] = v;
+    });
+  };
+  const rate = rateOf(r.honey).map((v, i) => (i ? Math.round(v * 100) / 100 : null));
+  add("honey", r.honey.t0, r.honey.step, r.honey.total);
+  add("honey_per_sec", r.honey.t0, r.honey.step, rate);
+  add("backpack_percent", r.backpack.t0, r.backpack.step, r.backpack.values);
+  add("gathering", r.buffs.t0, r.buffs.step, r.buffs.gather);
+  for (const row of r.buffs.rows) {
+    for (const s of row.series) add(row.name + (s.name ? " " + s.name : ""), r.buffs.t0, r.buffs.step, s.data);
+  }
+  const out = [["time", "seconds"].concat(cols)];
+  for (const t of [...times].sort((a, b) => a - b)) {
+    const row = cells.get(t);
+    out.push([stamp(new Date((r.origin + t) * 1000)), t].concat(cols.map((c) => (c in row ? row[c] : ""))));
+  }
+  return out;
+}
+const csvCell = (v) => (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+function save(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportReport(format) {
+  const r = rep();
+  if (!r) return;
+  const name = "fuzzy-" + r.kind + "-report-" + stamp(new Date(r.origin * 1000)).replace(/:/g, "-").replace(" ", "_") + "." + format;
+  if (format === "csv") save(name, "text/csv", reportRows(r).map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n");
+  else save(name, "application/json", JSON.stringify(Object.assign({ exported: stamp(new Date()) }, r), null, 2));
+}
+
 function setKind(k) {
   if (k === kind) return;
   kind = k; zoom = null; hover = null;
@@ -928,6 +980,8 @@ $("#tab-compare").addEventListener("click", () => setKind("compare"));
 $("#zin").addEventListener("click", () => zoomBy(.5));
 $("#zout").addEventListener("click", () => zoomBy(2));
 $("#zreset").addEventListener("click", () => setZoom(null));
+$("#x-csv").addEventListener("click", () => exportReport("csv"));
+$("#x-json").addEventListener("click", () => exportReport("json"));
 window.addEventListener("hashchange", () => setKind(kindFromHash()));
 window.addEventListener("resize", draw);
 window.addEventListener("pointermove", (e) => { if (drag) pointer = { x: e.clientX, y: e.clientY }; });
