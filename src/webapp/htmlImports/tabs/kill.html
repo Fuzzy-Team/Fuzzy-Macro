@@ -144,6 +144,24 @@
             triggerFunction: saveProfileTriggerFunction,
           },
         },
+        {
+          id: "vic_hop_per_night",
+          title: "Vic Hop: Servers Per Night",
+          desc: "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_hop_minutes_per_server",
+          title: "Vic Hop: Minutes Per Server",
+          desc: "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_hop_loss_backoff_secs",
+          title: "Vic Hop: Wait After A Lost Fight (secs)",
+          desc: "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
       ]);
 
       buildStandardContainer(bossMobsParent, "Stump Snail 🐌", "", [
