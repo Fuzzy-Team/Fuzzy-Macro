@@ -32,11 +32,14 @@ if sys.platform == "win32":
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
     _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
-    # Firefox, the default-browser fallback, adds its name to the page title. Match only that exact form.
-    _BROWSER_SUFFIXES = (" \u2014 Mozilla Firefox", " - Mozilla Firefox")
+    # Firefox, the default-browser fallback, adds its name to the page title (and "Private Browsing" in a
+    # private window). Only the main window is matched with these: Firefox opens the mini page as a tab,
+    # and a tab's window must not be sized, pinned or have its position saved as the mini window.
+    _BROWSER_SUFFIXES = tuple(f" {dash} Mozilla Firefox{private}" for dash in ("\u2014", "-") for private in ("", " Private Browsing"))
 
-    def _find_windows(*titles):
+    def _find_windows(*titles, browser_titles=False):
         found = []
+        suffixes = _BROWSER_SUFFIXES if browser_titles else ()
 
         @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
         def check(hwnd, _):
@@ -44,7 +47,7 @@ if sys.platform == "win32":
             if length and _user32.IsWindowVisible(hwnd):
                 text = ctypes.create_unicode_buffer(length + 1)
                 _user32.GetWindowTextW(hwnd, text, length + 1)
-                if text.value in titles or text.value in {f"{t}{suffix}" for t in titles for suffix in _BROWSER_SUFFIXES}:
+                if text.value in titles or text.value in {f"{t}{suffix}" for t in titles for suffix in suffixes}:
                     found.append(hwnd)
             return True
 
@@ -222,7 +225,7 @@ def minimize_main():
     """Minimize the main window. Returns False when it couldn't be found or the OS refused."""
     try:
         if sys.platform == "win32":
-            windows = _find_windows(*_main_titles)
+            windows = _find_windows(*_main_titles, browser_titles=True)
             for hwnd in windows:
                 _user32.ShowWindow(hwnd, _SW_MINIMIZE)
             return bool(windows)
@@ -239,7 +242,7 @@ def restore_main():
     """Bring the main window back and to the front. Returns False when it couldn't be found."""
     try:
         if sys.platform == "win32":
-            windows = _find_windows(*_main_titles)
+            windows = _find_windows(*_main_titles, browser_titles=True)
             for hwnd in windows:
                 _user32.ShowWindow(hwnd, _SW_RESTORE)
                 _user32.SetForegroundWindow(hwnd)

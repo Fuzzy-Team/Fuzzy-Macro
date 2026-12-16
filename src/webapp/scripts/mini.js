@@ -42,6 +42,7 @@ let miniHotbarState = "idle";
 let miniAltNumbers = [];
 let miniPendingAlts = {}; // alt number -> { at: when the send started (seconds), field }
 const ALT_RESULT_WAIT = 30; // seconds before a send with no recorded result is reported as unknown
+const ALT_RESULT_GIVE_UP = 600; // seconds after which the send is no longer checked
 
 const keyLabel = (key) => (key ? ` [${key}]` : "");
 
@@ -116,10 +117,15 @@ async function refreshAltStatus() {
       miniEls.altStatus.textContent = entry.sent
         ? `Sent Alt ${number} to ${field}.`
         : `Could not send Alt ${number} to ${field}.`;
-    } else if (now - send.at > ALT_RESULT_WAIT) {
-      // No result was recorded, e.g. starting the macro cancelled the send. Don't claim it worked.
-      miniEls.altStatus.textContent = `No result for Alt ${number}. It may not have been sent.`;
+    } else if (now - send.at > ALT_RESULT_GIVE_UP) {
+      // Nothing came back in ten minutes, so stop checking
     } else {
+      if (now - send.at > ALT_RESULT_WAIT && !send.warned) {
+        // No result was recorded yet, e.g. starting the macro cancelled the send. Don't claim it worked,
+        // and keep checking in case a slow send (a long Restart Delay) reports later.
+        send.warned = true;
+        miniEls.altStatus.textContent = `No result for Alt ${number} yet. It may not have been sent.`;
+      }
       continue; // the send is still on its way
     }
     if (miniPendingAlts[number] === send) delete miniPendingAlts[number];
