@@ -1,0 +1,61 @@
+import os
+
+import pytest
+
+from modules.gather_preview import buildPreview
+from modules.misc.settingsManager import getPatternsDir
+
+FIELD = {"shape": "e_lol", "size": "m", "width": 3, "start_location": "center", "distance": 1,
+         "turn": "none", "turn_times": 1, "sprinkler_offset_x": 0, "sprinkler_offset_y": 0}
+SETTINGS = {"movespeed": 29, "sprinkler_type": "basic"}
+
+
+def preview(field="pine tree", setdat=SETTINGS, patternsDir=None, **changes):
+    return buildPreview(field, {**FIELD, **changes}, setdat, patternsDir or getPatternsDir())
+
+
+def test_pattern_path_starts_at_the_sprinkler():
+    result = preview(sprinkler_offset_x=2, sprinkler_offset_y=-1)
+    assert result["note"] == ""
+    assert len(result["path"]) > 2
+    assert result["path"][0] == pytest.approx(result["start"], abs=0.01)
+    assert result["start"] == pytest.approx([2*3.908, -3.908])
+    assert result["sprinklers"] == [pytest.approx(result["start"])]
+
+
+def test_start_location_matches_the_gather_walk():
+    # upper right at distance 10 walks the full start-location dimensions, at 18 studs per second
+    result = preview(field="sunflower", start_location="upper right", distance=10)
+    assert result["start"] == pytest.approx([2000*0.018, 1250*0.018])
+
+
+def test_spread_sprinklers_cover_the_field():
+    result = preview(setdat={**SETTINGS, "sprinkler_type": "diamond"})
+    assert len(result["sprinklers"]) == 4
+
+
+def test_ai_patterns_show_only_the_sprinkler():
+    result = preview(shape="fuzzy_ai_gather")
+    assert result["path"] == []
+    assert "AI" in result["note"]
+
+
+def test_patterns_that_read_the_game_are_not_run(tmp_path):
+    (tmp_path / "reader.py").write_text("import pyautogui\npyautogui.click()\n")
+    result = preview(shape="reader", patternsDir=str(tmp_path))
+    assert result["path"] == []
+    assert "pyautogui" in result["note"]
+
+
+def test_a_pattern_that_never_ends_is_stopped(tmp_path):
+    (tmp_path / "forever.py").write_text("while True:\n    pass\n")
+    result = preview(shape="forever", patternsDir=str(tmp_path))
+    assert result["path"] == []
+    assert "loop forever" in result["note"]
+
+
+def test_every_shipped_pattern_previews_or_says_why():
+    for name in sorted(os.listdir(getPatternsDir())):
+        if name.endswith(".py"):
+            result = preview(shape=name[:-3])
+            assert result["path"] or result["note"], name

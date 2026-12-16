@@ -1156,6 +1156,117 @@ select:focus {
   font-size: 0.85rem;
 }
 
+/* Gather tab field preview */
+.gather-preview canvas {
+  display: block;
+  width: 100%;
+  height: 260px;
+  margin-top: 0.75rem;
+  background: var(--surface-dim);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  touch-action: none;
+}
+
+.gather-preview canvas.grabbable {
+  cursor: grab;
+}
+
+.gather-preview canvas.dragging {
+  cursor: grabbing;
+}
+
+.gather-preview canvas:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.gather-preview-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.gather-preview-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.gather-preview-legend i {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.gather-preview-legend .path {
+  height: 2px;
+  width: 16px;
+  background: var(--primary);
+}
+
+.gather-preview-legend .sprinkler {
+  border-radius: 50%;
+  background: #5ec8f2;
+}
+
+.gather-preview-legend .handle {
+  border-radius: 50%;
+  border: 2px solid #5ec8f2;
+}
+
+.gather-preview-legend .start {
+  border-radius: 50%;
+  border: 1.5px solid var(--text-main);
+}
+
+.gather-preview-legend .area {
+  border: 1px dashed rgba(var(--primary-rgb), 0.6);
+  background: rgba(var(--primary-rgb), 0.07);
+}
+
+.gather-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.gather-preview-footer p {
+  flex: 1 1 18rem;
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gather-preview-footer button {
+  flex: none;
+}
+
+.gather-preview-footer button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gather-preview-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text-dim);
+}
+
+.gather-preview [hidden] {
+  display: none;
+}
+
 .gather-pattern-notice {
   display: none;
   margin: 0.5rem 0 1rem 0;
