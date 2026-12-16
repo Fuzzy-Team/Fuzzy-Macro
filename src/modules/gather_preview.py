@@ -190,6 +190,9 @@ class PreviewMacro:
         return False
 
     def __getattr__(self, name):
+        #Python's own probes (copy, pickle) ask for underscore names and expect AttributeError
+        if name.startswith("_"):
+            raise AttributeError(name)
         raise NeedsMacro("self." + name)
 
 
