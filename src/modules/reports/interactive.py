@@ -408,7 +408,7 @@ def loadEntry(entryId):
                 with open(os.path.join(_historyDir(), name)) as f:
                     return json.load(f)
     except (OSError, ValueError):
-        pass
+        return None
     return None
 
 
@@ -423,5 +423,5 @@ def iconPath(name):
                 path = os.path.join(ASSET_DIR, asset)
                 return path if os.path.isfile(path) else None
     except OSError:
-        pass
+        return None
     return None
