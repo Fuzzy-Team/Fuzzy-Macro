@@ -92,7 +92,7 @@ if sys.platform == "win32":
                             json.dump({"position": position}, f)
                         last = position
                     except OSError:
-                        pass
+                        pass  # not worth interrupting the macro; it tries again next second
             time.sleep(1)
 
     def _fit_new_mini_window():
@@ -143,7 +143,7 @@ def _open_in_browser(url, browser, command):
             subprocess.Popen(command(browser, url))
             return
         except OSError:
-            pass
+            pass  # the browser couldn't be launched, so use the default one below
     webbrowser.open(url, new=1)
 
 
