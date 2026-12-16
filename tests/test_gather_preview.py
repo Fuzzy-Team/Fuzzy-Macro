@@ -59,3 +59,10 @@ def test_every_shipped_pattern_previews_or_says_why():
         if name.endswith(".py"):
             result = preview(shape=name[:-3])
             assert result["path"] or result["note"], name
+
+
+def test_a_pattern_that_hides_a_macro_lookup_is_still_not_previewed(tmp_path):
+    (tmp_path / "quiet.py").write_text("if hasattr(self, 'robloxWindow'):\n    self.keyboard.walk('w', 1)\n")
+    result = preview(shape="quiet", patternsDir=str(tmp_path))
+    assert result["path"] == []
+    assert "self.robloxWindow" in result["note"]

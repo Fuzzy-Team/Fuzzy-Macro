@@ -185,15 +185,16 @@ class PreviewMacro:
     def __init__(self, keyboard, setdat):
         self.keyboard = keyboard
         self.setdat = setdat
+        self.needed = []
 
     def checkPauseAndWait(self, *args, **kwargs):
         return False
 
     def __getattr__(self, name):
-        #Python's own probes (copy, pickle) ask for underscore names and expect AttributeError
-        if name.startswith("_"):
-            raise AttributeError(name)
-        raise NeedsMacro("self." + name)
+        #remembered so the preview can say the pattern needs the macro, even when the pattern catches the error
+        if not name.startswith("_"):
+            self.needed.append("self." + name)
+        raise AttributeError(name)
 
 
 def runPattern(path, fieldSetting, field, setdat, yaw):
@@ -228,8 +229,9 @@ def runPattern(path, fieldSetting, field, setdat, yaw):
     safeBuiltins = dict(vars(builtins))
     safeBuiltins.update(__import__=safeImport, open=blocked("open"), exec=blocked("exec"), eval=blocked("eval"),
                         input=blocked("input"), breakpoint=blocked("breakpoint"))
+    macro = PreviewMacro(RecordingKeyboard(recorder), setdat)
     namespace = {"__builtins__": safeBuiltins, "__name__": "pattern", "math": math, "random": random,
-                 "self": PreviewMacro(RecordingKeyboard(recorder), setdat), "sleep": sleep, "time": fakeTime,
+                 "self": macro, "sleep": sleep, "time": fakeTime,
                  "fieldSetting": fieldSetting, "field": field}
     namespace.update(field_pattern_variables(fieldSetting))
 
@@ -244,8 +246,16 @@ def runPattern(path, fieldSetting, field, setdat, yaw):
     sys.settrace(trace)
     try:
         exec(code, namespace)
+    except NeedsMacro:
+        raise
+    except Exception:
+        if macro.needed:
+            raise NeedsMacro(macro.needed[0])
+        raise
     finally:
         sys.settrace(previousTrace)
+    if macro.needed:
+        raise NeedsMacro(macro.needed[0])
     return recorder.path, recorder.t
 
 
