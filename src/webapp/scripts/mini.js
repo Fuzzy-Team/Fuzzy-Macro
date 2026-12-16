@@ -2,21 +2,29 @@
 =============================================
 Mini Window (mini.html)
 =============================================
-A small window with the run state, the current task and the run buttons.
-gui.py opens it (Config > Other > Mini Window, or Hide on Run) and keeps it on top.
+A small window with the run state, the current task, the run buttons, the Hotbar Buff tool
+and Alt Sync's Send To Field. gui.py opens it (Config > App Settings > Mini Window, or
+Hide on Run), keeps it on top and fits its window to the page.
 */
 
 const miniEls = {
   dot: document.getElementById("mini-dot"),
   state: document.getElementById("mini-state"),
   task: document.getElementById("mini-task"),
-  main: document.getElementById("mini-main-btn"),
-  stop: document.getElementById("mini-stop-btn"),
+  run: document.getElementById("mini-run-btn"),
+  pause: document.getElementById("mini-pause-btn"),
   message: document.getElementById("mini-message"),
+  hotbarState: document.getElementById("mini-hotbar-state"),
+  hotbar: document.getElementById("mini-hotbar-btn"),
+  hotbarPause: document.getElementById("mini-hotbar-pause-btn"),
+  alts: document.getElementById("mini-alts"),
+  altField: document.getElementById("mini-alt-field"),
+  altButtons: document.getElementById("mini-alt-buttons"),
+  altStatus: document.getElementById("mini-alt-status"),
   onTop: document.getElementById("mini-on-top"),
   full: document.getElementById("mini-full-btn"),
 };
-let miniKeys = { start: "F1", pause: "F2", stop: "F3" };
+let miniKeys = { start: "F1", pause: "F2", stop: "F3", hotbar: "F4" };
 let miniMode = "";
 const MINI_MODE_LABELS = {
   normal: "Normal Mode",
@@ -28,7 +36,14 @@ const MINI_MODE_LABELS = {
   resources: "Resources Mode",
   vic: "Vic Hop Mode",
 };
+const HOTBAR_LABELS = { running: "Running", paused: "Paused", stopping: "Stopping…" };
 let miniRunState = null;
+let miniHotbarState = "idle";
+let miniAltNumbers = [];
+let miniLastAlt = null;
+
+const keyLabel = (key) => (key ? ` [${key}]` : "");
+const titleCase = (text) => String(text).replace(/\b\w/g, (c) => c.toUpperCase());
 
 // The run states are listed in gui.py: 0 stopping, 1 starting, 2 running, 3 stopped, 4 reconnecting, 6 paused
 function renderMini(status) {
@@ -42,13 +57,22 @@ function renderMini(status) {
   miniEls.task.hidden = !detail;
   miniEls.onTop.checked = status.onTop;
 
-  const busy = state === 0 || state === 1 || state === 4;
-  if (state === 2) miniEls.main.textContent = `Pause [${miniKeys.pause}]`;
-  else if (state === 6) miniEls.main.textContent = `Unpause [${miniKeys.pause}]`;
-  else miniEls.main.textContent = `Start [${miniKeys.start}]`;
-  miniEls.main.disabled = busy;
-  miniEls.stop.textContent = `Stop [${miniKeys.stop}]`;
-  miniEls.stop.disabled = state === 3 || state === 0;
+  // One button starts and stops; Pause only shows while there is a run to pause
+  const stopped = state === 3;
+  miniEls.run.textContent = stopped ? `Start${keyLabel(miniKeys.start)}` : `Stop${keyLabel(miniKeys.stop)}`;
+  miniEls.run.classList.toggle("is-stop", !stopped);
+  miniEls.run.disabled = state === 0;
+  miniEls.pause.hidden = state !== 2 && state !== 6;
+  miniEls.pause.textContent = `${state === 6 ? "Unpause" : "Pause"}${keyLabel(miniKeys.pause)}`;
+
+  // The Hotbar Buff tool only starts while the macro is stopped
+  miniHotbarState = status.hotbarBuff;
+  const hotbarOn = miniHotbarState === "running" || miniHotbarState === "paused";
+  miniEls.hotbarState.textContent = HOTBAR_LABELS[miniHotbarState] || (stopped ? "Off" : "Stop the macro to use it");
+  miniEls.hotbar.textContent = hotbarOn ? `Stop${keyLabel(miniKeys.stop)}` : `Start${keyLabel(miniKeys.hotbar)}`;
+  miniEls.hotbar.disabled = miniHotbarState === "stopping" || (!hotbarOn && !stopped);
+  miniEls.hotbarPause.hidden = !hotbarOn;
+  miniEls.hotbarPause.textContent = `${miniHotbarState === "paused" ? "Unpause" : "Pause"}${keyLabel(miniKeys.pause)}`;
 }
 
 async function refreshMini() {
@@ -59,12 +83,68 @@ async function refreshMini() {
   }
 }
 
+async function refreshAltStatus() {
+  if (!miniLastAlt) return;
+  const entry = (await eel.getTadAltStatus()())[miniLastAlt.number];
+  if (!entry?.at || entry.at < miniLastAlt.at) return; // the send is still on its way
+  const field = titleCase(entry.field);
+  miniEls.altStatus.textContent = entry.sent
+    ? `Sent Alt ${miniLastAlt.number} to ${field}.`
+    : `Could not send Alt ${miniLastAlt.number} to ${field}.`;
+  miniLastAlt = null;
+}
+
+// Alt Sync's Send To Field, for the alts that are on and have a webhook
+async function loadMiniAlts(settings) {
+  const numbers = settings.tad_alt_sync_enabled
+    ? [1, 2, 3].filter((n) => settings[`tad_alt_${n}_enabled`] && String(settings[`tad_alt_${n}_webhook`] || "").trim())
+    : [];
+  miniEls.alts.hidden = !numbers.length;
+  if (String(numbers) !== String(miniAltNumbers)) {
+    miniAltNumbers = numbers;
+    miniEls.altButtons.replaceChildren(
+      ...numbers.map((number) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn-cancel";
+        button.textContent = `Alt ${number}`;
+        button.setAttribute("aria-label", `Send Alt ${number} to the field`);
+        button.addEventListener("click", () => sendMiniAlt(number, button));
+        return button;
+      })
+    );
+  }
+  if (!numbers.length || miniEls.altField.options.length) return;
+  const fields = Object.keys(await eel.loadFields()()).sort();
+  const preferred = String(settings.tad_alt_default_field || "pine tree");
+  miniEls.altField.replaceChildren(...fields.map((field) => new Option(titleCase(field), field)));
+  miniEls.altField.value = fields.includes(preferred) ? preferred : fields[0];
+}
+
+async function sendMiniAlt(number, button) {
+  button.disabled = true;
+  try {
+    const result = await eel.sendTadAltToField(number, miniEls.altField.value)();
+    if (result.ok) {
+      miniLastAlt = { number, at: Date.now() / 1000 - 1 };
+      miniEls.altStatus.textContent = `Sending Alt ${number} to ${titleCase(miniEls.altField.value)}…`;
+    } else {
+      miniEls.altStatus.textContent = result.message;
+    }
+  } catch (error) {
+    miniEls.altStatus.textContent = `Could not send Alt ${number}.`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function loadMiniSettings() {
   const settings = await eel.loadAllSettings()();
   miniKeys = {
-    start: settings.start_keybind || "F1",
-    pause: settings.pause_keybind || "F2",
-    stop: settings.stop_keybind || "F3",
+    start: settings.start_keybind || "",
+    pause: settings.pause_keybind || "",
+    stop: settings.stop_keybind || "",
+    hotbar: settings.hotbar_buff_start_keybind || "",
   };
   miniMode = MINI_MODE_LABELS[settings.macro_mode] || "";
   // This window may not share the main window's storage, so take the look from the settings
@@ -75,31 +155,38 @@ async function loadMiniSettings() {
   setCustomColors(colors);
   applyTheme(settings.gui_theme);
   applyFont(settings.gui_font);
+  await loadMiniAlts(settings);
 }
 
 function showMiniMessage(text) {
   miniEls.message.textContent = text || "";
 }
 
-miniEls.main.addEventListener("click", async () => {
+async function runAction(action) {
   showMiniMessage("");
-  if (miniRunState === 2) {
-    await eel.pause()();
-  } else if (miniRunState === 6) {
-    await eel.resume()();
-  } else {
-    const result = await eel.start()();
-    if (result && result.ok === false) showMiniMessage(result.message);
-  }
+  const result = await action();
+  if (result && result.ok === false) showMiniMessage(result.message);
   refreshMini();
-});
+}
 
-miniEls.stop.addEventListener("click", async () => {
-  showMiniMessage("");
-  miniEls.stop.disabled = true;
-  await eel.stop()();
-  refreshMini();
+miniEls.run.addEventListener("click", () => {
+  if (miniRunState !== 3) {
+    miniEls.run.disabled = true;
+    return runAction(() => eel.stop()());
+  }
+  return runAction(() => eel.start()());
 });
+miniEls.pause.addEventListener("click", () =>
+  runAction(() => (miniRunState === 6 ? eel.resume()() : eel.pause()()))
+);
+miniEls.hotbar.addEventListener("click", () =>
+  runAction(() =>
+    miniHotbarState === "running" || miniHotbarState === "paused"
+      ? eel.stopHotbarBuffTool()()
+      : eel.startHotbarBuffTool()()
+  )
+);
+miniEls.hotbarPause.addEventListener("click", () => runAction(() => eel.toggleHotbarBuffPause()()));
 
 miniEls.onTop.addEventListener("change", () => eel.setMiniWindowOnTop(miniEls.onTop.checked));
 miniEls.full.addEventListener("click", () => eel.openFullWindow());
@@ -110,10 +197,23 @@ function closeWindow() {
   window.open(location, "_self").close();
 }
 
+// Keep the window as tall as what is showing
+let miniFitHeight = 0;
+new ResizeObserver(() => {
+  const height = Math.ceil(document.querySelector(".mini-panel").getBoundingClientRect().height);
+  if (height !== miniFitHeight) {
+    miniFitHeight = height;
+    eel.fitMiniWindow(height);
+  }
+}).observe(document.querySelector(".mini-panel"));
+
 const reloadMiniSettings = () => loadMiniSettings().catch(() => {});
 reloadMiniSettings();
 refreshMini();
-setInterval(refreshMini, 1000);
-// The mode, keybinds or theme may have changed in the main window
+setInterval(() => {
+  refreshMini();
+  refreshAltStatus().catch(() => {});
+}, 1000);
+// The mode, keybinds, alts or theme may have changed in the main window
 setInterval(reloadMiniSettings, 10000);
 window.addEventListener("focus", reloadMiniSettings);

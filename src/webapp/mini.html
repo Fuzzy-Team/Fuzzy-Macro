@@ -20,10 +20,32 @@
     <p id="mini-task" class="mini-task" translate="no"></p>
 
     <div class="mini-controls">
-      <button type="button" id="mini-main-btn" class="purple-button mini-main-btn" disabled>Start</button>
-      <button type="button" id="mini-stop-btn" class="btn-cancel mini-stop-btn" disabled>Stop</button>
+      <button type="button" id="mini-run-btn" class="purple-button mini-run-btn" disabled>Start</button>
+      <button type="button" id="mini-pause-btn" class="btn-cancel mini-pause-btn" hidden>Pause</button>
     </div>
     <p id="mini-message" class="mini-message" aria-live="polite"></p>
+
+    <section class="mini-section" aria-labelledby="mini-hotbar-title">
+      <div class="mini-section-head">
+        <h2 id="mini-hotbar-title">Hotbar Buff</h2>
+        <span id="mini-hotbar-state" class="mini-section-state">Off</span>
+      </div>
+      <div class="mini-controls">
+        <button type="button" id="mini-hotbar-btn" class="btn-cancel mini-hotbar-btn">Start</button>
+        <button type="button" id="mini-hotbar-pause-btn" class="btn-cancel mini-pause-btn" hidden>Pause</button>
+      </div>
+    </section>
+
+    <section id="mini-alts" class="mini-section" aria-labelledby="mini-alts-title" hidden>
+      <div class="mini-section-head">
+        <h2 id="mini-alts-title">Send Alt to Field</h2>
+      </div>
+      <div class="mini-alt-row">
+        <select id="mini-alt-field" aria-label="Field to send the alt to"></select>
+        <div id="mini-alt-buttons" class="mini-alt-buttons"></div>
+      </div>
+      <p id="mini-alt-status" class="mini-task" aria-live="polite"></p>
+    </section>
 
     <div class="mini-footer">
       <label class="checkbox-container mini-on-top">

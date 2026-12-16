@@ -16,10 +16,11 @@ import webbrowser
 MINI_TITLE = "Fuzzy Macro Mini"
 # The main window shows the page title, except in Little Ardia, which shows the address (see set_main_url)
 _main_titles = ("Fuzzy Macro",)
-WIDTH, HEIGHT = 340, 232  # CSS pixels, the size mini.html is laid out for
+WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and its height until it reports one
 
 _mac_helper = None
 _on_top = False
+_height = HEIGHT  # the page's content height, from fit_height
 
 if sys.platform == "win32":
     import ctypes
@@ -27,7 +28,7 @@ if sys.platform == "win32":
 
     _user32 = ctypes.windll.user32
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
-    _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOACTIVATE = 0x1, 0x2, 0x10
+    _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
 
     def _find_windows(*titles):
@@ -46,16 +47,22 @@ if sys.platform == "win32":
         _user32.EnumWindows(check, 0)
         return found
 
-    def _set_topmost(hwnd, on_top, size=False):
-        flags = _SWP_NOMOVE | _SWP_NOACTIVATE
-        width = height = 0
-        if size:
-            # The macro is per-monitor DPI aware, so the window size is in physical pixels.
-            dpi = _user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96
-            width, height = round(WIDTH * dpi / 96), round(HEIGHT * dpi / 96)
-        else:
-            flags |= _SWP_NOSIZE
-        _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, width, height, flags)
+    def _set_topmost(hwnd, on_top):
+        _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
+                             _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE)
+
+    def _set_content_size(hwnd, width, height):
+        """Size the window so its page area is width x height CSS pixels (None keeps the width)."""
+        # The macro is per-monitor DPI aware, so window sizes are in physical pixels.
+        scale = (_user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96) / 96
+        window, client = wintypes.RECT(), wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(window))
+        _user32.GetClientRect(hwnd, ctypes.byref(client))
+        frame_w = (window.right - window.left) - client.right
+        frame_h = (window.bottom - window.top) - client.bottom
+        new_w = round(width * scale) + frame_w if width else window.right - window.left
+        _user32.SetWindowPos(hwnd, 0, 0, 0, new_w, round(height * scale) + frame_h,
+                             _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
     def _fit_new_mini_window():
         # Chromium can hand the window to a browser that's already running, which ignores
@@ -64,7 +71,8 @@ if sys.platform == "win32":
             windows = _find_windows(MINI_TITLE)
             if windows:
                 for hwnd in windows:
-                    _set_topmost(hwnd, _on_top, size=True)
+                    _set_content_size(hwnd, WIDTH, _height)
+                    _set_topmost(hwnd, _on_top)
                 return
             time.sleep(0.1)
 
@@ -118,7 +126,8 @@ def open_mini(url, on_top, browser=None, command=None):
             _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command)
             return
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
-        _mac_helper = subprocess.Popen([sys.executable, helper, url, "1" if _on_top else "0"], stdin=subprocess.PIPE)
+        _mac_helper = subprocess.Popen([sys.executable, helper, url, "1" if _on_top else "0", str(_height)],
+                                       stdin=subprocess.PIPE)
     elif sys.platform == "win32":
         windows = _find_windows(MINI_TITLE)
         if windows:
@@ -126,7 +135,7 @@ def open_mini(url, on_top, browser=None, command=None):
                 _user32.ShowWindow(hwnd, _SW_RESTORE)
                 _user32.SetForegroundWindow(hwnd)
             return
-        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{HEIGHT}"])
+        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{_height}"])
         threading.Thread(target=_fit_new_mini_window, daemon=True).start()
 
 
@@ -147,6 +156,17 @@ def set_on_top(on_top):
     elif sys.platform == "win32":
         for hwnd in _find_windows(MINI_TITLE):
             _set_topmost(hwnd, _on_top)
+
+
+def fit_height(height):
+    """Make the mini window as tall as its page content, height in CSS pixels."""
+    global _height
+    _height = max(120, min(900, int(height)))
+    if sys.platform == "darwin":
+        _send_mac_helper(f"height {_height}")
+    elif sys.platform == "win32":
+        for hwnd in _find_windows(MINI_TITLE):
+            _set_content_size(hwnd, None, _height)
 
 
 def is_on_top():

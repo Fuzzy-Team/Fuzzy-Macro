@@ -1817,7 +1817,14 @@ def getMiniStatus():
         "label": _RUN_STATE_LABELS.get(state, "Stopped"),
         "task": _currentTask() if state in (2, 6) else "",
         "onTop": mini_window.is_on_top(),
+        "hotbarBuff": _hotbar_buff_runner.get_status().get("state", "idle"),
     }
+
+
+@eel.expose
+def fitMiniWindow(height):
+    """The mini page reports its content height so its window fits it."""
+    mini_window.fit_height(height)
 
 
 @eel.expose

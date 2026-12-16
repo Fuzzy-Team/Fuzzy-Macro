@@ -1,8 +1,8 @@
 """The macOS mini window: a small WebKit window showing mini.html, run as its own process.
 
-    python mini_window_mac.py URL ON_TOP
+    python mini_window_mac.py URL ON_TOP HEIGHT
 
-It reads one command per line on stdin: "top 1", "top 0" or "show". It quits when stdin
+It reads one command per line on stdin: "top 1", "top 0", "height N" or "show". It quits when stdin
 closes, so it never outlives the macro. mini_window.py starts it.
 """
 import sys
@@ -17,7 +17,7 @@ from Foundation import NSObject, NSURL, NSURLRequest
 from PyObjCTools import AppHelper
 
 TITLE = "Fuzzy Macro Mini"
-WIDTH, HEIGHT = 340, 232  # matches mini_window.py
+WIDTH = 340  # matches mini_window.py
 STYLE = (AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable
          | AppKit.NSWindowStyleMaskMiniaturizable | AppKit.NSWindowStyleMaskResizable)
 
@@ -32,6 +32,19 @@ class Controller(NSObject):
             AppKit.NSApp.activateIgnoringOtherApps_(True)
         elif line.startswith("top "):
             self.setOnTop_(line == "top 1")
+        elif line.startswith("height "):
+            self.setContentHeight_(int(line.split()[1]))
+
+    def setContentHeight_(self, height):
+        # Grow or shrink downward, keeping the title bar where it is
+        frame = self.window.frame()
+        content = self.window.contentRectForFrameRect_(frame)
+        delta = height - content.size.height
+        if abs(delta) < 1:
+            return
+        frame.origin.y -= delta
+        frame.size.height += delta
+        self.window.setFrame_display_animate_(frame, True, False)
 
     def setOnTop_(self, on_top):
         self.window.setLevel_(AppKit.NSFloatingWindowLevel if on_top else AppKit.NSNormalWindowLevel)
@@ -44,19 +57,19 @@ def read_commands(controller):
 
 
 def main():
-    url, on_top = sys.argv[1], sys.argv[2] == "1"
+    url, on_top, height = sys.argv[1], sys.argv[2] == "1", int(sys.argv[3])
     app = AppKit.NSApplication.sharedApplication()
     # No Dock icon of its own: the macro already has one in Terminal.
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
 
     visible = AppKit.NSScreen.mainScreen().visibleFrame()
     frame = AppKit.NSMakeRect(visible.origin.x + visible.size.width - WIDTH - 24,
-                              visible.origin.y + visible.size.height - HEIGHT - 24, WIDTH, HEIGHT)
+                              visible.origin.y + visible.size.height - height - 24, WIDTH, height)
     window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
         frame, STYLE, AppKit.NSBackingStoreBuffered, False)
     window.setTitle_(TITLE)
     window.setReleasedWhenClosed_(False)
-    window.setContentMinSize_(AppKit.NSMakeSize(280, 200))
+    window.setContentMinSize_(AppKit.NSMakeSize(280, 120))
     window.setFrameAutosaveName_("FuzzyMacroMiniWindow")  # reopens where it was left
     # Stay visible on every Space and next to a fullscreen Roblox, like a utility panel
     window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces

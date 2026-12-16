@@ -1,4 +1,5 @@
-/* The mini window (mini.html). Sized for about 340x232; style.css gives the tokens and buttons. */
+/* The mini window (mini.html). Laid out for a 340px wide window that is as tall as the panel
+   (mini.js reports the panel's height); style.css gives the tokens, buttons and checkbox. */
 html {
   color-scheme: dark;
 }
@@ -15,8 +16,6 @@ body.mini {
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.9rem 1rem;
-  min-height: 100vh;
-  box-sizing: border-box;
 }
 
 .mini-status {
@@ -55,18 +54,18 @@ body.mini {
   white-space: nowrap;
 }
 
-.mini-task[hidden] {
-  display: none;
+.mini-panel [hidden] {
+  display: none !important;
 }
 
 .mini-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 0.5rem;
   margin-top: 0.25rem;
 }
 
-.mini-controls button {
+.mini-controls button,
+.mini-alt-buttons button {
   margin-top: 0;
   height: 2.4rem;
   box-sizing: border-box;
@@ -75,7 +74,24 @@ body.mini {
   touch-action: manipulation;
 }
 
-.mini-stop-btn {
+/* Start/Stop and the Hotbar Buff toggle take the room Pause doesn't */
+.mini-run-btn,
+.mini-hotbar-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mini-run-btn.is-stop {
+  background: transparent;
+  color: var(--text-main);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.mini-run-btn.is-stop:hover {
+  background: rgba(var(--primary-rgb), 0.15);
+}
+
+.mini-panel .btn-cancel {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -83,16 +99,20 @@ body.mini {
   transition: background-color 0.2s;
 }
 
-.mini-controls button:disabled {
+.mini-pause-btn {
+  flex: 0 0 auto;
+}
+
+.mini-panel button:disabled {
   cursor: default;
   opacity: 0.5;
 }
 
-.mini-controls button:disabled:hover {
+.mini-panel .purple-button:disabled:hover {
   background-color: var(--primary);
 }
 
-.mini-controls .btn-cancel:disabled:hover {
+.mini-panel .btn-cancel:disabled:hover {
   background: transparent;
 }
 
@@ -105,12 +125,73 @@ body.mini {
   display: none;
 }
 
+.mini-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.mini-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.mini-section-head h2 {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.mini-section-state {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  text-align: right;
+}
+
+.mini-section .mini-controls {
+  margin-top: 0;
+}
+
+.mini-alt-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.mini-alt-row select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 2.4rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--textbox-bg);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.mini-alt-buttons {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.mini-alt-buttons button {
+  padding: 0 0.6rem;
+}
+
+.mini-alt-row + .mini-task:empty {
+  display: none;
+}
+
 .mini-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-top: auto;
+  margin-top: 0.25rem;
   padding-top: 0.6rem;
   border-top: 1px solid var(--border);
 }
@@ -135,6 +216,7 @@ body.mini {
 }
 
 .mini-panel button:focus-visible,
+.mini-panel select:focus-visible,
 .mini-on-top input:focus-visible ~ .checkmark {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
