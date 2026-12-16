@@ -24,7 +24,7 @@ _height = HEIGHT  # the page's content height, from fit_height
 
 if sys.platform == "win32":
     import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes
 
     _user32 = ctypes.windll.user32
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
