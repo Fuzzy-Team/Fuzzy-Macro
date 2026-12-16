@@ -118,7 +118,9 @@ async function refreshAltStatus() {
         ? `Sent Alt ${number} to ${field}.`
         : `Could not send Alt ${number} to ${field}.`;
     } else if (now - send.at > ALT_RESULT_GIVE_UP) {
-      // Nothing came back in ten minutes, so stop checking
+      // Nothing came back in ten minutes, so stop checking. Say so if the warning was never shown
+      // (e.g. the computer slept), so a cancelled send doesn't keep reading "Sending…".
+      if (!send.warned) miniEls.altStatus.textContent = `No result for Alt ${number}. It may not have been sent.`;
     } else {
       if (now - send.at > ALT_RESULT_WAIT && !send.warned) {
         // No result was recorded yet, e.g. starting the macro cancelled the send. Don't claim it worked,
