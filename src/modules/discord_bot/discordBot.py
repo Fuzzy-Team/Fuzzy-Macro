@@ -25,6 +25,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 
 from modules.misc import settingsManager
 from modules.misc.cooldowns import get_cooldown_rows
+from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 
 # Global settings cache to avoid frequent file reads
@@ -810,6 +811,34 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             bot._fuzzy_message_task_started = True
             bot.loop.create_task(process_discord_messages())
 
+    async def handle_pattern_sync(sync_message):
+        """Pattern Sync: save arrivals and gos for the macro, and on the main, answer arrivals with a go."""
+        settings = get_cached_settings()
+        if not patternSync.enabled(settings):
+            return
+        try:
+            await asyncio.to_thread(patternSync.record, sync_message)
+        except OSError as error:
+            print(f"Could not save a pattern sync message: {error}")
+            return
+        if sync_message[0] == "arrived" and patternSync.is_coordinator(settings):
+            await coordinate_pattern_sync(sync_message[2], True)
+
+    async def coordinate_pattern_sync(field, arrival):
+        settings = get_cached_settings()
+        try:
+            go, check_in = await asyncio.to_thread(patternSync.coordinate, settings, field, arrival)
+        except OSError as error:
+            print(f"Could not read the pattern sync wait: {error}")
+            return
+        if go:
+            await asyncio.to_thread(patternSync.post, settings, patternSync.go_message(field))
+        elif check_in is not None:
+            # the go goes out at the timeout even if the other alts never arrive
+            asyncio.get_running_loop().call_later(
+                max(0.05, check_in), lambda: asyncio.ensure_future(coordinate_pattern_sync(field, False))
+            )
+
     @bot.event
     async def on_message(message):
         action, value = parse_tad_alt_sync_command(message.content)
@@ -833,6 +862,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     color=0x0099ff,
                 )
                 await message.channel.send(embed=_apply_embed_footer(embed))
+                return
+            sync_message = patternSync.parse(message.content)
+            if sync_message is not None:
+                await handle_pattern_sync(sync_message)
                 return
             # A field alt follows the main's messages from the field alt webhook.
             if is_field_alt(get_cached_settings()):

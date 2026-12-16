@@ -5,6 +5,7 @@ import time
 import urllib.request
 
 from modules.misc import settingsManager
+from modules.submacros import patternSync
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 
@@ -294,7 +295,10 @@ class TadAltSync:
                 webhooks = self._unheld(webhooks, held_since)
                 if not webhooks:
                     return None
-            mode = str(self.settings.get("macro_mode", "normal") or "normal").strip().lower()
+            if manual_alt is None:
+                # these alts start their patterns together; a manual send has nobody to wait for
+                patternSync.arm(self.settings, field, len(webhooks))
+            mode =str(self.settings.get("macro_mode", "normal") or "normal").strip().lower()
             restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
             stopped_at = None
             restart_stopped = False
