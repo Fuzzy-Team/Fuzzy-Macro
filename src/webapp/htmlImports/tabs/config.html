@@ -955,7 +955,8 @@
             ],
             default: "slash",
             length: 13,
-            triggerFunction: "saveSetting(this, 'general'); updateDiscordCommandStyleText();",
+            // refresh after the save, so a rejected save shows the restored value's example
+            triggerFunction: "Promise.resolve(saveSetting(this, 'general')).finally(updateDiscordCommandStyleText);",
           },
         },
         {

@@ -536,6 +536,7 @@ async function resetTaskPriorities() {
 
     const settings = await loadAllSettings();
     loadInputs(settings);
+    updateDiscordUniversalRouteText();
     if (typeof loadTasks === "function") {
       await loadTasks();
     }
@@ -566,6 +567,7 @@ Profiles subtab logic (migrated from tabs/profiles.js)
 async function loadProfiles() {
   const settings = await loadAllSettings();
   loadInputs(settings);
+  updateDiscordUniversalRouteText(); // loadInputs puts the saved command style back, which an old macOS ignores
 
   // Load profile list
   await loadProfileList();

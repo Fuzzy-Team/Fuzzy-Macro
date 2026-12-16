@@ -152,10 +152,12 @@ def _format_bot_response(args, kwargs, add_default_content=True):
     return tuple(args), kwargs
 
 
-def _patch_discord_response_footers():
-    if not getattr(discord.InteractionResponse, "_fuzzy_footer_patched", False):
-        original_send_message = discord.InteractionResponse.send_message
-        original_edit_message = discord.InteractionResponse.edit_message
+def _patch_discord_response_footers(response_class=None):
+    # the class the bot's commands reply through: Discord's own, or the prefix-command adapter
+    response_class = response_class or discord.InteractionResponse
+    if not getattr(response_class, "_fuzzy_footer_patched", False):
+        original_send_message = response_class.send_message
+        original_edit_message = response_class.edit_message
 
         async def send_message_with_footer(self, *args, **kwargs):
             args, kwargs = _format_bot_response(args, kwargs)
@@ -165,9 +167,9 @@ def _patch_discord_response_footers():
             args, kwargs = _format_bot_response(args, kwargs, add_default_content=False)
             return await original_edit_message(self, *args, **kwargs)
 
-        discord.InteractionResponse.send_message = send_message_with_footer
-        discord.InteractionResponse.edit_message = edit_message_with_footer
-        discord.InteractionResponse._fuzzy_footer_patched = True
+        response_class.send_message = send_message_with_footer
+        response_class.edit_message = edit_message_with_footer
+        response_class._fuzzy_footer_patched = True
 
     if not getattr(discord.Webhook, "_fuzzy_footer_patched", False):
         original_webhook_send = discord.Webhook.send
@@ -691,9 +693,9 @@ def _build_logger_embed(data):
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
-    _patch_discord_response_footers()
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
+    _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
     app_commands = legacyCommands.app_commands if prefixMode else slashCommands
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
