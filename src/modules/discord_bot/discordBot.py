@@ -707,7 +707,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
     intents = discord.Intents.default()
-    intents.message_content = True
+    if not legacyCommands.IS_LEGACY:
+        # discord.py 1.x has no message_content intent (it always sends message text)
+        intents.message_content = True
     if prefixMode:
         bot = legacyCommands.make_bot(intents)
         legacyCommands.attach(bot)
