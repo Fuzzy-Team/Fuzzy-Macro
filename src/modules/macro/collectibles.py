@@ -1096,18 +1096,6 @@ class CollectiblesMixin:
         x, y = [j//w.multi for j in res[1]]
         return w.mx+w.mw/2-300+x, w.my+w.mh*0.35+y
 
-    def clickStickerNo(self):
-        pos = self.stickerNoButton()
-        if not pos:
-            return False
-        mouse.moveTo(*pos)
-        time.sleep(0.1)
-        mouse.moveBy(1,1)
-        time.sleep(0.1)
-        mouse.click()
-        time.sleep(0.5)
-        return True
-
     def claimStickerStack(self):
         time.sleep(1)
         if is_stopped():
@@ -1161,7 +1149,8 @@ class CollectiblesMixin:
                     stickerUsed = True
                     break
                 self.logger.webhook("", f"Sticker Stack: answered No ({kept})", "orange", "screen")
-                answered = self.clickStickerNo()
+                answered = self.clickNo()
+                time.sleep(0.5)
                 if kept == "unreadable question" or not answered:
                     #leave Sticker Stack on and try again in 15 minutes rather than guess which sticker this is
                     self.keyboard.press("e")
