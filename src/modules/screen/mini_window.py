@@ -2,10 +2,12 @@
 
 The windows are web pages, and a page can't change its own window, so this finds them by title.
 Windows: both are Chromium app windows, handled with SetWindowPos and ShowWindow.
+The mini window's position is saved to src/data/user/mini_window.json and restored if still on a screen.
 macOS: another app's window can't be put on top, so the mini window is a WebKit window in a small
-helper process (mini_window_mac.py). Without WebKit installed it opens in the browser and can't stay on top.
+helper process (mini_window_mac.py), which remembers its own position. Without WebKit installed it opens in the browser and can't stay on top.
 The main window is minimized and brought back through Accessibility.
 """
+import json
 import os
 import subprocess
 import sys
@@ -64,15 +66,49 @@ if sys.platform == "win32":
         _user32.SetWindowPos(hwnd, 0, 0, 0, new_w, round(height * scale) + frame_h,
                              _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
+    _POSITION_FILE = os.path.join("src", "data", "user", "mini_window.json")
+
+    def _saved_position():
+        """Where the mini window was last left, or None if unknown or no longer on a screen."""
+        try:
+            with open(_POSITION_FILE) as f:
+                x, y = json.load(f)["position"]
+            point = ctypes.wintypes.POINT(int(x) + 20, int(y) + 20)  # MONITOR_DEFAULTTONULL
+            return (int(x), int(y)) if _user32.MonitorFromPoint(point, 0) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _remember_position(hwnd):
+        """Save the window's position every second until it closes."""
+        last = None
+        while _user32.IsWindow(hwnd):
+            rect = ctypes.wintypes.RECT()
+            if not _user32.IsIconic(hwnd) and _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                position = [rect.left, rect.top]
+                if position != last:
+                    try:
+                        os.makedirs(os.path.dirname(_POSITION_FILE), exist_ok=True)
+                        with open(_POSITION_FILE, "w") as f:
+                            json.dump({"position": position}, f)
+                        last = position
+                    except OSError:
+                        pass
+            time.sleep(1)
+
     def _fit_new_mini_window():
         # Chromium can hand the window to a browser that's already running, which ignores
         # --window-size, so wait for the window and size it here.
         for _ in range(100):
             windows = _find_windows(MINI_TITLE)
             if windows:
+                position = _saved_position()
                 for hwnd in windows:
                     _set_content_size(hwnd, WIDTH, _height)
+                    if position:
+                        _user32.SetWindowPos(hwnd, 0, position[0], position[1], 0, 0,
+                                             _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE)
                     _set_topmost(hwnd, _on_top)
+                    threading.Thread(target=_remember_position, args=(hwnd,), daemon=True).start()
                 return
             time.sleep(0.1)
 
