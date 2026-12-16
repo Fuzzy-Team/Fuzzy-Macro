@@ -43,6 +43,22 @@ let miniAltNumbers = [];
 let miniLastAlt = null;
 
 const keyLabel = (key) => (key ? ` [${key}]` : "");
+
+// The run buttons are icons to save room. Each keeps its name and keybind as an accessible label and a tooltip.
+const MINI_ICONS = {
+  start: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  pause: '<rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/>',
+};
+
+function setIconButton(button, icon, label) {
+  if (button.dataset.icon !== icon) {
+    button.dataset.icon = icon;
+    button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true" focusable="false">${MINI_ICONS[icon]}</svg>`;
+  }
+  button.setAttribute("aria-label", label);
+  button.title = label;
+}
 const titleCase = (text) => String(text).replace(/\b\w/g, (c) => c.toUpperCase());
 
 // The run states are listed in gui.py: 0 stopping, 1 starting, 2 running, 3 stopped, 4 reconnecting, 6 paused
@@ -59,20 +75,24 @@ function renderMini(status) {
 
   // One button starts and stops; Pause only shows while there is a run to pause
   const stopped = state === 3;
-  miniEls.run.textContent = stopped ? `Start${keyLabel(miniKeys.start)}` : `Stop${keyLabel(miniKeys.stop)}`;
+  if (stopped) setIconButton(miniEls.run, "start", `Start${keyLabel(miniKeys.start)}`);
+  else setIconButton(miniEls.run, "stop", `Stop${keyLabel(miniKeys.stop)}`);
   miniEls.run.classList.toggle("is-stop", !stopped);
   miniEls.run.disabled = state === 0;
   miniEls.pause.hidden = state !== 2 && state !== 6;
-  miniEls.pause.textContent = `${state === 6 ? "Unpause" : "Pause"}${keyLabel(miniKeys.pause)}`;
+  // Paused shows the play icon, as the way to carry on
+  setIconButton(miniEls.pause, state === 6 ? "start" : "pause", `${state === 6 ? "Unpause" : "Pause"}${keyLabel(miniKeys.pause)}`);
 
   // The Hotbar Buff tool only starts while the macro is stopped
   miniHotbarState = status.hotbarBuff;
   const hotbarOn = miniHotbarState === "running" || miniHotbarState === "paused";
-  miniEls.hotbarState.textContent = HOTBAR_LABELS[miniHotbarState] || (stopped ? "Off" : "Stop the macro to use it");
-  miniEls.hotbar.textContent = hotbarOn ? `Stop${keyLabel(miniKeys.stop)}` : `Start${keyLabel(miniKeys.hotbar)}`;
+  miniEls.hotbarState.textContent = HOTBAR_LABELS[miniHotbarState] || (stopped ? "Off" : "Needs the macro stopped");
+  if (hotbarOn) setIconButton(miniEls.hotbar, "stop", `Stop Hotbar Buff${keyLabel(miniKeys.stop)}`);
+  else setIconButton(miniEls.hotbar, "start", `Start Hotbar Buff${keyLabel(miniKeys.hotbar)}`);
   miniEls.hotbar.disabled = miniHotbarState === "stopping" || (!hotbarOn && !stopped);
   miniEls.hotbarPause.hidden = !hotbarOn;
-  miniEls.hotbarPause.textContent = `${miniHotbarState === "paused" ? "Unpause" : "Pause"}${keyLabel(miniKeys.pause)}`;
+  const hotbarPaused = miniHotbarState === "paused";
+  setIconButton(miniEls.hotbarPause, hotbarPaused ? "start" : "pause", `${hotbarPaused ? "Unpause" : "Pause"} Hotbar Buff${keyLabel(miniKeys.pause)}`);
 }
 
 async function refreshMini() {
