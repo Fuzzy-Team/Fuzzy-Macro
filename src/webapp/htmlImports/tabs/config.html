@@ -773,6 +773,29 @@
         },
       ]);
 
+      buildStandardContainer(parentOther, "Mini Window", "", [
+        {
+          id: "open_mini_window",
+          title: "Mini Window",
+          desc: "A small window with the macro's status and Start, Pause and Stop, so this one can be minimized.",
+          type: { name: "button", text: "Open Mini Window", triggerFunction: "eel.openMiniWindow()" },
+        },
+        {
+          id: "mini_window_on_top",
+          title: "Always on Top",
+          desc: "Keep the mini window above other windows, including Roblox. On macOS this needs the WebKit package, which the installer adds.",
+          type: { name: "checkbox", triggerFunction: "eel.setMiniWindowOnTop(this.checked)" },
+        },
+        {
+          id: "hide_on_run",
+          title: "Hide on Run",
+          desc: "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.",
+          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
+      document.getElementById("mini_window_on_top").setAttribute("aria-label", "Mini window always on top");
+      document.getElementById("hide_on_run").setAttribute("aria-label", "Hide on run");
+
       buildStandardContainer(parentOther, "Keybinds", "", [
         {
           id: "start_keybind",

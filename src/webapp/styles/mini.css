@@ -1,0 +1,141 @@
+/* The mini window (mini.html). Sized for about 340x232; style.css gives the tokens and buttons. */
+html {
+  color-scheme: dark;
+}
+
+body.mini {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  overflow: auto;
+}
+
+.mini-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+
+.mini-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.mini-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-dim);
+}
+
+[data-run-state="2"] .mini-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.25);
+}
+
+[data-run-state="6"] .mini-dot,
+[data-run-state="1"] .mini-dot,
+[data-run-state="4"] .mini-dot {
+  background: #e0a63c;
+}
+
+.mini-task {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-task[hidden] {
+  display: none;
+}
+
+.mini-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.mini-controls button {
+  margin-top: 0;
+  height: 2.4rem;
+  box-sizing: border-box;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.mini-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.mini-controls button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.mini-controls button:disabled:hover {
+  background-color: var(--primary);
+}
+
+.mini-controls .btn-cancel:disabled:hover {
+  background: transparent;
+}
+
+.mini-message {
+  color: #ff8a80;
+  font-size: 0.8rem;
+}
+
+.mini-message:empty {
+  display: none;
+}
+
+.mini-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.mini-on-top {
+  margin-bottom: 0;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.mini-link-btn {
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.mini-link-btn:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.mini-panel button:focus-visible,
+.mini-on-top input:focus-visible ~ .checkmark {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

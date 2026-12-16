@@ -250,7 +250,7 @@ printf "\033[1;35mInstalling libraries\033[0m\n\n"
 # Everything is installed in one pip call at the end so pip resolves it together, and the
 # numpy<2 below (and the constraints file) keeps numpy below 2. Each branch below adds its own
 # packages. Only easyocr gets a separate call because it needs --no-deps.
-packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil"
+packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil pyobjc-framework-WebKit"
 # Wheels built for macOS 10.12 on Intel (github.com/Fuzzy-Team/Fuzzy-Macro-Wheels). PyPI has no
 # Intel OpenCV wheel that runs on macOS 10.12-11 and loads the AI Gather ONNX models (they need
 # OpenCV 4.8+), and its aiohttp 3.7.4 has none below 10.14. pip checks the sha256 after the #.

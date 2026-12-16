@@ -1,0 +1,200 @@
+"""Opens the mini window and keeps it on top, and minimizes or brings back the main window.
+
+The windows are web pages, and a page can't change its own window, so this finds them by title.
+Windows: both are Chromium app windows, handled with SetWindowPos and ShowWindow.
+macOS: another app's window can't be put on top, so the mini window is a WebKit window in a small
+helper process (mini_window_mac.py). Without WebKit installed it opens in the browser and can't stay on top.
+The main window is minimized and brought back through Accessibility.
+"""
+import os
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+
+MINI_TITLE = "Fuzzy Macro Mini"
+# The main window shows the page title, except in Little Ardia, which shows the address (see set_main_url)
+_main_titles = ("Fuzzy Macro",)
+WIDTH, HEIGHT = 340, 232  # CSS pixels, the size mini.html is laid out for
+
+_mac_helper = None
+_on_top = False
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _user32 = ctypes.windll.user32
+    _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
+    _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOACTIVATE = 0x1, 0x2, 0x10
+    _SW_MINIMIZE, _SW_RESTORE = 6, 9
+
+    def _find_windows(*titles):
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def check(hwnd, _):
+            length = _user32.GetWindowTextLengthW(hwnd)
+            if length and _user32.IsWindowVisible(hwnd):
+                text = ctypes.create_unicode_buffer(length + 1)
+                _user32.GetWindowTextW(hwnd, text, length + 1)
+                if text.value in titles:
+                    found.append(hwnd)
+            return True
+
+        _user32.EnumWindows(check, 0)
+        return found
+
+    def _set_topmost(hwnd, on_top, size=False):
+        flags = _SWP_NOMOVE | _SWP_NOACTIVATE
+        width = height = 0
+        if size:
+            # The macro is per-monitor DPI aware, so the window size is in physical pixels.
+            dpi = _user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96
+            width, height = round(WIDTH * dpi / 96), round(HEIGHT * dpi / 96)
+        else:
+            flags |= _SWP_NOSIZE
+        _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, width, height, flags)
+
+    def _fit_new_mini_window():
+        # Chromium can hand the window to a browser that's already running, which ignores
+        # --window-size, so wait for the window and size it here.
+        for _ in range(100):
+            windows = _find_windows(MINI_TITLE)
+            if windows:
+                for hwnd in windows:
+                    _set_topmost(hwnd, _on_top, size=True)
+                return
+            time.sleep(0.1)
+
+elif sys.platform == "darwin":
+    def _main_window_elements():
+        """Accessibility elements of every main window, with the owning app's pid."""
+        import Quartz
+        import ApplicationServices as AS
+
+        infos = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []
+        pids = {info.get("kCGWindowOwnerPID") for info in infos if info.get("kCGWindowName") in _main_titles}
+        found = []
+        for pid in pids:
+            app = AS.AXUIElementCreateApplication(pid)
+            err, windows = AS.AXUIElementCopyAttributeValue(app, AS.kAXWindowsAttribute, None)
+            for window in (windows or []) if err == 0 else []:
+                err, title = AS.AXUIElementCopyAttributeValue(window, AS.kAXTitleAttribute, None)
+                if err == 0 and title in _main_titles:
+                    found.append((pid, window))
+        return found
+
+
+def set_main_url(url):
+    """The main window's address, so a window titled with it (Little Ardia) is found too."""
+    global _main_titles
+    _main_titles = ("Fuzzy Macro", url.split("//", 1)[-1].rstrip("/"))
+
+
+def _open_in_browser(url, browser, command):
+    if browser:
+        try:
+            subprocess.Popen(command(browser, url))
+            return
+        except OSError:
+            pass
+    webbrowser.open(url, new=1)
+
+
+def open_mini(url, on_top, browser=None, command=None):
+    """Open the mini window at url. browser and command are the app browser and how to launch it (appBrowser)."""
+    global _mac_helper, _on_top
+    _on_top = bool(on_top)
+    if sys.platform == "darwin":
+        if _mac_helper and _mac_helper.poll() is None:
+            _send_mac_helper("show")
+            return
+        try:
+            import WebKit  # noqa: F401 (only checks the helper can run)
+        except ImportError:
+            # Little Ardia titles its windows with the address, like the main window, so use a tab there
+            _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command)
+            return
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
+        _mac_helper = subprocess.Popen([sys.executable, helper, url, "1" if _on_top else "0"], stdin=subprocess.PIPE)
+    elif sys.platform == "win32":
+        windows = _find_windows(MINI_TITLE)
+        if windows:
+            for hwnd in windows:
+                _user32.ShowWindow(hwnd, _SW_RESTORE)
+                _user32.SetForegroundWindow(hwnd)
+            return
+        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{HEIGHT}"])
+        threading.Thread(target=_fit_new_mini_window, daemon=True).start()
+
+
+def _send_mac_helper(line):
+    try:
+        _mac_helper.stdin.write((line + "\n").encode())
+        _mac_helper.stdin.flush()
+    except (OSError, ValueError, AttributeError):
+        pass  # the helper has exited
+
+
+def set_on_top(on_top):
+    """Keep the open mini window above other windows, or stop doing so."""
+    global _on_top
+    _on_top = bool(on_top)
+    if sys.platform == "darwin":
+        _send_mac_helper("top 1" if _on_top else "top 0")
+    elif sys.platform == "win32":
+        for hwnd in _find_windows(MINI_TITLE):
+            _set_topmost(hwnd, _on_top)
+
+
+def is_on_top():
+    return _on_top
+
+
+def close_mini():
+    if sys.platform == "darwin" and _mac_helper and _mac_helper.poll() is None:
+        _mac_helper.terminate()
+
+
+def minimize_main():
+    """Minimize the main window. Returns False when it couldn't be found or the OS refused."""
+    try:
+        if sys.platform == "win32":
+            windows = _find_windows(*_main_titles)
+            for hwnd in windows:
+                _user32.ShowWindow(hwnd, _SW_MINIMIZE)
+            return bool(windows)
+        if sys.platform == "darwin":
+            import ApplicationServices as AS
+            windows = _main_window_elements()
+            return any(AS.AXUIElementSetAttributeValue(w, AS.kAXMinimizedAttribute, True) == 0 for _, w in windows)
+    except Exception as error:
+        print(f"Could not minimize the main window: {error!r}")
+    return False
+
+
+def restore_main():
+    """Bring the main window back and to the front. Returns False when it couldn't be found."""
+    try:
+        if sys.platform == "win32":
+            windows = _find_windows(*_main_titles)
+            for hwnd in windows:
+                _user32.ShowWindow(hwnd, _SW_RESTORE)
+                _user32.SetForegroundWindow(hwnd)
+            return bool(windows)
+        if sys.platform == "darwin":
+            import ApplicationServices as AS
+            from AppKit import NSRunningApplication, NSApplicationActivateIgnoringOtherApps
+            windows = _main_window_elements()
+            for pid, window in windows:
+                AS.AXUIElementSetAttributeValue(window, AS.kAXMinimizedAttribute, False)
+                AS.AXUIElementPerformAction(window, AS.kAXRaiseAction)
+                app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+                if app:
+                    app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+            return bool(windows)
+    except Exception as error:
+        print(f"Could not bring back the main window: {error!r}")
+    return False
