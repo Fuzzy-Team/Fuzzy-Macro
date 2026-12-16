@@ -20,7 +20,7 @@ MAC_SOUND = "/System/Library/Sounds/Glass.aiff"
 
 def _alert_command(alert, name):
     if sys.platform == "darwin":
-        return ["say", "--", name] if alert == "voice" else ["afplay", MAC_SOUND]
+        return ["say", "--", name] if alert == "voice" else sound_command()
     if alert == "voice":
         # Only base64 characters enter the script, so the name is never program text. Quoting it
         # instead would break on the curly quotes PowerShell also treats as quote marks.
@@ -32,6 +32,37 @@ def _alert_command(alert, name):
         script = "[System.Media.SystemSounds]::Exclamation.Play(); Start-Sleep -Milliseconds 900"
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     return ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+
+
+def sound_command(path="", volume=100):
+    """A command that plays a sound file at volume (0-100), or the system alert sound when path is empty."""
+    volume = max(0.0, min(100.0, float(volume))) / 100
+    if sys.platform == "darwin":
+        return ["afplay", "-v", f"{volume:.2f}", path or MAC_SOUND]
+    # Only base64 characters enter the script, so the path is never program text.
+    literal = base64.b64encode((path or "").encode("utf-8")).decode("ascii")
+    script = ("Add-Type -AssemblyName PresentationCore; "
+              f"$path = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{literal}')); "
+              "if (-not $path) { $path = Join-Path $env:WINDIR 'Media\\Windows Exclamation.wav' }; "
+              "$player = New-Object System.Windows.Media.MediaPlayer; "
+              f"$player.Volume = {volume:.2f}; $player.Open([Uri]$path); "
+              "for ($i = 0; $i -lt 40 -and -not $player.NaturalDuration.HasTimeSpan; $i++) { Start-Sleep -Milliseconds 50 }; "
+              "$player.Play(); "
+              "$ms = if ($player.NaturalDuration.HasTimeSpan) { $player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 1500 }; "
+              "Start-Sleep -Milliseconds ([int][Math]::Min($ms, 10000)); $player.Close()")
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+
+
+def play_sound(path="", volume=100):
+    """Start playing a sound without waiting for it. Returns the process, or None when it could not start."""
+    try:
+        return subprocess.Popen(sound_command(path, volume), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as error:
+        print(f"Could not play the sound {path or 'alert'}: {error}")
+        return None
 
 
 class AlarmClock:

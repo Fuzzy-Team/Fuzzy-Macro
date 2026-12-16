@@ -36,6 +36,7 @@ from modules.reports.buffs import BuffDetector
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
+from modules.submacros.buffTriggers import BuffTriggers
 from modules.submacros.tadAltSync import TadAltSync
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
@@ -185,6 +186,8 @@ class macro(
         self.tappedAt = {}
         self.tapTriedAt = {}
         self.hotbarLock = threading.Lock()
+        self.buffTriggers = BuffTriggers(self.robloxWindow)
+        self.buffTriggerUnreadable = set() #slots already told their buff trigger can't be read on this display
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
@@ -431,6 +434,10 @@ class macro(
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
         self.useHotbar()
+        if self.status.value != "rejoining":
+            # shares the hotbar's buff readings, which the main thread can also update during a tap visit
+            with self.hotbarLock:
+                self.buffTriggers.warn(self.setdat)
 
     def useHotbar(self, tapping=False):
         """Press the hotbar slots that are due. A tap visit presses only the Tap slots, which are skipped otherwise (Tap + Gather also fires while gathering)."""
@@ -457,6 +464,14 @@ class macro(
             hotbarSlotTimings = None
         if not isinstance(hotbarSlotTimings, dict):
             hotbarSlotTimings = {}
+        # Read the buffs every slot's trigger watches once per pass, also for slots still on cooldown, so a
+        # star that has just left the passive bar is seen leaving
+        triggerStates = {}
+        if self.status.value != "rejoining":
+            triggerStates = self.buffTriggers.slotStates({
+                i: (self.setdat.get(f"hotbar{i}_buff_trigger", "none"), self.setdat.get(f"hotbar{i}_field", "pine tree"))
+                for i in range(1,8) if self.setdat[f"hotbar{i}_use_when"] != "never"
+            })
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
             #check if use when is correct
@@ -483,6 +498,15 @@ class macro(
             elif slotUseWhen == "converting" and not self.status.value == "converting":
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
+                continue
+            # the slot's buff trigger, read above
+            triggerState = triggerStates.get(i, True)
+            if triggerState is None:
+                if i not in self.buffTriggerUnreadable:
+                    self.buffTriggerUnreadable.add(i)
+                    self.logger.webhook("", f"Hotbar slot {i}'s buff trigger can't be read on this display yet, so the slot is skipped", "orange")
+                continue
+            if not triggerState:
                 continue
             # If 'always', or matches any of the above, allow
             #check cd

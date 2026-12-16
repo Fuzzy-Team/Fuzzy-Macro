@@ -80,8 +80,20 @@
             </form>
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
+                <label>Buff Trigger</label>
+                <p>${buffTriggerHelp}</p>
+              </div>
+              ${buildInput(`hotbar${slot}_buff_trigger`, {
+                name: "dropdown",
+                data: buffTriggerOptions,
+                triggerFunction: `${saveProfileTriggerFunction}; updateBoostHotbarIcons()`,
+                length: 14,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
                 <label>Field</label>
-                <p>The field In Field waits for.</p>
+                <p>The field In Field waits for, and the field Re-Glitter watches.</p>
               </div>
               ${buildInput(`hotbar${slot}_field`, {
                 name: "dropdown",
