@@ -633,6 +633,26 @@ def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=No
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+
+
+_report_stream = None
+
+
+def configureInteractiveReport(stream):
+    global _report_stream
+    _report_stream = stream
+
+
+@eel.expose
+def openInteractiveReport(kind="hourly"):
+    """Open the interactive report in a browser tab; returns whether the page could be served."""
+    if _report_stream is None or not _report_stream.ensureServer():
+        return False
+    kind = "session" if kind == "session" else "hourly"
+    webbrowser.open(f"http://localhost:8081/report#{kind}", new=2)
+    return True
+
+
 @eel.expose
 def openLogFolder():
     if sys.platform == "win32":

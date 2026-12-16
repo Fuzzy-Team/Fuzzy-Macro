@@ -544,6 +544,8 @@ class HourlyReport():
             self.loadHourlyReportData()
         except Exception as exc:
             print(f"Could not load previous report statistics: {exc}")
+        from modules.reports.interactive import archiveSession
+        archiveSession(self)
         from modules.reports.vicious import METRICS
         if self.sessionReportStats.get("vic_servers", 0):
             self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}
@@ -625,7 +627,7 @@ class HourlyReport():
                 if tmpPath and os.path.exists(tmpPath):
                     os.unlink(tmpPath)
     
-    def loadHourlyReportData(self):
+    def loadHourlyReportData(self, quarantine=True):
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -660,8 +662,10 @@ class HourlyReport():
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                os.replace(path, corruptPath)
-                print(f"Moved corrupt hourly report data to {corruptPath}")
+                # a reader that is not the writer must not move a file the macro may just have replaced
+                if quarantine:
+                    os.replace(path, corruptPath)
+                    print(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 print(f"Warning: Could not quarantine hourly report data: {moveError}")
             self.vicLastSession = {}

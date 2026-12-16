@@ -134,6 +134,7 @@ def runApp(macroTarget):
     
     #setup stream class
     stream = cloudflaredStream()
+    gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
 
@@ -230,7 +231,7 @@ def runApp(macroTarget):
         except NameError:
             pass
         
-    def stopApp(page= None, sockets = None):
+    def stopApp(page= None, sockets = None, keepReport=False):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
@@ -250,7 +251,11 @@ def runApp(macroTarget):
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
         macroProc = None
-        stream.stop()
+        # a normal Stop leaves a requested report link up so the session report can still be opened
+        if keepReport:
+            stream.stopVideo()
+        else:
+            stream.stop()
         #if discordBotProc.is_alive(): killProcess(discordBotProc)
         releaseInputsSafely()
         releaseInputsSafely()
@@ -355,10 +360,12 @@ def runApp(macroTarget):
         return max(0.0, hours)
 
     def startStreamIfNeeded(settings):
-        if stream.streaming:
+        if stream.videoActive:
             return True
 
         def postStreamStarted(url):
+            # The announced link must open the screen, which publicURL alone does not.
+            url = stream.streamURL or url
             logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
 
             # If bot is enabled, request pinning of the stream message
@@ -433,7 +440,17 @@ def runApp(macroTarget):
         showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
         return False
 
+    def retireUnpublishedReport(launch):
+        # The Discord reply gives up after STREAM_URL_WAIT_SECONDS, so a tunnel with no link by then is closed.
+        deadline = time.monotonic() + STREAM_URL_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            if stream.publicURL or launch.done.is_set():
+                return
+        stream._abandonTunnel(launch.token, launch, keepPublished=True)
+
     def processStreamControlCommands(settings):
+        stream.expireReport()
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()
@@ -441,14 +458,24 @@ def runApp(macroTarget):
                 break
 
             action = str(command.get("action", "")).lower()
-            if action == "enable":
+            if action == "report":
+                # Discord /interactivereport: bring the server and tunnel up without the video.
+                # A request older than the command's wait already got its failure reply, so it opens nothing.
+                requestedAt = command.get("requested_at")
+                if requestedAt and time.time() - float(requestedAt) > STREAM_URL_WAIT_SECONDS:
+                    continue
+                alreadyUp = stream.streaming
+                launch = stream.startReport()
+                if not alreadyUp and launch is not None:
+                    Thread(target=retireUnpublishedReport, args=(launch,), daemon=True).start()
+            elif action == "enable":
                 if run.value in (2, 4, 6):
                     startStreamIfNeeded(settings)
             elif action == "disable":
-                if stream.streaming:
-                    stream.stop()
+                if stream.videoActive:
+                    stream.stopVideo()
                     logger.webhook("Stream Stopped", "Stream disabled from Discord.", "orange", route_category="stream")
-                else:
+                elif not stream.streaming:
                     stream.stop()
 
     def processStandbyCommands():
@@ -841,7 +868,7 @@ def runApp(macroTarget):
                 except Exception:
                     pass
 
-                stopApp()
+                stopApp(keepReport=True)
                 macroProcStartedAt = 0.0
                 nextRestartAt = 0.0
                 crashRestartCount = 0
