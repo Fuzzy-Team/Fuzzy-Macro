@@ -36,7 +36,7 @@ from modules.reports.buffs import BuffDetector
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
@@ -430,6 +430,7 @@ class macro(
         self.scanGummyballBuff()
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
+        self.syncAltBuffStates()
         self.useHotbar()
 
     def useHotbar(self, tapping=False):
@@ -457,6 +458,8 @@ class macro(
             hotbarSlotTimings = None
         if not isinstance(hotbarSlotTimings, dict):
             hotbarSlotTimings = {}
+        # Buff states the main account sent to this alt or field alt; always empty on any other macro
+        mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
             #check if use when is correct
@@ -483,6 +486,8 @@ class macro(
             elif slotUseWhen == "converting" and not self.status.value == "converting":
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
+                continue
+            elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
                 continue
             # If 'always', or matches any of the above, allow
             #check cd

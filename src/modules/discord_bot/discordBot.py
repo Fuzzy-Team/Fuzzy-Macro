@@ -24,6 +24,7 @@ from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import settingsManager
+from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 
@@ -214,9 +215,11 @@ TAD_ALT_SYNC_HELP_TEXT = (
     "`?set FieldName1 <field>` - Set the alt's first configured field slot.\n"
     "`?set AltGatherSettings <json>` - Apply the host's Default Alt Field gather preset.\n"
     "`?start` - Start the alt macro after its field is updated.\n"
-    "`?help` - Show this TAD compatibility help.\n\n"
+    "`?buff <gummyball|boost> <on|off>` - Fuzzy hosts only, to alts and field alts: the host's buff state, used by hotbar slots set to Use When Main: Gummyball or Main: Field Boost. "
+    "Repeated while active and dropped by the alt after 90 seconds of silence.\n"
+    "`?help` - Show this Alt Sync compatibility help.\n\n"
     "These compatibility commands are accepted only from Discord webhook messages. "
-    "TAD Alt Sync sends them in the order `?stop`, `?set`, then `?start`; Fuzzy must receive the field authorization before starting. "
+    "Alt Sync sends them in the order `?stop`, `?set`, then `?start`; Fuzzy must receive the field authorization before starting. "
     "The host sends that sequence with its default field at startup and whenever the boost field changes. "
     "It also sends the default field when no boost is detected and when the host stops. "
     "When Glitter Extending is enabled, the host uses Glitter shortly before the boost expires (Glitter Lead Time) and keeps the alt in the boost field for a second boost duration. "
@@ -225,7 +228,7 @@ TAD_ALT_SYNC_HELP_TEXT = (
 
 
 def parse_tad_alt_sync_command(content: str):
-    """Parse the webhook commands emitted by the Slymi/Eli TAD Alt Sync tool."""
+    """Parse the webhook commands emitted by the Alt Sync tool."""
     command = str(content or "").strip()
     lowered = command.lower()
     if lowered == "?help":
@@ -234,6 +237,10 @@ def parse_tad_alt_sync_command(content: str):
         return "start", None
     if lowered == "?stop":
         return "stop", None
+
+    buff_parts = lowered.split()
+    if len(buff_parts) == 3 and buff_parts[0] == "?buff" and buff_parts[2] in ("on", "off"):
+        return "set_buff_state", (buff_parts[1], buff_parts[2] == "on")
 
     prefix = "?set fieldname1 "
     if lowered.startswith(prefix):
@@ -825,7 +832,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         # macro state remain restricted to Discord webhook messages.
         if action == "help" and not message.author.bot:
             embed = discord.Embed(
-                title="TAD Alt Sync Commands",
+                title="Alt Sync Commands",
                 description=TAD_ALT_SYNC_HELP_TEXT,
                 color=0x0099ff,
             )
@@ -835,7 +842,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if message.webhook_id is not None:
             if action == "help":
                 embed = discord.Embed(
-                    title="TAD Alt Sync Commands",
+                    title="Alt Sync Commands",
                     description=TAD_ALT_SYNC_HELP_TEXT,
                     color=0x0099ff,
                 )
@@ -843,6 +850,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
             # A field alt follows the main's messages from the field alt webhook.
             if is_field_alt(get_cached_settings()):
+                if action == "set_buff_state":
+                    record_alt_buff_state(*value)
+                    return
                 settings = settingsManager.loadSettings()
                 update = field_alt_update(message.content, settings, time.time())
                 if update is not None:
@@ -863,10 +873,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if run.value == 3:
                     run.value = 1
                 return
+            if action == "set_buff_state":
+                record_alt_buff_state(*value)
+                return
             if action == "set_field_1":
                 valid_fields = settingsManager.loadFields()
                 if value not in valid_fields:
-                    print(f"Ignored TAD Alt Sync field: {value}")
+                    print(f"Ignored Alt Sync field: {value}")
                     return
                 settings = settingsManager.loadSettings()
                 fields = list(settings.get("fields", []))
@@ -4091,7 +4104,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
         embed.add_field(
-            name="**TAD Alt Sync Compatibility**",
+            name="**Alt Sync Compatibility**",
             value=TAD_ALT_SYNC_HELP_TEXT,
             inline=False,
         )

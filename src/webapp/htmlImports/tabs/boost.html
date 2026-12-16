@@ -2,7 +2,7 @@
   <div id="boost-nav" class="sub-nav-bar">
     <div id="boost-hotbar" class="boost-tab-item">Hotbar</div>
     <div id="boost-buffs" class="boost-tab-item">Buffs</div>
-    <div id="boost-tad-alt-sync" class="boost-tab-item">TAD Alt Sync</div>
+    <div id="boost-tad-alt-sync" class="boost-tab-item">Alt Sync</div>
     <div id="boost-account-role" class="boost-tab-item">Account Role</div>
   </div>
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
@@ -17,7 +17,7 @@
         { slot: 6 },
         { slot: 7 },
       ];
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
 
@@ -391,16 +391,16 @@
       const tadAltSyncParent = document.getElementById("boost-tad-alt-sync-tab");
       // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const tadAltFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
-      buildStandardContainer(tadAltSyncParent, "TAD Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
+      buildStandardContainer(tadAltSyncParent, "Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
         {
           id: "tad_alt_sync_enabled",
-          title: "Enable TAD Alt Sync",
-          desc: "Move enabled TAD alts to the field detected after collecting a booster.",
+          title: "Enable Alt Sync",
+          desc: "Move enabled alts to the field detected after collecting a booster.",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
         {
           id: "tad_alt_1_enabled",
-          title: "TAD Alt 1",
+          title: "Alt 1",
           desc: "Enable the first alt.",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
@@ -412,7 +412,7 @@
         },
         {
           id: "tad_alt_2_enabled",
-          title: "TAD Alt 2",
+          title: "Alt 2",
           desc: "Enable the second alt.",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
@@ -424,7 +424,7 @@
         },
         {
           id: "tad_alt_3_enabled",
-          title: "TAD Alt 3",
+          title: "Alt 3",
           desc: "Enable the third alt.",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
@@ -549,6 +549,12 @@
           type: { name: "dropdown", data: ["Off", "Blue", "White", "Red"], triggerFunction: saveProfileTriggerFunction },
         },
         {
+          id: "tad_alt_buff_state_sync",
+          title: "Send Buff States",
+          desc: "Tell Fuzzy alts in Alt Mode, and the field alts when Role is Main, when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other alt sync receivers ignore this, so leave it off for them.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
           id: "tad_alt_restart_delay",
           title: "Restart Delay",
           desc: "Seconds to wait after stopping the alt macro before changing its field.",
@@ -563,13 +569,13 @@
         {
           id: "tad_alt_glitter_extend_enabled",
           title: "Glitter Extending",
-          desc: "Have the host use Glitter shortly before the TAD alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900).",
+          desc: "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900).",
           type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         },
         {
           id: "tad_alt_glitter_slot",
           title: "Glitter Hotbar Slot",
-          desc: "The hotbar slot of the Glitter used for TAD alt extending. Set to 0 to find Glitter in the inventory.",
+          desc: "The hotbar slot of the Glitter used for alt extending. Set to 0 to find Glitter in the inventory.",
           type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveProfileTriggerFunction },
         },
         {
