@@ -4,9 +4,9 @@ from modules.discord_bot import legacyCommands
 if legacyCommands.IS_LEGACY:
     # discord.py 1.x (Python 3.7): run slash commands as prefix commands
     legacyCommands.install()
-    app_commands = legacyCommands.app_commands
+    slashCommands = legacyCommands.app_commands
 else:
-    from discord import app_commands
+    from discord import app_commands as slashCommands
 import io
 from modules.misc.formatting import timestampedEmbedText
 import subprocess
@@ -690,15 +690,20 @@ def _build_logger_embed(data):
     return embed
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
     _patch_discord_response_footers()
+    # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
+    prefixMode = legacyCommands.uses_prefix(command_style)
+    app_commands = legacyCommands.app_commands if prefixMode else slashCommands
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
     intents = discord.Intents.default()
     intents.message_content = True
-    bot = commands.Bot(command_prefix="fuzz!", intents=intents)
-    if legacyCommands.IS_LEGACY:
+    if prefixMode:
+        bot = legacyCommands.make_bot(intents)
         legacyCommands.attach(bot)
+    else:
+        bot = commands.Bot(command_prefix="fuzz!", intents=intents)
     
     # Store pin requests queue
     _pin_requests = pin_requests
@@ -934,7 +939,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
-            if data.get("title") == "SSA Roller Review" and not legacyCommands.IS_LEGACY:
+            if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
@@ -3186,7 +3191,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 current_status = status_map.get(run.value, "Unknown")
                 await interaction.response.send_message(
                     f"❌ Cannot swap profiles while macro is {current_status.lower()}. "
-                    f"Please stop the macro first using `/stop` or pressing F3."
+                    f"Please stop the macro first using `{legacyCommands.PREFIX if prefixMode else '/'}stop` or pressing F3."
                 )
                 return
 
@@ -4099,7 +4104,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             inline=False,
         )
 
-        if legacyCommands.IS_LEGACY:
+        if prefixMode:
             for index, field in enumerate(embed.fields):
                 embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)

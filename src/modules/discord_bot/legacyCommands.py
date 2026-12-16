@@ -5,6 +5,9 @@ version has no slash commands (app_commands) and no buttons, dropdowns, or forms
 (discord.ui). install() adds stand-ins so discordBot.py runs unchanged: attach() registers
 every slash command as a prefix command ("fuzz!status", or "@Bot status"), and anything
 that needs buttons or forms replies with a note instead.
+
+Newer installs can opt into the same prefix commands with the Command Style setting; the
+bot then also clears its old slash commands from Discord.
 """
 import inspect
 import types
@@ -15,6 +18,25 @@ from discord.ext import commands
 
 IS_LEGACY = int(discord.__version__.split(".")[0]) < 2
 PREFIX = "fuzz!"
+
+
+def uses_prefix(style):
+    """True when the bot should answer "fuzz!" commands: discord.py 1.x has no other option,
+    and newer installs pick it with the "prefix" command style (anything else means slash)."""
+    return IS_LEGACY or str(style or "").strip().lower() == "prefix"
+
+
+def make_bot(intents):
+    """A bot that runs prefix commands. discord.py 2.x gets a subclass whose tree is ours."""
+    if IS_LEGACY:
+        return commands.Bot(command_prefix=PREFIX, intents=intents)
+
+    class PrefixBot(commands.Bot):
+        @property
+        def tree(self):
+            return self.prefixTree
+
+    return PrefixBot(command_prefix=PREFIX, intents=intents)
 INTERACTIVE_UNAVAILABLE = (
     "ℹ️ Buttons, menus, and forms aren't available on this macOS version. "
     "Use the macro's GUI or the text commands in `" + PREFIX + "help` instead."
@@ -130,7 +152,9 @@ class InteractionResponse:
 
     async def defer(self, *args, **kwargs):
         self._done = True
-        await self._ctx.trigger_typing()
+        # discord.py 2.x dropped the one-shot typing call
+        if hasattr(self._ctx, "trigger_typing"):
+            await self._ctx.trigger_typing()
 
     async def send_message(self, content=None, **kwargs):
         self._done = True
@@ -194,8 +218,9 @@ def _usage(name, params):
 
 
 class LegacyCommandTree:
-    def __init__(self, bot):
+    def __init__(self, bot, slashTree=None):
         self.bot = bot
+        self.slashTree = slashTree
         self.errorHandler = None
 
     def error(self, handler):
@@ -203,6 +228,9 @@ class LegacyCommandTree:
         return handler
 
     async def sync(self):
+        # discord.py 2.x: syncing the empty slash tree removes "/" commands registered earlier
+        if self.slashTree is not None:
+            await self.slashTree.sync()
         return []
 
     def command(self, *, name, description=""):
@@ -249,8 +277,11 @@ class LegacyCommandTree:
 
 
 def attach(bot):
-    """Give a discord.py 1.x bot a tree that registers prefix commands."""
-    bot.tree = LegacyCommandTree(bot)
+    """Give the bot a tree that registers prefix commands (a make_bot() bot on discord.py 2.x)."""
+    if IS_LEGACY:
+        bot.tree = bot.prefixTree = LegacyCommandTree(bot)
+    else:
+        bot.prefixTree = LegacyCommandTree(bot, slashTree=commands.Bot.tree.fget(bot))
     # a mention always carries the message text, even without the message content intent
     bot.command_prefix = commands.when_mentioned_or(PREFIX)
     bot.remove_command("help")  # the bot's own help command replaces the built-in one
