@@ -399,18 +399,29 @@ def listHistory():
 
 
 def loadEntry(entryId):
-    if not ENTRY_ID.match(entryId or ""):
+    if not ENTRY_ID.fullmatch(entryId or ""):
         return None
     try:
-        with open(os.path.join(_historyDir(), entryId + ".json")) as f:
-            return json.load(f)
+        # Open the name the folder lists, never one built from the request.
+        for name in os.listdir(_historyDir()):
+            if name == entryId + ".json":
+                with open(os.path.join(_historyDir(), name)) as f:
+                    return json.load(f)
     except (OSError, ValueError):
         return None
+    return None
 
 
 def iconPath(name):
     """Absolute path of a buff icon, or None when the name is not a known asset."""
     if not name.endswith(".png") or not name[:-4].replace("_", "").isalnum():
         return None
-    path = os.path.join(ASSET_DIR, name)
-    return path if os.path.isfile(path) else None
+    try:
+        # Return the name the folder lists, never one built from the request.
+        for asset in os.listdir(ASSET_DIR):
+            if asset == name:
+                path = os.path.join(ASSET_DIR, asset)
+                return path if os.path.isfile(path) else None
+    except OSError:
+        return None
+    return None
