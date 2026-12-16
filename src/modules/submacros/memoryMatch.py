@@ -34,7 +34,7 @@ class MemoryMatch:
         "default": (4, 4)
     }
     MAX_WAIT_TIME = 3.0
-    TILE_FLIP_DELAY = 0.2
+    TILE_LOOK_GAP = 0.3
     CLICK_DELAY = 0.3
     MOVE_DELAY = 0.2
     TURN_DELAY = 0.8
@@ -68,24 +68,26 @@ class MemoryMatch:
         mouse.click()
 
     def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
-        """Wait for a tile to flip over, compensating for lag."""
+        """Wait for a tile to flip over and hold still. A face is trusted only when two looks TILE_LOOK_GAP apart agree, since one look can catch it mid-flip or mid-lag."""
         start_time = time.time()
         tile_hash = self.blank_tile_hash
+        previous = None
         while not is_stopped() and time.time() - start_time < self.MAX_WAIT_TIME:
             paused_before = paused_seconds()
             if wait_while_paused():
                 break
             tile_hash = self._screenshot_tile(x, y)
-            if not self._are_images_similar(tile_hash, self.blank_tile_hash):
-                time.sleep(self.TILE_FLIP_DELAY)
-                if is_stopped():
-                    break
-                tile_hash = self._screenshot_tile(x, y)
+            if self._are_images_similar(tile_hash, self.blank_tile_hash):
+                previous = None
+            elif previous is not None and self._are_images_similar(tile_hash, previous):
                 break
+            else:
+                previous = tile_hash
+                time.sleep(self.TILE_LOOK_GAP)
             # Time spent paused is not spent waiting for the flip, so it doesn't count against MAX_WAIT_TIME.
             start_time += paused_seconds() - paused_before
         return tile_hash
-    
+
     def _are_images_similar(self, img1: ImageHash, img2: ImageHash) -> bool:
         """Check if two image hashes are similar."""
         return img1 - img2 < 2
@@ -519,13 +521,10 @@ class MemoryMatch:
                 return None, None
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
             
+            tile_hash = self._wait_for_tile_flip(x, y)
+            if is_stopped():
+                return None, None
             tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return None, None
-                tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
             
@@ -605,13 +604,10 @@ class MemoryMatch:
                 return 0
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
 
+            tile_hash = self._wait_for_tile_flip(x, y)
+            if is_stopped():
+                return 0
             tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return 0
-                tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
 

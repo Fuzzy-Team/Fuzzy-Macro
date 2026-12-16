@@ -419,8 +419,11 @@ def normalize_capture_frame(frame, capture):
 
 
 def mss_grab_to_array(session, monitor, capture=None):
-    shot = session.grab(monitor)
-    frame = np.frombuffer(shot.raw, dtype=np.uint8).reshape((shot.height, shot.width, 4))
+    from modules.screen import screen_stream
+    frame = screen_stream.grab(monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+    if frame is None:
+        shot = session.grab(monitor)
+        frame = np.frombuffer(shot.raw, dtype=np.uint8).reshape((shot.height, shot.width, 4))
     if capture is not None:
         frame = normalize_capture_frame(frame, capture)
     return frame

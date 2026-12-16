@@ -163,7 +163,7 @@ def _groupLines(polys):
     horizontal.sort(key=lambda item: item[4])
 
     # rows: boxes whose centres are within YCENTER_THS of the row's mean height
-    row = []
+    row, rowHeights, rowCentres = [], [], []
     for box in horizontal:
         if row and abs(np.mean(rowCentres) - box[4]) < YCENTER_THS * np.mean(rowHeights):
             rowHeights.append(box[5])
@@ -182,7 +182,7 @@ def _groupLines(polys):
             merged.append([box[0] - margin, box[1] + margin, box[2] - margin, box[3] + margin])
             continue
         # within a row, join boxes of similar height that are close together
-        groups, group = [], []
+        groups, group, heights = [], [], []
         for box in sorted(boxes, key=lambda item: item[0]):
             if group and abs(np.mean(heights) - box[5]) < HEIGHT_THS * np.mean(heights) and (box[0] - xMax) < WIDTH_THS * (box[3] - box[2]):
                 heights.append(box[5])

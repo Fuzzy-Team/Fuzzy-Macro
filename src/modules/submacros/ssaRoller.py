@@ -4,7 +4,6 @@ import tempfile
 import threading
 import time
 
-import pyautogui as pag
 
 from modules.controls.keyboard import keys
 

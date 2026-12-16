@@ -60,12 +60,11 @@ def setScreenData():
     region={'top':0,'left':0,'width':150,'height':150}
     with mss.mss() as sct:
         shot=sct.grab(region)
-    sw, sh = shot.width, shot.height
+    sw = shot.width
     if sw == 300: #check if retina (screenshot size is twice)
         screenData["screen_width"] *= 2
         screenData["screen_height"] *= 2
         screenData["display_type"] = "retina"
-    ndisplay = "{}x{}".format(sw,sh)
     # Determine the true (physical) screen resolution using mss monitors
     with mss.mss() as sct:
         try:
@@ -75,8 +74,6 @@ def setScreenData():
             # fallback: grab a full-screen shot
             shot = sct.grab({'top': 0, 'left': 0, 'width': wwd, 'height': whd})
             physical_w, physical_h = shot.width, shot.height
-
-    detected_resolution = f"{physical_w}x{physical_h}"
 
     # Normal retina detection for everything else
     if physical_w != wwd or physical_h != whd:

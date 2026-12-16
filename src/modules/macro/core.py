@@ -143,6 +143,8 @@ class macro(
         )
         self.mainBoost = None #(field, time) the main last sent the field alts to
         self.mainBoostEndSent = None
+        self.fieldBoost = None #(field, time) of the last field boost from a booster or Auto Field Boost
+        self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
         self._fieldBoosterGlitterGeneration = 0
         self._fieldBoosterGlitterLock = threading.Lock()
         self._inventoryInteractionLock = threading.RLock()
@@ -171,6 +173,9 @@ class macro(
         self.questCollectBackoff = {}
         # Away from the user's own server hunting vicious bees for a quest.
         self.questVicHopped = False
+        self.vicHops = ("", 0) #(night, night servers searched that night) for the Vic Hop budget
+        self.vicBackoffUntil = 0 #no hop before this time, after a lost fight
+        self.vicServerStart = 0 #when the current Vic Hop server was joined
         self.lastBlueTextScan = 0
         self.guidingStarLastAnnounced = {}
         # serverGeneration is bumped on each rejoin; a scan that began on the old server must not publish its detections
@@ -193,6 +198,7 @@ class macro(
 
         self.isGathering = False
         self.commandoWalkWarned = False #the missing Commando Chick walk was reported this run
+        self.hiveClaimMisses = 0
         # The quest menu can stay open between a scan and the work it chose. The step counts
         # scroll notches from the top, and each giver's step is where its quest was last seen.
         self.questMenuOpen = False
@@ -293,7 +299,8 @@ class macro(
         """State derived from settings, rebuilt whenever settings reload."""
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
         self.collectCooldowns["sticker_printer"] = 1*60*60
-        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False))
+        self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False)
+                                         or self.setdat.get("fireflies", False))
         #fields vic can appear in, filtered to the ones the player enabled
         vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
@@ -432,6 +439,16 @@ class macro(
         with self.hotbarLock:
             self._useHotbar(tapping)
 
+    def hotbarBoostDue(self, slot):
+        boost = self.fieldBoost
+        return bool(
+            boost
+            and getattr(self, "isGathering", False)
+            and str(self.location).lower() == str(boost[0]).strip().lower()
+            and time.time() - boost[1] < 15 * 60
+            and self.hotbarBoostFired.get(slot) != boost[1]
+        )
+
     def _useHotbar(self, tapping):
         if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
             return
@@ -457,6 +474,12 @@ class macro(
             # prevents hotbar items being used while preparing/traveling to
             # a field before the gather actually begins.
             elif slotUseWhen == "gathering" and not getattr(self, "isGathering", False):
+                continue
+            # "field": gathering in the field chosen for this slot
+            elif slotUseWhen == "field" and not (getattr(self, "isGathering", False) and str(self.location).lower() == str(self.setdat.get(f"hotbar{i}_field", "pine tree")).strip().lower()):
+                continue
+            # "boost": once per field boost, while gathering in the boosted field. A boost lasts 15 minutes.
+            elif slotUseWhen == "boost" and not self.hotbarBoostDue(i):
                 continue
             elif slotUseWhen == "converting" and not self.status.value == "converting":
                 continue
@@ -493,6 +516,8 @@ class macro(
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
+            if slotUseWhen == "boost":
+                self.hotbarBoostFired[i] = self.fieldBoost[1]
             #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
