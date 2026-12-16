@@ -54,6 +54,9 @@ function updateBoostHotbarIcons() {
         icon.innerHTML = html
         icon.classList.toggle("boost-hotbar-panel-icon-empty", !item)
         document.getElementById(`boost-slot-${slot}`).title = item ? `Slot ${slot}: ${item.name}` : `Slot ${slot}`
+        //the Field row only matters for In Field
+        const fieldForm = document.getElementById(`hotbar${slot}_field`)?.closest("form")
+        if (fieldForm) fieldForm.style.display = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
     }
 }
 

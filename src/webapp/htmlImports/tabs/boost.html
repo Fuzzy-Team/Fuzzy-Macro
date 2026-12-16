@@ -17,7 +17,8 @@
         { slot: 6 },
         { slot: 7 },
       ];
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }];
+      const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
 
       hotbarParent.innerHTML = `
@@ -69,12 +70,24 @@
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
                 <label>Use When</label>
-                <p>Choose the condition that allows this slot to be used.</p>
+                <p>Choose the condition that allows this slot to be used. In Field uses it while gathering in the field below. Boost Start uses it once when a field boost from a booster or Auto Field Boost starts, while gathering in that field.</p>
               </div>
               ${buildInput(`hotbar${slot}_use_when`, {
                 name: "dropdown",
                 data: useWhenOptions,
+                triggerFunction: `${saveProfileTriggerFunction}; updateBoostHotbarIcons()`,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label>Field</label>
+                <p>The field In Field waits for.</p>
+              </div>
+              ${buildInput(`hotbar${slot}_field`, {
+                name: "dropdown",
+                data: hotbarFields,
                 triggerFunction: saveProfileTriggerFunction,
+                length: 13,
               })}
             </form>
             <form class="boost-hotbar-form-row">

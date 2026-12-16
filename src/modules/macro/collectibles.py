@@ -691,6 +691,7 @@ class CollectiblesMixin:
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
+                    self.fieldBoost = (boostedField, time.time())
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())
