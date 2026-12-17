@@ -982,7 +982,7 @@ def runApp(macroTarget):
             try:
                 appManager.closeApp("Roblox")
                 # Closing can take 15 seconds, so the pause starts once Roblox is gone.
-                disconnectPopupIgnoredUntil = time.time() + 150
+                disconnectPopupIgnoredUntil = time.time() + 120
             except RuntimeError as exc:
                 print(f"Could not close Roblox: {exc}")
                 # The old pop-up is still up, so check for it again instead of waiting out the pause.
@@ -1107,7 +1107,7 @@ def runApp(macroTarget):
                     pass
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
-            # It runs during the pop-up's 2.5 minute pause, since only the replacement macro's own window counts.
+            # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
             # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
             if sys.platform in ("win32", "darwin"):
                 if appManager.hasRobloxWindow() if sys.platform == "win32" else appManager.isAppOpen("roblox"):
@@ -1121,4 +1121,4 @@ def runApp(macroTarget):
                 print("disconnected")
                 disconnectDetected = True
                 # Keep the detection local so it cannot overwrite a concurrent Stop.
-                disconnectPopupIgnoredUntil = time.time() + 150
+                disconnectPopupIgnoredUntil = time.time() + 120
