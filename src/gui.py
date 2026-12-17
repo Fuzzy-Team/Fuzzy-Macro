@@ -27,6 +27,7 @@ from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 import modules.logging.log as logModule
 from modules.submacros import tadAltSync
 
@@ -572,9 +573,16 @@ class HotbarBuffRunner:
             self._bounds_at = time.time()
         return self._triggers
 
+    def _buff_conditions_met(self, conditions):
+        if self._buff_detector is None:
+            self._buff_detector = BuffDetector(RobloxWindowBounds())
+        self._buff_detector.robloxWindow.setRobloxWindowBounds(setYOffset=False)
+        return self._buff_detector.buffConditionsMet(conditions)
+
     def _run(self):
         self._triggers = None
         self._bounds_at = 0.0
+        self._buff_detector = None
         try:
             while not self._stop_event.is_set():
                 if self._paused_at is not None:
@@ -595,6 +603,7 @@ class HotbarBuffRunner:
                         for slot in range(1, 8) if settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False)
                     })
                     triggers.warn(settings)
+                waiting_for_buffs = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
@@ -614,6 +623,12 @@ class HotbarBuffRunner:
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
                         continue
+                    conditions = normalizeHotbarBuffConditions(settings.get(f"hotbar_buff_tool_slot{slot}_buff_conditions"))
+                    if conditions and not self._buff_conditions_met(conditions):
+                        waiting_for_buffs.append(slot)
+                        continue
+                    if self._stop_event.is_set() or self._paused_at is not None:
+                        break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
                     for _ in range(2):
                         if self._stop_event.is_set():
@@ -651,7 +666,11 @@ class HotbarBuffRunner:
                     self._update_status(
                         running=True,
                         state="running",
-                        message="Hotbar buff tool running. Waiting for the next configured slot timer.",
+                        message=(
+                            f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
+                            if waiting_for_buffs
+                            else "Hotbar buff tool running. Waiting for the next configured slot timer."
+                        ),
                     )
                 if self._stop_event.wait(1):
                     break
