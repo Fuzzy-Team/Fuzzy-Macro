@@ -1108,8 +1108,9 @@ def runApp(macroTarget):
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
             # It runs during the pop-up's 90 second pause, since only the replacement macro's own window counts.
-            if sys.platform == "win32":
-                if appManager.hasRobloxWindow():
+            # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
+            if sys.platform in ("win32", "darwin"):
+                if appManager.hasRobloxWindow() if sys.platform == "win32" else appManager.isAppOpen("roblox"):
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
                 elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
                     robloxWindowMisses += 1

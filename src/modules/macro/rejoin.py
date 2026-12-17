@@ -460,8 +460,9 @@ class RejoinMixin:
             watchedLoad = threading.Event()
             watchFinished = self._loadWatchFinished = threading.Event()
             threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
-            # Joins from a closed Roblox have taken up to 43 seconds on Windows.
-            loadTimeout = 60 if sys.platform == "win32" else 36
+            # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
+            # longer than 36 seconds, so both wait up to two minutes.
+            loadTimeout = 120
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
