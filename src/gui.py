@@ -20,14 +20,13 @@ import json
 import time
 import threading
 from bottle import abort, hook, request, route, static_file
-from modules.submacros.alarms import AlarmClock, local_sound_path, play_sound
-from modules.submacros.buffTriggers import BuffTriggers, WARNINGS, warningSettings
-from modules.screen.robloxWindow import RobloxWindowBounds
+from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
+from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
 from modules.submacros import tadAltSync
 
@@ -410,7 +409,6 @@ class HotbarBuffRunner:
         # When the tool started, for the slots' start delays, and when it was paused, if it is.
         self._started_at = 0.0
         self._paused_at = None
-        self._triggers = None
 
     def _fresh_status(self):
         return {
@@ -554,22 +552,6 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
-    def _buff_triggers(self, settings):
-        """The buff reader, with the Roblox window's bounds refreshed every few seconds, or None when no
-        enabled slot has a buff trigger and no buff warning is on."""
-        wanted = any(
-            settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False)
-            and settings.get(f"hotbar_buff_tool_slot{slot}_buff_trigger", "none") != "none"
-            for slot in range(1, 8)
-        ) or any(warningSettings(settings, buff)[0] for buff in WARNINGS)
-        if not wanted:
-            return None
-        if self._triggers is None:
-            self._triggers = BuffTriggers(RobloxWindowBounds())
-        # the player is in control, so don't switch Roblox to fullscreen. Read the window fresh each pass.
-        self._triggers.watch.robloxWindow.setRobloxWindowBounds(setYOffset=False)
-        return self._triggers
-
     def _buff_conditions_met(self, conditions):
         if self._buff_detector is None:
             self._buff_detector = BuffDetector(RobloxWindowBounds())
@@ -577,7 +559,6 @@ class HotbarBuffRunner:
         return self._buff_detector.buffConditionsMet(conditions)
 
     def _run(self):
-        self._triggers = None
         self._buff_detector = None
         try:
             while not self._stop_event.is_set():
@@ -589,22 +570,6 @@ class HotbarBuffRunner:
                 timings = self._load_timings()
                 used_slot = None
                 enabled_count = 0
-                unreadable = []
-                triggers = self._buff_triggers(settings)
-                trigger_states = {}
-                if triggers:
-                    slot_triggers = {
-                        slot: (settings.get(f"hotbar_buff_tool_slot{slot}_buff_trigger", "none"),
-                               settings.get(f"hotbar_buff_tool_slot{slot}_field", "pine tree"))
-                        for slot in range(1, 8) if settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False)
-                    }
-                    try:
-                        trigger_states = triggers.slotStates(slot_triggers)
-                        triggers.warn(settings)
-                    except Exception as error:
-                        # a failed read only skips the trigger slots and warnings, not the slots without a trigger
-                        print(f"Could not read the buffs: {error}")
-                        trigger_states = {slot: None for slot, (trigger, _) in slot_triggers.items() if trigger != "none"}
                 waiting_for_buffs = []
 
                 for slot in range(1, 8):
@@ -613,12 +578,6 @@ class HotbarBuffRunner:
                     if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
                         continue
                     enabled_count += 1
-                    trigger_state = trigger_states.get(slot, True)
-                    if trigger_state is None:
-                        unreadable.append(slot)
-                        continue
-                    if not trigger_state:
-                        continue
 
                     if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
                         continue
@@ -657,12 +616,6 @@ class HotbarBuffRunner:
                         running=True,
                         state="running",
                         message="Hotbar buff tool running. Enable at least one slot in the tool settings.",
-                    )
-                elif unreadable and used_slot is None:
-                    self._update_status(
-                        running=True,
-                        state="running",
-                        message=f"Skipping slot {', '.join(map(str, unreadable))}: its buff trigger can't be read on this display yet.",
                     )
                 elif used_slot is None:
                     self._update_status(
@@ -1557,19 +1510,6 @@ _alarm_clock = AlarmClock()
 def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
     return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
-
-@eel.expose
-def testBuffWarningSound(buff):
-    """Play a buff warning's sound at its volume, so it can be checked from the settings."""
-    if buff not in WARNINGS:
-        return {"ok": False, "message": "Unknown buff."}
-    _, _, volume, sound, _ = warningSettings(settingsManager.loadAllSettings(), buff)
-    if sound and not local_sound_path(sound):
-        return {"ok": False, "message": "That sound file doesn't exist on this computer."}
-    if play_sound(sound, volume) is None:
-        return {"ok": False, "message": "The sound could not be played."}
-    return {"ok": True, "message": ""}
-
 
 @eel.expose
 def startAlarm(alarm_id):

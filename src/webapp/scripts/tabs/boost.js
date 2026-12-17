@@ -41,37 +41,6 @@ const boostHotbarItemOptions = [
     })),
 ]
 
-//buff conditions a hotbar slot can wait for, shared with the Hotbar Buff tool. Values match buffTriggers.py.
-const buffTriggerBuffs = [
-    ["scorching_star", "Scorching Star"],
-    ["pop_star", "Pop Star"],
-    ["gummy_star", "Gummy Star"],
-    ["star_shower", "Star Shower"],
-    ["x_flame", "X-Flame"],
-    ["coconut_combo", "Coconut Combo"],
-    ["gummy_baller", "Gummyballer"],
-    ["gummy_morph", "Gummy Morph"],
-]
-const buffTriggerOptions = [
-    { label: "None", value: "none" },
-    ...buffTriggerBuffs.flatMap(([value, name]) => [
-        { label: `While ${name} is active`, value: `on_${value}` },
-        { label: `While ${name} isn't active`, value: `not_${value}` },
-    ]),
-    { label: "Re-Smoothie", value: "re_smoothie" },
-    { label: "Re-Glitter", value: "re_glitter" },
-]
-const buffTriggerHelp = "Also wait for a buff. Stars count as active while they run after their passive fills. Re-Smoothie uses the slot when Super Smoothie runs out, Re-Glitter when the field below has no field boost. Buffs are only read on Windows at 100% scale or a non-Retina Mac screen for now."
-
-//show the Field row for the settings that use it
-function updateHotbarFieldRow(useWhenId, triggerId, fieldId) {
-    const fieldForm = document.getElementById(fieldId)?.closest("form")
-    if (!fieldForm) return
-    const useWhen = useWhenId ? getDropdownValue(document.getElementById(useWhenId)) : ""
-    const trigger = getDropdownValue(document.getElementById(triggerId))
-    fieldForm.style.display = useWhen === "field" || trigger === "re_glitter" ? "" : "none"
-}
-
 //show the picked item's icon on the slot button and the slot panel
 function updateBoostHotbarIcons() {
     for (let slot = 1; slot <= 7; slot++) {
@@ -85,8 +54,9 @@ function updateBoostHotbarIcons() {
         icon.innerHTML = html
         icon.classList.toggle("boost-hotbar-panel-icon-empty", !item)
         document.getElementById(`boost-slot-${slot}`).title = item ? `Slot ${slot}: ${item.name}` : `Slot ${slot}`
-        //the Field row only matters for In Field and Re-Glitter
-        updateHotbarFieldRow(`hotbar${slot}_use_when`, `hotbar${slot}_buff_trigger`, `hotbar${slot}_field`)
+        //the Field row only matters for In Field
+        const fieldForm = document.getElementById(`hotbar${slot}_field`)?.closest("form")
+        if (fieldForm) fieldForm.style.display = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
     }
 }
 
