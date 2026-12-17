@@ -4,6 +4,7 @@
     <div id="boost-buffs" class="boost-tab-item">Buffs</div>
     <div id="boost-tad-alt-sync" class="boost-tab-item">Alt Sync</div>
     <div id="boost-account-role" class="boost-tab-item">Account Role</div>
+    <div id="boost-pattern-sync" class="boost-tab-item">Pattern Sync</div>
   </div>
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
     <script>
@@ -608,6 +609,42 @@
           title: "Field Alt Webhook",
           desc: "Main only. A webhook in a channel that every field alt's Fuzzy Discord bot can read. Each field alt needs its own Discord bot running.",
           type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
+        },
+      ]);
+    </script>
+  </div>
+  <div id="boost-pattern-sync-tab" class="standard-container sub-tab-panel">
+    <script>
+      buildStandardContainer(document.getElementById("boost-pattern-sync-tab"), "Pattern Sync", "Alts sent to the same field wait for each other and start their gather patterns together. Turn this on for the main and every alt. Each account needs a webhook in one shared channel and its own Fuzzy Discord bot running in a server that can read that channel. Alts usually start within a second of each other.", [
+        {
+          id: "pattern_sync_enabled",
+          title: "Pattern Run Sync",
+          desc: "On a TAD alt or a field alt, wait in the field until the main says go. On the main, tell alts sent with TAD Alt Sync or the Main role when to start.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "pattern_sync_webhook",
+          title: "Pattern Sync Webhook",
+          desc: "A webhook in the channel every synced account's Fuzzy Discord bot can read. Use the same channel on all accounts.",
+          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "pattern_sync_timeout",
+          title: "Sync Timeout",
+          desc: "Main only. Seconds to wait after the first alt arrives before the alts start without the rest. Also the longest Delay Start Until Alt Arrival holds. Alts start on their own if the main hasn't answered after 45 seconds.",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "pattern_sync_delay_main",
+          title: "Delay Start Until Alt Arrival",
+          desc: "Main only. Hold hotbar slots set to Boost Start until the alts sent to the boosted field arrive, or until the Sync Timeout runs out.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "pattern_sync_field_alts",
+          title: "Field Alts to Wait For",
+          desc: "Main only. How many field alts follow you into a boosted field. TAD alts are counted for you.",
+          type: { name: "textbox", inputType: "int", inputLimit: 1, triggerFunction: saveProfileTriggerFunction },
         },
       ]);
     </script>
