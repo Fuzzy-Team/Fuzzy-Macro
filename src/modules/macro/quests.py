@@ -240,6 +240,9 @@ class QuestMixin:
             # Leave these rows alone for a while instead of travelling again on the next pass.
             for objective in rows:
                 self.questItemShort[objective["id"]] = time.time()
+            if not is_stopped():
+                self.logger.webhook("", "Could not reach the Hive Hub; returning to the main game", "red", "screen")
+                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             return
         outOfBeans = False
         # A long row (hundreds of beans) must not keep the macro in the hub for hours.
