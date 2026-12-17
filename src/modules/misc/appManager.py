@@ -134,8 +134,8 @@ def openDeeplink(link):
     openWith(link)
 
 def closeApp(app):
-    pids = [
-        runningApp.processIdentifier()
+    runningApps = [
+        runningApp
         for runningApp in NSWorkspace.sharedWorkspace().runningApplications()
         if (runningApp.localizedName() or "").casefold() == app.casefold()
     ]
@@ -148,12 +148,16 @@ def closeApp(app):
     except subprocess.TimeoutExpired:
         print("quit application timed out")
     deadline = time.monotonic() + 10
-    for pid in pids:
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
+            if time.monotonic() >= deadline:
+                # A disconnected or frozen client can ignore both quit requests.
+                runningApp.forceTerminate()
                 break
+            time.sleep(0.1)
+    deadline = time.monotonic() + 5
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
             if time.monotonic() >= deadline:
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
