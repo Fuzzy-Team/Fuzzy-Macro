@@ -53,3 +53,12 @@ def test_prefix_commands_follow_the_command_style_setting():
     assert legacyCommands.uses_prefix("prefix") and legacyCommands.uses_prefix(" Prefix ")
     assert not legacyCommands.uses_prefix("slash")
     assert not legacyCommands.uses_prefix(None)
+
+
+def test_bot_loops_do_not_sleep_until_a_naive_local_time():
+    """discord.py 1.x reads a naive time as UTC, so sleeping until local now + 1s stalled the
+    message queue for the UTC offset (8 hours at UTC+8) and only the live gather report got through."""
+    import inspect
+    from modules.discord_bot import discordBot
+
+    assert "sleep_until" not in inspect.getsource(discordBot)

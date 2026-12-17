@@ -18,7 +18,6 @@ import json
 import ast
 import math
 import time
-from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
@@ -948,7 +947,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Process outbound logger messages routed through the bot."""
         while True:
             try:
-                await discord.utils.sleep_until(datetime.now() + timedelta(seconds=1))
+                await asyncio.sleep(1)
                 while _discord_message_queue and not _discord_message_queue.empty():
                     try:
                         data = _discord_message_queue.get_nowait()
@@ -964,7 +963,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         print(f"Error processing Discord logger message: {e}")
             except Exception as e:
                 print(f"Error in process_discord_messages loop: {e}")
-                await discord.utils.sleep_until(datetime.now() + timedelta(seconds=1))
+                await asyncio.sleep(1)
 
     async def send_logger_message(data):
         channel_id = str(data.get("channel_id", "")).strip()
@@ -999,7 +998,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Process pin requests from the queue"""
         while True:
             try:
-                await discord.utils.sleep_until(datetime.now() + timedelta(seconds=1))
+                await asyncio.sleep(1)
                 
                 # Check if there are any pin requests
                 if _pin_requests and not _pin_requests.empty():
@@ -1014,7 +1013,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         print(f"Error processing pin request: {e}")
             except Exception as e:
                 print(f"Error in process_pin_requests loop: {e}")
-                await discord.utils.sleep_until(datetime.now() + timedelta(seconds=1))
+                await asyncio.sleep(1)
     
     async def pin_message_by_search(channel_id, search_text):
         """Pin a message in the specified channel that contains the search text"""
