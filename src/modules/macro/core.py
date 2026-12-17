@@ -500,8 +500,8 @@ class macro(
             if time.time() - slotTiming < cdSecs: continue
             # Optional buffs this slot waits for. Read last because it takes a screenshot.
             buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
-            if buffConditions and not self.buffDetector.buffConditionsMet(buffConditions):
-                continue
+            if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
+                continue # a rejoin can start while the bar is being read
             if not self.canUseSproutBeanSlot(i):
                 continue
             sproutHotbarSlot = False
