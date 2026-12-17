@@ -36,6 +36,7 @@ from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
+from modules.submacros.buffTriggers import BuffTriggers
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
@@ -187,6 +188,8 @@ class macro(
         self.tappedAt = {}
         self.tapTriedAt = {}
         self.hotbarLock = threading.Lock()
+        self.buffTriggers = BuffTriggers(self.robloxWindow)
+        self.buffTriggerUnreadable = set() #slots already told their buff trigger can't be read on this display
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
@@ -434,6 +437,15 @@ class macro(
         self.checkMainBoostEnd()
         self.syncAltBuffStates()
         self.useHotbar()
+        if self.status.value != "rejoining":
+            # shares the hotbar's buff readings, which the main thread can also update during a tap visit
+            with self.hotbarLock:
+                try:
+                    self.buffTriggers.warn(self.setdat)
+                except virtual_display.DisplayError:
+                    raise
+                except Exception as error:
+                    print(f"Could not read the buffs for the warnings: {error}")
 
     def useHotbar(self, tapping=False):
         """Press the hotbar slots that are due. A tap visit presses only the Tap slots, which are skipped otherwise (Tap + Gather also fires while gathering)."""
@@ -484,6 +496,22 @@ class macro(
             hotbarSlotTimings = None
         if not isinstance(hotbarSlotTimings, dict):
             hotbarSlotTimings = {}
+        # Read the buffs every slot's trigger watches once per pass, also for slots still on cooldown, so a
+        # star that has just left the passive bar is seen leaving
+        triggerStates = {}
+        if self.status.value != "rejoining":
+            slotTriggers = {
+                i: (self.setdat.get(f"hotbar{i}_buff_trigger", "none"), self.setdat.get(f"hotbar{i}_field", "pine tree"))
+                for i in range(1,8) if self.setdat[f"hotbar{i}_use_when"] != "never"
+            }
+            try:
+                triggerStates = self.buffTriggers.slotStates(slotTriggers)
+            except virtual_display.DisplayError:
+                raise
+            except Exception as error:
+                # a failed read only skips the slots with a trigger
+                print(f"Could not read the buffs: {error}")
+                triggerStates = {i: None for i, (trigger, _) in slotTriggers.items() if trigger != "none"}
         # Buff states the main account sent to this alt or field alt; always empty on any other macro
         mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
         for i in range(1,8):
@@ -514,6 +542,15 @@ class macro(
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
                 continue
             elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
+                continue
+            # the slot's buff trigger, read above
+            triggerState = triggerStates.get(i, True)
+            if triggerState is None:
+                if i not in self.buffTriggerUnreadable:
+                    self.buffTriggerUnreadable.add(i)
+                    self.logger.webhook("", f"Hotbar slot {i}'s buff trigger can't be read on this display yet, so the slot is skipped", "orange")
+                continue
+            if not triggerState:
                 continue
             # If 'always', or matches any of the above, allow
             #check cd

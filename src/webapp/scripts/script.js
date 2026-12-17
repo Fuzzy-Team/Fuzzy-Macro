@@ -921,6 +921,7 @@ function updateDependentFields() {
   updateHiveSlotFields();
   updateQuestProgressFields();
   updateBoostHotbarIcons();
+  if (typeof updateToolsHotbarFieldRows === "function") updateToolsHotbarFieldRows();
 }
 
 function updateReturnDependentFields() {
