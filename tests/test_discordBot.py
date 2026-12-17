@@ -62,3 +62,10 @@ def test_bot_loops_do_not_sleep_until_a_naive_local_time():
     from modules.discord_bot import discordBot
 
     assert "sleep_until" not in inspect.getsource(discordBot)
+
+
+def test_help_alt_sync_field_fits_a_discord_embed_field():
+    """/help failed with a 400 because this field was over Discord's 1024 character limit."""
+    from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
+
+    assert 0 < len(TAD_ALT_SYNC_HELP_SUMMARY) <= 1024
