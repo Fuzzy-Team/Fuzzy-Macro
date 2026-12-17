@@ -4,6 +4,9 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+#A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
+#Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
+pag.FAILSAFE = False
 from modules.screen import virtual_display
 IS_WINDOWS = sys.platform == "win32"
 if not IS_WINDOWS:

@@ -1038,8 +1038,7 @@ def runApp(macroTarget):
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
                 logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
                 macroProc.join()
-                keyboardModule.releaseMovement()
-                mouse.mouseUp()
+                releaseInputsSafely()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:
