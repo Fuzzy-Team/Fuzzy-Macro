@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
-from modules.macro.game_data import planterGrowthData
+from modules.macro.game_data import planterFullGrowSeconds
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -613,12 +613,7 @@ class PlanterMixin:
             return
         
         if self.setdat["manual_planters_collect_full"]:
-            baseGrowthTime, bonusFields, fieldGrowthBonus = planterGrowthData[planter]
-            bonusTime = 0
-            if self.glitterUsedOnPlanter: bonusTime += 0.25
-            if field in bonusFields: bonusTime += fieldGrowthBonus
-            planterGrowthTime = (baseGrowthTime/(1+bonusTime))
-
+            planterGrowthTime = planterFullGrowSeconds(planter, field, self.glitterUsedOnPlanter)
         else:
             planterGrowthTime = self.setdat["manual_planters_collect_every"]*60*60 
         
