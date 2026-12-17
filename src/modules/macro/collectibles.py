@@ -8,6 +8,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep
@@ -695,6 +696,8 @@ class CollectiblesMixin:
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())
+                        if str(self.setdat.get("field_alt_webhook", "") or "").strip():
+                            patternSync.arm(self.setdat, boostedField, int(self.setdat.get("pattern_sync_field_alts", 3) or 0))
                         broadcast_to_field_alts(self.setdat, f"{GO_TO}{boostedField}{GO_TO_END}")
                     else:
                         self.mainBoost = None #the field alts are sent back, so no boost is being followed
