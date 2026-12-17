@@ -165,14 +165,17 @@ def fillPercent(frame, icon, buff):
 
 
 def _windowsScaleIs100():
-    """False on Windows when the display scale is not 100%, where the 1x icons would not match."""
+    """False on Windows when the window in front, which is Roblox when it is read, is not at 100% scale,
+    where the 1x icons would not match. A scale that can't be read counts as not 100%."""
     if sys.platform != "win32":
         return True
     try:
         import ctypes
-        return ctypes.windll.user32.GetDpiForSystem() == 96
+        user32 = ctypes.windll.user32
+        window = user32.GetForegroundWindow()
+        return (user32.GetDpiForWindow(window) if window else user32.GetDpiForSystem()) == 96
     except Exception:
-        return True
+        return False
 
 
 class BuffWatch:

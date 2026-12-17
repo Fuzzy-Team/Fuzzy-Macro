@@ -104,3 +104,15 @@ def test_only_local_sound_files_are_played(tmp_path):
     assert alarms.local_sound_path(str(sound)) == str(sound)
     for bad in ("", "https://example.com/a.wav", "\\\\host\\share\\a.wav", "//host/a.wav", str(tmp_path / "missing.wav")):
         assert alarms.local_sound_path(bad) == ""
+
+
+def test_super_smoothie_warns_at_ten_seconds_through_pixel_steps_and_a_missed_frame():
+    # the fill reads in whole pixels, so the last readings are one pixel (about 3%), a missed frame, then empty
+    watch = buffWatch.BuffWatch(Window())
+    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda *_: True, inFront=lambda: True)
+    percents = iter([40, 20, 10, 3.2, 3.2, 0, 3.2, 0, 0, 0, 0, 0, 0])
+    triggers.read = lambda buffs, glitterFields=(): {"super_smoothie": watch._steadyFill("super_smoothie", next(percents)) / 100 * 1200}
+    settings = {"buff_warn_super_smoothie_enabled": True, "buff_warn_super_smoothie_threshold": 10}
+    results = [triggers.warn(settings) for _ in range(13)]
+    assert ["super_smoothie"] in results
+    assert results[0] == [] and results[3] == []

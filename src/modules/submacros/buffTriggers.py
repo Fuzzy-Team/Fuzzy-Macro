@@ -154,7 +154,7 @@ class BuffTriggers:
         for buff, (_, threshold, volume, sound, playOnce) in enabled.items():
             kind, _, most = WARNINGS[buff]
             value = readings.get(buff)
-            if not value or value is True:
+            if value is None or value is True:
                 self.warned[buff] = False
                 continue
             if kind == "seconds":
