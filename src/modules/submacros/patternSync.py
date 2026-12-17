@@ -45,9 +45,9 @@ def enabled(settings):
 
 def timeout(settings):
     try:
-        seconds = float(settings.get("pattern_sync_timeout", 10))
+        seconds = float(settings.get("pattern_sync_timeout", 30))
     except (TypeError, ValueError):
-        seconds = 10
+        seconds = 30
     return max(1.0, min(120.0, seconds))
 
 

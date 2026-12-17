@@ -261,7 +261,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'field_alt_webhook': '',
  'pattern_sync_enabled': False,
  'pattern_sync_webhook': '',
- 'pattern_sync_timeout': 10,
+ 'pattern_sync_timeout': 30,
  'pattern_sync_delay_main': False,
  'pattern_sync_field_alts': 3,
  'main_boosted_field': '',
