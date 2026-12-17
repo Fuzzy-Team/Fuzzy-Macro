@@ -5,6 +5,7 @@ repeat, alert ("sound", "voice" or "off"), keybind and start_with_macro. The clo
 holds what is running. A finished alarm alerts until it is silenced or reset.
 """
 import base64
+import os
 import subprocess
 import sys
 import threading
@@ -34,6 +35,15 @@ def _alert_command(alert, name):
     return ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
 
+def local_sound_path(path):
+    """path when it is an existing file on this computer, else "" for the system alert sound. Network
+    paths and URLs are never played, whatever a profile holds."""
+    path = str(path or "").strip()
+    if not path or path.startswith(("\\\\", "//")) or "://" in path or not os.path.isfile(path):
+        return ""
+    return os.path.abspath(path)
+
+
 def sound_command(path="", volume=100):
     """A command that plays a sound file at volume (0-100), or the system alert sound when path is empty."""
     volume = max(0.0, min(100.0, float(volume))) / 100
@@ -56,6 +66,7 @@ def sound_command(path="", volume=100):
 
 def play_sound(path="", volume=100):
     """Start playing a sound without waiting for it. Returns the process, or None when it could not start."""
+    path = local_sound_path(path)
     try:
         return subprocess.Popen(sound_command(path, volume), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

@@ -440,7 +440,12 @@ class macro(
         if self.status.value != "rejoining":
             # shares the hotbar's buff readings, which the main thread can also update during a tap visit
             with self.hotbarLock:
-                self.buffTriggers.warn(self.setdat)
+                try:
+                    self.buffTriggers.warn(self.setdat)
+                except virtual_display.DisplayError:
+                    raise
+                except Exception as error:
+                    print(f"Could not read the buffs for the warnings: {error}")
 
     def useHotbar(self, tapping=False):
         """Press the hotbar slots that are due. A tap visit presses only the Tap slots, which are skipped otherwise (Tap + Gather also fires while gathering)."""
@@ -495,10 +500,18 @@ class macro(
         # star that has just left the passive bar is seen leaving
         triggerStates = {}
         if self.status.value != "rejoining":
-            triggerStates = self.buffTriggers.slotStates({
+            slotTriggers = {
                 i: (self.setdat.get(f"hotbar{i}_buff_trigger", "none"), self.setdat.get(f"hotbar{i}_field", "pine tree"))
                 for i in range(1,8) if self.setdat[f"hotbar{i}_use_when"] != "never"
-            })
+            }
+            try:
+                triggerStates = self.buffTriggers.slotStates(slotTriggers)
+            except virtual_display.DisplayError:
+                raise
+            except Exception as error:
+                # a failed read only skips the slots with a trigger
+                print(f"Could not read the buffs: {error}")
+                triggerStates = {i: None for i, (trigger, _) in slotTriggers.items() if trigger != "none"}
         # Buff states the main account sent to this alt or field alt; always empty on any other macro
         mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
         for i in range(1,8):

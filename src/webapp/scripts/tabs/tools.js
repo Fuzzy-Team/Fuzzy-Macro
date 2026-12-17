@@ -1490,6 +1490,11 @@ async function loadTools() {
   //last, so a failed settings read leaves the tools working
   loadInputs(await loadAllSettings());
   showBuffWarning();
+  updateToolsHotbarFieldRows();
+}
+
+//show each tool slot's Field row only when its trigger is Re-Glitter
+function updateToolsHotbarFieldRows() {
   for (let slot = 1; slot <= 7; slot += 1) {
     updateHotbarFieldRow("", `hotbar_buff_tool_slot${slot}_buff_trigger`, `hotbar_buff_tool_slot${slot}_field`);
   }

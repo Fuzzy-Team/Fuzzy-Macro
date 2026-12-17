@@ -11,6 +11,9 @@ passive's stacks reach its threshold.
 """
 import time
 
+from modules.misc import appManager
+from modules.screen import virtual_display
+
 from modules.screen.buffWatch import BuffWatch, PASSIVES, TRIGGER_BUFFS
 from modules.submacros.alarms import play_sound
 
@@ -76,8 +79,14 @@ def warningSettings(settings, buff):
             bool(settings.get(f"{prefix}_play_once", False)))
 
 
+def robloxInFront():
+    """Whether the screen shows Roblox, so a missing icon means the buff is gone and not that it is covered."""
+    return virtual_display.active() or appManager.isAppFocused("Roblox")
+
+
 class BuffTriggers:
-    def __init__(self, robloxWindow, playSound=play_sound, clock=time.monotonic):
+    def __init__(self, robloxWindow, playSound=play_sound, clock=time.monotonic, inFront=robloxInFront):
+        self.inFront = inFront
         self.watch = BuffWatch(robloxWindow)
         self.playSound = playSound
         self.clock = clock
@@ -107,6 +116,9 @@ class BuffTriggers:
         wanted = {slot: (w, field) for slot, (w, field) in wanted.items() if w}
         if not wanted:
             return {}
+        if not self.inFront():
+            # nothing can be read while another window covers Roblox, so no trigger lets a slot through
+            return {slot: (False if self.watch.supports(w[0]) else None) for slot, (w, _) in wanted.items()}
         buffs = {w[0] for w, _ in wanted.values()}
         fields = {field for w, field in wanted.values() if w[0] == "glitter"}
         readings = self.read(buffs, fields)
@@ -133,6 +145,8 @@ class BuffTriggers:
         enabled = {buff: warningSettings(settings, buff) for buff in WARNINGS}
         enabled = {buff: s for buff, s in enabled.items() if s[0]}
         if not enabled:
+            return []
+        if not self.inFront():
             return []
         readings = self.read(enabled)
         now = self.clock()
@@ -163,8 +177,9 @@ class BuffTriggers:
                 delay = low + max(0.0, min(1.0, ratio)) * (high - low)
                 if now - self.lastWarned.get(buff, float("-inf")) < delay:
                     continue
+            if self.playSound(sound, volume) is None:
+                continue # it did not start, so try again on the next pass
             self.warned[buff] = True
             self.lastWarned[buff] = now
-            self.playSound(sound, volume)
             played.append(buff)
         return played

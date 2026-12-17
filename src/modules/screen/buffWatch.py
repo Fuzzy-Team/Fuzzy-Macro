@@ -8,6 +8,7 @@ Icons are 1x crops matched pixel by pixel within a per-channel tolerance, so the
 screen draws at 1x: Windows at 100% scale and non-Retina Macs. A Retina screen has no icons yet.
 """
 import os
+import sys
 import time
 
 import numpy as np
@@ -163,6 +164,17 @@ def fillPercent(frame, icon, buff):
     return min(100.0, (y - lowest) / height * 100)
 
 
+def _windowsScaleIs100():
+    """False on Windows when the display scale is not 100%, where the 1x icons would not match."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        return ctypes.windll.user32.GetDpiForSystem() == 96
+    except Exception:
+        return True
+
+
 class BuffWatch:
     """Reads the watched buffs from the Roblox window and keeps the state triggers and warnings use."""
 
@@ -181,6 +193,8 @@ class BuffWatch:
         self._fills = {}
 
     def supports(self, buff):
+        if not _windowsScaleIs100():
+            return False
         if buff == "glitter":
             return os.path.exists(self._folder("field_boosts", "pine_tree_0"))
         if buff in PASSIVES:
@@ -276,9 +290,9 @@ class BuffWatch:
     def _steadyFill(self, buff, percent):
         """The mean of the largest group of recent readings that agree within 5%, so one bad read is ignored."""
         readings = self._fills.setdefault(buff, [])
-        if percent <= 2:
-            # an almost empty column is usually a missed read, not a buff about to end
-            percent = readings[-1] if readings and readings[-1] > 2 else 5
+        if percent <= 2 and readings and readings[-1] > 10:
+            # a sudden empty column is a missed read. A buff that has counted down to the end reads low gradually.
+            percent = readings[-1]
         readings.append(percent)
         del readings[:-6]
         best = max(([r for r in readings if abs(r - x) <= 5] for x in readings), key=len)

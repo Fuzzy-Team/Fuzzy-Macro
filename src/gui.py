@@ -20,7 +20,7 @@ import json
 import time
 import threading
 from bottle import abort, hook, request, route, static_file
-from modules.submacros.alarms import AlarmClock, play_sound
+from modules.submacros.alarms import AlarmClock, local_sound_path, play_sound
 from modules.submacros.buffTriggers import BuffTriggers, WARNINGS, warningSettings
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
@@ -411,7 +411,6 @@ class HotbarBuffRunner:
         self._started_at = 0.0
         self._paused_at = None
         self._triggers = None
-        self._bounds_at = 0.0
 
     def _fresh_status(self):
         return {
@@ -567,10 +566,8 @@ class HotbarBuffRunner:
             return None
         if self._triggers is None:
             self._triggers = BuffTriggers(RobloxWindowBounds())
-        if time.time() - self._bounds_at > 5:
-            # the player is in control, so don't switch Roblox to fullscreen
-            self._triggers.watch.robloxWindow.setRobloxWindowBounds(setYOffset=False)
-            self._bounds_at = time.time()
+        # the player is in control, so don't switch Roblox to fullscreen. Read the window fresh each pass.
+        self._triggers.watch.robloxWindow.setRobloxWindowBounds(setYOffset=False)
         return self._triggers
 
     def _buff_conditions_met(self, conditions):
@@ -581,7 +578,6 @@ class HotbarBuffRunner:
 
     def _run(self):
         self._triggers = None
-        self._bounds_at = 0.0
         self._buff_detector = None
         try:
             while not self._stop_event.is_set():
@@ -597,12 +593,18 @@ class HotbarBuffRunner:
                 triggers = self._buff_triggers(settings)
                 trigger_states = {}
                 if triggers:
-                    trigger_states = triggers.slotStates({
+                    slot_triggers = {
                         slot: (settings.get(f"hotbar_buff_tool_slot{slot}_buff_trigger", "none"),
                                settings.get(f"hotbar_buff_tool_slot{slot}_field", "pine tree"))
                         for slot in range(1, 8) if settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False)
-                    })
-                    triggers.warn(settings)
+                    }
+                    try:
+                        trigger_states = triggers.slotStates(slot_triggers)
+                        triggers.warn(settings)
+                    except Exception as error:
+                        # a failed read only skips the trigger slots and warnings, not the slots without a trigger
+                        print(f"Could not read the buffs: {error}")
+                        trigger_states = {slot: None for slot, (trigger, _) in slot_triggers.items() if trigger != "none"}
                 waiting_for_buffs = []
 
                 for slot in range(1, 8):
@@ -1562,8 +1564,8 @@ def testBuffWarningSound(buff):
     if buff not in WARNINGS:
         return {"ok": False, "message": "Unknown buff."}
     _, _, volume, sound, _ = warningSettings(settingsManager.loadAllSettings(), buff)
-    if sound and not os.path.isfile(sound):
-        return {"ok": False, "message": "That sound file doesn't exist."}
+    if sound and not local_sound_path(sound):
+        return {"ok": False, "message": "That sound file doesn't exist on this computer."}
     if play_sound(sound, volume) is None:
         return {"ok": False, "message": "The sound could not be played."}
     return {"ok": True, "message": ""}

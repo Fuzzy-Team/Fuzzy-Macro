@@ -31,7 +31,7 @@ def test_passive_icon_and_stacks_are_read():
 
 def test_star_runs_after_its_passive_leaves_the_bar():
     now = [0.0]
-    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda *_: None, clock=lambda: now[0])
+    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda *_: True,inFront=lambda: True, clock=lambda: now[0])
     shown = [True]
 
     def readPassives(buffs, at=None, frame=None):
@@ -52,14 +52,14 @@ def test_star_runs_after_its_passive_leaves_the_bar():
 def test_retina_has_no_icons_so_triggers_are_unreadable():
     window = Window()
     window.display_type = "retina"
-    triggers = buffTriggers.BuffTriggers(window, playSound=lambda *_: None)
+    triggers = buffTriggers.BuffTriggers(window, playSound=lambda *_: True,inFront=lambda: True)
     assert triggers.slotStates({1: ("on_pop_star", ""), 2: ("re_glitter", "pine tree")}) == {1: None, 2: None}
 
 
 def test_warning_repeats_by_how_close_the_buff_is_and_play_once_plays_once():
     now = [100.0]
     played = []
-    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda sound, volume: played.append(sound), clock=lambda: now[0])
+    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda sound, volume: played.append(sound) or True, inFront=lambda: True, clock=lambda: now[0])
     triggers.read = lambda buffs, glitterFields=(): {"precision": 8.0, "pop_star": 27}
     settings = {"buff_warn_precision_enabled": True, "buff_warn_pop_star_enabled": True, "buff_warn_pop_star_play_once": True}
     assert triggers.warn(settings) == ["precision", "pop_star"]
@@ -68,3 +68,39 @@ def test_warning_repeats_by_how_close_the_buff_is_and_play_once_plays_once():
     assert triggers.warn(settings) == []
     now[0] = 105
     assert triggers.warn(settings) == ["precision"]
+
+
+def test_covered_roblox_lets_no_trigger_through_and_stays_quiet():
+    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda *_: True, inFront=lambda: False)
+    assert triggers.slotStates({1: ("not_pop_star", ""), 2: ("re_smoothie", "")}) == {1: False, 2: False}
+    assert triggers.warn({"buff_warn_precision_enabled": True}) == []
+
+
+def test_a_sound_that_does_not_start_is_tried_again():
+    results = [None, True]
+    played = []
+    triggers = buffTriggers.BuffTriggers(Window(), playSound=lambda *_: played.append(1) or results.pop(0), inFront=lambda: True)
+    triggers.read = lambda buffs, glitterFields=(): {"pop_star": 30}
+    settings = {"buff_warn_pop_star_enabled": True, "buff_warn_pop_star_play_once": True}
+    assert triggers.warn(settings) == []
+    assert triggers.warn(settings) == ["pop_star"]
+    assert triggers.warn(settings) == []
+
+
+def test_a_countdown_can_reach_a_low_threshold_but_one_empty_read_is_ignored():
+    watch = buffWatch.BuffWatch(Window())
+    assert watch._steadyFill("precision", 60) == 60
+    assert watch._steadyFill("precision", 0) == 60  # a sudden empty read is a miss
+    watch = buffWatch.BuffWatch(Window())
+    for percent in (30, 20, 10, 6, 1):
+        value = watch._steadyFill("precision", percent)
+    assert value < 10
+
+
+def test_only_local_sound_files_are_played(tmp_path):
+    from modules.submacros import alarms
+    sound = tmp_path / "a.wav"
+    sound.write_bytes(b"x")
+    assert alarms.local_sound_path(str(sound)) == str(sound)
+    for bad in ("", "https://example.com/a.wav", "\\\\host\\share\\a.wav", "//host/a.wav", str(tmp_path / "missing.wav")):
+        assert alarms.local_sound_path(bad) == ""
