@@ -412,7 +412,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.logger.webhook("Find Item", f"Inventory search requested during: {interrupted_status}", "orange")
             if (getattr(func, "__name__", "") == "shareJellyBeans" or macro.location == "hive hub") and not is_stopped():
                 # The Hive Hub has no hive to reset in and only its own field to gather; go back to the main game first.
-                macro.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, keepOpen=True)
+                macro.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             macro.reset(convert=True)
             if action in (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM):
                 processPlanterCommandQueue()

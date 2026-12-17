@@ -75,7 +75,6 @@ class NavigationMixin:
                 placeId=HIVE_HUB_PLACE_ID,
                 claimHive=False,
                 usePrivateServer=bool(self.setdat.get("hive_hub_private_server", False)) if usePrivateServer is None else usePrivateServer,
-                keepOpen=True, # the deeplink moves the open client there, so Roblox is not restarted
             ):
                 self.location = "spawn"
                 return False

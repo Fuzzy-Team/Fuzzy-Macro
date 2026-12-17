@@ -426,7 +426,7 @@ class GatherMixin:
             if isHiveHubField and not is_stopped():
                 # The Hive Hub only has its own field, so no other task can run from there.
                 self.logger.webhook("", "Could not reach the Hive Hub; returning to the main game", "red", "screen")
-                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, keepOpen=True)
+                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             return
         if is_stopped():
             return
@@ -1248,7 +1248,7 @@ class GatherMixin:
             self.reset()
         elif returnType == "rejoin":
             #goo timer continues via background thread during rejoin
-            self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, keepOpen=isHiveHubField)
+            self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
         elif returnType == "whirligig":
             #goo timer continues via background thread during whirligig usage
             self.useItemInInventory("whirligig")
