@@ -1105,7 +1105,7 @@ def runApp(macroTarget):
                     pass
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
-            # It runs during the pop-up's 30 second pause, since only the replacement macro's own window counts.
+            # It runs during the pop-up's 5 minute pause, since only the replacement macro's own window counts.
             if sys.platform == "win32":
                 if appManager.hasRobloxWindow():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
@@ -1118,4 +1118,4 @@ def runApp(macroTarget):
                 print("disconnected")
                 disconnectDetected = True
                 # Keep the detection local so it cannot overwrite a concurrent Stop.
-                disconnectPopupIgnoredUntil = time.time() + 30
+                disconnectPopupIgnoredUntil = time.time() + 300
