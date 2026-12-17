@@ -20,5 +20,7 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 
 ## Verification
 
-- Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full macOS suite.
+- Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
+- On macOS, also run the full suite locally with Python 3.9. In a virtual environment, run `python -m pip install -r tests/requirements-macos.txt` and then `python check.py test --full`.
+- Use a temporary virtual environment if dependencies are missing. After testing, even on failure, trash any temporary environment you created and uninstall only tools or runtimes you installed for these checks. Leave existing installations intact.
 - Report which platforms you tested and what remains unverified. Ask before running the live macro or controlling the keyboard or mouse.

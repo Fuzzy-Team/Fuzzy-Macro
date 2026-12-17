@@ -256,6 +256,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'tad_alt_glitter_fields': [],
  'tad_alt_glitter_lead_seconds': 5,
  'tad_alt_buff_bar_boost': 'off',
+ 'tad_alt_buff_state_sync': False,
  'account_role': 'solo',
  'field_alt_webhook': '',
  'main_boosted_field': '',
@@ -973,6 +974,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'rejoin_every': 0,
  'discord_bot': True,
  'discord_bot_token': '',
+ 'discord_command_style': 'slash',
  'discord_user_id': '',
  'discord_permission_public_info_ids': '',
  'discord_permission_observation_ids': '',
@@ -1047,6 +1049,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'rejoin_attempts': 5,
  'gui_theme': 'Brown',
  'top_nav': False,
+ # the mini window stays above other windows
+ 'mini_window_on_top': False,
+ # starting the macro opens the mini window and minimizes the main one
+ 'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
  'gui_font': 'default',
  # size of the macro window's text, in percent

@@ -338,6 +338,7 @@ def runApp(macroTarget):
 
     discordBotProc = None
     prevDiscordBotToken = None
+    prevDiscordCommandStyle = None
     discordBotStartedAt = 0.0
     prevRunState = run.value  # Track previous run state for GUI updates
     autoStopStartTime = None
@@ -648,18 +649,20 @@ def runApp(macroTarget):
         discordBotDead = discordBotProc is None or not discordBotProc.is_alive()
         # a bot that keeps dying (e.g. a bad token) is retried once a minute, not every tick
         retryDeadDiscordBot = discordBotDead and current_time - discordBotStartedAt >= 60
-        if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or retryDeadDiscordBot):
+        currentDiscordCommandStyle = "prefix" if str(setdat.get("discord_command_style") or "").strip().lower() == "prefix" else "slash"
+        if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or currentDiscordCommandStyle != prevDiscordCommandStyle or retryDeadDiscordBot):
             # Keep discord.py out of the GUI process until a bot token actually enables it.
             from modules.discord_bot.discordBot import discordBot
             if discordBotProc is not None and discordBotProc.is_alive():
-                print("Detected change in discord bot token, killing previous bot process")
+                print("Detected change in discord bot token or command style, killing previous bot process")
                 discordBotProc.terminate()
                 discordBotProc.join(timeout=2)
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand), daemon=True)
+            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
+            prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
@@ -846,6 +849,10 @@ def runApp(macroTarget):
                     gui.startAlarmsWithMacro()
                 except Exception as error:
                     print(f"Could not start alarms with the macro: {error}")
+                try:
+                    gui.hideOnRun()
+                except Exception as error:
+                    print(f"Could not hide the window on run: {error!r}")
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None

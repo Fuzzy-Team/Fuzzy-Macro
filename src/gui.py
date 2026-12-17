@@ -11,6 +11,7 @@ import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
+import modules.screen.mini_window as mini_window
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -29,9 +30,9 @@ import modules.controls.keyboard as keyboardModule
 import modules.logging.log as logModule
 from modules.submacros import tadAltSync
 
-# eel parses every matching file for eel.expose() at launch. Only these two scripts expose
+# eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -1787,6 +1788,7 @@ def toggleStartStop():
 
 def closeWindow():
     """Ask the app window to close itself, then give the message a moment to reach it."""
+    mini_window.close_mini()
     try:
         eel.closeWindow()
         eel.sleep(0.5)
@@ -1840,6 +1842,89 @@ def clearRecentLogs():
         # Fallback to re-initializing if clear fails
         _recent_logs = []
 
+# The mini window (webapp/mini.html) and Hide on Run. mini_window finds and moves the windows themselves.
+_app_window = {}  # the app browser and the page addresses, set by launch()
+_status_reader = None
+_RUN_STATE_LABELS = {0: "Stopping…", 1: "Starting…", 2: "Running", 3: "Stopped", 4: "Reconnecting…", 6: "Paused"}
+
+
+def _isPageOpen(*pages):
+    return any(page in pages for page, _ in list(eel._websockets))
+
+
+def _currentTask():
+    """What the macro is doing, in the words the Discord status uses."""
+    global _status_reader
+    if _tool_status is None:
+        return ""
+    if _status_reader is None:
+        from modules.discord_bot.richPresence import RichPresenceManager
+        _status_reader = RichPresenceManager(None)
+    try:
+        presence = _tool_presence.value if _tool_presence is not None else ""
+        current = presence if presence and presence.strip().lower() != "none" else _tool_status.value
+        return _status_reader.parse_activity(current).get("state", "")
+    except Exception:
+        return ""
+
+
+@eel.expose
+def getMiniStatus():
+    state = _run_state
+    return {
+        "runState": state,
+        "label": _RUN_STATE_LABELS.get(state, "Stopped"),
+        "task": _currentTask() if state in (2, 6) else "",
+        "onTop": mini_window.is_on_top(),
+        "hotbarBuff": _hotbar_buff_runner.get_status().get("state", "idle"),
+    }
+
+
+@eel.expose
+def fitMiniWindow(height):
+    """The mini page reports its content height so its window fits it."""
+    mini_window.fit_height(height)
+
+
+@eel.expose
+def openMiniWindow():
+    if not _app_window.get("port_url"):
+        return
+    on_top = bool(settingsManager.loadAllSettings().get("mini_window_on_top", False))
+    mini_window.open_mini(f"{_app_window['port_url']}/mini.html", on_top, _app_window.get("browser"), appBrowser.command)
+
+
+@eel.expose
+def openFullWindow():
+    """Bring the main window back, or open it again if it was closed."""
+    if _isPageOpen("", "index.html"):
+        mini_window.restore_main()
+        return
+    start_url, browser = _app_window.get("start_url"), _app_window.get("browser")
+    if not start_url:
+        return
+    try:
+        if not browser:
+            raise OSError("no app browser")
+        subprocess.Popen(appBrowser.command(browser, start_url))
+    except OSError:
+        webbrowser.open(start_url, new=2)
+
+
+@eel.expose
+def setMiniWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("mini_window_on_top", bool(on_top))
+    mini_window.set_on_top(bool(on_top))
+
+
+def hideOnRun():
+    """When the macro starts with Hide on Run on, open the mini window and minimize the main one."""
+    if not settingsManager.loadAllSettings().get("hide_on_run", False):
+        return
+    openMiniWindow()
+    mini_window.minimize_main()
+
+
 def launch():
 
     import socket
@@ -1880,6 +1965,8 @@ def launch():
         webbrowser.open(start_url, new=2)
 
     browser = appBrowser.find()
+    _app_window.update(browser=browser, port_url=port_url, start_url=start_url)
+    mini_window.set_main_url(port_url)
     try:
         if not browser:
             raise EnvironmentError("no browser found")
@@ -1891,7 +1978,7 @@ def launch():
 
 @eel.expose
 def sendTadAltToField(number, field):
-    """Send one TAD alt to a field now."""
+    """Send one alt to a field now."""
     sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
     error = sync.send_to_field(int(number), field)
     return {"ok": error is None, "message": error or ""}

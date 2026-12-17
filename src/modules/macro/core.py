@@ -37,7 +37,7 @@ from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
 from modules.submacros.buffTriggers import BuffTriggers
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
@@ -433,6 +433,7 @@ class macro(
         self.scanGummyballBuff()
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
+        self.syncAltBuffStates()
         self.useHotbar()
         if self.status.value != "rejoining":
             # shares the hotbar's buff readings, which the main thread can also update during a tap visit
@@ -472,6 +473,8 @@ class macro(
                 i: (self.setdat.get(f"hotbar{i}_buff_trigger", "none"), self.setdat.get(f"hotbar{i}_field", "pine tree"))
                 for i in range(1,8) if self.setdat[f"hotbar{i}_use_when"] != "never"
             })
+        # Buff states the main account sent to this alt or field alt; always empty on any other macro
+        mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
             #check if use when is correct
@@ -498,6 +501,8 @@ class macro(
             elif slotUseWhen == "converting" and not self.status.value == "converting":
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
+                continue
+            elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
                 continue
             # the slot's buff trigger, read above
             triggerState = triggerStates.get(i, True)
