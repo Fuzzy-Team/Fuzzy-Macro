@@ -226,6 +226,12 @@ TAD_ALT_SYNC_HELP_TEXT = (
     "On each alt, select **Alt Mode**; it remains idle until a fresh host field command arrives, then gathers that field indefinitely."
 )
 
+# A /help embed field holds at most 1024 characters, so it carries this short version.
+TAD_ALT_SYNC_HELP_SUMMARY = (
+    "`?stop`, `?set`, `?start` and `?buff` are accepted from Discord webhook messages sent by Alt Sync "
+    "or a Fuzzy host, to run this macro as an alt. Send `?help` in the channel for the full list."
+)
+
 
 def parse_tad_alt_sync_command(content: str):
     """Parse the webhook commands emitted by the Alt Sync tool."""
@@ -4139,7 +4145,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(
             name="**Alt Sync Compatibility**",
-            value=TAD_ALT_SYNC_HELP_TEXT,
+            value=TAD_ALT_SYNC_HELP_SUMMARY,
             inline=False,
         )
 
