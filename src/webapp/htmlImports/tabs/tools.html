@@ -2,7 +2,6 @@
   <div id="tools-nav" class="sub-nav-bar">
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
-    <div id="tools-buff-warnings" class="tools-tab-item">Buff Warnings</div>
     <div id="tools-alarms" class="tools-tab-item">Alarms</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
@@ -185,30 +184,6 @@
             </form>
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
-                <label>Buff Trigger</label>
-                <p>${buffTriggerHelp}</p>
-              </div>
-              ${buildInput(`hotbar_buff_tool_slot${slot}_buff_trigger`, {
-                name: "dropdown",
-                data: buffTriggerOptions,
-                triggerFunction: `${saveProfileTriggerFunction}; updateHotbarFieldRow("", "hotbar_buff_tool_slot${slot}_buff_trigger", "hotbar_buff_tool_slot${slot}_field")`,
-                length: 14,
-              })}
-            </form>
-            <form class="boost-hotbar-form-row" style="display:none;">
-              <div class="boost-hotbar-form-copy">
-                <label>Field</label>
-                <p>The field Re-Glitter watches.</p>
-              </div>
-              ${buildInput(`hotbar_buff_tool_slot${slot}_field`, {
-                name: "dropdown",
-                data: fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " ")),
-                triggerFunction: saveProfileTriggerFunction,
-                length: 13,
-              })}
-            </form>
-            <form class="boost-hotbar-form-row">
-              <div class="boost-hotbar-form-copy">
                 <label>Start Delay (secs)</label>
                 <p>Wait this long after the tool starts before using this slot the first time.</p>
               </div>
@@ -223,92 +198,6 @@
           </div>
         `;
       }
-    </script>
-  </div>
-
-  <div id="tools-buff-warnings-tab" class="sub-tab-panel">
-    <script>
-      const buffWarningParent = document.getElementById("tools-buff-warnings-tab");
-      //values match WARNINGS in buffTriggers.py. kind is what the threshold counts.
-      const buffWarnings = [
-        { value: "precision", label: "Precision", kind: "seconds" },
-        { value: "super_smoothie", label: "Super Smoothie", kind: "seconds" },
-        { value: "combo_buff", label: "Combo Buff", kind: "seconds" },
-        { value: "scorching_star", label: "Scorching Star", kind: "stacks" },
-        { value: "pop_star", label: "Pop Star", kind: "stacks" },
-        { value: "star_shower", label: "Star Shower", kind: "stacks" },
-        { value: "coconut_combo", label: "Coconut Combo", kind: "stacks" },
-      ];
-      buffWarningParent.innerHTML = `
-        <div class="poppins-medium standard-container boost-hotbar-shell">
-          <h2>Buff Warnings</h2>
-          <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-            Plays a sound when a buff is about to run out, or when a star passive is about to fill. Warnings run while the macro or the Hotbar Buff tool runs.
-          </p>
-          <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-            Buffs are only read on Windows at 100% scale or a non-Retina Mac screen for now.
-          </p>
-          <div class="seperator"></div>
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>Buff</label>
-              <p>Choose the buff to set up.</p>
-            </div>
-            ${buildInput("buff-warning-picker", {
-              name: "dropdown",
-              data: buffWarnings.map(({ value, label }) => ({ label, value })),
-              triggerFunction: "showBuffWarning()",
-              length: 12,
-            })}
-          </form>
-          <div id="buff-warning-panels"></div>
-        </div>
-      `;
-      document.getElementById("buff-warning-panels").innerHTML = buffWarnings.map(({ value, label, kind }) => `
-        <div id="buff-warning-${value}-panel" class="buff-warning-panel" style="display:none;">
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>Enabled</label>
-              <p>Warn about ${label}.</p>
-            </div>
-            ${buildInput(`buff_warn_${value}_enabled`, { name: "checkbox", triggerFunction: saveProfileTriggerFunction })}
-          </form>
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>${kind === "seconds" ? "Seconds Left" : "Stacks"}</label>
-              <p>${kind === "seconds"
-                ? `Warn once ${label} has this many seconds left or fewer.`
-                : `Warn once ${label}'s passive reaches this many stacks.`}</p>
-            </div>
-            ${buildInput(`buff_warn_${value}_threshold`, { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction, length: 8 })}
-          </form>
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>Volume</label>
-              <p>From 0 to 100. 0 mutes this warning.</p>
-            </div>
-            ${buildInput(`buff_warn_${value}_volume`, { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction, length: 8 })}
-          </form>
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>Sound File</label>
-              <p>The full path of a sound file to play. Leave it empty for the system alert sound.</p>
-            </div>
-            ${buildInput(`buff_warn_${value}_sound`, { name: "textbox", inputType: "string", triggerFunction: saveProfileTriggerFunction, length: 16 })}
-          </form>
-          <form class="boost-hotbar-form-row">
-            <div class="boost-hotbar-form-copy">
-              <label>Play Once</label>
-              <p>Play the sound once each time the threshold is crossed. Otherwise it repeats, faster as the buff gets closer to running out or filling.</p>
-            </div>
-            ${buildInput(`buff_warn_${value}_play_once`, { name: "checkbox", triggerFunction: saveProfileTriggerFunction })}
-          </form>
-          <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap; margin-top:1rem;">
-            <button type="button" class="purple-button" onclick="testBuffWarning('${value}')">Test Sound</button>
-            <span id="buff-warning-${value}-message" aria-live="polite" style="font-size:0.95rem; opacity:0.85;"></span>
-          </div>
-        </div>
-      `).join("");
     </script>
   </div>
 

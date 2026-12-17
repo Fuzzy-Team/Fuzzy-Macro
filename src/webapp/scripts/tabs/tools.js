@@ -1447,30 +1447,6 @@ function syncToolStatusPollers() {
   }
 }
 
-//show the settings of the buff picked in Buff Warnings
-function showBuffWarning() {
-  const picker = document.getElementById("buff-warning-picker");
-  if (!picker) return;
-  let picked = getDropdownValue(picker);
-  if (!document.getElementById(`buff-warning-${picked}-panel`)) {
-    picked = "precision";
-    setDropdownValue(picker, picked);
-  }
-  document.querySelectorAll(".buff-warning-panel").forEach((panel) => {
-    panel.style.display = panel.id === `buff-warning-${picked}-panel` ? "" : "none";
-  });
-}
-
-async function testBuffWarning(buff) {
-  const message = document.getElementById(`buff-warning-${buff}-message`);
-  try {
-    const result = await eel.testBuffWarningSound(buff)();
-    if (message) message.textContent = result?.message || "";
-  } catch (error) {
-    if (message) message.textContent = "The sound could not be played.";
-  }
-}
-
 async function loadTools() {
   syncToolSessionState();
   refreshToolStopHotkey();
@@ -1489,15 +1465,6 @@ async function loadTools() {
   syncToolStatusPollers();
   //last, so a failed settings read leaves the tools working
   loadInputs(await loadAllSettings());
-  showBuffWarning();
-  updateToolsHotbarFieldRows();
-}
-
-//show each tool slot's Field row only when its trigger is Re-Glitter
-function updateToolsHotbarFieldRows() {
-  for (let slot = 1; slot <= 7; slot += 1) {
-    updateHotbarFieldRow("", `hotbar_buff_tool_slot${slot}_buff_trigger`, `hotbar_buff_tool_slot${slot}_field`);
-  }
 }
 
 $("#tools-placeholder")
