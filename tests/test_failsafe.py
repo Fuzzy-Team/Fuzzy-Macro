@@ -68,20 +68,3 @@ def test_macos_close_forces_only_the_app_that_ignored_quit():
     with pytest.raises(RuntimeError, match='did not exit'):
         namespace['closeApp']('Roblox')
     assert clock[0] < 27
-
-
-def test_disconnect_dialog_is_recognised_from_ocr_text():
-    import ast
-    from pathlib import Path
-
-    source = Path('modules/app.py').read_text()
-    function = next(node for node in ast.parse(source).body
-                    if isinstance(node, ast.FunctionDef) and node.name == 'disconnectedFromText')
-    namespace = {}
-    exec(compile(ast.Module(body=[function], type_ignores=[]), source, 'exec'), namespace)
-    read = namespace['disconnectedFromText']
-    assert read("Disconnected You were disconnected for being idle 20 minutes (Error Code: 278) Leave Reconnect")
-    assert read("DISCONNECTED")
-    assert not read("Join Error (Error Code: 279)")
-    assert not read("")
-    assert not read(None)

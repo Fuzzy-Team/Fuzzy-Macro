@@ -35,10 +35,6 @@ def getCrashRestartDelay(consecutiveCrashes):
     return CRASH_RESTART_DELAYS[index]
 
 
-def disconnectedFromText(text):
-    """True when OCR text from the middle of the Roblox window shows the Disconnected dialog."""
-    return "disconnect" in " ".join(str(text or "").lower().split())
-
 def killProcess(proc):
     """Force-kill a child. Windows refuses a second TerminateProcess on a child that is already exiting,
     so a child that outlives terminate() is left to finish exiting instead of crashing the app."""
@@ -105,7 +101,6 @@ def runApp(macroTarget):
 
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
-    disconnectOcrAt = 0
     disconnectDetected = False
     robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
     robloxWindowMisses = 0
@@ -1104,19 +1099,6 @@ def runApp(macroTarget):
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
                     disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
-                    # Backup for when the saved image stops matching (new font, theme or layout).
-                    # Reading text is slow, so it runs on a slower timer, and never while rejoining.
-                    if not disconnected and status.value != "rejoining" and time.time() > disconnectOcrAt:
-                        disconnectOcrAt = time.time() + 15
-                        try:
-                            from modules.screen import ocr
-                            from modules.screen.screenshot import mssScreenshot
-                            dialog = mssScreenshot(int(wmx+wmw/4), int(wmy+wmh/4), int(wmw/2), int(wmh/2))
-                            disconnected = disconnectedFromText(" ".join(line[1][0] for line in ocr.ocrRead(dialog)))
-                        except virtual_display.DisplayError:
-                            raise
-                        except Exception as exc:
-                            print(f"Could not read the screen for a disconnect: {exc}")
                 except virtual_display.DisplayError:
                     # Roblox has no window on the virtual display yet (starting or rejoining).
                     # A failing display is stopped by the display check above.
