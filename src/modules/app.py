@@ -557,6 +557,9 @@ def runApp(macroTarget):
                 stopApp()
                 run.value = 3
                 gui.setRunState(3)
+            elif stream.streaming and not stream.videoEnabled:
+                # Standby is a stopped state; close a report-only tunnel so it does not stay public.
+                stream.stop()
             # Standby is a stopped state: remove any virtual display the macro
             # was using, just as the normal stop path does.
             displaySession.close()
