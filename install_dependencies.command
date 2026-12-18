@@ -365,4 +365,22 @@ def main():
 if __name__ == '__main__':
     main()
 EOF
+# Keep the tunnel binary inside the macro environment; no Homebrew is needed.
+cf_arch=amd64
+[ "$chip" = "arm64" ] && cf_arch=arm64
+cf_release=latest/download
+# Go 1.20 was the last Go release supporting macOS 10.12.
+if ! version_at_least "$os_ver" "10.13.0"; then
+    cf_release=download/2023.8.2
+fi
+cf_tmp=$(mktemp -d) || exit 1
+if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||
+   ! tar -xzf "$cf_tmp/cloudflared.tgz" -C "$cf_tmp" ||
+   ! chmod +x "$cf_tmp/cloudflared" ||
+   ! "$cf_tmp/cloudflared" --version ||
+   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
+    echo "Installing cloudflared failed. Run this installer again."
+    exit 1
+fi
+
 printf "\n\n\n\033[32;1mInstallation complete!\033[0m\n"

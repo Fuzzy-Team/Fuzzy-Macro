@@ -297,13 +297,14 @@ class cloudflaredStream:
 
         #get the cloudflared path
         paths = [
+            os.path.join(os.path.dirname(sys.executable), "cloudflared"),
             shutil.which("cloudflared"),
             "/opt/homebrew/bin/cloudflared",
             "/usr/local/Homebrew/bin/cloudflared",
             "/usr/local/bin/cloudflared"
         ]
         if sys.platform == "win32":
-            paths = [shutil.which("cloudflared")] + [
+            paths = [os.path.join(os.path.dirname(sys.executable), "cloudflared.exe"), shutil.which("cloudflared")] + [
                 os.path.join(os.environ.get(var, ""), folder, "cloudflared.exe")
                 for var, folder in (("LOCALAPPDATA", "cloudflared"), ("ProgramFiles", "cloudflared"), ("ProgramFiles(x86)", "cloudflared"))
             ]
