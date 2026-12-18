@@ -13,16 +13,16 @@
          "grow_time": 12.45
       },
       {
-         "name": "pesticide",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.6,
-         "grow_time": 6.25
-      },
-      {
          "name": "planter of plenty",
          "nectar_bonus": 1.5,
          "grow_bonus": 1.0,
          "grow_time": 16.0
+      },
+      {
+         "name": "pesticide",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.4286,
+         "grow_time": 7.0
       },
       {
          "name": "blue clay",
@@ -87,16 +87,16 @@
          "grow_time": 16.0
       },
       {
-         "name": "tacky",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 5.34
-      },
-      {
          "name": "blue clay",
          "nectar_bonus": 1.2,
          "grow_bonus": 1.1725,
          "grow_time": 5.12
+      },
+      {
+         "name": "tacky",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 6.0
       },
       {
          "name": "petal",
@@ -229,16 +229,16 @@
          "grow_time": 10.26
       },
       {
-         "name": "tacky",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 5.34
-      },
-      {
          "name": "planter of plenty",
          "nectar_bonus": 1.5,
          "grow_bonus": 1.0,
          "grow_time": 16.0
+      },
+      {
+         "name": "tacky",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 6.0
       },
       {
          "name": "red clay",
@@ -303,12 +303,6 @@
          "grow_time": 10.67
       },
       {
-         "name": "candy",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 2.67
-      },
-      {
          "name": "petal",
          "nectar_bonus": 1.0,
          "grow_bonus": 1.447,
@@ -319,6 +313,12 @@
          "nectar_bonus": 1.4,
          "grow_bonus": 1.023,
          "grow_time": 11.74
+      },
+      {
+         "name": "candy",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 3.0
       },
       {
          "name": "blue clay",
@@ -379,8 +379,8 @@
       {
          "name": "tacky",
          "nectar_bonus": 1.25,
-         "grow_bonus": 1.5,
-         "grow_time": 5.33
+         "grow_bonus": 1.3333,
+         "grow_time": 6.0
       },
       {
          "name": "planter of plenty",
@@ -525,16 +525,16 @@
          "grow_time": 8.94
       },
       {
-         "name": "tacky",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 5.34
-      },
-      {
          "name": "planter of plenty",
          "nectar_bonus": 1.5,
          "grow_bonus": 1.0,
          "grow_time": 16.0
+      },
+      {
+         "name": "tacky",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 6.0
       },
       {
          "name": "pesticide",
@@ -747,16 +747,16 @@
          "grow_time": 9.69
       },
       {
-         "name": "candy",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 2.67
-      },
-      {
          "name": "planter of plenty",
          "nectar_bonus": 1.5,
          "grow_bonus": 1.0,
          "grow_time": 16.0
+      },
+      {
+         "name": "candy",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 3.0
       },
       {
          "name": "pesticide",
@@ -965,8 +965,8 @@
       {
          "name": "pesticide",
          "nectar_bonus": 1.3,
-         "grow_bonus": 1.6,
-         "grow_time": 6.25
+         "grow_bonus": 1.4286,
+         "grow_time": 7.0
       },
       {
          "name": "petal",
@@ -1037,22 +1037,16 @@
    ],
    "strawberry": [
       {
-         "name": "pesticide",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.6,
-         "grow_time": 6.25
-      },
-      {
-         "name": "candy",
-         "nectar_bonus": 1.0,
-         "grow_bonus": 1.5,
-         "grow_time": 2.67
-      },
-      {
          "name": "planter of plenty",
          "nectar_bonus": 1.5,
          "grow_bonus": 1.0,
          "grow_time": 16.0
+      },
+      {
+         "name": "pesticide",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.4286,
+         "grow_time": 7.0
       },
       {
          "name": "hydroponic",
@@ -1065,6 +1059,12 @@
          "nectar_bonus": 1.0,
          "grow_bonus": 1.345,
          "grow_time": 8.93
+      },
+      {
+         "name": "candy",
+         "nectar_bonus": 1.0,
+         "grow_bonus": 1.3333,
+         "grow_time": 3.0
       },
       {
          "name": "blue clay",
@@ -1193,8 +1193,8 @@
       {
          "name": "tacky",
          "nectar_bonus": 1.25,
-         "grow_bonus": 1.5,
-         "grow_time": 5.34
+         "grow_bonus": 1.3333,
+         "grow_time": 6.0
       },
       {
          "name": "planter of plenty",

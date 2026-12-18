@@ -36,6 +36,8 @@ SINGLES = [
     ('tacky', 'mountain top', 'tacky_loaded', 31),
     ('pesticide', 'strawberry', 'pesticide_bitters1', 31),
     ('planter_of_plenty', 'bamboo', 'planter_of_plenty_super', 31),
+    ('heat-treated', 'mushroom', 'heat_treated_loaded', 1),
+    ('hydroponic', 'blue flower', 'hydroponic_loaded', 1),
 ]
 # (planter, fields in harvest order, name, days)
 SEQUENCES = [
@@ -72,7 +74,7 @@ GROWTH = {
     ('hydroponic', 'sunflower'): (1.075, 11.17),
     ('pesticide', 'coconut'): (1, 10),
     ('pesticide', 'mountain top'): (1, 10),
-    ('pesticide', 'strawberry'): (1.6, 6.25),
+    ('pesticide', 'strawberry'): (1.4286, 7),
     ('pesticide', 'stump'): (1.3, 10),
     ('petal', 'dandelion'): (2.13525, 9.84),
     ('petal', 'strawberry'): (1.155, 12.13),
