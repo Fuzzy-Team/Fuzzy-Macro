@@ -264,6 +264,16 @@ def runApp(macroTarget):
     def startMacroProcess():
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
         proc.start()
+        if sys.platform == "darwin":
+            try:
+                # Watch the worker so Stop, crashes and forced termination release the assertion.
+                subprocess.Popen(
+                    ["/usr/bin/caffeinate", "-di", "-w", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as error:
+                print(f"Failed to start macro keep-awake process: {error}")
         return proc
 
     def showRunState(state):
