@@ -91,6 +91,7 @@ def runApp(macroTarget):
     planterCommandQueue = manager.Queue()
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
+    gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
     standbyState.active = False
@@ -99,6 +100,8 @@ def runApp(macroTarget):
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.remoteStatus = status
+    gui.remotePresence = presence
 
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
@@ -483,6 +486,12 @@ def runApp(macroTarget):
             elif action == "enable":
                 if run.value in (2, 4, 6):
                     startStreamIfNeeded(settings)
+            elif action == "rotate":
+                # A new quick tunnel gets a new address, which retires the old viewing link.
+                if stream.videoActive:
+                    stream.stopVideo()
+                    if run.value in (2, 4, 6):
+                        startStreamIfNeeded(settings)
             elif action == "disable":
                 if stream.videoActive:
                     stream.stopVideo()
