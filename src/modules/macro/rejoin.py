@@ -424,7 +424,7 @@ class RejoinMixin:
                     if self.skipServer is not None:
                         self.skipServer.value = 0
                     invalidServerLinks.add(psLink)
-                    self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open this place; trying the next server.", "orange")
+                    self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open the Hive Hub. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
                     continue
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
