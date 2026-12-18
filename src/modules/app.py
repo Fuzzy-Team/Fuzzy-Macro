@@ -90,6 +90,7 @@ def runApp(macroTarget):
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
     streamControlQueue = manager.Queue()
+    gui.remoteStreamControl = streamControlQueue
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
     standbyState.active = False
