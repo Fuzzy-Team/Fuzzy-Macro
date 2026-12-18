@@ -4,6 +4,7 @@ import mss
 import json
 import threading
 import subprocess
+import tempfile
 import time
 import re
 import os
@@ -792,9 +793,26 @@ class cloudflaredStream:
         kind is "parse" for cloudflared's transient quick Tunnel ID parse error,
         "exit" when the process ended without publishing a URL.
         """
+        # Give the quick tunnel an empty config of its own. Without --config,
+        # cloudflared reads ~/.cloudflared/config.yml or the system config, whose
+        # ingress rules can answer this tunnel with their own 404 or service.
+        configFd, configPath = tempfile.mkstemp(prefix="fuzzy-tunnel-", suffix=".yml")
+        try:
+            with os.fdopen(configFd, "w", encoding="utf-8") as configFile:
+                configFile.write("{}\n")
+            return self._runCloudflaredAttemptWithConfig(token, configPath)
+        finally:
+            try:
+                os.remove(configPath)
+            except OSError:
+                pass
+
+    def _runCloudflaredAttemptWithConfig(self, token, configPath):
+        """Run one attempt with its own empty config; the caller removes the file."""
         print("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
-            [self.cloudflaredPath, "tunnel", "--url", "http://localhost:8081"],
+            [self.cloudflaredPath, "tunnel", "--config", configPath,
+             "--url", "http://127.0.0.1:8081"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
