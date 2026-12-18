@@ -14,6 +14,8 @@ import sys
 import os
 import re
 import asyncio
+import contextvars
+import functools
 import json
 import ast
 import math
@@ -705,6 +707,12 @@ def _build_logger_embed(data):
     return embed
 
 
+async def _to_thread(func, *args):
+    """Run a blocking function in a worker thread, like asyncio.to_thread, which Python 3.9 added."""
+    ctx = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
+
+
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
@@ -838,7 +846,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not patternSync.enabled(settings):
             return
         try:
-            await asyncio.to_thread(patternSync.record, sync_message)
+            await _to_thread(patternSync.record, sync_message)
         except OSError as error:
             print(f"Could not save a pattern sync message: {error}")
             return
@@ -848,12 +856,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def coordinate_pattern_sync(field, arrival):
         settings = get_cached_settings()
         try:
-            go, check_in = await asyncio.to_thread(patternSync.coordinate, settings, field, arrival)
+            go, check_in = await _to_thread(patternSync.coordinate, settings, field, arrival)
         except OSError as error:
             print(f"Could not read the pattern sync wait: {error}")
             return
         if go:
-            await asyncio.to_thread(patternSync.post, settings, patternSync.go_message(field))
+            await _to_thread(patternSync.post, settings, patternSync.go_message(field))
         elif check_in is not None:
             # the go goes out at the timeout even if the other alts never arrive
             asyncio.get_running_loop().call_later(
