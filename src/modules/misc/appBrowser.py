@@ -7,7 +7,7 @@ import subprocess
 import sys
 from shutil import which
 
-# macOS bundle ids, in the order tried when the default browser isn't one of them
+# macOS bundle ids, with Chrome first and the default browser next if supported
 _MAC_BUNDLES = [
     "com.google.Chrome",
     "org.chromium.Chromium",
@@ -72,10 +72,13 @@ def command(browser, url):
 
 
 def find():
-    """The default browser if it is Chromium-based, otherwise the first installed one. None if there isn't one."""
+    """Chrome, then the default Chromium browser on macOS, then another installed browser. None if none is found."""
     if sys.platform == "darwin":
         default = _mac_default_bundle()
-        bundles = ([default] if default in _MAC_BUNDLES else []) + _MAC_BUNDLES
+        bundles = _MAC_BUNDLES.copy()
+        if default in bundles[1:]:
+            bundles.remove(default)
+            bundles.insert(1, default)
         candidates = (_mac_executable(b) for b in bundles)
     elif sys.platform.startswith("win"):
         candidates = (_windows_executable(e) for e in _WINDOWS_EXES)
