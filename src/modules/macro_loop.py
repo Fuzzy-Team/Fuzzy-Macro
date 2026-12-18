@@ -369,6 +369,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 "coconutCrab": "kill_coconut_crab",
                 "kingBeetle": "kill_king_beetle",
                 "tunnelBear": "kill_tunnel_bear",
+                "commandoChick": "kill_commando_chick",
                 "stumpSnail": "kill_stump_snail",
                 "stingerHunt": "stinger_hunt",
                 "shareJellyBeans": "use_jellybean",
@@ -1017,6 +1018,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif mob == "stump_snail" and macro.stumpSnailHeld():
                     continue
+                elif mob == "commando_chick":
+                    if macro.commandoChickReady():
+                        return True
                 elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                     return True
             elif task.startswith("collect_") and mode != "bug":
@@ -1301,6 +1305,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
                     continue
 
+                if mob == "commando_chick":
+                    if macro.commandoChickReady():
+                        runTask(macro.commandoChick)
+                        executedTasks.add(taskId)
+                    continue
+
                 if mob == "stump_snail":
                     if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
@@ -1521,6 +1531,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                     return False
                 
+                # Commando Chick respawns 30 minutes after a capture
+                if mob == "commando_chick":
+                    if macro.commandoChickReady():
+                        runTask(macro.commandoChick)
+                        executedTasks.add(taskId)
+                        return True
+                    return False
+
                 if mob == "stump_snail":
                     if macro.setdat["stump_snail"] and not macro.stumpSnailHeld() and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.stumpSnail)
