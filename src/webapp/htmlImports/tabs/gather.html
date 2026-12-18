@@ -328,6 +328,29 @@
           },
         ]
       );
+      parentElement.insertAdjacentHTML(
+        "beforeend",
+        `
+          <div class="poppins-medium standard-container gather-preview" style="display: block; padding-top: 1rem;">
+            <h2 id="field-preview">Field Preview</h2>
+            <p style="font-weight:500; font-size:1rem;">Where the sprinkler goes and the path one loop of the pattern walks, seen from the camera as you land. Drag the blue ring, or click the map and use the arrow keys, to change the sprinkler offset</p>
+            <div class="seperator"></div>
+            <canvas id="gather-preview-canvas" tabindex="0" role="img" aria-label="Field preview"></canvas>
+            <ul class="gather-preview-legend" aria-hidden="true">
+              <li><i class="path"></i>Pattern</li>
+              <li><i class="handle"></i>Gather start (drag)</li>
+              <li><i class="sprinkler"></i>Sprinkler</li>
+              <li><i class="start"></i>Start location</li>
+              <li><i class="area"></i>Furthest start locations (not the field edge)</li>
+            </ul>
+            <div class="gather-preview-footer">
+              <p id="gather-preview-summary" aria-live="polite"></p>
+              <button type="button" id="gather-preview-reset" class="import-export-button">Reset Offset</button>
+            </div>
+            <p id="gather-preview-note" class="gather-preview-note"></p>
+          </div>
+        `
+      );
 
       const fuzzyAIContainer = document.createElement("div");
       fuzzyAIContainer.id = "fuzzy-ai-gather-section";

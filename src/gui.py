@@ -752,6 +752,12 @@ def getQuestGatherDefaults(objective, settings):
 
 
 @eel.expose
+def getGatherPreview(field, fieldSetting):
+    from modules.gather_preview import buildPreview
+    return buildPreview(field, fieldSetting, settingsManager.loadAllSettings(), settingsManager.getPatternsDir())
+
+
+@eel.expose
 def getPatterns():
     pattern_metadata = {
         "fuzzy_ai_gather": {
