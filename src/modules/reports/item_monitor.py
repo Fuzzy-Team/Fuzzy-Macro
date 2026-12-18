@@ -7,7 +7,6 @@ accumulates hourly totals, and feeds Fuzzy's hourly/session reports.
 
 from __future__ import annotations
 
-import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,9 +23,6 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 HAYSTACK_W = 349
 HAYSTACK_H = 49
 QUICK_DETECTION_WINDOW_MS = 6000
-# An empty OCR read looks the same as a temporary backend failure, so the same crop is read
-# again after this long instead of caching the failure for the toast's whole life.
-OCR_RETRY_MS = 1000
 BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
 
 # Detection key → display name / category / report icon slug
@@ -54,8 +50,6 @@ ITEM_META = {
     "Tropical Drink": {"display": "Tropical Drink", "category": "Consumable", "icon": "tropical_drink"},
     "Bitterberry": {"display": "Bitterberry", "category": "Material", "icon": "bitterberry"},
     "Super Smoothie": {"display": "Super Smoothie", "category": "Consumable", "icon": "super_smoothie"},
-    # Counted from the "Defeated Mantis! (+5 Battle Points)" lines (see _read_battle_points). The game has no icon for it.
-    "Battle Points": {"display": "Battle Points", "category": "Currency"},
 }
 
 CATEGORY_ORDER = ("Currency", "Material", "Consumable")
@@ -72,44 +66,6 @@ def _scale_image(img: Image.Image, scale: int) -> Image.Image:
     return img.convert("RGBA").resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
 
 
-BATTLE_POINTS_RE = re.compile(r"\+\s*(\d[\d,]*)\s*Battle\s*Points?", re.IGNORECASE)  # "Point" when it is +1
-
-
-def _compact(text: str) -> str:
-    return "".join(ch for ch in text.lower() if ch.isalnum())
-
-
-# letters-only item name -> ITEM_META key
-ITEM_BY_NAME = {_compact(meta["display"]): key for key, meta in ITEM_META.items()}
-TOAST_RE = re.compile(r"\+\s*(\d[\d,]*)\s*([A-Za-z][A-Za-z \-]*)")
-
-
-def _item_key(name: str):
-    """ITEM_META key for a toast name. The live toast pluralizes: "Sunflower Seeds", "Blueberries", "Soft Waxes"."""
-    compact = _compact(name)
-    singulars = [compact]
-    if compact.endswith("ies"):
-        singulars.append(compact[:-3] + "y")
-    if compact.endswith("xes"):
-        singulars.append(compact[:-2])
-    if compact.endswith("s"):
-        singulars.append(compact[:-1])
-    return next((ITEM_BY_NAME[s] for s in singulars if s in ITEM_BY_NAME), None)
-
-
-def _toast_items(text: str):
-    """(ITEM_META key, amount) for each item toast in OCR text, in reading order. Battle Points are left out.
-    A toast's name has no end marker, so the lines read after it ("+15 Blueberries Defeated Mantis!")
-    are trimmed off the end one word at a time until an item name is left."""
-    found = []
-    for amount, name in TOAST_RE.findall(text):
-        words = name.split()
-        key = next((k for k in (_item_key(" ".join(words[:i])) for i in range(len(words), 0, -1)) if k), None)
-        if key and key != "Battle Points":
-            found.append((key, int(amount.replace(",", ""))))
-    return found
-
-
 class ItemMonitor:
     def __init__(self, robloxWindow):
         self.robloxWindow = robloxWindow
@@ -119,7 +75,6 @@ class ItemMonitor:
         self.session_item_timeline = {}  # elapsed session minute -> total amount this session
         self.last_detection_time = {}
         self.last_detected_value = {}
-        self.battle_point_lines = []  # (amount, last seen ms) of kill lines still on screen
         self.start_time = time.time()
         self.query_total = 0
         self.total_items_detected = 0
@@ -127,7 +82,6 @@ class ItemMonitor:
         self.item_templates = {}
         self.digit_templates = {}
         self.plus_template = None
-        self._last_ocr_banner = None  # (digest, (key, n) or None, ms) of the last banner read by the OCR fallback
         self._load_templates()
 
     def _scale(self) -> int:
@@ -270,59 +224,6 @@ class ItemMonitor:
             return 0
         return int("".join(str(found[x]) for x in sorted(found)))
 
-    def _read_toast_ocr(self, banner: Image.Image):
-        """Read a banner the templates missed. Returns (key, amount) or None.
-
-        Retina only: the 2x client never matches the shipped 1x templates. An identical crop
-        with a recognized item is not read again, but still refreshes the dedup time, so a
-        toast that fades after 6 s is counted once. An empty read is retried once a second
-        instead of cached for the toast's life, because a temporary OCR failure would
-        otherwise never recover while that toast is visible. Any pixel change re-reads it,
-        so a long-lived toast can cost one OCR call per poll while it changes. The 6 s dedup
-        in _record_detection keeps those re-reads from double counting.
-        """
-        if self._scale() != 2:
-            return None
-        digest = hash(banner.tobytes())
-        read = self._last_ocr_banner
-        if read is not None and read[0] == digest:
-            if read[1]:
-                # The same crop is still on screen: refresh its dedup time instead of reading
-                # it again, so a later fade cannot count the same toast twice.
-                return self._record_detection(*read[1])
-            if time.time() * 1000 - read[2] < OCR_RETRY_MS:
-                return None
-            # The last read of this crop came back empty, which is also what a temporary OCR
-            # failure looks like: read it again rather than lose the toast until it fades.
-        # imported here because the main process imports this module for reports and shouldn't load the OCR models
-        import modules.screen.ocr as ocr
-        text = " ".join(t for _box, (t, _conf) in ocr.ocrRead(banner.convert("RGB")))
-        self._last_ocr_banner = (digest, None, time.time() * 1000)
-        for key, n in _toast_items(text):  # Battle Points are counted from the whole feed
-            self._last_ocr_banner = (digest, (key, n), time.time() * 1000)
-            return self._record_detection(key, n)
-        return None
-
-    def _read_battle_points(self):
-        """Count the new "Defeated Mantis! (+5 Battle Points)" lines in the whole blue feed.
-        A kill pushes its line several rows up within a second, out of the toast crop, so the whole feed is read.
-        A line already seen in the last few seconds is still the same kill."""
-        import modules.screen.ocr as ocr
-        now = time.time() * 1000
-        old = [line for line in self.battle_point_lines if now - line[1] < QUICK_DETECTION_WINDOW_MS]
-        seen = []
-        win = self.robloxWindow
-        feed = (win.mx + win.mw * 3 // 4, win.my + win.mh // 3 * 2, win.mw // 4, win.mh // 3)  # bottom-right of the Roblox window
-        for amount in BATTLE_POINTS_RE.findall(ocr.readBlueText(feed)):
-            n = int(amount.replace(",", ""))
-            same = next((line for line in old if line[0] == n), None)
-            if same:
-                old.remove(same)
-            else:
-                self._record("Battle Points", n)
-            seen.append((n, now))
-        self.battle_point_lines = seen + old
-
     def _record_detection(self, key, n):
         """Dedup a toast still on screen, then record what it adds. Returns (key, amount)."""
         if n <= 0:
@@ -360,15 +261,12 @@ class ItemMonitor:
         haystack = self._create_haystack()
         self.query_total += 1
         if haystack is None or not self.item_templates:
-            self._last_ocr_banner = None  # no toast on screen, so the next one isn't a repeat
             return None
 
         banner = self._isolate_haystack(haystack)
         if banner is None:
-            self._last_ocr_banner = None
             return None
 
-        self._read_battle_points()  # only while the feed is showing, to skip the extra OCR the rest of the time
         matched_key = None
         matched_needle = None
         for key, needle in self.item_templates.items():
@@ -377,20 +275,13 @@ class ItemMonitor:
                 matched_needle = needle
                 break
 
-        if matched_key:
-            digits_img = self._isolate_digits(banner, matched_needle)
-            if digits_img is not None:
-                n = self._detect_digits(digits_img)
-                if n > 0:
-                    # The template path owns this toast, duplicates included: a deduped None
-                    # means stop, not that OCR should re-read the same banner. Dropping the
-                    # OCR digest here keeps the next toast from being skipped as a repeat.
-                    self._last_ocr_banner = None
-                    return self._record_detection(matched_key, n)
+        if not matched_key:
+            return None
 
-        # Only a banner the template path recorded nothing from reaches OCR: no match, no
-        # digit crop, or digits that read as 0. The 1x templates themselves stay untouched.
-        return self._read_toast_ocr(banner)
+        digits_img = self._isolate_digits(banner, matched_needle)
+        if digits_img is None:
+            return None
+        return self._record_detection(matched_key, self._detect_digits(digits_img))
 
     @staticmethod
     def sorted_items(collected_items, exclude=("Honey",)):
@@ -416,7 +307,7 @@ class ItemMonitor:
         return result
 
     @staticmethod
-    def top_items(collected_items, limit=3, exclude=("Honey", "Treat", "Battle Points")):
+    def top_items(collected_items, limit=3, exclude=("Honey", "Treat")):
         items = [
             {
                 "key": k,
