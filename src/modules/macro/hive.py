@@ -122,18 +122,24 @@ class HiveMixin:
                     self.isBalloonEveryDue() or \
                     (conv_setting != "never" and forced_convert_balloon is True)
         
+            startBlessing = None
             if conv_setting == "balloon_blessing":
                 convertBalloon = self.hasRespawned(
                     "convert_balloon", int(self.setdat.get("convert_balloon_always_after", 50)) * 60
                 )
                 if not convertBalloon:
-                    blessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                    blessing = startBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                     try:
                         blessingVal = float(blessing)
                         convertBalloon = blessingVal > 0 and blessingVal >= float(self.setdat.get("convert_balloon_min_blessing", 0))
                     except (TypeError, ValueError):
                         # An unreadable stack leaves conversion to the timer.
                         convertBalloon = False
+
+            # The stack is read before the convert starts too: the read once the backpack is empty
+            # can come after the balloon has used it up, and then reads 0.
+            if convertBalloon and startBlessing is None:
+                startBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
 
             convertedBackpack = False
             backpackEmptySince = None
@@ -260,6 +266,11 @@ class HiveMixin:
                                     startReadings.append(honey)
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                            try:
+                                if float(startBlessing) > float(balloonBlessing):
+                                    balloonBlessing = startBlessing
+                            except (TypeError, ValueError):
+                                pass
                             self.logger.webhook("", "Converting Balloon", "light blue")
 
                 # Check for conversion timeout
@@ -347,7 +358,11 @@ class HiveMixin:
                 # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
                 if balloonStartHoney and endHoney >= balloonStartHoney:
                     balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
-                if balloonBlessing not in (None, "", "0"):
+                try:
+                    hasBlessing = float(balloonBlessing) > 0
+                except (TypeError, ValueError):
+                    hasBlessing = False
+                if hasBlessing:
                     balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
             self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
             wait = self.setdat["convert_wait"]

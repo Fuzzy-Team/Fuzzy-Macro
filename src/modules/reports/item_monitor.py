@@ -97,6 +97,19 @@ def _item_key(name: str):
     return next((ITEM_BY_NAME[s] for s in singulars if s in ITEM_BY_NAME), None)
 
 
+def _toast_items(text: str):
+    """(ITEM_META key, amount) for each item toast in OCR text, in reading order. Battle Points are left out.
+    A toast's name has no end marker, so the lines read after it ("+15 Blueberries Defeated Mantis!")
+    are trimmed off the end one word at a time until an item name is left."""
+    found = []
+    for amount, name in TOAST_RE.findall(text):
+        words = name.split()
+        key = next((k for k in (_item_key(" ".join(words[:i])) for i in range(len(words), 0, -1)) if k), None)
+        if key and key != "Battle Points":
+            found.append((key, int(amount.replace(",", ""))))
+    return found
+
+
 class ItemMonitor:
     def __init__(self, robloxWindow):
         self.robloxWindow = robloxWindow
@@ -285,12 +298,9 @@ class ItemMonitor:
         import modules.screen.ocr as ocr
         text = " ".join(t for _box, (t, _conf) in ocr.ocrRead(banner.convert("RGB")))
         self._last_ocr_banner = (digest, None, time.time() * 1000)
-        for amount, name in TOAST_RE.findall(text):
-            key = _item_key(name)
-            if key and key != "Battle Points":  # Battle Points are counted from the whole feed
-                n = int(amount.replace(",", ""))
-                self._last_ocr_banner = (digest, (key, n), time.time() * 1000)
-                return self._record_detection(key, n)
+        for key, n in _toast_items(text):  # Battle Points are counted from the whole feed
+            self._last_ocr_banner = (digest, (key, n), time.time() * 1000)
+            return self._record_detection(key, n)
         return None
 
     def _read_battle_points(self):
