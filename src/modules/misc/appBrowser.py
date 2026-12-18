@@ -45,7 +45,9 @@ def _mac_executable(bundle_id):
     version = lambda s: tuple(int(part) for part in s.split(".")[:2] if part.isdigit())
     if version(platform.mac_ver()[0]) < version(info.get("LSMinimumSystemVersion", "0")):
         return None
-    return os.path.join(app, "Contents", "MacOS", info["CFBundleExecutable"])
+    # Leftover app folders turn up in Spotlight too, so only count one whose executable can run
+    executable = os.path.join(app, "Contents", "MacOS", info["CFBundleExecutable"])
+    return executable if os.access(executable, os.X_OK) else None
 
 
 def _windows_executable(exe):
