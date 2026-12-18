@@ -287,7 +287,12 @@ class HourlyReportDrawer(CardLayoutMixin):
     def _hourlyBuffValue(self, key, hourlyBuffList, buffQuantity, uptimeBuffsValues):
         idx = hourlyBuffList.index(key) if key in hourlyBuffList else -1
         value = buffQuantity[idx] if 0 <= idx < len(buffQuantity) else 0
-        return value or self._currentBuffValue(uptimeBuffsValues, key)
+        # The detector returns the stack as text, and "0" (buff not found) is truthy as text.
+        try:
+            found = float(value) > 0
+        except (TypeError, ValueError):
+            found = False
+        return value if found else self._currentBuffValue(uptimeBuffsValues, key)
 
     def _nectarLevels(self, nectarQuantity):
         return [int(nectarQuantity[i] if i < len(nectarQuantity) and nectarQuantity[i] else 0) for i in self.nectarOrder]

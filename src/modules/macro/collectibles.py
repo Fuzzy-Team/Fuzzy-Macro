@@ -331,6 +331,9 @@ class CollectiblesMixin:
             self.placeSprinkler()
             if is_stopped():
                 return False
+            # Clicks and holds land where the cursor is. Put it back in the game first: on the
+            # virtual display it can be on the real screen, and a held click there never reaches Roblox.
+            self.moveMouseToDefault()
             mouse.click()
             time.sleep(1)
             self.keyboard.walk("s",1.5)
@@ -383,7 +386,9 @@ class CollectiblesMixin:
                         self.reset(convert=False)
                         return False
                     if wasPaused:
-                        # a pause was waited out: hold left click again once the checks above pass
+                        # a pause was waited out: hold left click again once the checks above pass.
+                        # The cursor may have been moved while paused, so put it back in the game first.
+                        self.moveMouseToDefault()
                         mouse.mouseDown()
                     time.sleep(0.25)
             finally:

@@ -139,7 +139,6 @@ class HiveMixin:
             backpackEmptySince = None
             timedOut = False
             balloonStartHoney = 0
-            balloonBlessing = "0"
             inactiveHoneyChecks = 0
 
             if self.enableNightDetection:
@@ -259,7 +258,6 @@ class HiveMixin:
                                 if honey and honey >= honeyAtConvertStart:
                                     startReadings.append(honey)
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
-                            balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                             self.logger.webhook("", "Converting Balloon", "light blue")
 
                 # Check for conversion timeout
@@ -347,7 +345,13 @@ class HiveMixin:
                 # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
                 if balloonStartHoney and endHoney >= balloonStartHoney:
                     balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
-                if balloonBlessing not in (None, "", "0"):
+                # The buff bar keeps the Balloon Blessing the balloon converted with.
+                balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                try:
+                    hasBlessing = float(balloonBlessing) > 0
+                except (TypeError, ValueError):
+                    hasBlessing = False
+                if hasBlessing:
                     balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
             self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
             wait = self.setdat["convert_wait"]

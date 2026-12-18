@@ -43,7 +43,7 @@ BUFF_RENDER_CONFIG = {
     "balloon_aura":  ("stackable", 10,  (50,  80,  200), "balloon_aura_buff"),
     "inspire":       ("stackable", 10,  (195, 191, 18),  "inspire_buff"),
     "reindeerfetch": ("stackable", 10,  (204, 44,  44),  "reindeerfetch_buff"),
-    "wealth_clock":  ("stackable", 10,  (255, 215, 0),   "wealth_clock_buff"),
+    "wealth_clock":  ("stackable", 5,   (255, 215, 0),   "wealth_clock_buff"),
     "tide_blessing": ("stackable", 1.2, (91,  211, 255), "tide_blessing_buff"),
     "mondo":         ("stackable", 10,  (128, 255, 0),   "mondo_buff"),
     "blessing":      ("stackable", 100, (204, 68,  255), "blessing_buff"),
@@ -98,6 +98,10 @@ HOURLY_BUFF_OCR_MAX_VALUES = {
     "bloat": 6,
     "tide_blessing": 1.2,
 }
+
+
+# Uptime rows found by their buff bar icon instead of a colour.
+ICON_UPTIME_BUFFS = ("mondo", "wealth_clock")
 
 
 # Grayscale matching ignores contrast, so at 1x a faded copy of the Tabby icon and dark blobs on a bright
