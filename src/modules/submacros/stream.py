@@ -315,6 +315,8 @@ class cloudflaredStream:
                 break
         else:
             self.cloudflaredPath = None
+        # A URL file left by a crash or force-kill must not be served by Discord.
+        self._clearStreamURLFile()
 
     @property
     def videoActive(self):
