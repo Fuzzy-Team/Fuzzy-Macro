@@ -387,6 +387,8 @@ class RejoinMixin:
             attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
         firstPublicAttempt = privateAttemptBudget
         invalidServerLinks = set()
+        shareLinkSkipped = False
+        privateLinkTried = False
         launchedAttempts = 0
         privateLaunchedAttempts = 0
         for i, (serverKey, psLink) in enumerate(attempts):
@@ -404,7 +406,7 @@ class RejoinMixin:
                 privateLaunchedAttempts += 1
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
                 self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
-            elif privateServerLinks and i == firstPublicAttempt:
+            elif privateServerLinks and i == firstPublicAttempt and (privateLinkTried or not shareLinkSkipped):
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
             
             # A Roblox deeplink can teleport an already-running client and
@@ -424,8 +426,10 @@ class RejoinMixin:
                     if self.skipServer is not None:
                         self.skipServer.value = 0
                     invalidServerLinks.add(psLink)
+                    shareLinkSkipped = True
                     self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open the Hive Hub. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
                     continue
+                privateLinkTried = True
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
             if is_stopped():
