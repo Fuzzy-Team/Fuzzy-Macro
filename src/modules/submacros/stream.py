@@ -873,8 +873,7 @@ class cloudflaredStream:
                             or self.cfProc is not proc or self.publicURL):
                         continue
                     self.publicURL = url
-                    streamURL = self.streamURL
-                    self._writeStreamURLFile(streamURL)
+                    streamURL = self._syncStreamURLFile()
                 publishedURL = url
                 print("Cloudflare URL:", streamURL)
         finally:
@@ -966,6 +965,19 @@ class cloudflaredStream:
         self._clearStreamURLFile()
         return proc
 
+    def _syncStreamURLFile(self):
+        """Write the current link: a video link only while video is on, else the report link.
+
+        The caller holds _cfLock so a stop or start cannot change the link between
+        the check and the write.
+        """
+        if not self.publicURL:
+            self._clearStreamURLFile()
+            return None
+        url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
+        self._writeStreamURLFile(url)
+        return url
+
     def _writeStreamURLFile(self, url):
         try:
             stream_url_file = os.path.join(os.path.dirname(__file__), '..', '..', 'stream_url.txt')
@@ -995,6 +1007,7 @@ class cloudflaredStream:
                 # A report tunnel is already up: share the screen on the same URL.
                 self.videoEnabled = True
                 self.restart_count = 0
+                self._syncStreamURLFile()
                 return self._launch
             self.videoEnabled = video
             # This start replaces the previous launch's claim on the stream, so a
@@ -1067,14 +1080,20 @@ class cloudflaredStream:
 
     def stopVideo(self):
         """Stop sharing the screen; a report tunnel that is still wanted stays up."""
-        if not self.streaming or time.monotonic() >= self.reportUntil:
+        with self._cfLock:
+            if not self.streaming or time.monotonic() >= self.reportUntil:
+                shouldStop = True
+            else:
+                if not self.videoEnabled:
+                    return
+                shouldStop = False
+                self.videoEnabled = False
+                # Links shared for the video stop working; the report link is unaffected.
+                self.videoKey = secrets.token_urlsafe(16)
+                self._syncStreamURLFile()
+        if shouldStop:
             self.stop()
             return
-        if not self.videoEnabled:
-            return
-        self.videoEnabled = False
-        # Links shared for the video stop working; the report link is unaffected.
-        self.videoKey = secrets.token_urlsafe(16)
         with self.frame_condition:
             self.frame_condition.notify_all()
         thread = self.capture_thread
