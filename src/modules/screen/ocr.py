@@ -2,9 +2,12 @@ from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, han
 from modules.screen.screenshot import mssScreenshot, mw, mh
 import numpy as np
 import platform
+import sys  # TIMING: temporary
 import threading
 import time
 
+_timingLock = threading.Lock()  # TIMING: temporary
+_timingInFlight = 0  # TIMING: temporary
 ocrLib = None
 ocrmac = None
 easyocrReader = None
@@ -320,13 +323,33 @@ def lockedOcrMac(img):
 
 def ocrFunc(img):
     """Read text with whichever engine this Mac supports, loading it on first use."""
+    global _timingInFlight  # TIMING: temporary
     st = time.time()  # TIMING: temporary
     loadOcrEngine()
     loaded = time.time()  # TIMING: temporary
     if loaded - st > 0.1:  # TIMING: temporary
         print(f"[timing] text engine load took {loaded - st:.1f}s")  # TIMING: temporary
-    out = _ocrDispatch(img)
+    with _timingLock:  # TIMING: temporary
+        _timingInFlight += 1  # TIMING: temporary
+        overlapping = _timingInFlight - 1  # TIMING: temporary
+    try:  # TIMING: temporary
+        out = _ocrDispatch(img)
+    finally:  # TIMING: temporary
+        with _timingLock:  # TIMING: temporary
+            _timingInFlight -= 1  # TIMING: temporary
     took = time.time() - loaded  # TIMING: temporary
     if took > 0.1:  # TIMING: temporary
-        print(f"[timing] text read took {took:.1f}s")  # TIMING: temporary
+        try:  # TIMING: temporary
+            size = "x".join(str(n) for n in (img.shape[1::-1] if isinstance(img, np.ndarray) else img.size))  # TIMING: temporary
+        except Exception:  # TIMING: temporary
+            size = "?"  # TIMING: temporary
+        names = []  # TIMING: temporary
+        for depth in (2, 3, 4):  # TIMING: temporary
+            try:  # TIMING: temporary
+                frame = sys._getframe(depth)  # TIMING: temporary
+                names.append(f"{frame.f_code.co_name}:{frame.f_lineno}")  # TIMING: temporary
+            except ValueError:  # TIMING: temporary
+                break  # TIMING: temporary
+        callers = " < ".join(names)  # TIMING: temporary
+        print(f"[timing] text read took {took:.1f}s, started {time.strftime('%H:%M:%S', time.localtime(loaded))}, image {size}, thread {threading.current_thread().name}, other reads running {overlapping}, from {callers}")  # TIMING: temporary
     return out
