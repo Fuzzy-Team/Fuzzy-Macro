@@ -443,6 +443,8 @@ class InventoryMixin:
             #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
             merged = self._mergeOCRBoxesByRow(boxes)
             def inMergedRow(bbox):
+                if len(bbox) < 4:
+                    return False
                 cy = sum(point[1] for point in bbox) / len(bbox)
                 return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
             boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
