@@ -43,6 +43,18 @@ def killProcess(proc):
     except PermissionError:
         print(f"Process {proc.pid} did not exit after terminate")
 
+def isRobloxPlayerRunningMac():
+    """True while the Roblox player app runs on macOS; Roblox Studio and Roblox's menu bar helper do not match."""
+    try:
+        listing = subprocess.run(["ps", "-Axo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True  # keep the old "still open" answer when the process list cannot be read
+    for line in listing.splitlines():
+        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
+            return True
+    return False
+
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -1133,7 +1145,7 @@ def runApp(macroTarget):
             # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
             # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
             if sys.platform in ("win32", "darwin"):
-                if appManager.hasRobloxWindow() if sys.platform == "win32" else appManager.isAppOpen("roblox"):
+                if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
                 elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
                     robloxWindowMisses += 1
