@@ -439,7 +439,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         pending_action = int(skipTask.value)
         if pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
-        
+        print(f"[timing] task starting: {getattr(func, '__name__', None)} {args[:1]}")  # TIMING: temporary
+
         questWatchContext = None
         taskWatchKey = watchedTaskKey()
         if taskWatchKey and taskWatchKey in macro.completedQuestWatchTasks:
@@ -457,7 +458,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         armed = True
         try:
             if taskWatchKey:
+                print(f"[timing] quest watch starting for {taskWatchKey}")  # TIMING: temporary
                 questWatchContext = macro.startQuestTaskWatch(taskWatchKey)
+                print(f"[timing] quest watch finished for {taskWatchKey}")  # TIMING: temporary
                 if questWatchContext and questWatchContext.get("skip_task"):
                     # The watch just re-read the quest, so no cached read is still fresh.
                     freshQuestReads.clear()

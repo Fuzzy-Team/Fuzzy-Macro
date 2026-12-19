@@ -322,8 +322,11 @@ def ocrFunc(img):
     """Read text with whichever engine this Mac supports, loading it on first use."""
     st = time.time()  # TIMING: temporary
     loadOcrEngine()
+    loaded = time.time()  # TIMING: temporary
+    if loaded - st > 0.1:  # TIMING: temporary
+        print(f"[timing] text engine load took {loaded - st:.1f}s")  # TIMING: temporary
     out = _ocrDispatch(img)
-    took = time.time() - st  # TIMING: temporary
-    if took > 0.5:  # TIMING: temporary
+    took = time.time() - loaded  # TIMING: temporary
+    if took > 0.1:  # TIMING: temporary
         print(f"[timing] text read took {took:.1f}s")  # TIMING: temporary
     return out

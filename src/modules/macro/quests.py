@@ -526,6 +526,8 @@ class QuestMixin:
         )
 
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
+        findStart = time.time()  # TIMING: temporary
+        print(f"[timing] findQuest starting for {questGiver}")  # TIMING: temporary
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -1034,6 +1036,7 @@ class QuestMixin:
         except Exception:
             pass
         listEnd = ListEnd()
+        print(f"[timing] findQuest ready to read titles at {time.time()-findStart:.1f}s")  # TIMING: temporary
         screenSource = questScreens if questScreens is not None else range(150)
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
@@ -1041,6 +1044,7 @@ class QuestMixin:
             screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow.mh, mode="RGBA")
 
             ocrMatch = ocrQuestTitleFromScreen(screen)
+            print(f"[timing] findQuest title read {i} done at {time.time()-findStart:.1f}s")  # TIMING: temporary
             if ocrMatch:
                 _score, questTitleRaw, questTitleYPos = ocrMatch
                 if ":" in questTitleRaw:
