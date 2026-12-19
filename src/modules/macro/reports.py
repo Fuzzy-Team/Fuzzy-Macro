@@ -121,6 +121,9 @@ class ReportMixin:
                         except Exception:
                             self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
 
+                    from modules.reports.interactive import archiveHour
+                    archiveHour(self.hourlyReport, self.setdat)
+
                     #add to history
                     try:
                         history = settingsManager.loadUserLiteral("hourly_report_history.txt")
@@ -140,9 +143,6 @@ class ReportMixin:
                     history.insert(0,historyObj)
 
                     settingsManager.saveUserLiteral("hourly_report_history.txt", history)
-
-                    from modules.reports.interactive import archiveHour
-                    archiveHour(self.hourlyReport, self.setdat)
                 finally:
                     #reset stats even if the report failed, so this hour's data is not carried forward
                     self.hourlyReport.resetHourlyStats()
