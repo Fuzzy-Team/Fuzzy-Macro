@@ -592,7 +592,7 @@ class HotbarBuffRunner:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
                     for _ in range(2):
-                        if self._stop_event.is_set():
+                        if self._stop_event.is_set() or self._paused_at is not None:
                             break
                         keyboardModule.keyboard.pagPress(str(slot))
                         if self._stop_event.wait(0.4):
@@ -601,7 +601,7 @@ class HotbarBuffRunner:
                     # reload under the lock so a pause that was resumed meanwhile keeps its shift
                     with self._lock:
                         timings = self._load_timings()
-                        timings[slot] = time.time()
+                        timings[slot] = self._paused_at if self._paused_at is not None else time.time()
                         self._save_timings(timings)
                     used_slot = slot
                     self._update_status(
