@@ -477,27 +477,36 @@ class QuestMixin:
                 screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2GRAY)
             return screen
 
+        scanStart = time.time()  # TIMING: temporary
+        print("[timing] quest scan starting")  # TIMING: temporary
         self.toggleInventory("close")
+        print(f"[timing] quest scan: inventory closed at {time.time()-scanStart:.1f}s")  # TIMING: temporary
         if is_stopped():
             return []
         self.toggleQuest()
+        print(f"[timing] quest scan: menu opened at {time.time()-scanStart:.1f}s")  # TIMING: temporary
 
         listEnd = ListEnd()
+        topScrolls = 0  # TIMING: temporary
         for _ in range(200):
             if is_stopped():
                 break
+            topScrolls += 1  # TIMING: temporary
             mouse.scroll(100)
             sleep(0.08)
             listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA"))
             if listEnd.ended:
                 break
+        print(f"[timing] quest scan: scrolled to top in {topScrolls} steps at {time.time()-scanStart:.1f}s")  # TIMING: temporary
 
         sleep(0.4)
         screens = []
         listEnd = ListEnd()
+        downScrolls = 0  # TIMING: temporary
         for _ in range(maxScreens):
             if is_stopped():
                 break
+            downScrolls += 1  # TIMING: temporary
             screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
             if listEnd.moved(screen):
                 screens.append(screen)
@@ -505,6 +514,7 @@ class QuestMixin:
                 break
             mouse.scroll(-1, True)
             time.sleep(0.06)
+        print(f"[timing] quest scan: {len(screens)} screens kept from {downScrolls} steps at {time.time()-scanStart:.1f}s")  # TIMING: temporary
 
         if is_stopped():
             return screens
@@ -513,6 +523,7 @@ class QuestMixin:
         else:
             self.toggleQuest()
         self.moveMouseToDefault()
+        print(f"[timing] quest scan finished at {time.time()-scanStart:.1f}s")  # TIMING: temporary
         return screens
 
     def captureQuestWatchScreen(self):

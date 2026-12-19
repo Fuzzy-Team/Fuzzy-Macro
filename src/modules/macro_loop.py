@@ -1329,12 +1329,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         # Discover support tasks without claiming quests out of priority order.
         if not taskTypeMode:
+            print("[timing] quest discovery starting")  # TIMING: temporary
             for giver in quest_giver_order(macro.setdat):
                 if canClaimTimedBearQuest(giver):
+                    print(f"[timing] quest discovery: reading {giver}")  # TIMING: temporary
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
+                    print(f"[timing] quest discovery: read {giver}")  # TIMING: temporary
                     for task in requiredTasks:
                         macro.setdat[task] = True
+            print("[timing] quest discovery: starting interrupt mobs check")  # TIMING: temporary
             runReadyQuestInterruptMobs()
+            print("[timing] quest discovery done")  # TIMING: temporary
 
         # Helper function for manual planters
         def goToNextCycle(cycle, slot):
