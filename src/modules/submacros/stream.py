@@ -59,6 +59,8 @@ class cloudflaredStream:
         self.reportUntil = 0.0
         self.serverThread = None
         self.publicURL = None
+        # Set when the last stream_url.txt write failed, so a later enable retries it.
+        self.url_file_dirty = False
         # The screen stream needs this key (in its link, then a cookie); the report
         # does not, so a report link cannot open the video. It changes whenever the
         # tunnel is retired or the video is stopped.
@@ -977,7 +979,7 @@ class cloudflaredStream:
             self._clearStreamURLFile()
             return None
         url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
-        self._writeStreamURLFile(url)
+        self.url_file_dirty = not self._writeStreamURLFile(url)
         return url
 
     def _writeStreamURLFile(self, url):
@@ -987,6 +989,8 @@ class cloudflaredStream:
                 f.write(url)
         except OSError as e:
             print(f"Failed to write stream URL to file: {e}")
+            return False
+        return True
 
     def _clearStreamURLFile(self):
         try:
@@ -995,6 +999,12 @@ class cloudflaredStream:
                 os.remove(stream_url_file)
         except Exception as e:
             print(f"Failed to remove stream URL file: {e}")
+
+    def retryStreamURLSync(self):
+        """Retry a failed URL file write so the next enable repairs the served link."""
+        with self._cfLock:
+            if self.url_file_dirty:
+                self._syncStreamURLFile()
 
     def start(self, resolution=1.0, video=True):
         """Start the server and a tunnel; returns this start's _TunnelLaunch.
