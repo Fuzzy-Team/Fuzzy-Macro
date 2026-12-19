@@ -320,5 +320,10 @@ def lockedOcrMac(img):
 
 def ocrFunc(img):
     """Read text with whichever engine this Mac supports, loading it on first use."""
+    st = time.time()  # TIMING: temporary
     loadOcrEngine()
-    return _ocrDispatch(img)
+    out = _ocrDispatch(img)
+    took = time.time() - st  # TIMING: temporary
+    if took > 0.5:  # TIMING: temporary
+        print(f"[timing] text read took {took:.1f}s")  # TIMING: temporary
+    return out

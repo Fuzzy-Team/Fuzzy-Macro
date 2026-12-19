@@ -373,7 +373,9 @@ class HiveMixin:
 
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):
+        resetStart = time.time()  # TIMING: temporary
         def _finish_reset(result):
+            print(f"[timing] reset returned after {time.time()-resetStart:.1f}s")  # TIMING: temporary
             self.canDetectNight = True
             self.clear_task_status()
             return result
@@ -510,12 +512,15 @@ class HiveMixin:
             if is_stopped():
                 return _finish_reset(False)
 
+            print(f"[timing] reset: respawn wait done at {time.time()-resetStart:.1f}s")  # TIMING: temporary
             self.robloxWindow.setRobloxWindowBounds()
+            print(f"[timing] reset: window bounds set at {time.time()-resetStart:.1f}s")  # TIMING: temporary
 
             self.canDetectNight = True
             self.location = "spawn"
             #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
+            print(f"[timing] reset: hive facing checked at {time.time()-resetStart:.1f}s (at hive: {atHive})")  # TIMING: temporary
 
             self.keyboard.releaseMovement()
             if is_stopped():
@@ -524,6 +529,7 @@ class HiveMixin:
                 if is_stopped():
                     return _finish_reset(False)
                 self.keyboard.press("o")
+            print(f"[timing] reset: zoom out presses done at {time.time()-resetStart:.1f}s")  # TIMING: temporary
             if atHive:
                 self.cannonFromHive = True
                 result = True

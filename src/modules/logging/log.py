@@ -597,6 +597,7 @@ class log:
 
         print(f"[{time}] {title} {desc}")
 
+        timingStart = timeModule.time()  # TIMING: temporary
         webhookImgPath = self._capture_image(ss, imagePath)
         temporaryImage = bool(webhookImgPath and webhookImgPath != imagePath)
         try:
@@ -604,6 +605,9 @@ class log:
         finally:
             if temporaryImage:
                 self._cleanup_temp_image(webhookImgPath)
+            took = timeModule.time() - timingStart  # TIMING: temporary
+            if took > 0.3:  # TIMING: temporary
+                print(f"[timing] message took {took:.1f}s to queue: {title} {desc}")  # TIMING: temporary
 
     def hourlyReport(self, title, desc, color, time_format=None, fields=None):
         self._deliver(title, desc, color, "hourlyReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
