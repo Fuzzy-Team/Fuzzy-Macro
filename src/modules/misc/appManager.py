@@ -140,7 +140,9 @@ def closeApp(app):
         if (runningApp.localizedName() or "").casefold() == app.casefold()
     ]
     try:
-        subprocess.call(["pkill", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        # -x anchors the name; the pattern matches Roblox's player and helpers but not RobloxStudio.
+        killArgs = ["pkill", "-x", "Roblox([^S].*)?"] if app.casefold() == "roblox" else ["pkill", app]
+        subprocess.call(killArgs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except Exception:
         pass
     try:
