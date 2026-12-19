@@ -20,7 +20,7 @@ import json
 import ast
 import math
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
@@ -210,6 +210,11 @@ def clear_settings_cache():
     global _settings_cache, _cache_timestamp
     _settings_cache = {}
     _cache_timestamp = 0
+
+
+def _has_video_stream_key(stream_url):
+    """True only when a stream URL carries the key that opens the screen stream."""
+    return bool(stream_url and parse_qs(urlsplit(stream_url).query).get("k"))
 
 
 TAD_ALT_SYNC_HELP_TEXT = (
@@ -3283,7 +3288,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if os.path.exists(stream_url_file):
                 with open(stream_url_file, 'r') as f:
                     stream_url = f.read().strip()
-                if stream_url:
+                if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
                     await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
@@ -3344,8 +3349,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     with open(stream_url_file, "r") as f:
                         stream_url = f.read().strip()
 
-                if stream_url:
+                if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"✅ Stream is enabled and active:\n{stream_url}", ephemeral=True)
+                elif stream_url:
+                    await interaction.response.send_message("⏹️ Stream video is off. The interactive report is active.", ephemeral=True)
                 elif currently_enabled:
                     await interaction.response.send_message("✅ Stream is enabled, but no active URL is available yet.")
                 else:

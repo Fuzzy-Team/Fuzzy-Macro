@@ -59,6 +59,8 @@ class cloudflaredStream:
         self.reportUntil = 0.0
         self.serverThread = None
         self.publicURL = None
+        # Set when the last stream_url.txt write failed, so a later enable retries it.
+        self.url_file_dirty = False
         # The screen stream needs this key (in its link, then a cookie); the report
         # does not, so a report link cannot open the video. It changes whenever the
         # tunnel is retired or the video is stopped.
@@ -315,6 +317,8 @@ class cloudflaredStream:
                 break
         else:
             self.cloudflaredPath = None
+        # A URL file left by a crash or force-kill must not be served by Discord.
+        self._clearStreamURLFile()
 
     @property
     def videoActive(self):
@@ -873,8 +877,7 @@ class cloudflaredStream:
                             or self.cfProc is not proc or self.publicURL):
                         continue
                     self.publicURL = url
-                    streamURL = self.streamURL
-                    self._writeStreamURLFile(streamURL)
+                    streamURL = self._syncStreamURLFile()
                 publishedURL = url
                 print("Cloudflare URL:", streamURL)
         finally:
@@ -966,6 +969,19 @@ class cloudflaredStream:
         self._clearStreamURLFile()
         return proc
 
+    def _syncStreamURLFile(self):
+        """Write the current link: a video link only while video is on, else the report link.
+
+        The caller holds _cfLock so a stop or start cannot change the link between
+        the check and the write.
+        """
+        if not self.publicURL:
+            self._clearStreamURLFile()
+            return None
+        url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
+        self.url_file_dirty = not self._writeStreamURLFile(url)
+        return url
+
     def _writeStreamURLFile(self, url):
         try:
             stream_url_file = os.path.join(os.path.dirname(__file__), '..', '..', 'stream_url.txt')
@@ -973,6 +989,8 @@ class cloudflaredStream:
                 f.write(url)
         except OSError as e:
             print(f"Failed to write stream URL to file: {e}")
+            return False
+        return True
 
     def _clearStreamURLFile(self):
         try:
@@ -981,6 +999,12 @@ class cloudflaredStream:
                 os.remove(stream_url_file)
         except Exception as e:
             print(f"Failed to remove stream URL file: {e}")
+
+    def retryStreamURLSync(self):
+        """Retry a failed URL file write so the next enable repairs the served link."""
+        with self._cfLock:
+            if self.url_file_dirty:
+                self._syncStreamURLFile()
 
     def start(self, resolution=1.0, video=True):
         """Start the server and a tunnel; returns this start's _TunnelLaunch.
@@ -995,6 +1019,7 @@ class cloudflaredStream:
                 # A report tunnel is already up: share the screen on the same URL.
                 self.videoEnabled = True
                 self.restart_count = 0
+                self._syncStreamURLFile()
                 return self._launch
             self.videoEnabled = video
             # This start replaces the previous launch's claim on the stream, so a
@@ -1067,14 +1092,20 @@ class cloudflaredStream:
 
     def stopVideo(self):
         """Stop sharing the screen; a report tunnel that is still wanted stays up."""
-        if not self.streaming or time.monotonic() >= self.reportUntil:
+        with self._cfLock:
+            if not self.streaming or time.monotonic() >= self.reportUntil:
+                shouldStop = True
+            else:
+                if not self.videoEnabled:
+                    return
+                shouldStop = False
+                self.videoEnabled = False
+                # Links shared for the video stop working; the report link is unaffected.
+                self.videoKey = secrets.token_urlsafe(16)
+                self._syncStreamURLFile()
+        if shouldStop:
             self.stop()
             return
-        if not self.videoEnabled:
-            return
-        self.videoEnabled = False
-        # Links shared for the video stop working; the report link is unaffected.
-        self.videoKey = secrets.token_urlsafe(16)
         with self.frame_condition:
             self.frame_condition.notify_all()
         thread = self.capture_thread

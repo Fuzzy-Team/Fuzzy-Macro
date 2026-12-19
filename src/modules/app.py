@@ -387,6 +387,8 @@ def runApp(macroTarget):
         return max(0.0, hours)
 
     def startStreamIfNeeded(settings):
+        # Retry a failed URL file write before an already-active video skips the start.
+        stream.retryStreamURLSync()
         if stream.videoActive:
             return True
 
