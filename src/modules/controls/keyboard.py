@@ -11,6 +11,10 @@ from modules.controls.sleep import is_paused, is_stopped, wait_while_paused
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
+# Lower PyAutoGUI's default 0.1s pause; click/key helpers still sleep explicitly where needed.
+# 0.05 keeps UI navigation snappy without removing the settle delay Roblox often needs.
+pag.PAUSE = 0.05
+
 #pydirectinput sends scancodes, which Roblox on Windows reads (pyautogui only sends virtual keys)
 if sys.platform == "win32":
     import ctypes
@@ -167,17 +171,24 @@ class keyboard:
             for k in keys:
                 keyboard.keyUp(k, False)
 
+    _fn_release_at = 0.0
+
     @staticmethod
     #call the press function of the pag library
     def pagPress(k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         keys.press(k)
+
     @staticmethod
     def keyDown(k, pause = True):
         if virtual_display.active(): virtual_display.state(require_window=True)
-        #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
+        # Function can stick on macOS and open the dock / dictation. Releasing it on every
+        # keyDown doubles Quartz traffic during walks, so only pulse it about once a second.
         if sys.platform == "darwin":
-            keyboard.keyUp('fn', False)
+            now = time.monotonic()
+            if now - keyboard._fn_release_at >= 1.0:
+                keyboard._fn_release_at = now
+                keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
         keys.keyDown(k, _pause = pause)

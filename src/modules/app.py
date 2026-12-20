@@ -46,13 +46,23 @@ def killProcess(proc):
 def isRobloxPlayerRunningMac():
     """True while the Roblox player app runs on macOS; Roblox Studio and Roblox's menu bar helper do not match."""
     try:
-        listing = subprocess.run(["ps", "-Axo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return True  # keep the old "still open" answer when the process list cannot be read
-    for line in listing.splitlines():
-        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
-            return True
-    return False
+        from AppKit import NSWorkspace
+        for app in NSWorkspace.sharedWorkspace().runningApplications():
+            # localizedName is "Roblox"; the executable is RobloxPlayer.
+            if (app.localizedName() or "") == "Roblox":
+                exe = app.executableURL()
+                if exe is not None and exe.lastPathComponent() == "RobloxPlayer":
+                    return True
+        return False
+    except Exception:
+        try:
+            listing = subprocess.run(["ps", "-Axo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True  # keep the old "still open" answer when the process list cannot be read
+        for line in listing.splitlines():
+            if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
+                return True
+        return False
 
 
 def runApp(macroTarget):
@@ -120,6 +130,8 @@ def runApp(macroTarget):
     disconnectDetected = False
     robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
     robloxWindowMisses = 0
+    # mss locateImageOnScreen is run off the gevent loop so Eel UI updates are not stalled.
+    disconnectPopupState = {"hit": False, "busy": False}
 
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
@@ -1134,14 +1146,29 @@ def runApp(macroTarget):
             disconnectCheckAt = time.time() + 5
             disconnected = False
             if time.time() > disconnectPopupIgnoredUntil:
-                img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
-                try:
-                    wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
-                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
-                except virtual_display.DisplayError:
-                    # Roblox has no window on the virtual display yet (starting or rejoining).
-                    # A failing display is stopped by the display check above.
-                    pass
+                if disconnectPopupState["hit"]:
+                    disconnected = True
+                    disconnectPopupState["hit"] = False
+                elif not disconnectPopupState["busy"]:
+                    disconnectPopupState["busy"] = True
+                    display_type = screenInfo["display_type"]
+
+                    def _scan_disconnect_popup():
+                        try:
+                            img = adjustImage("./images/menu", "disconnect", display_type)
+                            wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
+                            hit = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
+                            if hit:
+                                disconnectPopupState["hit"] = True
+                        except virtual_display.DisplayError:
+                            # Roblox has no window on the virtual display yet (starting or rejoining).
+                            pass
+                        except Exception:
+                            pass
+                        finally:
+                            disconnectPopupState["busy"] = False
+
+                    Thread(target=_scan_disconnect_popup, daemon=True).start()
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
             # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.

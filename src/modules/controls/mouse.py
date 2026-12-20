@@ -24,7 +24,8 @@ pynputMouse = Controller()
 def reportMove():
     if IS_WINDOWS:
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0)
-        time.sleep(0.02)
+        # 10 ms is enough for Roblox to see the nudge on recent clients; was 20 ms.
+        time.sleep(0.01)
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, -1, 0, 0, 0)
 
 #move the mouse instantly

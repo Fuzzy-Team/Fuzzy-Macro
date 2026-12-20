@@ -29,16 +29,23 @@ def load_bitmap_matcher():
             f"on {platform.machine()}. Available: {available}"
         )
 
-    # clear the download quarantine flag, otherwise macOS refuses to load the unsigned extension
-    if sys.platform == "darwin":
-        try:
-            subprocess.run(["xattr", "-cr", str(so_path)])
-        except OSError as e:
-            print(f"Warning: could not clear quarantine flag on {so_path.name}: {e}")
-
     spec = importlib.util.spec_from_file_location("bitmap_matcher", so_path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        # Clear quarantine only when loading fails; most installs already have a clean binary.
+        if sys.platform == "darwin":
+            try:
+                subprocess.run(["xattr", "-cr", str(so_path)], check=False)
+                spec.loader.exec_module(module)
+            except OSError as e:
+                print(f"Warning: could not clear quarantine flag on {so_path.name}: {e}")
+                raise
+            except Exception:
+                raise
+        else:
+            raise
     return module
 
 

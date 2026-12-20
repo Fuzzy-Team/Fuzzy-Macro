@@ -512,7 +512,7 @@ class ViciousMixin:
 
 
     def _loadViciousModel(self):
-        import cv2
+        from modules.misc.ai_gather_common import load_onnx_model
         from modules.misc.modelManager import MODEL_DIR, VICIOUS_MODEL, ensure_missing_models
         import os
 
@@ -520,7 +520,7 @@ class ViciousMixin:
             result = ensure_missing_models((VICIOUS_MODEL,))
             if result["failures"]:
                 raise RuntimeError(f"Could not download Vicious Bee model: {result['failures']}")
-            self._viciousModel = cv2.dnn.readNetFromONNX(os.path.join(MODEL_DIR, VICIOUS_MODEL))
+            self._viciousModel, _, _ = load_onnx_model(os.path.join(MODEL_DIR, VICIOUS_MODEL))
 
     def detectViciousBee(self, frame=None):
         """Detect Vicious Bee in a BGRA frame, or capture the Roblox client."""
@@ -531,11 +531,13 @@ class ViciousMixin:
         if frame is None:
             win = self.robloxWindow
             frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
-        resized = cv2.resize(frame, (736, 736), interpolation=cv2.INTER_LINEAR)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGRA2RGB)
-        tensor = np.expand_dims(np.transpose(rgb.astype(np.float16) / 255.0, (2, 0, 1)), 0)
+        if frame.ndim == 3 and frame.shape[2] == 4:
+            bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        else:
+            bgr = frame
+        tensor = cv2.dnn.blobFromImage(bgr, scalefactor=1 / 255.0, size=(736, 736), swapRB=True)
         model = self._viciousModel
-        model.setInput(tensor.astype(np.float32))
+        model.setInput(tensor)
         output = np.squeeze(model.forward())
         scores = np.max(output[4:, :], axis=0)
         mask = scores > 0.4

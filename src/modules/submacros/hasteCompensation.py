@@ -6,7 +6,7 @@ from PIL import Image
 from io import BytesIO
 from modules import bitmap_matcher
 from modules.screen.robloxWindow import RobloxWindowBounds
-from modules.screen.screenshot import mssScreenshotPillowRGBA
+from modules.screen.screenshot import mssScreenshotNP
 from modules.reports.buffs import NATRO_BUFF_CHARACTER_TEMPLATES
 
 class HasteCompensationRevamped():
@@ -64,12 +64,16 @@ class HasteCompensationRevamped():
 
     def findHasteIcons(self, screen):
         """Left edges of the haste icons in the buff strip, left to right."""
-        strip = np.asarray(screen, dtype=np.int16)[:, :, :3]
+        arr = np.asarray(screen)
+        # PIL RGBA and mss BGRA both expose colour in the first three channels for this matcher
+        # after converting BGRA captures to RGBA in screenshotBuff().
+        strip = arr[:, :, :3].astype(np.int16, copy=False)
         bodyY, bodyX, shade, (surroundY, surroundX) = self.hasteFigure
 
         # the white time-left bar ends sharply at the bottom of the icon (rows 37-46 as the icon pops in)
+        near_white = (np.abs(strip - 240).max(axis=2) <= 2).astype(np.int32, copy=False)
         white = np.zeros((strip.shape[0], strip.shape[1] + 1), np.int32)
-        np.cumsum(np.abs(strip - 240).max(axis=2) <= 2, axis=1, out=white[:, 1:])
+        np.cumsum(near_white, axis=1, out=white[:, 1:])
         share = (white[:, 36:] - white[:, 2:-34]) / 34
         xs = np.nonzero((share[37:47] - share[38:48]).max(axis=0) >= 0.5)[0]
         xs = xs[xs <= strip.shape[1] - 38]
@@ -127,10 +131,13 @@ class HasteCompensationRevamped():
         return bitmaps
 
     def screenshotBuff(self):
-        return mssScreenshotPillowRGBA(
+        # Capture as BGRA numpy via the shared mss/stream path, then one RGBA PIL wrap for
+        # bitmap_matcher (which expects PIL). Avoids the older PillowGrabRGBA helper's extra hop.
+        frame = mssScreenshotNP(
             self.robloxWindow.mx, self.robloxWindow.my + self.robloxWindow.yOffset + 33,
             self.robloxWindow.mw, 48,
         )
+        return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGRA2RGBA))
 
     #similar to natro's implementation for haste detection
     def getHaste(self):
@@ -168,8 +175,7 @@ class HasteCompensationRevamped():
                     break
             else:
                 haste = 1
-            
-        
+
         #search for bear morphs
         bearmorphSpeed = 0
         # on Windows these one-row bitmaps also match scenery; the buff is only ever on the icons' bottom row
@@ -193,8 +199,5 @@ class HasteCompensationRevamped():
             speedMultiplier *= 1.2
         if bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=buffVariance):
             speedMultiplier *= 1.25
-            
-        #print(end_time-start_time)
-        #print(f"{(self.baseMoveSpeed + bearmorphSpeed) * (1 + (0.1 * haste))} --- {self.baseMoveSpeed}, {haste}")
-        
+
         return (self.baseMoveSpeed + bearmorphSpeed + coconutHasteSpeed) * (1 + (0.1 * haste)) * speedMultiplier

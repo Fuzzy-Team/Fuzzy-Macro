@@ -13,6 +13,7 @@ import tempfile
 import subprocess
 from modules.screen.screenData import getScreenData
 from modules.screen import virtual_display, screen_stream
+from modules.screen.mss_session import get_mss
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
 
@@ -65,20 +66,21 @@ def mssScreenshotNP(x,y,w,h, save = False):
         return screen_bgra
 
     else:
-        if not save and not virtual_display.active():
+        # screen_stream indexes displays by global bounds, including Fuzzy Display.
+        if not save:
             screen = screen_stream.grab(x, y, w, h)
             if screen is not None:
                 return screen
-        with mss.mss() as sct:
-            # The screen part to capture
-            monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
-            # Grab the data and convert to opencv img
-            sct_img = sct.grab(monitor)
-            if virtual_display.active() and sct_img.size != (int(w), int(h)):
-                raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
-            if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=f"screen-{time.time()}.png")
-            # Keep the captured bytearray as the view base instead of copying every frame.
-            return np.asarray(sct_img)
+        sct = get_mss()
+        # The screen part to capture
+        monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
+        # Grab the data and convert to opencv img
+        sct_img = sct.grab(monitor)
+        if virtual_display.active() and sct_img.size != (int(w), int(h)):
+            raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
+        if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=f"screen-{time.time()}.png")
+        # Keep the captured bytearray as the view base instead of copying every frame.
+        return np.asarray(sct_img)
 
 
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
@@ -93,22 +95,21 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
     else:
-        if not virtual_display.active():
-            screen = screen_stream.grab(x, y, w, h)
-            if screen is not None:
-                img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
-                if save: img.save(filename if filename else f"screen-{time.time()}.png")
-                return img
-        with mss.mss() as sct:
-            # The screen part to capture
-            monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
-            # Grab the data and convert to pillow img
-            sct_img = sct.grab(monitor)
-            if virtual_display.active() and sct_img.size != (int(w), int(h)):
-                raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
-            img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
-            if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=filename if filename else f"screen-{time.time()}.png")
+        screen = screen_stream.grab(x, y, w, h)
+        if screen is not None:
+            img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
+            if save: img.save(filename if filename else f"screen-{time.time()}.png")
             return img
+        sct = get_mss()
+        # The screen part to capture
+        monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
+        # Grab the data and convert to pillow img
+        sct_img = sct.grab(monitor)
+        if virtual_display.active() and sct_img.size != (int(w), int(h)):
+            raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
+        img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+        if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=filename if filename else f"screen-{time.time()}.png")
+        return img
 
 def screenshotRobloxWindow(filename = None, regionMultipliers = None):
     res = getWindowSize("roblox roblox")
@@ -131,20 +132,20 @@ def benchmarkMSS():
     if sys.platform != "darwin":  # the slow capture and the screencapture fallback are macOS-only
         return True
     try:
-        with mss.mss() as sct:
-            x, y = virtual_display.to_global(0, 0)
-            monitor = {"left": x, "top": y, "width": 100, "height": 100}
-            start = time.time()
-            sct.grab(monitor)
-            duration = time.time() - start
-            if duration > 1:
-                print(f"MSS took {duration:.2f}s — switching to Pillow.")
-                usePillow = True
-            else:
-                print(f"MSS is fast enough: {duration:.2f}s")
-                if not virtual_display.active():
-                    screen_stream.start()
-                return True
+        sct = get_mss()
+        x, y = virtual_display.to_global(0, 0)
+        monitor = {"left": x, "top": y, "width": 100, "height": 100}
+        start = time.time()
+        sct.grab(monitor)
+        duration = time.time() - start
+        if duration > 1:
+            print(f"MSS took {duration:.2f}s — switching to Pillow.")
+            usePillow = True
+        else:
+            print(f"MSS is fast enough: {duration:.2f}s")
+            # Start ScreenCaptureKit even for Fuzzy Display: grab() matches by global bounds.
+            screen_stream.start()
+            return True
     except Exception as e:
         print(f"[ERROR] MSS failed: {e} — switching to Pillow.")
         usePillow = True
@@ -154,13 +155,15 @@ def benchmarkMSS():
 #returns a rgba pillow screenshot
 def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     heartbeat()
-    if virtual_display.active() or usePillow:
+    if usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
-    w, h = int(mw if w is None else w), int(mh if h is None else h)
+    default_w, default_h = virtual_display.screen_size() if virtual_display.active() else (mw, mh)
+    w, h = int(default_w if w is None else w), int(default_h if h is None else h)
+    x, y = virtual_display.to_global(x, y)
     screen = screen_stream.grab(x, y, w, h)
     if screen is not None:
         return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGBA))
-    with mss.mss() as sct:
-        monitor = {"left": int(x), "top": int(y), "width": w, "height": h}
-        shot = sct.grab(monitor)
-        return Image.frombytes("RGBA", shot.size, shot.bgra, "raw", "BGRA")
+    sct = get_mss()
+    monitor = {"left": int(x), "top": int(y), "width": w, "height": h}
+    shot = sct.grab(monitor)
+    return Image.frombytes("RGBA", shot.size, shot.bgra, "raw", "BGRA")

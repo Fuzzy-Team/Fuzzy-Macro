@@ -88,13 +88,28 @@ def unpublish_session(directory):
         pass
 
 
+_status_cache = {"path": None, "mtime_ns": None, "result": None}
+
+
 def state(require_window=False, allow_error=False):
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
+    path = os.path.join(directory, "status.json")
     try:
-        with open(os.path.join(directory, "status.json")) as handle:
-            result = json.load(handle)
+        mtime_ns = os.stat(path).st_mtime_ns
+        if (
+            _status_cache["path"] == path
+            and _status_cache["mtime_ns"] == mtime_ns
+            and _status_cache["result"] is not None
+        ):
+            result = _status_cache["result"]
+        else:
+            with open(path) as handle:
+                result = json.load(handle)
+            _status_cache["path"] = path
+            _status_cache["mtime_ns"] = mtime_ns
+            _status_cache["result"] = result
         if result.get("protocol") != 1 or abs(time.time() - result["updated"]) > 3:
             raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
         if result.get("error") and not allow_error:

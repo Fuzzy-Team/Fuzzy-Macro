@@ -18,8 +18,17 @@ def runAppleScript(code):
     os.system(cmd)
 
 def isAppOpenMac(app="roblox"):
-    tmp = os.popen("ps -Af").read()
-    return app.lower() in tmp.lower()
+    # Prefer NSWorkspace in the GUI process; avoid spawning ps on every poll.
+    try:
+        needle = app.lower()
+        for running in NSWorkspace.sharedWorkspace().runningApplications():
+            name = (running.localizedName() or "") + " " + (running.bundleIdentifier() or "")
+            if needle in name.lower():
+                return True
+        return False
+    except Exception:
+        tmp = os.popen("ps -Af").read()
+        return app.lower() in tmp.lower()
 
 def _promptAccessibility(ax):
     """Best-effort native Accessibility prompt; callers report missing even if this fails."""
@@ -249,10 +258,20 @@ if IS_WINDOWS:
     user32.FindWindowExW.restype = HWND
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = ctypes.c_long
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
+
+_roblox_pids_cache = {"pids": set(), "at": 0.0}
+_ROBLOX_PIDS_TTL = 0.5
 
 def _robloxPids():
+    now = time.monotonic()
+    if now - _roblox_pids_cache["at"] < _ROBLOX_PIDS_TTL:
+        return _roblox_pids_cache["pids"]
     names = {exe.lower() for exe in ROBLOX_EXES}
-    return {process.pid for process in psutil.process_iter(["name"]) if (process.info["name"] or "").lower() in names}
+    pids = {process.pid for process in psutil.process_iter(["name"]) if (process.info["name"] or "").lower() in names}
+    _roblox_pids_cache["pids"] = pids
+    _roblox_pids_cache["at"] = now
+    return pids
 
 def _windowText(hwnd, read):
     buffer = ctypes.create_unicode_buffer(256)
@@ -286,7 +305,7 @@ def _robloxWindows():
             if content:
                 found.append(content)
         return True
-    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)(visit), 0)
+    user32.EnumWindows(_WNDENUMPROC(visit), 0)
     return found
 
 def _clientBounds(hwnd):
@@ -325,7 +344,11 @@ def isAppFocusedWin(app="Roblox"):
     foreground = user32.GetForegroundWindow()
     if not foreground:
         return False
-    return _windowPid(foreground) in _robloxPids() or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows())
+    pids = _robloxPids()
+    if _windowPid(foreground) in pids:
+        return True
+    # Reuse the pid set already fetched above; _robloxWindows() would call _robloxPids again.
+    return any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows())
 
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()

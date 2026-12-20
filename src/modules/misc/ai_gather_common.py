@@ -220,14 +220,10 @@ def preprocess_coreml_image(frame, input_width, input_height):
     if frame.shape[1] != int(input_width) or frame.shape[0] != int(input_height):
         frame = cv2.resize(frame, (int(input_width), int(input_height)), interpolation=cv2.INTER_LINEAR)
 
+    # CoreMLModel accepts BGRA/BGR numpy directly and avoids a PIL round-trip.
     if frame.ndim == 3 and frame.shape[2] == 4:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML inference.")
-    return Image.fromarray(rgb)
+        return np.ascontiguousarray(frame)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
 
 
 def letterbox_rgb(frame, input_width, input_height):
@@ -251,30 +247,25 @@ def letterbox_rgb(frame, input_width, input_height):
 
 def preprocess_petal_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML petal inference.")
-    return Image.fromarray(letterboxed), transform
+    # CoreMLModel accepts BGR numpy; letterbox_rgb already produced RGB, so swap once.
+    return cv2.cvtColor(letterboxed, cv2.COLOR_RGB2BGRA), transform
 
 
 def preprocess_petal_onnx_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    normalized = letterboxed.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0), transform
+    # letterboxed is RGB; blobFromImage expects BGR unless swapRB is set.
+    bgr = cv2.cvtColor(letterboxed, cv2.COLOR_RGB2BGR)
+    return cv2.dnn.blobFromImage(bgr, scalefactor=1 / 255.0, swapRB=True), transform
 
 
 def preprocess_onnx_image(frame, input_width, input_height):
-    if frame.shape[1] != int(input_width) or frame.shape[0] != int(input_height):
-        frame = cv2.resize(frame, (int(input_width), int(input_height)), interpolation=cv2.INTER_LINEAR)
-
+    # Fused resize / BGR->RGB / scale / NCHW in OpenCV C++ instead of Python numpy.
+    size = (int(input_width), int(input_height))
     if frame.ndim == 3 and frame.shape[2] == 4:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
+        bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    normalized = rgb.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0)
+        bgr = frame
+    return cv2.dnn.blobFromImage(bgr, scalefactor=1 / 255.0, size=size, swapRB=True)
 
 
 def postprocess(output, confidence_threshold):
@@ -372,7 +363,8 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        session = mss.mss()
+        from modules.screen.mss_session import get_mss
+        session = get_mss()
         if width_px <= 0 or height_px <= 0:
             monitor = session.monitors[1]
             left = int(monitor["left"])
@@ -513,36 +505,30 @@ def capture_loop(runtime, interval, debug_log_fn=None):
     stop_event = runtime.get("capture_stop_event")
     capture = runtime.get("capture") or {}
     session = None
-    try:
-        if capture.get("backend") == "mss" and mss is not None:
-            session = mss.mss()
-        while stop_event is not None and not stop_event.is_set():
-            started = time.time()
-            try:
-                if not runtime.get("ready"):
-                    return
-                if session is not None:
-                    frame = mss_grab_to_array(session, capture["monitor"], capture=capture)
-                elif capture.get("backend") == "pil" and ImageGrab is not None:
-                    image = ImageGrab.grab(bbox=capture.get("bbox"))
-                    frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
-                    frame = normalize_capture_frame(frame, capture)
-                else:
-                    frame = grab_frame(runtime)
-                publish_frame(runtime, frame)
-            except Exception as exc:
-                if debug_log_fn:
-                    debug_log_fn(f"capture error: {exc}", min_interval=1.0, key="capture_error")
-                time.sleep(max(interval, 0.02))
-                continue
-            remaining = interval - (time.time() - started)
-            time.sleep(max(remaining, 0.0))
-    finally:
-        if session is not None:
-            try:
-                session.close()
-            except Exception:
-                pass
+    if capture.get("backend") == "mss" and mss is not None:
+        from modules.screen.mss_session import get_mss
+        session = get_mss()
+    while stop_event is not None and not stop_event.is_set():
+        started = time.time()
+        try:
+            if not runtime.get("ready"):
+                return
+            if session is not None:
+                frame = mss_grab_to_array(session, capture["monitor"], capture=capture)
+            elif capture.get("backend") == "pil" and ImageGrab is not None:
+                image = ImageGrab.grab(bbox=capture.get("bbox"))
+                frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+                frame = normalize_capture_frame(frame, capture)
+            else:
+                frame = grab_frame(runtime)
+            publish_frame(runtime, frame)
+        except Exception as exc:
+            if debug_log_fn:
+                debug_log_fn(f"capture error: {exc}", min_interval=1.0, key="capture_error")
+            time.sleep(max(interval, 0.02))
+            continue
+        remaining = interval - (time.time() - started)
+        time.sleep(max(remaining, 0.0))
 
 
 def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
@@ -858,17 +844,53 @@ def load_coreml_model(model_path, compiled_output_name="var_1445"):
     return CoreMLModel(model_path), "image", compiled_output_name
 
 
+class _OnnxRuntimeNet:
+    """cv2.dnn-compatible wrapper around an onnxruntime InferenceSession."""
+
+    def __init__(self, model_path):
+        import os
+        import onnxruntime
+
+        opts = onnxruntime.SessionOptions()
+        opts.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+        cpu_count = os.cpu_count() or 4
+        opts.intra_op_num_threads = max(1, cpu_count // 2)
+        opts.inter_op_num_threads = 1
+        providers = ["CPUExecutionProvider"]
+        # DirectML is optional; keep CPU as the guaranteed fallback.
+        available = set(onnxruntime.get_available_providers())
+        if "DmlExecutionProvider" in available:
+            providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+        self._session = onnxruntime.InferenceSession(
+            str(model_path), sess_options=opts, providers=providers
+        )
+        self._input_name = self._session.get_inputs()[0].name
+        self._input = None
+
+    def setInput(self, tensor):
+        self._input = tensor
+
+    def forward(self, _name=None):
+        # onnxruntime runs TopK correctly, so end2end exports do not need a raw-head bypass.
+        outputs = self._session.run(None, {self._input_name: self._input})
+        return outputs[0] if len(outputs) == 1 else outputs
+
+
 def load_onnx_model(model_path):
     if cv2 is None:
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
-    model = cv2.dnn.readNetFromONNX(str(model_path))
-    # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
-    # models are read at their raw head and decode_detections does the top-k. The head's layer
-    # name is the "output" for ONNX models; None means run the whole network.
-    layers = model.getLayerNames()
-    head = ONNX_END2END_HEAD if any("TopK" in name for name in layers) and ONNX_END2END_HEAD in layers else None
-    return model, None, head
+    try:
+        return _OnnxRuntimeNet(model_path), None, None
+    except ImportError:
+        # Fall back to OpenCV DNN when onnxruntime is unavailable (older installs).
+        model = cv2.dnn.readNetFromONNX(str(model_path))
+        # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
+        # models are read at their raw head and decode_detections does the top-k. The head's layer
+        # name is the "output" for ONNX models; None means run the whole network.
+        layers = model.getLayerNames()
+        head = ONNX_END2END_HEAD if any("TopK" in name for name in layers) and ONNX_END2END_HEAD in layers else None
+        return model, None, head
 
 
 def delete_model_path(model_path, debug_log_fn=None):

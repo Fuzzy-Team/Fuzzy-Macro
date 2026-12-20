@@ -228,33 +228,57 @@ def accurateVisionWorks():
     except Exception:
         return False
 
+lastVisionCheck = float("-inf")
+_visionReaders = {}
+_emptyVisionStreak = 0
+
+
 def readVision(img):
     try:
-        if useLangPref:
-            return ocrmac.OCR(img,language_preference=['en-US'],recognition_level=visionLevel).recognize(px=True)
-        return ocrmac.OCR(img,recognition_level=visionLevel).recognize(px=True)
+        key = (visionLevel, useLangPref)
+        reader = _visionReaders.get(key)
+        if reader is None or getattr(reader, "image", None) is None:
+            if useLangPref:
+                reader = ocrmac.OCR(img, language_preference=['en-US'], recognition_level=visionLevel)
+            else:
+                reader = ocrmac.OCR(img, recognition_level=visionLevel)
+            _visionReaders[key] = reader
+        else:
+            # Reuse the OCR wrapper; only the image changes between reads.
+            reader.image = img
+        return reader.recognize(px=True)
     except InterruptRequested:
         raise
     except Exception:
+        _visionReaders.pop((visionLevel, useLangPref), None)
         return None
 
-lastVisionCheck = float("-inf")
-
 def ocrMac_(img):
-    global visionLevel, lastVisionCheck
+    global visionLevel, lastVisionCheck, _emptyVisionStreak
     result = readVision(img)
     if result is None and visionLevel == "accurate":
         visionLevel = "fast"
+        _visionReaders.clear()
         print("Text reading: Vision accurate mode stopped working, switched to fast mode")
         result = readVision(img)
     # Accurate mode can start failing minutes into a run, after the check at load passed. Empty reads
-    # are normal when no text is on screen, so test it again on an empty read, at most once per 5
+    # are normal when no text is on screen, so probe only after repeated empties, at most once per 5
     # seconds after a probe that returns. A probe that raises does not stamp lastVisionCheck.
-    if not result and visionLevel == "accurate" and time.monotonic() - lastVisionCheck > 5:
+    if not result:
+        _emptyVisionStreak += 1
+    else:
+        _emptyVisionStreak = 0
+    if (
+        not result
+        and visionLevel == "accurate"
+        and _emptyVisionStreak >= 3
+        and time.monotonic() - lastVisionCheck > 5
+    ):
         works = probeVision()
         lastVisionCheck = time.monotonic()
         if not works:
             visionLevel = "fast"
+            _visionReaders.clear()
             print("Text reading: Vision accurate mode stopped working, switched to fast mode")
             result = readVision(img)
     if result is None:

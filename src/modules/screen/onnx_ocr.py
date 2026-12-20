@@ -10,7 +10,6 @@ import threading
 
 import cv2
 import numpy as np
-from PIL import Image
 
 from modules.misc import modelManager
 
@@ -35,12 +34,13 @@ CONTRAST_THS = 0.1
 ADJUST_CONTRAST = 0.5
 
 _sessions = None
+_inputNames = None
 _sessionLock = threading.Lock()
 
 
 def load():
     """The detector and recognizer sessions, loaded on first use. Downloads the models if needed."""
-    global _sessions
+    global _sessions, _inputNames
     if _sessions is not None:
         return _sessions
     with _sessionLock:
@@ -49,15 +49,30 @@ def load():
             result = modelManager.ensure_missing_models(modelManager.TEXT_MODELS)
             if result["failures"]:
                 raise RuntimeError("Could not download the text reading models: {}".format(result["failures"]))
-            _sessions = tuple(
-                onnxruntime.InferenceSession(os.path.join(modelManager.MODEL_DIR, name), providers=["CPUExecutionProvider"])
-                for name in modelManager.TEXT_MODELS  # detector, then recognizer
-            )
+            opts = onnxruntime.SessionOptions()
+            opts.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+            cpu_count = os.cpu_count() or 4
+            opts.intra_op_num_threads = max(1, min(4, cpu_count // 2))
+            opts.inter_op_num_threads = 1
+            sessions = []
+            names = []
+            for name in modelManager.TEXT_MODELS:  # detector, then recognizer
+                session = onnxruntime.InferenceSession(
+                    os.path.join(modelManager.MODEL_DIR, name),
+                    sess_options=opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                sessions.append(session)
+                names.append(session.get_inputs()[0].name)
+            _sessions = tuple(sessions)
+            _inputNames = tuple(names)
     return _sessions
 
 
-def _run(session, x):
-    return session.run(None, {session.get_inputs()[0].name: x})[0]
+def _run(session, x, input_name=None):
+    if input_name is None:
+        input_name = session.get_inputs()[0].name
+    return session.run(None, {input_name: x})[0]
 
 
 def _toColorAndGrey(image):
@@ -102,25 +117,36 @@ def _wordBoxes(textmap, linkmap):
         size = stats[k, cv2.CC_STAT_AREA]
         if size < 10:
             continue
-        if np.max(textmap[labels == k]) < TEXT_THRESHOLD:
-            continue
-        segmap = np.zeros(textmap.shape, dtype=np.uint8)
-        segmap[labels == k] = 255
-        segmap[np.logical_and(linkScore == 1, textScore == 0)] = 0
         x, y = stats[k, cv2.CC_STAT_LEFT], stats[k, cv2.CC_STAT_TOP]
         w, h = stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT]
+        # Restrict label/text scans to the component bounding box instead of O(K*W*H).
+        label_roi = labels[y:y + h, x:x + w]
+        text_roi = textmap[y:y + h, x:x + w]
+        component = label_roi == k
+        if not np.any(component) or np.max(text_roi[component]) < TEXT_THRESHOLD:
+            continue
         niter = int(math.sqrt(size * min(w, h) / (w * h)) * 2)
-        sx, ex, sy, ey = max(0, x - niter), min(mapW, x + w + niter + 1), max(0, y - niter), min(mapH, y + h + niter + 1)
+        sx, ex = max(0, x - niter), min(mapW, x + w + niter + 1)
+        sy, ey = max(0, y - niter), min(mapH, y + h + niter + 1)
+        segmap = np.zeros((ey - sy, ex - sx), dtype=np.uint8)
+        local = labels[sy:ey, sx:ex] == k
+        segmap[local] = 255
+        link_roi = linkScore[sy:ey, sx:ex]
+        text_score_roi = textScore[sy:ey, sx:ex]
+        segmap[np.logical_and(link_roi == 1, text_score_roi == 0)] = 0
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1 + niter, 1 + niter))
-        segmap[sy:ey, sx:ex] = cv2.dilate(segmap[sy:ey, sx:ex], kernel)
+        segmap = cv2.dilate(segmap, kernel)
 
-        points = np.roll(np.array(np.where(segmap != 0)), 1, axis=0).transpose().reshape(-1, 2)
+        ys, xs = np.where(segmap != 0)
+        if xs.size == 0:
+            continue
+        points = np.column_stack((xs + sx, ys + sy)).astype(np.float32)
         box = cv2.boxPoints(cv2.minAreaRect(points))
         # a nearly square box can come out as a diamond, so use the axis-aligned bounds instead
-        w, h = np.linalg.norm(box[0] - box[1]), np.linalg.norm(box[1] - box[2])
-        if abs(1 - max(w, h) / (min(w, h) + 1e-5)) <= 0.1:
-            l, r = min(points[:, 0]), max(points[:, 0])
-            t, b = min(points[:, 1]), max(points[:, 1])
+        side_w, side_h = np.linalg.norm(box[0] - box[1]), np.linalg.norm(box[1] - box[2])
+        if abs(1 - max(side_w, side_h) / (min(side_w, side_h) + 1e-5)) <= 0.1:
+            l, r = float(points[:, 0].min()), float(points[:, 0].max())
+            t, b = float(points[:, 1].min()), float(points[:, 1].max())
             box = np.array([[l, t], [r, t], [r, b], [l, b]], dtype=np.float32)
         boxes.append(np.roll(box, 4 - box.sum(axis=1).argmin(), 0))
     return boxes
@@ -128,7 +154,8 @@ def _wordBoxes(textmap, linkmap):
 
 def _detect(image):
     x, ratio = _detectorInput(image)
-    scores = _run(load()[0], x)[0]
+    detector, _recognizer = load()
+    scores = _run(detector, x, _inputNames[0] if _inputNames else None)[0]
     boxes = _wordBoxes(scores[:, :, 0], scores[:, :, 1])
     if not boxes:
         return []
@@ -242,19 +269,20 @@ def _raiseContrast(crop):
 
 def _recognize(crop, inputWidth, raiseContrast=False):
     """Read one line. Returns (text, confidence)."""
-    image = Image.fromarray(crop, "L")
-    w, h = image.size
     if raiseContrast:
-        image = Image.fromarray(_raiseContrast(crop), "L")
+        crop = _raiseContrast(crop)
+    h, w = crop.shape[:2]
     width = min(math.ceil(LINE_HEIGHT * w / float(h)), inputWidth)
-    pixels = np.asarray(image.resize((width, LINE_HEIGHT), Image.BICUBIC), dtype=np.float32) / 255
+    resized = cv2.resize(crop, (width, LINE_HEIGHT), interpolation=cv2.INTER_CUBIC)
+    pixels = resized.astype(np.float32) / 255.0
     pixels = (pixels - 0.5) / 0.5
     # pad on the right with copies of the last column
     x = np.empty((1, 1, LINE_HEIGHT, inputWidth), dtype=np.float32)
     x[0, 0, :, :width] = pixels
     x[0, 0, :, width:] = pixels[:, width - 1:width]
 
-    logits = _run(load()[1], x)[0]
+    _detector, recognizer = load()
+    logits = _run(recognizer, x, _inputNames[1] if _inputNames else None)[0]
     probs = np.exp(logits - logits.max(axis=1, keepdims=True))
     probs /= probs.sum(axis=1, keepdims=True)
     probs /= probs.sum(axis=1, keepdims=True)  # normalised twice so confidences match earlier releases exactly

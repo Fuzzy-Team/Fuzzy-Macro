@@ -1,20 +1,25 @@
-import mss
 import sys
 if sys.platform == "darwin":
     import mss.darwin
     mss.darwin.IMAGE_OPTIONS = 0
 import numpy as np
 from modules.screen import virtual_display
+from modules.screen.mss_session import get_mss
+from modules.screen import screen_stream
 
 
 
 def getPixelColor(x, y):
     x, y = virtual_display.to_global(x, y)
+    # Prefer the ScreenCaptureKit stream (including Fuzzy Display) before a fresh mss grab.
+    screen = screen_stream.grab(x, y, 1, 1)
+    if screen is not None:
+        pixel = screen[0, 0]
+        return int(pixel[2]), int(pixel[1]), int(pixel[0])
     region = {'top': y, 'left': x, 'width': 1, 'height': 1}
-    with mss.mss() as sct:
-        img = sct.grab(region)
-        im = np.array(img)
-        return tuple(int(c) for c in im[0, 0])[:-1][::-1]
+    img = get_mss().grab(region)
+    im = np.asarray(img)
+    return tuple(int(c) for c in im[0, 0])[:-1][::-1]
 
 
 def rgb_to_dec(r, g, b):
