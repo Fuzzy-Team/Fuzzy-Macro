@@ -284,7 +284,6 @@
     <script>
       const parentPriorities = document.getElementById("priorities");
 
-      // Helper function to get category for a task
       function getTaskCategory(taskId) {
         // Keep these in step with getCategory() in script.js.
         if (taskId === "planters") return "planters";
@@ -307,7 +306,6 @@
         return "special";
       }
 
-      // Helper function to get category badge text
       function getCategoryBadge(category, taskId) {
         const badges = {
           gather: "GATHER",
@@ -332,10 +330,8 @@
         return badges[category] || "";
       }
 
-      // Create standard container using shared builder
       buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.", []);
 
-      // Find the container we just created
       const priorityContainer = parentPriorities.querySelector('.standard-container');
 
       // Insert search input and drag list
@@ -508,7 +504,7 @@
         {
           id: "hive_hub_private_server",
           title: "Use Private Server for Hive Hub",
-          desc: "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. If disabled, Hive Hub uses a public server.",
+          desc: "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.",
           type: {
             name: "checkbox",
             triggerFunction: saveGeneralTriggerFunction,
@@ -774,6 +770,29 @@
         },
       ]);
 
+      buildStandardContainer(parentOther, "Mini Window", "", [
+        {
+          id: "open_mini_window",
+          title: "Mini Window",
+          desc: "A small window with the macro's status, Start/Stop and Pause, the Hotbar Buff tool and Alt Sync's Send To Field, so this one can be minimized.",
+          type: { name: "button", text: "Open Mini Window", triggerFunction: "eel.openMiniWindow()" },
+        },
+        {
+          id: "mini_window_on_top",
+          title: "Always on Top",
+          desc: "Keep the mini window above other windows, including Roblox. On macOS this needs the WebKit package, which the installer adds.",
+          type: { name: "checkbox", triggerFunction: "eel.setMiniWindowOnTop(this.checked)" },
+        },
+        {
+          id: "hide_on_run",
+          title: "Hide on Run",
+          desc: "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.",
+          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
+      document.getElementById("mini_window_on_top").setAttribute("aria-label", "Mini window always on top");
+      document.getElementById("hide_on_run").setAttribute("aria-label", "Hide on run");
+
       buildStandardContainer(parentOther, "Keybinds", "", [
         {
           id: "start_keybind",
@@ -945,6 +964,22 @@
           },
         },
         {
+          id: "discord_command_style",
+          title: "Command Style",
+          desc: "",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Slash (/)", value: "slash" },
+              { label: "Prefix (fuzz!)", value: "prefix" },
+            ],
+            default: "slash",
+            length: 13,
+            // refresh after the save, so a rejected save shows the restored value's example
+            triggerFunction: "Promise.resolve(saveSetting(this, 'general')).finally(updateDiscordCommandStyleText);",
+          },
+        },
+        {
           id: "webhook_link",
           title: "Webhook URL",
           desc: "Default webhook used for Discord notifications.",
@@ -976,13 +1011,6 @@
           },
         },
       ]);
-
-      // discord.py 1.x (macOS 10.12-10.14) has no slash commands, so the bot uses a text prefix
-      eel.usesLegacyDiscordBot()((legacy) => {
-        if (!legacy) return;
-        const tokenDesc = document.getElementById("discord_bot_token")?.closest("form")?.querySelector("p");
-        if (tokenDesc) tokenDesc.innerHTML += "<br><strong>On this macOS version, bot commands use <code>fuzz!</code> instead of <code>/</code>, e.g. <code>fuzz!status</code>. To use <code>fuzz!</code> commands in guild channels, enable Message Content access in the Discord Developer Portal. If it is unavailable, mention the bot instead, e.g. <code>@Bot status</code>.</strong>";
-      });
 
       buildStandardContainer(parentDiscord, "Messages", "", [
         {
@@ -1038,6 +1066,15 @@
           },
         },
         {
+          id: "hourly_report_card_layout",
+          title: "Card Report Layout",
+          desc: "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout",
+          type: {
+            name: "checkbox",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
           id: "item_monitor",
           title: "Item Monitor",
           desc: "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports",
@@ -1049,7 +1086,7 @@
         {
           id: "hourly_report_uptime_buffs",
           title: "Buff Uptime Options",
-          desc: "Choose buff keys to track for hourly/session reports. The first 16 selected keys are visible.",
+          desc: "Choose buff keys to track for hourly/session reports. The first 16 selected keys are visible (9 with the card layout).",
           type: {
             name: "multicheck",
             variant: "report-buffs",
@@ -1288,7 +1325,7 @@
         [
           "discord_permission_reports_ids",
           "Reports",
-          "Commands: /hourlyreport, /session, /vicstats.",
+          "Commands: /hourlyreport, /session, /interactivereport, /vicstats.",
         ],
       ];
 

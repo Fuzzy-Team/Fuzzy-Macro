@@ -1,9 +1,32 @@
+import atexit
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 from modules.screen.screenshot import mssScreenshotNP
 import numpy as np
 from functools import lru_cache
 from modules.screen.template_loader import load_template_for_display
 from modules.screen.screenData import getScreenData
+
+_PARALLEL_MATCH_MIN_WORK = 20_000_000
+_TEMPLATE_POOL = None
+_TEMPLATE_POOL_LOCK = threading.Lock()
+_TEMPLATE_POOL_WORKERS = min(4, os.cpu_count() or 1)
+
+
+def _get_template_pool():
+    global _TEMPLATE_POOL
+    if _TEMPLATE_POOL is None:
+        with _TEMPLATE_POOL_LOCK:
+            if _TEMPLATE_POOL is None:
+                _TEMPLATE_POOL = ThreadPoolExecutor(
+                    max_workers=_TEMPLATE_POOL_WORKERS,
+                    thread_name_prefix="tplmatch",
+                )
+                atexit.register(_TEMPLATE_POOL.shutdown, wait=False)
+    return _TEMPLATE_POOL
+
 
 class TemplateTooLargeError(Exception):
     def __init__(self, template_size, image_size):
@@ -12,11 +35,29 @@ class TemplateTooLargeError(Exception):
         super().__init__(f"Template size {template_size} is larger than image size {image_size}")
 
 def templateMatch(smallImg, bigImg):
-    if smallImg.shape[0] > bigImg.shape[0] or smallImg.shape[1] > bigImg.shape[1]:
+    th, tw = smallImg.shape[0], smallImg.shape[1]
+    bh, bw = bigImg.shape[0], bigImg.shape[1]
+    if th > bh or tw > bw:
         raise TemplateTooLargeError(
-            template_size=(smallImg.shape[1], smallImg.shape[0]),  # (width, height)
-            image_size=(bigImg.shape[1], bigImg.shape[0])          # (width, height)
+            template_size=(tw, th),  # (width, height)
+            image_size=(bw, bh)      # (width, height)
         )
+    out_h = bh - th + 1
+    out_w = bw - tw + 1
+    workers = _TEMPLATE_POOL_WORKERS
+    if workers > 1 and out_h >= workers * 16 and out_h * out_w * th * tw >= _PARALLEL_MATCH_MIN_WORK:
+        edges = np.linspace(0, out_h, workers + 1).astype(int)
+        pieces = [(a, b) for a, b in zip(edges[:-1], edges[1:]) if b > a]
+        if len(pieces) > 1:
+            pool = _get_template_pool()
+            futs = [
+                pool.submit(cv2.matchTemplate, bigImg[a:b + th - 1], smallImg, cv2.TM_CCOEFF_NORMED)
+                for a, b in pieces[:-1]
+            ]
+            last_a, last_b = pieces[-1]
+            last_res = cv2.matchTemplate(bigImg[last_a:last_b + th - 1], smallImg, cv2.TM_CCOEFF_NORMED)
+            res = np.vstack([fut.result() for fut in futs] + [last_res])
+            return cv2.minMaxLoc(res)
     res = cv2.matchTemplate(bigImg, smallImg, cv2.TM_CCOEFF_NORMED)
     return cv2.minMaxLoc(res)
 
@@ -39,14 +80,38 @@ def _ensure_channel_compat(template, image):
     if template is None or image is None:
         return template, image
 
-    # if template grayscale and image BGR -> convert template to BGR
     if template.ndim == 2 and image.ndim == 3:
         template = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
-    # if template BGR and image grayscale -> convert image to BGR
     if template.ndim == 3 and image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
     return template, image
+
+# Cache resized in-memory templates keyed by identity, holding a ref to the source
+# array so its id cannot be reused by a different template while cached.
+_numpy_resize_cache = {}
+_NUMPY_RESIZE_CACHE_MAX = 64
+
+
+def _cached_resized_numpy(img, scale, resize_interp):
+    """Resize a numpy template once per (identity, shape, scale, interp) and reuse it."""
+    if scale == 1.0:
+        return img
+    new_w = max(1, int(round(img.shape[1] * scale)))
+    new_h = max(1, int(round(img.shape[0] * scale)))
+    key = (id(img), img.shape, img.dtype.str, new_w, new_h, int(resize_interp))
+    cached = _numpy_resize_cache.get(key)
+    if cached is not None and cached[0] is img:
+        return cached[1]
+    try:
+        resized = cv2.resize(img, (new_w, new_h), interpolation=resize_interp)
+    except Exception:
+        return None
+    if len(_numpy_resize_cache) >= _NUMPY_RESIZE_CACHE_MAX:
+        _numpy_resize_cache.clear()
+    _numpy_resize_cache[key] = (img, resized)
+    return resized
+
 
 # helper cache for resized templates loaded from disk
 
@@ -68,7 +133,6 @@ def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
     if img is None:
         return None
 
-    # if alpha present but not needed, convert to BGR
     if not need_alpha and img.ndim == 3 and img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
 
@@ -194,7 +258,6 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
     except Exception:
         return None
 
-    # Build default scales if not provided
     if scales is None:
         multi = 2 if display_type == "retina" else 1
         # include 1.0, multi, and reciprocal scales (handles retina asset on non-retina screen)
@@ -239,7 +302,6 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
         new_w = max(1, int(round(t_w * scale)))
         new_h = max(1, int(round(t_h * scale)))
 
-        # Skip if resized template is larger than search area
         if new_h > screen.shape[0] or new_w > screen.shape[1]:
             continue
 
@@ -249,9 +311,8 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             if resized is None:
                 continue
         else:
-            try:
-                resized = cv2.resize(img_target, (new_w, new_h), interpolation=resize_interp)
-            except Exception:
+            resized = _cached_resized_numpy(img_target, scale, resize_interp)
+            if resized is None:
                 continue
 
         # ensure types and channels
@@ -320,18 +381,29 @@ def locateTransparentImageOnScreen(target, x,y,w,h, threshold = 0):
     screen = mssScreenshotNP(x,y,w,h)
     return locateTransparentImage(target, screen, threshold)
 
+_masked_scale_cache = {}
+_MASKED_SCALE_CACHE_MAX = 64
+
+
 def locateMaskedImage(template, screen, scales, maxDiff):
     """Best match of a BGRA template in a BGR screen, comparing only the template's opaque pixels so the
     background behind it doesn't matter. Tries each scale and returns (x, y, w, h), or None when the
     best normalised difference is above maxDiff (0 is identical)."""
     best = None
     for scale in scales:
-        resized = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        h, w = resized.shape[:2]
+        cache_key = (id(template), template.shape, template.dtype.str, float(scale))
+        cached = _masked_scale_cache.get(cache_key)
+        if cached is None or cached[0] is not template:
+            resized = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            mask = cv2.merge([(resized[:, :, 3] > 200).astype(np.uint8) * 255] * 3)
+            cached = (template, resized[:, :, :3], mask, resized.shape[0], resized.shape[1])
+            if len(_masked_scale_cache) >= _MASKED_SCALE_CACHE_MAX:
+                _masked_scale_cache.clear()
+            _masked_scale_cache[cache_key] = cached
+        _, color, mask, h, w = cached
         if h > screen.shape[0] or w > screen.shape[1]:
             continue
-        mask = cv2.merge([(resized[:, :, 3] > 200).astype(np.uint8) * 255] * 3)
-        diff, _, loc, _ = cv2.minMaxLoc(cv2.matchTemplate(screen, resized[:, :, :3], cv2.TM_SQDIFF_NORMED, mask=mask))
+        diff, _, loc, _ = cv2.minMaxLoc(cv2.matchTemplate(screen, color, cv2.TM_SQDIFF_NORMED, mask=mask))
         if diff <= maxDiff and (best is None or diff < best[0]):
             best = (diff, loc[0], loc[1], w, h)
     return best[1:] if best else None
@@ -354,14 +426,11 @@ def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", be
         tuple or list: Coordinates of the center or bounding boxes.
     """
     
-    # Convert image from BGR to RGB
     imgRGB = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     
-    # Compute lower and upper bounds
     lower_bound = np.clip(np.array(rgbTarget) - variance, 0, 255).astype(np.uint8)
     upper_bound = np.clip(np.array(rgbTarget) + variance, 0, 255).astype(np.uint8)
     
-    # Thresholding to create a binary mask
     binary_mask = cv2.inRange(imgRGB, lower_bound, upper_bound)
     
     if kernel is not None:

@@ -16,6 +16,7 @@ Requirements:
 - Version 2.3
 """
 
+import heapq
 import math
 import threading
 import time
@@ -206,19 +207,21 @@ def _preprocess_token_frame(frame, runtime, already_cropped=False):
     if cropped.shape[1] != input_width or cropped.shape[0] != input_height:
         cropped = cv2.resize(cropped, (input_width, input_height), interpolation=cv2.INTER_LINEAR)
 
-    if cropped.ndim == 3 and cropped.shape[2] == 4:
-        rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-
     if runtime.get("token_model_kind") == "opencv_onnx":
-        normalized = rgb.astype(np.float32) / 255.0
-        chw = np.transpose(normalized, (2, 0, 1))
-        return np.expand_dims(chw, axis=0)
+        if cropped.ndim == 3 and cropped.shape[2] == 4:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
+        else:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
+        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=np.float32)
+        for c in range(3):
+            np.copyto(out[0, c], rgb[:, :, c])
+        out /= np.float32(255.0)
+        return out
 
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML token inference.")
-    return Image.fromarray(rgb)
+    # CoreMLModel accepts BGRA/BGR numpy directly.
+    if cropped.ndim == 3 and cropped.shape[2] == 4:
+        return np.ascontiguousarray(cropped)
+    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
 
 
 def _record_debug_frame(runtime, frame, detections, target):
@@ -357,13 +360,17 @@ def _find_best_token(runtime, detections):
 
     candidates = []
     rejected = []
+    def record_rejected(item):
+        if len(rejected) < 8:
+            rejected.append(item)
+
     for box, class_id, confidence in detections:
         token_name = runtime.get("token_labels", LABELS_TOKENS).get(class_id)
         if not token_name:
-            rejected.append({"class_id": class_id, "reason": "unknown", "confidence": confidence})
+            record_rejected({"class_id": class_id, "reason": "unknown", "confidence": confidence})
             continue
         if token_name in IGNORED_TOKENS:
-            rejected.append({"name": token_name, "reason": "ignored", "confidence": confidence})
+            record_rejected({"name": token_name, "reason": "ignored", "confidence": confidence})
             continue
 
         x1, y1, x2, y2 = box
@@ -372,7 +379,7 @@ def _find_best_token(runtime, detections):
         distance = math.hypot(tx, ty)
 
         if distance > metrics["max_consider"]:
-            rejected.append({"name": token_name, "reason": "too_far", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
+            record_rejected({"name": token_name, "reason": "too_far", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
             continue
 
         future_x = current_x + tx
@@ -381,7 +388,7 @@ def _find_best_token(runtime, detections):
         if future_dist > metrics["hard_leash"] and (
             metrics["field_bounded"] or distance > LEASH_NEAR_TOKEN_ALLOWANCE
         ):
-            rejected.append({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
+            record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
 
         proximity = 1.0 / (0.3 + distance) ** metrics["proximity_exp"]
@@ -420,23 +427,27 @@ def _find_best_token(runtime, detections):
 
     if not candidates:
         runtime["last_candidate_count"] = 0
-        runtime["last_rejected_tokens"] = rejected[:8]
+        runtime["last_rejected_tokens"] = rejected
         runtime["latest_targets"] = []
         return None
 
-    for candidate in candidates:
-        nearby = 0
-        for other in candidates:
-            if other is candidate:
-                continue
-            if math.hypot(candidate["future_x"] - other["future_x"], candidate["future_y"] - other["future_y"]) < metrics["cluster_radius"]:
-                nearby += 1
-        candidate["score"] *= 1.0 + (nearby * metrics["cluster_bonus_per_token"])
+    cluster_radius = metrics["cluster_radius"]
+    cluster_bonus = metrics["cluster_bonus_per_token"]
+    nearby_counts = [0] * len(candidates)
+    for i in range(len(candidates)):
+        cx = candidates[i]["future_x"]
+        cy = candidates[i]["future_y"]
+        for j in range(i + 1, len(candidates)):
+            if math.hypot(cx - candidates[j]["future_x"], cy - candidates[j]["future_y"]) < cluster_radius:
+                nearby_counts[i] += 1
+                nearby_counts[j] += 1
+    for candidate, nearby in zip(candidates, nearby_counts):
+        candidate["score"] *= 1.0 + (nearby * cluster_bonus)
 
     runtime["last_candidate_count"] = len(candidates)
-    runtime["last_rejected_tokens"] = rejected[:8]
-    ranked_candidates = sorted(candidates, key=lambda item: (-item["priority_rank"], item["score"]), reverse=True)
-    runtime["latest_targets"] = [dict(candidate) for candidate in ranked_candidates[:6]]
+    runtime["last_rejected_tokens"] = rejected
+    ranked_candidates = heapq.nlargest(6, candidates, key=lambda item: (-item["priority_rank"], item["score"]))
+    runtime["latest_targets"] = [dict(candidate) for candidate in ranked_candidates]
     return ranked_candidates[0]
 
 

@@ -68,9 +68,7 @@ upgrade_pip_tools() {
 chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
-# BSD sort on macOS supports version sorting.  The old checks compared the
-# result to an exact version (for example, 10.15.0), which misclassified every
-# later patch release such as Catalina 10.15.7 and Monterey 12.3.3.
+# BSD sort on macOS supports version sorting.
 version_at_least() {
 	# sw_vers reports ".0" releases without the patch number (13.0), which sort -V
 	# ranks below 13.0.0, so pad both versions to major.minor.patch first.
@@ -109,15 +107,24 @@ fi
 # Only use a framework build of Python (python.org's, which the .pkg below installs, or
 # Homebrew's). A python3.x found on PATH can be a pyenv shim, which is not a framework build,
 # and a venv built from that is slow and has no Python Dock icon.
-brew_prefix="$(brew --prefix 2>/dev/null)"
+# Set PYTHON_CMD in this shell: command substitution loses the cached brew prefix.
+brew_prefix_checked=""
+brew_prefix=""
 framework_python() {
-	local framework="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
-	local brew="$brew_prefix/opt/python@$1/bin/python$1"
-	if [ ! -x "$framework" ] && [ -n "$brew_prefix" ] && [ -x "$brew" ]; then
-		echo "$brew"
-	else
-		echo "$framework"
+	PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
+	if [ -x "$PYTHON_CMD" ] && "$PYTHON_CMD" --version >/dev/null 2>&1; then
+		return 0
 	fi
+	if [ -z "$brew_prefix_checked" ]; then
+		brew_prefix_checked=1
+		brew_prefix="$(brew --prefix 2>/dev/null || true)"
+	fi
+	local brew="$brew_prefix/opt/python@$1/bin/python$1"
+	if [ -n "$brew_prefix" ] && [ -x "$brew" ] && "$brew" --version >/dev/null 2>&1; then
+		PYTHON_CMD="$brew"
+		return 0
+	fi
+	PYTHON_CMD=""
 }
 
 constraints=$'numpy<2'
@@ -133,7 +140,8 @@ if [ "$chip" = 'arm64' ]; then
 			3.9|3.10|3.11|3.12) ;;
 			*) continue ;;
 		esac
-		if [ -x "$(framework_python "$ver")" ]; then
+		framework_python "$ver"
+		if [ -n "$PYTHON_CMD" ]; then
 			python_ver="$ver"
 			break
 		fi
@@ -160,11 +168,11 @@ elif [ "$chip" = 'i386' ]; then
 fi
 
 if [ -z "$venv_ready" ]; then
-	PYTHON_CMD="$(framework_python "$python_ver")"
+	if [ "$chip" != 'arm64' ]; then
+		framework_python "$python_ver"
+	fi
 
-	filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
-
-	if "$PYTHON_CMD" --version; then
+	if [ -n "$PYTHON_CMD" ]; then
 		printf "\033[1;32mPython is already installed\033[0m\n"
 			if [ "$chip" = "arm64" ]; then
 				# Resolve the real python executable (pyenv shims may point to a shim script)
@@ -187,13 +195,13 @@ if [ -z "$venv_ready" ]; then
 			fi
 	else
 		printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
-		curl -O "https:/${python_link}" && open "${filename}"
+		PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/$python_ver/bin/python$python_ver"
+		filename=${python_link##*/}
+		curl -fO "https:/${python_link}" && open "${filename}" || exit 1
 		# Wait until python installation has finished.
 		until "$PYTHON_CMD" --version &> /dev/null; do
 		  sleep 5;
 		done
-		#printf "\033[1;35mPress enter to continue when python is installed\033[0m"
-		#read
 	fi
 
 	if xcode-select --print-path &> /dev/null; then
@@ -207,11 +215,8 @@ if [ -z "$venv_ready" ]; then
 		done
 	fi
 
-	#echo "Enter your password (the password used to log into the admin user). Note: the password is not visible"
-	#sudo xcode-select --switch /Library/Developer/CommandLineTools
 	printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
 	"$PYTHON_CMD" -m ensurepip
-	"$PYTHON_CMD" -m pip cache purge
 	upgrade_pip_tools
 
 	printf "\033[1;35mInstalling SSL certificates for Python\033[0m\n"
@@ -249,8 +254,9 @@ printf "\033[1;35mInstalling libraries\033[0m\n\n"
 
 # Everything is installed in one pip call at the end so pip resolves it together, and the
 # numpy<2 below (and the constraints file) keeps numpy below 2. Each branch below adds its own
-# packages. Only easyocr gets a separate call because it needs --no-deps.
-packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil"
+# packages. Only the pyobjc ColorSync/ApplicationServices/CoreText packages on the
+# oldest-macOS branch get a separate --no-deps call.
+packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil pyobjc-framework-WebKit"
 # Wheels built for macOS 10.12 on Intel (github.com/Fuzzy-Team/Fuzzy-Macro-Wheels). PyPI has no
 # Intel OpenCV wheel that runs on macOS 10.12-11 and loads the AI Gather ONNX models (they need
 # OpenCV 4.8+), and its aiohttp 3.7.4 has none below 10.14. pip checks the sha256 after the #.
@@ -343,7 +349,6 @@ def main():
     import certifi
 
     try:
-        # change working directory to the default SSL directory
         os.chdir(openssl_dir)
         relpath_to_certifi_cafile = os.path.relpath(certifi.where())
         print(" -- removing any existing file or link")
@@ -365,4 +370,22 @@ def main():
 if __name__ == '__main__':
     main()
 EOF
+# Keep the tunnel binary inside the macro environment; no Homebrew is needed.
+cf_arch=amd64
+[ "$chip" = "arm64" ] && cf_arch=arm64
+cf_release=latest/download
+# Go 1.20 was the last Go release supporting macOS 10.12.
+if ! version_at_least "$os_ver" "10.13.0"; then
+    cf_release=download/2023.8.2
+fi
+cf_tmp=$(mktemp -d) || exit 1
+if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||
+   ! tar -xzf "$cf_tmp/cloudflared.tgz" -C "$cf_tmp" ||
+   ! chmod +x "$cf_tmp/cloudflared" ||
+   ! "$cf_tmp/cloudflared" --version ||
+   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
+    echo "Installing cloudflared failed. Run this installer again."
+    exit 1
+fi
+
 printf "\n\n\n\033[32;1mInstallation complete!\033[0m\n"

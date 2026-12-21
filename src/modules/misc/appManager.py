@@ -4,6 +4,9 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+#A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
+#Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
+pag.FAILSAFE = False
 from modules.screen import virtual_display
 IS_WINDOWS = sys.platform == "win32"
 if not IS_WINDOWS:
@@ -131,13 +134,15 @@ def openDeeplink(link):
     openWith(link)
 
 def closeApp(app):
-    pids = [
-        runningApp.processIdentifier()
+    runningApps = [
+        runningApp
         for runningApp in NSWorkspace.sharedWorkspace().runningApplications()
         if (runningApp.localizedName() or "").casefold() == app.casefold()
     ]
     try:
-        subprocess.call(["pkill", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        # -x anchors the name; the pattern matches Roblox's player and helpers but not RobloxStudio.
+        killArgs = ["pkill", "-x", "Roblox([^S].*)?"] if app.casefold() == "roblox" else ["pkill", app]
+        subprocess.call(killArgs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except Exception:
         pass
     try:
@@ -145,12 +150,16 @@ def closeApp(app):
     except subprocess.TimeoutExpired:
         print("quit application timed out")
     deadline = time.monotonic() + 10
-    for pid in pids:
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
+            if time.monotonic() >= deadline:
+                # A disconnected or frozen client can ignore both quit requests.
+                runningApp.forceTerminate()
                 break
+            time.sleep(0.1)
+    deadline = time.monotonic() + 5
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
             if time.monotonic() >= deadline:
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
@@ -240,6 +249,7 @@ if IS_WINDOWS:
     user32.FindWindowExW.restype = HWND
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = ctypes.c_long
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
 
 def _robloxPids():
     names = {exe.lower() for exe in ROBLOX_EXES}
@@ -261,9 +271,10 @@ def _storeRobloxContent(hwnd):
         return None
     return user32.FindWindowExW(hwnd, None, "ApplicationFrameInputSinkWindow", None) or None
 
-def _robloxWindows():
+def _robloxWindows(pids=None):
     """Visible windows of the Roblox player. For the Store version this is its content window inside the frame."""
-    pids = _robloxPids()
+    if pids is None:
+        pids = _robloxPids()
     found = []
     if not pids:
         return found
@@ -277,7 +288,7 @@ def _robloxWindows():
             if content:
                 found.append(content)
         return True
-    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)(visit), 0)
+    user32.EnumWindows(_WNDENUMPROC(visit), 0)
     return found
 
 def _clientBounds(hwnd):
@@ -316,7 +327,10 @@ def isAppFocusedWin(app="Roblox"):
     foreground = user32.GetForegroundWindow()
     if not foreground:
         return False
-    return _windowPid(foreground) in _robloxPids() or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows())
+    pids = _robloxPids()
+    if not pids:
+        return False
+    return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
@@ -379,7 +393,6 @@ if IS_WINDOWS:
     enterRobloxFullscreen = enterRobloxFullscreenWin
     missingPermissions = missingPermissionsWin
 else:
-    # Set the functions to use macOS implementations
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac

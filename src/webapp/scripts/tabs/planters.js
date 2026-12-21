@@ -5,9 +5,9 @@ Planters Tab
 */
 
 //when the planter slider changes
-function changePlanterMode(){
+function changePlanterMode(save = true){
     const ele = document.getElementById("planters_mode")
-    saveSetting(ele, 'profile')
+    if (save) saveSetting(ele, 'profile')
     //show the corresponding tab
     const planterMode = {
         0: "off",
@@ -91,14 +91,11 @@ function planterHotbarTileHTML(planter, prefix){
 function loadSelectedPlanterHotbarSlots(containerId, enabledPlanters){
     const container = document.getElementById(containerId)
     if (!container) return
-    container.innerHTML = ""
     if (!enabledPlanters.length){
         container.innerHTML = `<p class="planter-hotbar-empty">No planters selected.</p>`
         return
     }
-    enabledPlanters.forEach(planter => {
-        container.innerHTML += planterHotbarTileHTML(planter, containerId)
-    })
+    container.innerHTML = enabledPlanters.map(planter => planterHotbarTileHTML(planter, containerId)).join("")
 }
 
 function getManualSelectedPlanters(settings){
@@ -163,8 +160,9 @@ function refreshPlanterHotbarSlotSelects(settings){
 }
 
 //a planter drop can only be turned on while one of the planters it uses is selected
-async function updatePlanterDropToggles(settings){
+async function updatePlanterDropToggles(settings, version = planterLoadVersion){
     const dropPlanters = await eel.getPlanterDropPlanters()()
+    if (version !== planterLoadVersion) return
     Object.entries(dropPlanters).forEach(([settingId, names]) => {
         const box = document.querySelector(`input[data-setting-id="${settingId}"]`)
         const hint = document.getElementById(`${box.id}_hint`)
@@ -185,16 +183,37 @@ function loadInputsWithDuplicateSelects(settings){
 }
 
 
+let planterRestrictionInputsByPlanter = null
+
+function getPlanterRestrictionInputsByPlanter(){
+    if (planterRestrictionInputsByPlanter) return planterRestrictionInputsByPlanter
+    const grouped = new Map()
+    const inputs = document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')
+    inputs.forEach(inp => {
+        const match = inp.id.match(/^auto_planter_(.+)_field_.+$/)
+        if (!match) return
+        const planter = match[1]
+        let list = grouped.get(planter)
+        if (!list){
+            list = []
+            grouped.set(planter, list)
+        }
+        list.push(inp)
+    })
+    planterRestrictionInputsByPlanter = grouped
+    return grouped
+}
+
+let planterLoadVersion = 0
 async function loadPlanters(){
+    const version = ++planterLoadVersion
     const cycleElement = document.getElementById("manual-planters-cycles")
-    // reset the container to its original header content to avoid duplicates
-    cycleElement.innerHTML = `
+    const cycleParts = [`
             <h2>Planter Cycles</h2>
             <p style = "font-weight:500; font-size:1rem;">The macro can place and collect up to 3 planters at once each cycle. Setting a field or planter as 'none' will make the macro ignore that slot</p>
-        `
+        `]
     for (let i=1; i < 6;i++){
-        const html = 
-        `
+        cycleParts.push(`
         <div class="seperator" style="margin-bottom: 1rem;"></div>
         <h3 class="poppins-semibold">Cycle ${i}</h3>
         <table style="margin-top: 1rem; row-gap: 1rem;">
@@ -248,37 +267,33 @@ async function loadPlanters(){
                 </label></td>
             </tr>
         </table>
-        `
-        cycleElement.innerHTML += html
+        `)
     }
+    cycleElement.innerHTML = cycleParts.join("")
 
     const nectarPriorityElement = document.getElementById("auto-nectar-priority")
-    // clear previous content to prevent duplication when reloading
-    nectarPriorityElement.innerHTML = ""
-    //auto planter's nectar priority
+    const nectarParts = []
     for(let i = 0; i < nectars.length; i++){
-        const html = `
+        nectarParts.push(`
         <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem" ;="">
             ${nectarDropDownHTML(`auto_priority_${i}_nectar`)}
             <input type="text" id="auto_priority_${i}_min" style="width: 10rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="int" data-input-limit="3" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
         </form>
-        `
-        nectarPriorityElement.innerHTML += html
+        `)
     }
+    nectarPriorityElement.innerHTML = nectarParts.join("")
 
-    // Note: Allowed-planters is merged into per-planter panels (enable toggle embedded in each panel)
-    
+    // Note: Each planter panel embeds its enable checkbox
     const planterFieldRestrictionsElement = document.getElementById("auto-planter-field-restrictions")
-    // clear previous content to prevent duplication when reloading
-    planterFieldRestrictionsElement.innerHTML = ""
+    const restrictionParts = []
     // For each planter, create a collapsible section that shows allowed fields when expanded
     for(let i = 0; i < planters.length; i++){
         if (planters[i] == "none") continue
-        let fieldsHTML = ""
+        const fieldParts = []
         for(let j = 0; j < fields.length; j++){
             if (fields[j] == "none") continue
             const fieldId = `auto_planter_${planters[i]}_field_${fields[j]}`
-            fieldsHTML += `
+            fieldParts.push(`
                 <div style="display:flex; align-items:center; gap:0.4rem; width: 220px;">
                     <label style="white-space:nowrap; flex:1">${fieldNectarArray[j]}</label>
                     <label class="checkbox-container" style="margin-top: 0;">
@@ -286,11 +301,11 @@ async function loadPlanters(){
                         <span class="checkmark"></span>
                     </label>
                 </div>
-            `
+            `)
         }
         const summaryId = `planter_restriction_summary_${planters[i]}`
         const enableId = `auto_planter_${planters[i]}`
-        const html = `
+        restrictionParts.push(`
         <details style="margin-top:0.6rem; transition: box-shadow 0.15s;">
             <summary title="Click to expand and view allowed fields" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:0.6rem;">
@@ -303,20 +318,19 @@ async function loadPlanters(){
                 <div style="font-size:0.9rem; color:#6b7280" id="${summaryId}">Allowed fields: 0</div>
             </summary>
             <div style="display:flex; flex-wrap:wrap; gap:0.6rem; padding-top:0.8rem;">
-                ${fieldsHTML}
+                ${fieldParts.join("")}
             </div>
         </details>
-        `
-        planterFieldRestrictionsElement.innerHTML += html
+        `)
     }
+    planterFieldRestrictionsElement.innerHTML = restrictionParts.join("")
+    planterRestrictionInputsByPlanter = null
 
     const allowedFieldsElement = document.getElementById("auto-allowed-fields")
-    // clear previous content to prevent duplication when reloading
-    allowedFieldsElement.innerHTML = ""
-    //auto planter's nectar priority
+    const allowedFieldParts = []
     for(let i = 0; i < fields.length; i++){
         if (fields[i] == "none") continue
-        const html = `
+        allowedFieldParts.push(`
         <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 10%; margin-top:1rem" ;="">
             <div style="width: 70%;">
                 <label>${fieldNectarArray[i]}</label>
@@ -326,39 +340,35 @@ async function loadPlanters(){
                     <span class="checkmark"></span>
                 </label>
         </form>
-        `
-        allowedFieldsElement.innerHTML += html
+        `)
     }
+    allowedFieldsElement.innerHTML = allowedFieldParts.join("")
 
     //load inputs
     const settings = await loadAllSettings()
+    if (version !== planterLoadVersion) return
     loadPlanterHotbarSections(settings)
     loadInputsWithDuplicateSelects(settings)
     updatePlanterDropToggles(settings)
-    // Ensure per-planter field keys default to allowed
-    try{
-        // For each per-planter-field checkbox, if the setting is not present in the profile,
-        // default it to checked (allowed) and persist to profile so it behaves as a default.
-        const pfInputs = document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')
-        pfInputs.forEach(inp => {
-            if (!settings.hasOwnProperty(inp.id)){
+    // Missing per-planter field settings default to allowed. Persist them together
+    // without holding up the panel or retaining detached checkboxes across an await.
+    const missingDefaults = {}
+    for (const inputs of getPlanterRestrictionInputsByPlanter().values()){
+        for (const inp of inputs){
+            if (!Object.prototype.hasOwnProperty.call(settings, inp.id)){
                 inp.checked = true
-                try{ eel.saveProfileSetting(inp.id, true) }catch(e){}
+                missingDefaults[inp.id] = true
             }
-        })
-    }catch(e){
-        // ignore if DOM not ready or eel not available
+        }
     }
-
-    // Update the planter restriction summaries after inputs have loaded
-    try{
-        updatePlanterRestrictionSummaries()
-    }catch(e){
-        // ignore if function not available yet
+    updatePlanterRestrictionSummaries()
+    if (Object.keys(missingDefaults).length){
+        eel.saveDictProfileSettings(missingDefaults)().catch(error => console.warn('Could not save planter defaults', error))
     }
     // load auto-planter JSON to set the global gather checkbox
     try{
         const autoData = await eel.getAutoPlanterData()()
+        if (version !== planterLoadVersion) return
         const gatherCheckbox = document.getElementById("auto_planters_gather")
         if (gatherCheckbox && autoData && typeof autoData.gather !== 'undefined'){
             gatherCheckbox.checked = !!autoData.gather
@@ -367,7 +377,7 @@ async function loadPlanters(){
         console.warn('Failed to load auto-planter data for gather flag', e)
     }
     //show the planter tab
-    changePlanterMode()
+    if (version === planterLoadVersion) changePlanterMode(false)
 }
 
 async function toggleAutoPlantersGather(val){
@@ -382,18 +392,21 @@ function clearManualPlantersData(){
     flashButton(document.getElementById("manual-planters-reset-btn"), () => eel.clearManualPlanters())
 }
 
-// Reset all auto-planter timers (harvest_time -> 0)
+// Clear every auto-planter slot (planter, field and timers)
 function resetAutoPlantersTimersAll(){
     flashButton(document.getElementById("auto-planters-reset-btn"), () => eel.resetAutoPlanterTimer('all'))
 }
 
 // Update the displayed "Allowed fields: X" summary for each planter
 function updatePlanterRestrictionSummaries(){
+    const byPlanter = getPlanterRestrictionInputsByPlanter()
     for(let i = 0; i < planters.length; i++){
         if (planters[i] == "none") continue
-        const inputs = document.querySelectorAll(`input[id^="auto_planter_${planters[i]}_field_"]`)
+        const inputs = byPlanter.get(planters[i]) || []
         let count = 0
-        inputs.forEach(x => { if (x.checked) count++ })
+        for (let j = 0; j < inputs.length; j++){
+            if (inputs[j].checked) count++
+        }
         const summary = document.getElementById(`planter_restriction_summary_${planters[i]}`)
         if (summary) summary.innerText = `Allowed fields: ${count}`
         // Update visual style for enabled state

@@ -6,21 +6,16 @@ Config Tab
 
 async function switchConfigTab(target) {
   setActiveSubtab("activeConfigSubtab", target.id);
-  //remove the active classes and hide all tabs
   Array.from(document.getElementsByClassName("config-tab-item")).forEach(
     (x) => {
       x.classList.remove("active");
       document.getElementById(x.id.split("-")[1]).style.display = "none";
     }
   );
-  //add active class
   target.classList.add("active");
-  //get the element of the page to show
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
-  //scroll back to top
   showElement.scrollTo(0, 0);
-  // If switching to profiles subtab, load profiles content
   if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
     await loadProfiles();
   }
@@ -48,10 +43,8 @@ async function loadConfig() {
   // Initialize drag and drop for priority list
   initializeDragAndDrop();
 
-  // Initialize search functionality
   initializePrioritySearch();
 
-  // Initialize quick action buttons
   initializeQuickActions();
 }
 
@@ -103,7 +96,7 @@ function hotbarItemSettings() {
     {
       id: "glitter_slot",
       title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and TAD alts have their own Glitter slots.",
+      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and alts have their own Glitter slots.",
       type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
     },
   ];
@@ -272,6 +265,7 @@ async function downloadMissingModels(modelNames = null) {
       return;
     }
     setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    scheduleModelDownloadPoll(0);
     const result = await waitForModelDownload();
     await applyModelDownloadResult(result);
   } catch (error) {
@@ -453,7 +447,6 @@ function saveDragOrder(container) {
           (item) => item.dataset.id
         );
 
-  // Save to settings
   const data = { task_priority_order: order };
   eel.saveDictProfileSettings(data);
 }
@@ -496,7 +489,6 @@ function initializeQuickActions() {
   if (priorityQuickActionsInitialized) return;
   priorityQuickActionsInitialized = true;
 
-  // Handle move to top buttons
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("move-to-top")) {
       const item = e.target.closest(".drag-item");
@@ -508,7 +500,6 @@ function initializeQuickActions() {
       saveDragOrder(container);
     }
 
-    // Handle move to bottom buttons
     if (e.target.classList.contains("move-to-bottom")) {
       const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
@@ -536,6 +527,7 @@ async function resetTaskPriorities() {
 
     const settings = await loadAllSettings();
     loadInputs(settings);
+    updateDiscordUniversalRouteText();
     if (typeof loadTasks === "function") {
       await loadTasks();
     }
@@ -551,7 +543,7 @@ $("#config-placeholder")
   .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
   .on("click", ".config-tab-item", (event) =>
     switchConfigTab(event.currentTarget)
-  ) //navigate between fields
+  ) //navigate between sub-tabs
   .on("click", "#reset-task-priorities-button", (event) => {
     event.preventDefault();
     resetTaskPriorities();
@@ -559,15 +551,15 @@ $("#config-placeholder")
 
 /*
 =============================================
-Profiles subtab logic (migrated from tabs/profiles.js)
+Profiles subtab logic
 =============================================
 */
 
 async function loadProfiles() {
   const settings = await loadAllSettings();
   loadInputs(settings);
+  updateDiscordUniversalRouteText(); // loadInputs puts the saved command style back, which an old macOS ignores
 
-  // Load profile list
   await loadProfileList();
 
   // Set up file input event listener after HTML is loaded
@@ -671,7 +663,6 @@ async function switchToProfile(profileName) {
       // Fully refresh GUI like a page reload
       await refreshAllSettings();
 
-      // Reload profile list
       await loadProfileList();
     } else {
       showProfileStatus("create-profile-status", message, "error");
@@ -688,7 +679,6 @@ async function refreshAllSettings() {
       await restoreAlarms();
     }
 
-    // Load all settings from the new profile
     const settings = await loadAllSettings();
 
     // Update all input elements with new settings
@@ -705,27 +695,22 @@ async function refreshAllSettings() {
       if (field1Tab) await switchGatherTab(field1Tab);
     }
 
-    // Reload collect tab
     if (typeof loadCollect === "function") {
       await loadCollect();
     }
 
-    // Reload boost tab
     if (typeof loadBoost === "function") {
       loadBoost();
     }
 
-    // Reload kill tab
     if (typeof loadKill === "function") {
       loadKill();
     }
 
-    // Reload quests tab
     if (typeof loadQuests === "function") {
       loadQuests();
     }
 
-    // Reload planters tab
     if (typeof loadPlanters === "function") {
       await loadPlanters();
     }
@@ -735,7 +720,6 @@ async function refreshAllSettings() {
       await loadTasks();
     }
 
-    // Reload config tab
     if (typeof loadConfig === "function") {
       await loadConfig();
     }
@@ -769,6 +753,41 @@ function updateDiscordUniversalRouteText() {
   if (botTokenForm) botTokenForm.style.display = mode === "webhook" ? "none" : "flex";
   if (webhookForm) webhookForm.style.display = mode === "discord_bot" ? "none" : "flex";
   if (channelForm) channelForm.style.display = mode === "discord_bot" ? "flex" : "none";
+  updateDiscordCommandStyleText();
+}
+
+// Shows which activation command the bot answers to. Old macOS (discord.py 1.x) only supports fuzz!, so the choice is locked there.
+async function updateDiscordCommandStyleText() {
+  const styleElement = document.getElementById("discord_command_style");
+  const modeElement = document.getElementById("discord_delivery_mode");
+  const form = styleElement?.closest("form");
+  if (!styleElement || !form) return;
+
+  let legacy = false;
+  try {
+    legacy = await eel.usesLegacyDiscordBot()();
+  } catch (error) {
+    console.error("Could not check the Discord bot version:", error);
+  }
+  if (legacy) setDropdownValue(styleElement, "prefix");
+  const prefix = legacy || getDropdownValue(styleElement) === "prefix";
+
+  const mode = modeElement ? getDropdownValue(modeElement) || "both" : "both";
+  form.style.display = mode === "webhook" ? "none" : "flex";
+  styleElement.style.pointerEvents = legacy ? "none" : "";
+  styleElement.style.opacity = legacy ? "0.6" : "";
+
+  const desc = form.querySelector("p");
+  if (!desc) return;
+  const example = prefix ? "<code>fuzz!status</code>" : "<code>/status</code>";
+  let html = `Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}.`;
+  if (legacy) {
+    html += " This macOS version only supports <code>fuzz!</code> commands.";
+  }
+  if (prefix) {
+    html += " Enable Message Content access in the Discord Developer Portal so the bot can read them. If it is unavailable, mention the bot instead, for example <code>@Bot status</code>.";
+  }
+  desc.innerHTML = html;
 }
 
 async function createNewProfile() {
@@ -919,7 +938,6 @@ function showImportModal(fileName) {
         );
       }
 
-      // Add keyboard event listener for Enter/Escape
       const handleKeyPress = function (e) {
         if (e.key === "Enter") {
           confirmImportProfile();
@@ -990,10 +1008,8 @@ async function confirmImportProfile() {
   const file = fileInput.files[0];
 
   try {
-    // Read file content as text
     const fileContent = await file.text();
 
-    // Import the profile
     const [success, message] = await eel.importProfileContent(
       fileContent,
       profileName
@@ -1030,7 +1046,6 @@ function setupFileInputListener() {
         // Store the selected file temporarily
         e.target.dataset.selectedFile = fileName;
 
-        // Show the import modal
         showImportModal(fileName);
 
         console.log("Modal shown for file:", fileName);
@@ -1077,7 +1092,6 @@ async function triggerBetaUpdate() {
 
   try {
     if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
-    // call backend updater
     // The app closes on success, so returning at all means the update failed.
     await eel.updateFromHash(hash)();
     alert("Update failed or was aborted. Check logs for details.");

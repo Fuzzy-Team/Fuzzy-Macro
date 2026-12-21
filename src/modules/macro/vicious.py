@@ -197,7 +197,7 @@ class ViciousMixin:
             return True
         def waitUntil(until):
             while time.time() < until:
-                # is_stopped() also feeds the hang watchdog, which sleep() does not.
+                # sleep() returns early on stop without telling the caller, so check is_stopped() to end the wait.
                 if self.checkPauseAndWait() or is_stopped():
                     return False
                 sleep(min(5, until - time.time()))
@@ -447,10 +447,19 @@ class ViciousMixin:
         from modules.screen.screenshot import mssScreenshotNP
         if frame is None:
             win = self.robloxWindow
-            frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
-            frame = cv2.resize(frame, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
-        height, width = frame.shape[:2]
-        region = frame[:height // 2, width // 2:, :3]
+            half_w = win.mw // 2
+            half_h = win.mh // 2
+            region = mssScreenshotNP(win.mx + half_w, win.my, win.mw - half_w, half_h)
+            # Resizing just the quadrant preserves the full-frame grid only at integral scale.
+            size = (half_h, win.mw - half_w)
+            if region.shape[:2] in (size, (2 * size[0], 2 * size[1])):
+                region = cv2.resize(region, size[::-1], interpolation=cv2.INTER_AREA)[:, :, :3]
+            else:
+                frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
+                frame = cv2.resize(frame, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
+        if frame is not None:
+            height, width = frame.shape[:2]
+            region = frame[:height // 2, width // 2:, :3]
         readable = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
         counts = {"vicsummon": 0, "vicdead": 0}

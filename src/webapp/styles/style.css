@@ -373,7 +373,7 @@ select:focus {
   box-sizing: border-box;
 }
 
-/* the browser's own clear button is blue; Escape and backspace clear the box already */
+/* the browser's own clear button is blue; backspace clears the box (search.js prevents Escape from clearing) */
 .settings-search input::-webkit-search-cancel-button {
   display: none;
 }
@@ -829,7 +829,7 @@ select:focus {
 }
 
 
-/* Subtab panels: controlled by JS by adding/removing .active */
+/* Subtab panels: JS toggles inline style.display; .active marks the initially visible panel in HTML */
 .sub-tab-panel {
   display: none;
 }
@@ -1690,6 +1690,28 @@ select:focus {
   font-size: 0.85rem;
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* Hotbar slot buff conditions: a short row of tiles under the setting's text */
+.boost-hotbar-buffs-row {
+  flex-direction: column;
+  gap: 0;
+}
+
+.boost-hotbar-buffs-row .boost-hotbar-form-copy {
+  width: 100%;
+}
+
+.multi-checklist-hotbar-buffs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  max-height: none;
+  padding: 0.6rem;
+  overflow: visible;
+}
+
+.multi-checklist-hotbar-buffs .multi-check-option {
+  flex: 1 1 10rem;
 }
 
 /* Drag List */

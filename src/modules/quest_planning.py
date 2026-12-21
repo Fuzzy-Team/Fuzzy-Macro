@@ -327,6 +327,10 @@ def quest_gather_settings(objective, field, settings, field_settings):
 def preferred_quest_field(objective, settings, field_settings, required=()):
     fields = allowed_fields(objective, settings, field_settings)
     enabled = [field for field, active in zip(settings.get("fields", []), settings.get("fields_enabled", [])) if active]
+    return _preferred_field(objective, fields, enabled, required)
+
+
+def _preferred_field(objective, fields, enabled, required):
     default = "rose" if objective["color"] == "red" else "pine tree"
     return next((field for field in list(required) + enabled + [default] + fields if field in fields), None)
 
@@ -350,29 +354,51 @@ def quest_gather_defaults(action, settings, field_settings):
 def choose_quest_gather(objectives, settings, field_settings, current_field=None):
     """Return one gather and the objectives that can share its settings."""
     order = quest_giver_order(settings)
-    pending = sorted((obj for obj in objectives if is_gather_objective(obj, settings) and obj["status"] != "complete" and obj["giver"] in order),
-                     key=lambda obj: (order.index(obj["giver"]), obj["row"]))
+    order_index = {giver: index for index, giver in enumerate(order)}
+    pending = sorted(
+        (obj for obj in objectives if is_gather_objective(obj, settings) and obj["status"] != "complete" and obj["giver"] in order_index),
+        key=lambda obj: (order_index[obj["giver"]], obj["row"]),
+    )
     if not pending:
         return None
-    required = [fields[0] for fields in (allowed_fields(obj, settings, field_settings) for obj in pending)
-                if len(fields) == 1]
+    allowed = [(obj, allowed_fields(obj, settings, field_settings)) for obj in pending]
+    required = [fields[0] for _, fields in allowed if len(fields) == 1]
+    enabled = [field for field, active in zip(settings.get("fields", []), settings.get("fields_enabled", [])) if active]
+    if settings.get("quest_scheduling") != "optimize quest completion":
+        # In priority order the first eligible row always has a preferred field.
+        for pos, (objective, fields) in enumerate(allowed):
+            if not fields:
+                continue
+            field = _preferred_field(objective, fields, enabled, required)
+            resolved = quest_gather_settings(objective, field, settings, field_settings)
+            shared = [obj for idx, (obj, choices) in enumerate(allowed)
+                      if field in choices and (idx == pos or quest_gather_settings(obj, field, settings, field_settings) == resolved)]
+            return {"objective": objective, "field": field, "settings": resolved,
+                    "objectives": shared, "preferred": True}
+        return None
+
+    groups = {}
     candidates = []
-    for objective in pending:
-        fields = allowed_fields(objective, settings, field_settings)
-        preferred = preferred_quest_field(objective, settings, field_settings, required)
+    for objective, fields in allowed:
+        preferred = _preferred_field(objective, fields, enabled, required)
         for field in fields:
             resolved = quest_gather_settings(objective, field, settings, field_settings)
-            shared = [obj for obj in pending if field in allowed_fields(obj, settings, field_settings)
-                      and quest_gather_settings(obj, field, settings, field_settings) == resolved]
+            # Presets can contain dicts. Compare settings directly, and keep every
+            # row, including distinct objectives with the same id or action.
+            field_groups = groups.setdefault(field, [])
+            for other, shared in field_groups:
+                if other == resolved:
+                    break
+            else:
+                shared = []
+                field_groups.append((resolved, shared))
+            shared.append(objective)
             candidates.append({"objective": objective, "field": field, "settings": resolved,
                                "objectives": shared, "preferred": field == preferred})
     if not candidates:
         return None
-    if settings.get("quest_scheduling", "quest giver priority") == "optimize quest completion":
-        return min(candidates, key=lambda item: (item["field"] != current_field, -len(item["objectives"]),
-                   order.index(item["objective"]["giver"]), item["objective"]["row"], not item["preferred"]))
-    return min(candidates, key=lambda item: (order.index(item["objective"]["giver"]),
-               item["objective"]["row"], not item["preferred"]))
+    return min(candidates, key=lambda item: (item["field"] != current_field, -len(item["objectives"]),
+               order_index[item["objective"]["giver"]], item["objective"]["row"], not item["preferred"]))
 
 
 def quest_check_due(settings, elapsed):

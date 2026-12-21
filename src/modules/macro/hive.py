@@ -10,6 +10,15 @@ from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.screen import virtual_display
+from modules.screen.virtual_display import DisplayError
+try:
+    from mss.exception import ScreenShotError
+except ImportError:
+    ScreenShotError = None
+
+_PROMPT_CAPTURE_ERRORS = (cv2.error, OSError, RuntimeError, ValueError) + (
+    (ScreenShotError,) if ScreenShotError is not None else ()
+)
 
 
 def formatHoney(n):
@@ -139,14 +148,12 @@ class HiveMixin:
             backpackEmptySince = None
             timedOut = False
             balloonStartHoney = 0
-            balloonBlessing = "0"
             inactiveHoneyChecks = 0
 
             if self.enableNightDetection:
                 self.keyboard.press(",")
         
             while True:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     self.clear_task_status()
@@ -259,7 +266,6 @@ class HiveMixin:
                                 if honey and honey >= honeyAtConvertStart:
                                     startReadings.append(honey)
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
-                            balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
                             self.logger.webhook("", "Converting Balloon", "light blue")
 
                 # Check for conversion timeout
@@ -328,7 +334,6 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
-            #deal with the extra delay
             balloonLines = []
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
@@ -347,7 +352,13 @@ class HiveMixin:
                 # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
                 if balloonStartHoney and endHoney >= balloonStartHoney:
                     balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
-                if balloonBlessing not in (None, "", "0"):
+                # The buff bar keeps the Balloon Blessing the balloon converted with.
+                balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
+                try:
+                    hasBlessing = float(balloonBlessing) > 0
+                except (TypeError, ValueError):
+                    hasBlessing = False
+                if hasBlessing:
                     balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
             self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
             wait = self.setdat["convert_wait"]
@@ -391,8 +402,6 @@ class HiveMixin:
             if is_stopped():
                 return _finish_reset(False)
             self.logger.webhook("", f"Resetting character, Attempt: {i+1}", "orange")
-            #set mouse and execute hotkeys
-            #mouse.teleport(self.robloxWindow.mw/(self.xsm*4.11)+40,(self.robloxWindow.mh/(9*self.ysm))+yOffset)
             self.canDetectNight = False
             st = time.time()
             closeImg = self.adjustImage("./images/menu", "close") #sticker printer
@@ -489,6 +498,7 @@ class HiveMixin:
                     if not locateImageOnScreen(emptyHealth, self.robloxWindow.mx+(self.robloxWindow.mw-150), self.robloxWindow.my, 150, 60, 0.6):
                         time.sleep(0.5)
                         break
+                    time.sleep(0.05)
             else:
                 time.sleep(8-3)
 
@@ -561,9 +571,7 @@ class HiveMixin:
         """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen."""
         for i in range(4):
             screen = pillowToCv2(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-100), self.robloxWindow.my+(self.robloxWindow.mh-10), 200, 10))
-            # Convert the image from BGR to HLS color space
             hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            # Create a mask for the color range
             mask1 = cv2.inRange(hsl, resetLower1, resetUpper1)
             mask2 = cv2.inRange(hsl, resetLower2, resetUpper2)
             mask = cv2.bitwise_or(mask1, mask2)
@@ -695,49 +703,78 @@ class HiveMixin:
         self.walkStuds(nudge_key, nudge_studs)
         time.sleep(0.25)
 
-    def claimHivePromptVisible(self, walking=False):
+    def _captureBesideEPrompt(self):
+        return mssScreenshotNP(
+            self.robloxWindow.mx + (self.robloxWindow.mw // 2 - 200),
+            self.robloxWindow.my + self.robloxWindow.yOffset + 34,
+            400,
+            140,
+        )
+
+    def _tryCaptureBesideEPrompt(self):
         try:
-            if self.isBesideEImage("claimhive"):
-                return True
+            return self._captureBesideEPrompt()
+        except DisplayError:
+            raise
+        except _PROMPT_CAPTURE_ERRORS:
+            return None
+
+    def _claimHivePromptVisibleState(self, walking=False, screen=None, *, share_capture=True):
+        """Return (visible, used_ocr) so callers skip stale pre-OCR frames."""
+        if share_capture and screen is None and walking and sys.platform == "win32":
+            screen = self._tryCaptureBesideEPrompt()
+        try:
+            if self.isBesideEImage("claimhive", screen=screen):
+                return True, False
         except Exception:
             pass
         # On Windows a text read takes about a second, long enough to walk past an open pad. While
         # walking, only read when the E key is up and the images haven't shown that the hive is taken.
         # A standing check always reads, since a Roblox pop-up can cover the E key and part of the prompt.
         if walking and sys.platform == "win32":
-            if self.occupiedHiveImageVisible() or not self.isBesideEImage("ebutton"):
-                return False
+            if self.occupiedHiveImageVisible(screen=screen) or not self.isBesideEImage("ebutton", screen=screen):
+                return False, False
             # Stand still for the read. Walking on, the player reaches the next pad, and the next step
             # takes that pad's prompt for the one it is leaving, so every pad after it is counted wrong.
             self.keyboard.releaseMovement()
-        return bool(self.isBesideE(["claim"], ["send", "trad", "trade"], log=True))
+        return bool(self.isBesideE(["claim"], ["send", "trad", "trade"], log=True)), True
 
-    def occupiedHiveImageVisible(self):
+    def claimHivePromptVisible(self, walking=False, screen=None):
+        return self._claimHivePromptVisibleState(walking=walking, screen=screen)[0]
+
+    def occupiedHiveImageVisible(self, screen=None):
         for name in ("sendtrade", "tradedisabled", "tradelocked"):
             try:
-                if self.isBesideEImage(name):
+                if self.isBesideEImage(name, screen=screen):
                     return True
             except Exception:
                 pass
         return False
 
-    def occupiedHivePromptVisible(self, walking=False):
-        if self.occupiedHiveImageVisible():
+    def occupiedHivePromptVisible(self, walking=False, screen=None, *, share_capture=True):
+        if share_capture and screen is None and walking and sys.platform == "win32":
+            screen = self._tryCaptureBesideEPrompt()
+        if self.occupiedHiveImageVisible(screen=screen):
             return True
         if walking and sys.platform == "win32":
-            if not self.isBesideEImage("ebutton"):
+            if not self.isBesideEImage("ebutton", screen=screen):
                 return False
             self.keyboard.releaseMovement()
         return bool(self.isBesideE(["send", "trad", "trade"], ["claim"], log=True))
 
-    def anyHivePromptVisible(self, walking=False):
+    def anyHivePromptVisible(self, walking=False, *, share_capture=True):
+        if not share_capture:
+            claim, _ = self._claimHivePromptVisibleState(walking, share_capture=False)
+            return claim or self.occupiedHivePromptVisible(walking, share_capture=False)
         return bool(self.hivePromptKind(walking))
 
     def hivePromptKind(self, walking=False):
         """Return the currently observed hive-prompt type, if any."""
-        if self.claimHivePromptVisible(walking):
+        screen = self._tryCaptureBesideEPrompt() if walking and sys.platform == "win32" else None
+        claim_visible, used_ocr = self._claimHivePromptVisibleState(walking, screen=screen)
+        if claim_visible:
             return "claim"
-        if self.occupiedHivePromptVisible(walking):
+        if self.occupiedHivePromptVisible(walking, screen=None if used_ocr else screen):
             return "occupied"
         return None
 
@@ -790,7 +827,8 @@ class HiveMixin:
             for _ in range(40):
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     return 0
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
+                # Sharing frames can exhaust the poll cap while still on the same pad.
+                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True, share_capture=False):
                     break
                 if sys.platform == "win32":
                     self.keyboard.keyDown(direction, False)  # a text read stops the walk
@@ -804,7 +842,8 @@ class HiveMixin:
                     break
                 if sys.platform == "win32":
                     self.keyboard.keyDown(direction, False)
-                if self.claimHivePromptVisible(walking=True):
+                prompt = self.hivePromptKind(walking=True)
+                if prompt == "claim":
                     self.keyboard.keyUp("a", False)
                     self.keyboard.keyUp("d", False)
                     self.logger.webhook("", f"Hive {slot} detected as available", "light green")
@@ -812,7 +851,7 @@ class HiveMixin:
                         slot, excluded_slots, prompt_confirmed=True
                     )
                     break
-                if self.occupiedHivePromptVisible(walking=True):
+                if prompt == "occupied":
                     self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
                     break
                 time.sleep(0.01)

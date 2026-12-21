@@ -7,6 +7,7 @@ import threading
 import traceback
 import ctypes
 import time as raw_time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
 import modules.logging.log as logModule
@@ -32,11 +33,12 @@ from modules.submacros.fieldDriftCompensation import (
     fieldDriftCompensation as fieldDriftCompensationClass,
 )
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
-from modules.reports.buffs import BuffDetector
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.reports.hourly import HourlyReport
 from modules.reports.item_monitor import ItemMonitor
 from modules.submacros.memoryMatch import MemoryMatch
-from modules.submacros.tadAltSync import TadAltSync
+from modules.submacros import patternSync
+from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
@@ -145,6 +147,7 @@ class macro(
         self.mainBoostEndSent = None
         self.fieldBoost = None #(field, time) of the last field boost from a booster or Auto Field Boost
         self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
+        self.patternSyncHold = None #the Pattern Sync wait this main is holding its Boost Start slots for
         self._fieldBoosterGlitterGeneration = 0
         self._fieldBoosterGlitterLock = threading.Lock()
         self._inventoryInteractionLock = threading.RLock()
@@ -240,12 +243,6 @@ class macro(
     def checkAndReloadSettings(self):
         """Reload settings for a new loop pass and apply profile changes"""
         profile = settingsManager.loadMacroProfile()
-        # Start every pass from the saved settings so quest overrides do not carry over.
-        self.setdat = copy.deepcopy(profile["settings"])
-        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
-        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
-        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
-            self.setdat["macro_mode"] = "night"
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
@@ -255,7 +252,15 @@ class macro(
             or profile["fields"] != last["fields"]
         )
         if settingsChanged:
-            self._loadedProfile = profile
+            self._loadedProfile = copy.deepcopy(profile)
+        # Start every pass from the saved settings so quest overrides do not carry over.
+        # loadMacroProfile() returns fresh containers; _loadedProfile kept its own copy above.
+        self.setdat = profile["settings"]
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
+        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
+        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
+            self.setdat["macro_mode"] = "night"
+        if settingsChanged:
             if profileChanged or not self.setdat.get("field_booster_glitter_extend_enabled", False):
                 with self._fieldBoosterGlitterLock:
                     self._fieldBoosterGlitterGeneration += 1
@@ -284,7 +289,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            # Update hourly report time format
             self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
@@ -368,23 +372,53 @@ class macro(
             return True
         return time.monotonic() < self._inactiveHoneyResetResumeBlockUntil
 
+    @contextmanager
+    def timingSnapshot(self):
+        """Reuse one timings.txt read across calls on the current thread within a scan."""
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is None:
+            local = threading.local()
+            self._timingSnapshotLocal = local
+        if hasattr(local, "data"):
+            yield local
+            return
+        local.data = None
+        try:
+            yield local
+        finally:
+            del local.data
+
     def getTiming(self,name = None):
-        timings_path = settingsManager.getUserDataPath("timings.txt")
-        for _ in range(3):
-            data = settingsManager.readSettingsFile(timings_path)
-            if data: break #most likely another process is writing to the file
-            time.sleep(0.1)
-        data = data or {}
+        local = getattr(self, "_timingSnapshotLocal", None)
+        use_snapshot = local is not None and hasattr(local, "data")
+        if use_snapshot and local.data is not None:
+            data = local.data
+        else:
+            timings_path = settingsManager.getUserDataPath("timings.txt")
+            for _ in range(3):
+                data = settingsManager.readSettingsFile(timings_path)
+                if data: break #most likely another process is writing to the file
+                time.sleep(0.1)
+            data = data or {}
+            if use_snapshot:
+                local.data = data
         if name is not None:
             if not name in data:
                 print(f"could not find timing for {name}, setting a new one")
-                settingsManager.saveSettingFile(name, 0, timings_path)
+                settingsManager.saveSettingFile(name, 0, settingsManager.getUserDataPath("timings.txt"))
+                if use_snapshot:
+                    data[name] = 0
                 return 0
             return data[name]
         return data
 
     def saveTiming(self, name):
-        return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("timings.txt"))
+        now = time.time()
+        result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is not None and getattr(local, "data", None) is not None:
+            local.data[name] = now
+        return result
 
     #returns true if the cooldown is up
     #note that cooldown is in seconds
@@ -423,7 +457,6 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        #night detection
         if self.enableNightDetection:
             self.detectNight()
         self.scanBlueTextAnnouncements()
@@ -431,6 +464,7 @@ class macro(
         self.scanGummyballBuff()
         self.scanBuffBarBoost()
         self.checkMainBoostEnd()
+        self.syncAltBuffStates()
         self.useHotbar()
 
     def useHotbar(self, tapping=False):
@@ -447,7 +481,31 @@ class macro(
             and str(self.location).lower() == str(boost[0]).strip().lower()
             and time.time() - boost[1] < 15 * 60
             and self.hotbarBoostFired.get(slot) != boost[1]
+            and not self.patternSyncHolding(boost[0])
         )
+
+    def patternSyncHolding(self, field):
+        """Delay Start Until Alt Arrival: hold Boost Start slots until the alts sent to field have arrived,
+        for at most the Pattern Sync timeout."""
+        if not self.setdat.get("pattern_sync_delay_main", False) or not patternSync.is_coordinator(self.setdat):
+            return False
+        barrier = patternSync.pending(field)
+        if barrier is None:
+            if self.patternSyncHold and self.patternSyncHold[2] == field and not self.patternSyncHold[3]:
+                self.patternSyncHold[3] = True
+                self.logger.webhook("Pattern Sync", "Alt wait is over, using boost items", "light blue", route_category="boosts")
+            return False
+        if not self.patternSyncHold or self.patternSyncHold[0] != barrier.get("armed_at"):
+            # [wait armed at, hold started, field, finished]
+            self.patternSyncHold = [barrier.get("armed_at"), raw_time.monotonic(), field, False]
+            self.logger.webhook("Pattern Sync", f"Holding boost items for up to {patternSync.timeout(self.setdat):g}s until the alts arrive", "light blue", route_category="boosts")
+        if self.patternSyncHold[3]:
+            return False
+        if raw_time.monotonic() - self.patternSyncHold[1] < patternSync.timeout(self.setdat):
+            return True
+        self.patternSyncHold[3] = True
+        self.logger.webhook("Pattern Sync", "Alts are not all here, using boost items anyway", "orange", route_category="boosts")
+        return False
 
     def _useHotbar(self, tapping):
         if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
@@ -458,6 +516,8 @@ class macro(
             hotbarSlotTimings = None
         if not isinstance(hotbarSlotTimings, dict):
             hotbarSlotTimings = {}
+        # Buff states the main account sent to this alt or field alt; always empty on any other macro
+        mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
         for i in range(1,8):
             slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
             #check if use when is correct
@@ -485,6 +545,8 @@ class macro(
                 continue
             elif slotUseWhen == "attacking" and not self.status.value == "attacking":
                 continue
+            elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
+                continue
             # If 'always', or matches any of the above, allow
             #check cd
             cdSecs = self.setdat[f"hotbar{i}_use_every_value"]
@@ -494,6 +556,10 @@ class macro(
             if not isinstance(slotTiming, (int, float)):
                 slotTiming = 0
             if time.time() - slotTiming < cdSecs: continue
+            # Optional buffs this slot waits for. Read last because it takes a screenshot.
+            buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
+            if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
+                continue # a rejoin can start while the bar is being read
             if not self.canUseSproutBeanSlot(i):
                 continue
             sproutHotbarSlot = False
@@ -507,7 +573,6 @@ class macro(
             if is_stopped() or is_paused():
                 return
             print(f"pressed hotbar {i}")
-            #press the key
             for _ in range(2):
                 keyboard.pagPress(str(i))
                 # One bean is used per press that actually went out, so count it now.
@@ -518,7 +583,6 @@ class macro(
                     break
             if slotUseWhen == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
-            #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
 
@@ -588,7 +652,6 @@ class macro(
         return _displayHasUnshieldedNotch() and _topStripIsBlack()
 
     def startDetect(self):
-        #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
         if self._hasUnscaledMacNotch():
@@ -597,8 +660,7 @@ class macro(
         self.moveMouseToDefault()
 
         #check for accessibility
-        #this is done by taking 2 different screenshots
-        #if they are both the same, we assume that the keypress didnt go through and hence accessibility is not enabled
+        #if the cursor didn't move, assume accessibility is not enabled
         originalX = mouse.getPos()[0]
         mouse.moveBy(100, 0)
         time.sleep(0.15)

@@ -430,8 +430,8 @@ class AutoGiftedBasicBeeRunner:
         ys = [point[1] / multi for point in bbox]
         return offset_x + int((min(xs) + max(xs)) / 2), offset_y + int((min(ys) + max(ys)) / 2)
 
-    def _find_confirm_prompt(self):
-        _, _, entries = self._get_confirm_prompt_ocr()
+    def _find_confirm_prompt(self, ocr_result=None):
+        entries = ocr_result[2] if ocr_result is not None else self._get_confirm_prompt_ocr()[2]
         raw_text = " ".join(entry[1][0] for entry in entries if entry and len(entry) > 1 and entry[1][0])
         _, collapsed = self._normalize_text(raw_text)
         tokens = self._word_tokens(raw_text)
@@ -444,8 +444,8 @@ class AutoGiftedBasicBeeRunner:
         has_yes_no = "yes" in collapsed or "no" in collapsed
         return (has_confirmation_word and has_item_word) or (has_yes_no and (has_confirmation_word or has_item_word))
 
-    def _find_yes_button_ocr(self):
-        x, y, entries = self._get_confirm_prompt_ocr()
+    def _find_yes_button_ocr(self, ocr_result=None):
+        x, y, entries = ocr_result if ocr_result is not None else self._get_confirm_prompt_ocr()
         for entry in entries:
             if not entry or len(entry) < 2:
                 continue
@@ -458,9 +458,10 @@ class AutoGiftedBasicBeeRunner:
         return None
 
     def _click_yes_button(self):
-        button_pos = self._find_yes_button_ocr()
+        ocr_result = self._get_confirm_prompt_ocr()
+        button_pos = self._find_yes_button_ocr(ocr_result=ocr_result)
         if not button_pos:
-            if not self._find_confirm_prompt():
+            if not self._find_confirm_prompt(ocr_result=ocr_result):
                 return False
             button_pos = (
                 self._roblox_window.mx + self._roblox_window.mw // 2 - 105,

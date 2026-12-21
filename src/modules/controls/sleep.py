@@ -154,29 +154,36 @@ def pause_hang_watchdog():
     faulthandler.cancel_dump_traceback_later()
     _lastBeat = 0.0
 
-# Total seconds spent paused. Every pause loop calls is_paused() about every 0.1s, so the start
+# Total seconds spent paused. Every pause loop checks the state about every 0.1s, so the start
 # and end of a pause are seen whichever loop is waiting, and overlapping waiters count once.
 _pausedTotal = 0.0
 _pausedSince = None
 _pauseLock = threading.Lock()
 
-def is_paused():
-    """Check if macro is currently paused (state 6)"""
+def check_run_state():
+    """Return (stopped, paused) with one proxy read on steady-state ticks."""
     global _pausedTotal, _pausedSince
-    paused = _run_state is not None and _run_state.value == 6
+    state = _run_state.value if _run_state is not None else None
+    paused = state == 6
     # while paused every thread waits on purpose, even a main thread joining a worker,
     # so any thread's check keeps the macro alive
     heartbeat(anyThread=paused)
     if paused != (_pausedSince is not None):
         with _pauseLock:
             # another thread may have recorded a newer change while this one waited
-            paused = _run_state is not None and _run_state.value == 6
+            state = _run_state.value if _run_state is not None else None
+            paused = state == 6
             now = time.monotonic()
             if paused and _pausedSince is None:
                 _pausedSince = now
             elif not paused and _pausedSince is not None:
                 _pausedTotal += now - _pausedSince
                 _pausedSince = None
+    return state == 0, paused
+
+def is_paused():
+    """Check if macro is currently paused (state 6)"""
+    _, paused = check_run_state()
     return paused
 
 def paused_seconds():
@@ -196,19 +203,27 @@ def is_stopped():
 def wait_while_paused():
     """Wait while the macro is paused, return True if stop was requested"""
     was_paused = False
-    while is_paused():
+    while True:
+        stopped, paused = check_run_state()
+        if stopped:
+            return True
+        if not paused:
+            break
         was_paused = True
         time.sleep(0.1)
     # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
     # the main thread only. Every waiting thread used to run it, so one pause redetected the
     # window once per waiter.
     on_main_thread = threading.current_thread() is threading.main_thread()
-    if was_paused and not is_stopped() and _resume_callback is not None and on_main_thread:
+    if was_paused and _resume_callback is not None and on_main_thread:
+        if is_stopped():
+            return True
         try:
             _resume_callback()
         except Exception:
             pass
-    return is_stopped()
+        return is_stopped()
+    return False
 
 def sleep(duration, get_now=time.perf_counter):
     """Pause-aware sleep function"""
@@ -217,7 +232,6 @@ def sleep(duration, get_now=time.perf_counter):
 
     raise_if_interrupted()
 
-    # Check for pause before sleeping
     if wait_while_paused():
         return  # Stop was requested
 
@@ -225,9 +239,10 @@ def sleep(duration, get_now=time.perf_counter):
     end = now + duration
     while now < end:
         raise_if_interrupted()
-        if is_stopped():
+        stopped, paused = check_run_state()
+        if stopped:
             return
-        if is_paused() and wait_while_paused():
+        if paused and wait_while_paused():
             return
 
         remaining = end - now
@@ -250,10 +265,12 @@ class _PauseAwareTimeModule:
         if threading.current_thread() is not threading.main_thread():
             end = time.perf_counter() + max(0, duration)
             while True:
-                while is_paused():
+                stopped, paused = check_run_state()
+                if paused:
                     time.sleep(0.1)
+                    continue
                 remaining = end - time.perf_counter()
-                if remaining <= 0 or is_stopped():
+                if remaining <= 0 or stopped:
                     return
                 time.sleep(min(0.05, remaining))
         return sleep(duration)
