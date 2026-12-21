@@ -1166,6 +1166,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if run.value == 0:
             break
 
+        skippedCalls.clear()
+
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
@@ -1435,7 +1437,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         
         # Track which tasks have been executed to avoid duplicates
         executedTasks = set()
-        skippedCalls.clear()
 
         # Once a pass, the main asks the field alts to pre-pollinate for its next booster.
         for booster, colour in PREP_BOOSTERS:
