@@ -503,14 +503,51 @@ function gatherPreviewStartLocation(preview) {
   return [preview.start[0] - ox * preview.studsPerFlower, preview.start[1] - oy * preview.studsPerFlower];
 }
 
+function gatherPreviewRange(values) {
+  let min = values[0], max = values[0];
+  for (let i = 1; i < values.length; i++) {
+    if (values[i] < min) min = values[i];
+    if (values[i] > max) max = values[i];
+  }
+  return [min, max];
+}
+
+//mirrors field_layout.sprinklerSpots in studs so dragged spacing stays clamped inside the field
+function gatherPreviewClampedSprinklers(count, spacing, half, start) {
+  const [halfRight, halfUp] = half;
+  let [rows, cols] = { 2: [2, 1], 3: [3, 1], 4: [2, 2] }[count] || [1, 1];
+  if (halfRight > halfUp) [rows, cols] = [cols, rows];
+  const ups = Array.from({ length: rows }, (_, i) => Math.max(-halfUp, Math.min(halfUp, start[1] + (i - (rows - 1) / 2) * spacing)));
+  const rights = Array.from({ length: cols }, (_, i) => Math.max(-halfRight, Math.min(halfRight, start[0] + (i - (cols - 1) / 2) * spacing)));
+  const remaining = [];
+  for (const up of ups) for (const right of rights) remaining.push([right, up]);
+  const ordered = [];
+  let here = start;
+  while (remaining.length) {
+    let bestIdx = 0;
+    let bestDist = Math.abs(remaining[0][0] - here[0]) + Math.abs(remaining[0][1] - here[1]);
+    for (let i = 1; i < remaining.length; i++) {
+      const dist = Math.abs(remaining[i][0] - here[0]) + Math.abs(remaining[i][1] - here[1]);
+      if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+    }
+    here = remaining.splice(bestIdx, 1)[0];
+    ordered.push(here);
+  }
+  return ordered;
+}
+
 //screen transform fitting the start range, the path and the sprinklers with some room around them
 function gatherPreviewLayout(canvas, preview) {
   const [hw, hh] = preview.half;
-  const xs = [-hw, hw, ...preview.path.map((p) => p[0]), ...preview.sprinklers.map((p) => p[0]), preview.start[0]];
-  const ys = [-hh, hh, ...preview.path.map((p) => p[1]), ...preview.sprinklers.map((p) => p[1]), preview.start[1]];
+  const xs = [-hw, hw, preview.start[0]];
+  const ys = [-hh, hh, preview.start[1]];
+  for (const p of preview.path) { xs.push(p[0]); ys.push(p[1]); }
+  for (const p of preview.sprinklers) { xs.push(p[0]); ys.push(p[1]); }
   const pad = 8;
-  const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad;
-  const minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
+  const [rawMinX, rawMaxX] = gatherPreviewRange(xs);
+  const [rawMinY, rawMaxY] = gatherPreviewRange(ys);
+  const minX = rawMinX - pad, maxX = rawMaxX + pad;
+  const minY = rawMinY - pad, maxY = rawMaxY + pad;
   const width = canvas.clientWidth;
   const height = Math.max(220, Math.min(420, width * (maxY - minY) / (maxX - minX)));
   const scale = Math.min(width / (maxX - minX), height / (maxY - minY));
@@ -618,12 +655,13 @@ function drawGatherPreview() {
 
   const [ox, oy] = gatherPreviewOffset();
   const flowers = (studs) => Math.round(studs / preview.studsPerFlower);
-  const xsPath = path.map((p) => p[0]), ysPath = path.map((p) => p[1]);
+  const [pathMinX, pathMaxX] = path.length > 1 ? gatherPreviewRange(path.map((p) => p[0])) : [0, 0];
+  const [pathMinY, pathMaxY] = path.length > 1 ? gatherPreviewRange(path.map((p) => p[1])) : [0, 0];
   const offsetText = ox || oy
     ? `Gather starts ${Math.abs(ox)} flowers ${ox < 0 ? "left" : "right"} and ${Math.abs(oy)} flowers ${oy < 0 ? "down" : "up"} from the start location.`
     : "Gather starts on the start location.";
   const loopText = path.length > 1
-    ? ` One loop takes about ${preview.seconds} s at ${preview.movespeed} move speed and spans ${flowers(Math.max(...xsPath) - Math.min(...xsPath))} flowers across by ${flowers(Math.max(...ysPath) - Math.min(...ysPath))} up and down.`
+    ? ` One loop takes about ${preview.seconds} s at ${preview.movespeed} move speed and spans ${flowers(pathMaxX - pathMinX)} flowers across by ${flowers(pathMaxY - pathMinY)} up and down.`
     : "";
   summary.textContent = offsetText + loopText;
   canvas.setAttribute("aria-label", `Field preview of ${preview.field}. ${summary.textContent}`);
@@ -644,7 +682,12 @@ function setGatherPreviewOffset(x, y, save) {
   if (gatherPreview?.half) {
     const dx = (nx - ox) * gatherPreview.studsPerFlower, dy = (ny - oy) * gatherPreview.studsPerFlower;
     const shift = (p) => [p[0] + dx, p[1] + dy];
-    gatherPreview = { ...gatherPreview, start: shift(gatherPreview.start), path: gatherPreview.path.map(shift), sprinklers: gatherPreview.sprinklers.map(shift) };
+    const nextStart = shift(gatherPreview.start);
+    const mode = gatherPreview.sprinklerMode;
+    const nextSprinklers = mode?.count > 1 && mode?.spacing > 0
+      ? gatherPreviewClampedSprinklers(mode.count, mode.spacing, gatherPreview.half, nextStart)
+      : gatherPreview.sprinklers.map(shift);
+    gatherPreview = { ...gatherPreview, start: nextStart, path: gatherPreview.path.map(shift), sprinklers: nextSprinklers };
     drawGatherPreview();
   }
   if (save) saveField();
@@ -705,7 +748,18 @@ function setupGatherPreview() {
     setGatherPreviewOffset(ox + move[0] * GATHER_PREVIEW_STEP, oy + move[1] * GATHER_PREVIEW_STEP, true);
   });
   document.getElementById("gather-preview-reset").addEventListener("click", () => setGatherPreviewOffset(0, 0, true));
-  new ResizeObserver(() => drawGatherPreview()).observe(canvas);
+  //observe the card rather than canvas so an unmapped/error hidden canvas still refreshes on tab return
+  const container = canvas.closest(".gather-preview") || canvas;
+  let wasHidden = container.clientWidth === 0;
+  new ResizeObserver(() => {
+    const hidden = container.clientWidth === 0;
+    if (wasHidden && !hidden) {
+      refreshGatherPreview();
+    } else if (!hidden) {
+      drawGatherPreview();
+    }
+    wasHidden = hidden;
+  }).observe(container);
 }
 
 //show this gather-list entry's saved settings

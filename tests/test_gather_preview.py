@@ -66,3 +66,11 @@ def test_a_pattern_that_hides_a_macro_lookup_is_still_not_previewed(tmp_path):
     result = preview(shape="quiet", patternsDir=str(tmp_path))
     assert result["path"] == []
     assert "self.robloxWindow" in result["note"]
+
+
+def test_sprinkler_mode_reports_spread_and_spacing():
+    spaced = preview(setdat={**SETTINGS, "sprinkler_type": "diamond", "sprinkler_spacing": 20})
+    assert spaced["sprinklerMode"] == {"count": 4, "spacing": 20.0}
+    unspread = preview(setdat={**SETTINGS, "sprinkler_type": "diamond", "spread_sprinklers": False, "sprinkler_spacing": 20})
+    assert unspread["sprinklerMode"] == {"count": 1, "spacing": 0.0}
+    assert len(unspread["sprinklers"]) == 1

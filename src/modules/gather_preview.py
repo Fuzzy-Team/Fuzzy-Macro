@@ -299,16 +299,19 @@ def buildPreview(field, fieldSetting, setdat, patternsDir):
     sprinklerType = str(setdat.get("sprinkler_type", "")).strip().lower()
     count = sprinklerCount.get(sprinklerType, 1)
     spots = [startTiles]
+    sprinklerMode = {"count": 1, "spacing": 0.0}
     if count > 1 and setdat.get("spread_sprinklers", True):
         try:
             spacing = max(0.0, float(setdat.get("sprinkler_spacing", 0) or 0))
         except (TypeError, ValueError):
             spacing = 0.0
+        sprinklerMode = {"count": count, "spacing": spacing}
         if spacing > 0:
             spots = sprinklerSpots(count, dims, startTiles, spacing)
         else:
             base = (startTiles[0] - offset[0], startTiles[1] - offset[1])
             spots = [(x + offset[0], y + offset[1]) for x, y in sprinklerSpots(count, dims, base, 0)]
+    result["sprinklerMode"] = sprinklerMode
     result["sprinklers"] = [[x*STUDS_PER_TILE, y*STUDS_PER_TILE] for x, y in spots]
 
     pattern = result["pattern"]
