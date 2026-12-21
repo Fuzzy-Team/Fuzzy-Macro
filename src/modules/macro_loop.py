@@ -252,7 +252,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Selected planters a drop could not find in the inventory, left out of drops until the macro restarts
     missingDropPlanters = set()
     bossCooldowns = {"coconut_crab": 36*60*60, "king_beetle": 24*60*60,
-                     "tunnel_bear": 48*60*60, "stump_snail": 96*60*60}
+                     "tunnel_bear": 48*60*60, "commando_chick": 30*60,
+                     "stump_snail": 96*60*60}
     
     taskCompleted = True
     questCache = {}

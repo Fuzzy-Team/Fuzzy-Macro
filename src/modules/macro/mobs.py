@@ -1159,6 +1159,7 @@ class MobMixin:
         return self.hasRespawned("commando_chick", 30*60)
 
     def commandoChick(self):
+        self.set_task_status("commando_chick", activity="commando_chick")
         try:
             maxFightTime = max(1, float(self.setdat.get("commando_chick_max_kill_time", 15))) * 60
         except (TypeError, ValueError):
@@ -1167,7 +1168,10 @@ class MobMixin:
         for attempt in range(2):
             self.logger.webhook("","Travelling: Commando Chick","light blue")
             if not self.travelViaCannon("Commando Chick"):
+                self.clear_task_status()
                 return
+            # travelViaCannon resets to hive when away from spawn, which clears task status.
+            self.set_task_status("commando_chick", activity="commando_chick")
             self.runPath("boss/commando_chick")
             # The walk ends away from the cannon, so the next travel resets first
             self.location = "commando chick"

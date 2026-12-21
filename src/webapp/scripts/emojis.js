@@ -95,6 +95,7 @@ const killEmojis = {
     coconut_crab: "",
     king_beetle: "",
     tunnel_bear: "",
+    commando_chick: "🐥",
     stump_snail: "🐌",
 }
 

@@ -1195,6 +1195,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("coconut_crab", "Coconut Crab"),
         ("king_beetle", "King Beetle"),
         ("tunnel_bear", "Tunnel Bear"),
+        ("commando_chick", "Commando Chick"),
         ("stump_snail", "Stump Snail"),
     ]
 
@@ -3506,7 +3507,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def mob_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for mob names"""
-        mobs = ["ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "stump_snail"]
+        mobs = ["ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "commando_chick", "stump_snail"]
         choices = []
 
         for mob in mobs:
@@ -3937,6 +3938,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "🦀 **Coconut Crab**": settings.get("coconut_crab", False),
                 "🪲 **King Beetle**": settings.get("king_beetle", False),
                 "🐻 **Tunnel Bear**": settings.get("tunnel_bear", False),
+                "🐥 **Commando Chick**": settings.get("commando_chick", False),
                 "🐌 **Stump Snail**": settings.get("stump_snail", False)
             }
 
@@ -3977,6 +3979,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             "coconut_crab": "coconut_crab",
             "king_beetle": "king_beetle",
             "tunnel_bear": "tunnel_bear",
+            "commando_chick": "commando_chick",
             "stump_snail": "stump_snail"
         }
 
