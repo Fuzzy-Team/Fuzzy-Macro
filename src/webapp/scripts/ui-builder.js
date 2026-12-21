@@ -77,7 +77,7 @@ function setDropdownData(id, data) {
     if (typeof value === "string") {
       value = stripHTMLTags(value);
       try {
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, "");
       } catch (e) {
         // If the unicode regex isn't supported, fall back to a simpler remove-emojis step
         value = value.replace(/[^\w\s\-\.,]/g, "");
@@ -141,7 +141,7 @@ function buildInput(id, type) {
       }
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, ""); //remove emojis
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, ""); //remove emojis
         value = value.trim().toLowerCase();
       }
       parts.push(`<div class = "option" data-value = "${value}">${display}</div>`);
@@ -253,7 +253,7 @@ function buildInput(id, type) {
       }
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, "");
         value = value.trim().toLowerCase();
       }
       const labelHtml = showTileLabel ? `<span class="multi-check-label">${display}</span>` : "";

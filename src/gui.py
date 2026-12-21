@@ -770,9 +770,14 @@ def getPatterns():
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()
-        for x in os.listdir(patterns_dir):
+        files = os.listdir(patterns_dir)
+        python_patterns = {os.path.splitext(x)[0].lower() for x in files if x.lower().endswith(".py")}
+        for x in files:
             root, ext = os.path.splitext(x)
             if ext.lower() not in (".py", ".ahk"):
+                continue
+            # an imported .ahk pattern sits beside the .py it was converted to
+            if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
             metadata = pattern_metadata.get(root, {})
             patterns.append(

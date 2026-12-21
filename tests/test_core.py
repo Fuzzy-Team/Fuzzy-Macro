@@ -1,6 +1,13 @@
 import math
-from hypothesis import example, given, strategies as st
+import types
+from unittest import mock
 
+import pytest
+from hypothesis import example, given, strategies as st
+from pynput import keyboard
+
+from modules.controls import hotkeys
+from modules.macro import core
 from modules.macro.core import _normalizeMovespeed
 
 
@@ -22,3 +29,33 @@ def test_movespeed_is_always_a_positive_finite_number(value):
 def test_valid_movespeed_is_kept(value):
     """A valid saved movespeed is left as it was."""
     assert _normalizeMovespeed(value) == value
+
+
+@given(st.integers(1, 4 * 60 * 60))
+def test_a_cooldown_read_in_game_ends_when_the_game_says(remaining):
+    """The time left was only kept in memory, so a settings reload or restart put the full cooldown back."""
+    saved = {}
+    host = types.SimpleNamespace(collectCooldowns={"honeystorm": 4 * 60 * 60})
+    with mock.patch.object(core.settingsManager, "saveSettingFile", lambda name, value, path: saved.update({name: value})), \
+            mock.patch.object(core, "time", types.SimpleNamespace(time=lambda: 1_000_000)):
+        core.macro.saveTiming(host, "honeystorm", remaining=remaining)
+        assert saved["honeystorm"] + 4 * 60 * 60 == 1_000_000 + remaining
+        core.macro.saveTiming(host, "honeystorm")
+        assert saved["honeystorm"] == 1_000_000
+
+
+@pytest.mark.parametrize("key, name", [
+    (keyboard.KeyCode(vk=0x47, char="\x07"), "G"),
+    (keyboard.KeyCode(vk=5, char="g"), "G"),
+    (keyboard.KeyCode(vk=18, char="1"), "1"),
+    (keyboard.Key.f1, "F1"),
+])
+def test_listener_keys_match_the_saved_keybind(key, name):
+    """Ctrl+letter keybinds never fired on Windows, which reports the letter as a control character."""
+    assert hotkeys.listener_key_name(key) == name
+
+
+def test_numpad_digits_match_the_saved_keybind():
+    """The settings page saves Numpad1, but the listener only saw 1."""
+    for vk, name in hotkeys.NUMPAD_DIGITS.items():
+        assert hotkeys.listener_key_name(keyboard.KeyCode(vk=vk, char=name[-1])) == name

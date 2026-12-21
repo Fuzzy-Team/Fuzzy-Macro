@@ -343,6 +343,24 @@ window.refreshCurrentTabContent = async function () {
       ? activeSidebarTab.id.split("-")[0]
       : "home";
 
+    // These tabs only load once, so opening one later would show the old profile
+    // and the next edit would save its values into the new one.
+    if (activeMainTab !== "gather" && typeof switchGatherTab === "function") {
+      const gatherTab =
+        document.querySelector(".gather-tab-item.active") ||
+        document.getElementById("field-1");
+      if (gatherTab) await switchGatherTab(gatherTab);
+    }
+    if (activeMainTab !== "collect" && typeof loadCollect === "function") {
+      await loadCollect();
+    }
+    if (activeMainTab !== "quests" && typeof loadQuests === "function") {
+      await loadQuests();
+    }
+    if (activeMainTab !== "planters" && typeof loadPlanters === "function") {
+      await loadPlanters();
+    }
+
     if (activeMainTab === "home" && typeof loadTasks === "function") {
       await loadTasks();
       return true;

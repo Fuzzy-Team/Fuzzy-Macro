@@ -68,6 +68,7 @@ def enabledFieldPatterns(setdat):
     except Exception:
         profile_fields_settings = {}
     fields_list = setdat.get("fields", []) if isinstance(setdat, dict) else []
+    entries = (setdat.get("fields_settings") or []) if isinstance(setdat, dict) else []
     fields_enabled = list(setdat.get("fields_enabled", [])) if isinstance(setdat, dict) else []
     if len(fields_enabled) < len(fields_list):
         fields_enabled += [False] * (len(fields_list) - len(fields_enabled))
@@ -75,7 +76,8 @@ def enabledFieldPatterns(setdat):
         try:
             if fields_enabled[i]:
                 enabled_fields.append(fname)
-                pattern = profile_fields_settings.get(fname, {}).get("shape") if isinstance(profile_fields_settings, dict) else None
+                own = entries[i] if i < len(entries) and isinstance(entries[i], dict) else {}
+                pattern = own.get("shape") or profile_fields_settings.get(fname, {}).get("shape")
                 field_patterns[fname] = pattern or "unknown"
         except Exception:
             continue

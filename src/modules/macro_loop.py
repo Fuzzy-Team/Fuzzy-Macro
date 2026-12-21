@@ -392,6 +392,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Consecutive failures per task (keyed by function and its first two args), cleared when a gather finishes
     MAX_TASK_FAILURES = 3
     taskFailures = {}
+    skippedCalls = [] #(function name, args) of each task the user skipped this pass
 
     #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
@@ -435,6 +436,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             taskCompleted = True
             freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
+                skippedCalls.append((getattr(func, "__name__", ""), args))
                 if func == macro.gather and len(args) > 4 and args[4]:
                     macro.badgeGatherSkipped = True
                 elif func == macro.gather and len(args) > 2 and args[2]:
@@ -1429,6 +1431,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         
         # Track which tasks have been executed to avoid duplicates
         executedTasks = set()
+        skippedCalls.clear()
 
         # Once a pass, the main asks the field alts to pre-pollinate for its next booster.
         for booster, colour in PREP_BOOSTERS:
@@ -1530,7 +1533,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 # Gather in boosted field for 15 minutes
                                 st = time.time()
                                 pausedAtStart = paused_seconds()
-                                while run.value != 0 and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
+                                boostedGather = ("gather", (boostedField,))
+                                skipsAtStart = skippedCalls.count(boostedGather)
+                                while run.value != 0 and skippedCalls.count(boostedGather) == skipsAtStart and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
                                     runTask(macro.gather, args=(boostedField,), resetAfter=False)
                             executedTasks.add(taskId)
                             return True
@@ -1589,7 +1594,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
-                            if macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
+                            # a skipped mob is still alive, so leave it for the next pass
+                            if ("killMob", (mob, f)) not in skippedCalls and macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
                                 runTask(macro.killMob, args=(mob, f,), convertAfter=False)
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields

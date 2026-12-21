@@ -88,3 +88,23 @@ def test_quick_tunnel_removes_config_when_launch_fails(monkeypatch, stream_modul
 
     assert len(paths) == 1
     assert not os.path.exists(paths[0])
+
+
+def test_stream_quality_changes_slowly_and_stays_in_range(monkeypatch, stream_module):
+    """Quality changed on every frame, fell under the floor and rose above the chosen resolution."""
+    clock = [100.0]
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: clock[0])
+    tunnel = _bare_tunnel(stream_module)
+    tunnel.resolution = tunnel.max_resolution = 0.75
+    tunnel.last_quality_change = 0
+    tunnel.jpeg_quality = 60
+    tunnel.current_fps = 10
+    tunnel._adjust_quality()
+    tunnel._adjust_quality()
+    assert tunnel.jpeg_quality == 55
+    for fps in [10] * 20 + [60] * 40:
+        clock[0] += 3
+        tunnel.current_fps = fps
+        tunnel._adjust_quality()
+        assert 0.5 <= tunnel.resolution <= 0.75
+    assert tunnel.resolution == 0.75

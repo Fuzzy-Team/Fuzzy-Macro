@@ -1249,7 +1249,7 @@ def getAvailablePatterns():
             root, ext = os.path.splitext(filename)
             if ext.lower() in (".py", ".ahk"):
                 out.append(root)
-        return sorted(out)
+        return sorted(set(out)) # an imported .ahk pattern sits beside the .py it was converted to
     return []
 
 def saveProfileSetting(setting, value):

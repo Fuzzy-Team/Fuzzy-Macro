@@ -96,6 +96,8 @@ class cloudflaredStream:
         self.current_fps = 0
         
         self.resolution = 1.0
+        self.max_resolution = 1.0
+        self.last_quality_change = 0
         self.jpeg_quality = 60 
         self.adaptive_quality = True
 
@@ -360,18 +362,22 @@ class cloudflaredStream:
             self._adjust_quality()
     
     def _adjust_quality(self):
+        # Runs for every frame, so give each change time to show in the frame rate before the next one.
+        now = time.monotonic()
+        if now - self.last_quality_change < 2:
+            return
+        self.last_quality_change = now
 
         if self.current_fps < 30:
             if self.jpeg_quality > 40:
                 self.jpeg_quality -= 5
                 
             elif self.resolution > 0.5:
-                self.resolution -= 0.1
+                self.resolution = max(0.5, self.resolution - 0.1)
 
         elif self.current_fps > 55:
-            if self.resolution < 1.0:
-                self.resolution += 0.1
-                self.resolution = min(1.0, self.resolution)
+            if self.resolution < self.max_resolution:
+                self.resolution = min(self.max_resolution, self.resolution + 0.1)
             elif self.jpeg_quality < 80:
                 self.jpeg_quality += 5
     
@@ -1054,7 +1060,7 @@ class cloudflaredStream:
 
         video=False brings them up for the interactive report alone.
         """
-        self.resolution = resolution
+        self.resolution = self.max_resolution = resolution
         # Restore the default quality alongside the resolution.
         self.jpeg_quality = 60
         with self._cfLock:

@@ -126,7 +126,6 @@ if [ -d "$VENV_PATH" ]; then
     "$VENV_PATH/bin/python" --version
     "$VENV_PATH/bin/python" main.py
 else
-    runPython python3.7
-    runPython python3.8
-    runPython python3.9
+    # the next version is only for when one is missing or fails, not for when the app is closed
+    runPython python3.7 || runPython python3.8 || runPython python3.9
 fi

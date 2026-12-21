@@ -1,5 +1,6 @@
 from unittest import mock
 
+import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.misc import settingsManager
@@ -67,3 +68,23 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     path = tmp_path_factory.mktemp("s") / "timings.txt"
     path.write_text("\n".join(lines))
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
+
+
+def _profile_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    monkeypatch.setattr(settingsManager, "profileName", "test")
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
+    settingsManager.initializeMacroProfile("test")
+
+
+def test_report_shows_the_pattern_the_gather_entry_uses(tmp_path, monkeypatch):
+    """The report read the field's own settings, which a gather-list entry overrides."""
+    hourly = pytest.importorskip("modules.reports.hourly")
+    _profile_store(tmp_path, monkeypatch)
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    entry = {**settingsManager.loadGatherEntry(0), "shape": "snake"}
+    settingsManager.saveGatherEntry(0, "rose", entry)
+    fields, patterns = hourly.enabledFieldPatterns({**settingsManager.loadSettings(), "fields_enabled": [True, False]})
+    assert fields == ["rose"] and patterns == {"rose": "snake"}
