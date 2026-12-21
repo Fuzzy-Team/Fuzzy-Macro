@@ -5,16 +5,16 @@ if sys.platform == "darwin":
     mss.darwin.IMAGE_OPTIONS = 0
 import numpy as np
 from modules.screen import virtual_display
+from modules.screen.mss_session import get_mss
 
 
 
 def getPixelColor(x, y):
     x, y = virtual_display.to_global(x, y)
     region = {'top': y, 'left': x, 'width': 1, 'height': 1}
-    with mss.mss() as sct:
-        img = sct.grab(region)
-        im = np.array(img)
-        return tuple(int(c) for c in im[0, 0])[:-1][::-1]
+    img = get_mss().grab(region)
+    im = np.asarray(img)
+    return tuple(int(c) for c in im[0, 0])[:-1][::-1]
 
 
 def rgb_to_dec(r, g, b):
