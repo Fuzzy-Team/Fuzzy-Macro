@@ -24,13 +24,17 @@ class _OwnedSession:
         self.owner = threading.get_ident()
 
     def __del__(self):
+        self.close()
+
+    def close(self):
         session, self.session = self.session, None
         if session is None or sys.is_finalizing() or threading.get_ident() != self.owner:
             return
         try:
             session.close()
         except Exception:
-            pass
+            # The thread is exiting; a failed release has no caller to report it to.
+            return
 
 
 def get_mss(with_cursor=False):
