@@ -48,32 +48,6 @@ def _ensure_channel_compat(template, image):
 
     return template, image
 
-# Cache resized in-memory templates keyed by identity, holding a ref to the source
-# array so its id cannot be reused by a different template while cached.
-_numpy_resize_cache = {}
-_NUMPY_RESIZE_CACHE_MAX = 64
-
-
-def _cached_resized_numpy(img, scale, resize_interp):
-    """Resize a numpy template once per (identity, shape, scale, interp) and reuse it."""
-    if scale == 1.0:
-        return img
-    new_w = max(1, int(round(img.shape[1] * scale)))
-    new_h = max(1, int(round(img.shape[0] * scale)))
-    key = (id(img), img.shape, img.dtype.str, new_w, new_h, int(resize_interp))
-    cached = _numpy_resize_cache.get(key)
-    if cached is not None and cached[0] is img:
-        return cached[1]
-    try:
-        resized = cv2.resize(img, (new_w, new_h), interpolation=resize_interp)
-    except Exception:
-        return None
-    if len(_numpy_resize_cache) >= _NUMPY_RESIZE_CACHE_MAX:
-        _numpy_resize_cache.clear()
-    _numpy_resize_cache[key] = (img, resized)
-    return resized
-
-
 # helper cache for resized templates loaded from disk
 
 @lru_cache(maxsize=128)
@@ -275,8 +249,9 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             if resized is None:
                 continue
         else:
-            resized = _cached_resized_numpy(img_target, scale, resize_interp)
-            if resized is None:
+            try:
+                resized = cv2.resize(img_target, (new_w, new_h), interpolation=resize_interp)
+            except Exception:
                 continue
 
         # ensure types and channels
@@ -359,29 +334,18 @@ def locateTransparentImagesOnScreen(target, x,y,w,h, threshold):
             found.append((float(score), (int(px), int(py))))
     return found
 
-_masked_scale_cache = {}
-_MASKED_SCALE_CACHE_MAX = 64
-
-
 def locateMaskedImage(template, screen, scales, maxDiff):
     """Best match of a BGRA template in a BGR screen, comparing only the template's opaque pixels so the
     background behind it doesn't matter. Tries each scale and returns (x, y, w, h), or None when the
     best normalised difference is above maxDiff (0 is identical)."""
     best = None
     for scale in scales:
-        cache_key = (id(template), template.shape, template.dtype.str, float(scale))
-        cached = _masked_scale_cache.get(cache_key)
-        if cached is None or cached[0] is not template:
-            resized = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            mask = cv2.merge([(resized[:, :, 3] > 200).astype(np.uint8) * 255] * 3)
-            cached = (template, resized[:, :, :3], mask, resized.shape[0], resized.shape[1])
-            if len(_masked_scale_cache) >= _MASKED_SCALE_CACHE_MAX:
-                _masked_scale_cache.clear()
-            _masked_scale_cache[cache_key] = cached
-        _, color, mask, h, w = cached
+        resized = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w = resized.shape[:2]
         if h > screen.shape[0] or w > screen.shape[1]:
             continue
-        diff, _, loc, _ = cv2.minMaxLoc(cv2.matchTemplate(screen, color, cv2.TM_SQDIFF_NORMED, mask=mask))
+        mask = cv2.merge([(resized[:, :, 3] > 200).astype(np.uint8) * 255] * 3)
+        diff, _, loc, _ = cv2.minMaxLoc(cv2.matchTemplate(screen, resized[:, :, :3], cv2.TM_SQDIFF_NORMED, mask=mask))
         if diff <= maxDiff and (best is None or diff < best[0]):
             best = (diff, loc[0], loc[1], w, h)
     return best[1:] if best else None

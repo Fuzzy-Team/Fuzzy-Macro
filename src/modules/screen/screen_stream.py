@@ -132,9 +132,9 @@ def _queryDisplays():
 
 def _pixelScale(left, top):
     """Pixels per point in an mss capture of this display, so stream crops match mss in size."""
-    from modules.screen.mss_session import get_mss
-    sct = get_mss()
-    return sct.grab({"left": left, "top": top, "width": 8, "height": 8}).width // 8
+    import mss
+    with mss.mss() as sct:
+        return sct.grab({"left": left, "top": top, "width": 8, "height": 8}).width // 8
 
 
 _outputClass = None
