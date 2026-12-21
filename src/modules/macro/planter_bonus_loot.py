@@ -100,7 +100,8 @@ FIELD_NECTAR = {field: nectar for nectar, fields in nectarFields.items() for fie
 
 def planterKey(planter):
     '''Planter names as the auto planter settings use them: "red_clay", "heat-treated"'''
-    return str(planter or "").lower().replace(" ", "_")
+    key = str(planter or "").lower().replace(" ", "_")
+    return "heat-treated" if key == "heat_treated" else key
 
 
 def fieldKey(field):
@@ -149,6 +150,19 @@ def saveState(state):
 
 def offCooldown(state, key, now):
     return float(state.get(key, 0) or 0) <= now
+
+
+def earliestHarvestTime(planter, field, placedTime, growSeconds):
+    '''When a daily single planted early finishes its drop cooldown (with 5 min drift slack), or 0 if no wait is needed.'''
+    planter, field = planterKey(planter), fieldKey(field)
+    state = loadState()
+    latest = 0
+    for p, f, key, days in SINGLES:
+        if days == 1 and p == planter and f == field:
+            readyAt = float(state.get(key, 0) or 0)
+            if 0 < readyAt - placedTime <= growSeconds + 300:
+                latest = max(latest, readyAt)
+    return latest
 
 
 def counter(state, name):
@@ -204,7 +218,15 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
     if setdat.get("planter_monthly_waxes"):
         others += [(p, f, [f]) for p, f, key, _ in WAXES if free(p, f, key)]
     if setdat.get("planter_bonus_loot"):
-        others += [(p, f, [f]) for p, f, key, _ in SINGLES if free(p, f, key)]
+        # Daily drops can be planted early enough to finish growing when the 24h cooldown ends.
+        # Use base grow time (without degradation): degradation decays 1:1 with real time, so planting
+        # early on top of degradation saves no time and can spiral into permanent replanting.
+        for p, f, key, days in SINGLES:
+            if not usable(p, f) or p in lockedPlanters:
+                continue
+            leadSeconds = growHours(p, f) * 3600 if days == 1 else 0
+            if offCooldown(state, key, now + leadSeconds):
+                others.append((p, f, [f]))
     chainStarts = [
         (p, fields[0], fields) for p, fields, name, _ in chains
         if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime")

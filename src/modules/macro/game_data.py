@@ -381,6 +381,8 @@ def planterFullGrowSeconds(planter, field, glitter=False):
     how much of the field is that colour, so they are used when they list the pair.
     '''
     planter = str(planter).lower().replace("_", " ")
+    if planter == "heat treated":
+        planter = "heat-treated"
     field = str(field).lower().replace("_", " ")
     for ranking in autoPlanterRankings.get(field, []):
         if ranking["name"] == planter:

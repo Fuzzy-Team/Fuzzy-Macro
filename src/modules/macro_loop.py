@@ -2131,16 +2131,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             rankedName = planterName.replace("_", " ")
                             macro.lastPlanterPlacementFailure = None
                             if runTask(macro.placePlanter, args=(rankedName, field, False), resetAfter=True, convertAfter=False, allowAFB=False):
-                                growHours = bonusLoot.growHours(planterName, field, getFieldDegradationHours(field))
-                                multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
                                 # runTask stamps completion before its reset and priority tasks.
                                 now = getattr(macro, "lastTaskCompletedAt", None) or time.time()
+                                placedDegradation = getDecayedDegradationEntry(field, defaultNow=now)["hours"]
+                                growHours = bonusLoot.growHours(planterName, field, placedDegradation)
+                                multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
+                                growSeconds = growHours * 3600
+                                earliestHarvest = bonusLoot.earliestHarvestTime(planterName, field, now, growSeconds) if macro.setdat.get("planter_bonus_loot") else 0
+                                harvestTime = max(now + growSeconds, earliestHarvest)
                                 savePlacedPlanter(slot, field, {"name": rankedName}, fieldToNectar[field], {
-                                    "grow_duration": growHours * 3600,
-                                    "harvest_time": now + growHours * 3600,
+                                    "grow_duration": harvestTime - now,
+                                    "harvest_time": harvestTime,
                                     "placed_time": now,
                                     "nectar_est_percent": min(100.0, round(growth * multiplier / 0.24, 1)),
-                                    "natural_grow_duration": growHours * 3600
+                                    "natural_grow_duration": growSeconds
                                 }, bonus=True)
                                 if gatherFlag:
                                     runTask(macro.gather, args=(field,), resetAfter=False)

@@ -23,3 +23,48 @@ def test_full_grow_time_adds_glitter_to_field_bonus():
 
 def test_full_grow_time_falls_back_for_unranked_planters():
     assert planterFullGrowSeconds("festive", "sunflower") == 4 * 60 * 60
+
+
+def test_full_grow_time_accepts_underscore_planter_keys():
+    assert planterFullGrowSeconds("heat_treated", "mushroom") == pytest.approx(
+        planterFullGrowSeconds("heat-treated", "mushroom")
+    )
+
+
+def test_daily_loaded_dice_plants_early_without_early_harvest(monkeypatch):
+    from modules.macro import planter_bonus_loot as pbl
+
+    now = 1_000_000.0
+    for planter, field, key in (
+        ("heat-treated", "mushroom", "heat_treated_loaded"),
+        ("hydroponic", "blue flower", "hydroponic_loaded"),
+    ):
+        grow_seconds = pbl.growHours(planter, field) * 3600
+        ready_at = now + grow_seconds - 60
+        monkeypatch.setattr(pbl.time, "time", lambda: now)
+        monkeypatch.setattr(pbl, "loadState", lambda key=key, ready_at=ready_at: {key: ready_at})
+
+        setdat = {"planter_bonus_loot": True, f"auto_field_{field.replace(' ', '_')}": True}
+        picks, _ = pbl.choosePicks(setdat, [planter], [], 1, {"motivating": 10, "refreshing": 10}, lambda f: 0)
+        assert picks == [(planter, field)]
+        assert pbl.earliestHarvestTime(planter, field, now, grow_seconds) == ready_at
+        assert pbl.earliestHarvestTime(planter.replace("-", "_"), field, now - 120, grow_seconds) == ready_at
+        assert pbl.earliestHarvestTime(planter, field, now - 3600, grow_seconds) == 0
+
+        # Degradation must not extend early-plant lead time (otherwise daily drops can enter a replant spiral).
+        far_ready_at = now + grow_seconds + 3600
+        monkeypatch.setattr(pbl, "loadState", lambda key=key, far_ready_at=far_ready_at: {key: far_ready_at})
+        picks_deg, _ = pbl.choosePicks(setdat, [planter], [], 1, {"motivating": 10, "refreshing": 10}, lambda f: 20.0)
+        assert picks_deg == []
+
+
+def test_non_daily_singles_do_not_plant_early(monkeypatch):
+    from modules.macro import planter_bonus_loot as pbl
+
+    now = 1_000_000.0
+    planter, field, key, _days = next(row for row in pbl.SINGLES if row[3] > 1)
+    monkeypatch.setattr(pbl.time, "time", lambda: now)
+    monkeypatch.setattr(pbl, "loadState", lambda: {key: now + 60})
+    setdat = {"planter_bonus_loot": True, f"auto_field_{field.replace(' ', '_')}": True}
+    picks, _ = pbl.choosePicks(setdat, [planter], [], 1, {"motivating": 10}, lambda f: 0)
+    assert picks == []
