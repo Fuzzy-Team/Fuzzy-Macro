@@ -331,7 +331,13 @@ class MacroProfileStore:
         if not os.path.exists(path):
             return copy.deepcopy(self._field_defaults)
         try:
-            return self._read_fields_file(path)
+            stat = os.stat(path)
+            stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            cached = self._read_cache.get(path)
+            if cached is None or cached[0] != stamp:
+                cached = (stamp, self._read_fields_file(path))
+                self._read_cache[path] = cached
+            return copy.deepcopy(cached[1])
         except Exception as exc:
             errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
             return copy.deepcopy(self._field_defaults)

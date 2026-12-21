@@ -210,6 +210,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     emptyHandIns = {}
     warnedBeeLocked = set()
     questScanScreens = None
+    questScanOcrCache = {}
     macro.questGatherInterruptMobs = {}
     macro.questTaskWatchers = {}
     macro.deferredQuestObjectives = set()
@@ -594,14 +595,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                              ping_category="ping_quests", route_category="quests")
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
-        nonlocal questScanScreens, taskCompleted
+        nonlocal questScanScreens, questScanOcrCache, taskCompleted
         cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         if cached:
             objectives = questCache[questGiver]
         elif not executeQuest:
             if questScanScreens is None:
                 questScanScreens = macro.captureQuestScreenshots(keepOpen=keepMenuOpen)
-            objectives = macro.findQuest(questGiver, questScreens=questScanScreens)
+                questScanOcrCache = {}
+            objectives = macro.findQuest(questGiver, questScreens=questScanScreens, ocrCache=questScanOcrCache)
         else:
             objectives = macro.findQuest(questGiver)
         questCache[questGiver] = objectives
@@ -839,7 +841,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and (objective["kind"] != "use" or (objective["status"] == "incomplete" and macro.questItemsLeft(objective) > 0))]
 
     def runQuestGathers():
-        nonlocal questScanScreens, taskCompleted
+        nonlocal questScanScreens, questScanOcrCache, taskCompleted
         if not gatherObjectives():
             return []
         attempted = set()
@@ -851,6 +853,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         questCache.clear()
         freshQuestReads.clear()
         questScanScreens = None
+        questScanOcrCache = {}
         taskCompleted = False
         def scanQuestProgress():
             for giver in quest_giver_order(macro.setdat):
@@ -904,11 +907,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             def refreshQuestProgress():
                 screens = macro.captureQuestScreenshots(keepOpen=keepMenuOpen)
+                ocrCache = {}
                 for giver in affected:
                     previous = macro.questObservations.get(giver) or beforeGather.get(giver, [])
                     found = None
                     try:
-                        found = macro.findQuest(giver, questScreens=screens, logDetection=False)
+                        found = macro.findQuest(giver, questScreens=screens, logDetection=False, ocrCache=ocrCache)
                         if found is None:
                             found = macro.findQuest(giver, logDetection=False)
                     finally:
@@ -923,6 +927,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.clear()
             freshQuestReads.clear()
             questScanScreens = None
+            questScanOcrCache = {}
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
             runTask(macro.closeQuestMenu, resetAfter=False, allowAFB=False)
@@ -1113,6 +1118,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             macro.questObservations = keptObservations
             freshQuestReads.clear()
         questScanScreens = None
+        questScanOcrCache = {}
         taskCompleted = False
         macro.questGatherInterruptMobs.clear()
         macro.questTaskWatchers.clear()

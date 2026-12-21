@@ -525,7 +525,7 @@ class QuestMixin:
             screenshotHeight,
         )
 
-    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
+    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -896,7 +896,14 @@ class QuestMixin:
             bestMatch = None
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
             observations = []
-            for bbox, (text, _conf) in ocr.ocrRead(screen):
+            cacheKey = id(screen)
+            if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
+                ocrResults = ocrCache[cacheKey]
+            else:
+                ocrResults = list(ocr.ocrRead(screen))
+                if ocrCache is not None and not manageQuestUi:
+                    ocrCache[cacheKey] = ocrResults
+            for bbox, (text, _conf) in ocrResults:
                 line = self.convertCyrillic(text.lower().strip())
                 if not line:
                     continue

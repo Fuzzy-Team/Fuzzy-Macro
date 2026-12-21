@@ -14,9 +14,11 @@ from modules.submacros.backpack import bpc
 class ScreenMixin:
     def readBlueText(self):
         try:
-            return ocr.readBlueText().lower()
+            text = ocr.readBlueText().lower()
         except Exception:
-            return ""
+            text = ""
+        self._lastBlueText = (time.monotonic(), getattr(self, "serverGeneration", 0), text)
+        return text
 
     def adjustImage(self, path, imageName):
         return adjustImage(path, imageName, self.robloxWindow.display_type)
