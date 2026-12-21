@@ -345,20 +345,25 @@ window.refreshCurrentTabContent = async function () {
 
     // These tabs only load once, so opening one later would show the old profile
     // and the next edit would save its values into the new one.
-    if (activeMainTab !== "gather" && typeof switchGatherTab === "function") {
-      const gatherTab =
-        document.querySelector(".gather-tab-item.active") ||
-        document.getElementById("field-1");
-      if (gatherTab) await switchGatherTab(gatherTab);
-    }
-    if (activeMainTab !== "collect" && typeof loadCollect === "function") {
-      await loadCollect();
-    }
-    if (activeMainTab !== "quests" && typeof loadQuests === "function") {
-      await loadQuests();
-    }
-    if (activeMainTab !== "planters" && typeof loadPlanters === "function") {
-      await loadPlanters();
+    // One failing must not stop the visible tab from refreshing.
+    const hiddenTabs = {
+      gather: async () => {
+        const gatherTab =
+          document.querySelector(".gather-tab-item.active") ||
+          document.getElementById("field-1");
+        if (gatherTab) await switchGatherTab(gatherTab);
+      },
+      collect: () => loadCollect(),
+      quests: () => loadQuests(),
+      planters: () => loadPlanters(),
+    };
+    for (const [tab, load] of Object.entries(hiddenTabs)) {
+      if (tab === activeMainTab) continue;
+      try {
+        await load();
+      } catch (error) {
+        console.error(`Error refreshing the ${tab} tab:`, error);
+      }
     }
 
     if (activeMainTab === "home" && typeof loadTasks === "function") {

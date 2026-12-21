@@ -400,6 +400,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
         nonlocal taskCompleted
+        funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
@@ -436,7 +437,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             taskCompleted = True
             freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
-                skippedCalls.append((getattr(func, "__name__", ""), args))
+                # a Skip after func finished was for the reset or a priority task that followed it
+                if not funcFinished:
+                    skippedCalls.append((getattr(func, "__name__", ""), args))
                 if func == macro.gather and len(args) > 4 and args[4]:
                     macro.badgeGatherSkipped = True
                 elif func == macro.gather and len(args) > 2 and args[2]:
@@ -522,6 +525,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             freshQuestReads.clear()
             if func:
                 returnVal = func(*args)
+                funcFinished = True
                 taskCompleted = True
                 # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
                 # tasks add delay. Gate on the function so a later runTask (for example
