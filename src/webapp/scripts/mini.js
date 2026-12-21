@@ -40,7 +40,7 @@ const HOTBAR_LABELS = { running: "Running", paused: "Paused", stopping: "Stoppin
 let miniRunState = null;
 let miniHotbarState = "idle";
 let miniAltNumbers = [];
-let miniPendingAlts = {}; // alt number -> { at: when the send started (seconds), field }
+let miniPendingAlts = {}; // alt number -> { at: when the send started (seconds), warned }
 const ALT_RESULT_WAIT = 30; // seconds before a send with no recorded result is reported as unknown
 const ALT_RESULT_GIVE_UP = 600; // seconds after which the send is no longer checked
 

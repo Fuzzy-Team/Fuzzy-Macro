@@ -219,11 +219,9 @@ class HourlyReport():
     def filterOutliers(self, values, threshold=3):
         nonZeroValues = [x for x in values if x]
         
-        # If no non-zero values or insufficient data, return original values
         if len(nonZeroValues) < 2:
             return values
         
-        # Calculate the mean and standard deviation
         mean = np.mean(nonZeroValues)
         std_dev = np.std(nonZeroValues)
 
@@ -231,10 +229,8 @@ class HourlyReport():
         if std_dev == 0:
             return values 
         
-        # Calculate Z-scores
         z_scores = [(x - mean) / std_dev for x in values]
         
-        # Filter out values with Z-scores greater than the threshold
         filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
         
         return filtered_values
@@ -371,9 +367,7 @@ class HourlyReport():
         self.latestBuffQuantity = list(buffQuantity)
         self.latestBuffKeys = list(self.hourBuffs.keys())
         self.latestNectarQuantity = list(nectarQuantity)
-        #mssScreenshot(save=True)
 
-        #get the hourly report data
 
         planterData = loadReportPlanterData(setdat)
 
@@ -392,11 +386,10 @@ class HourlyReport():
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
         honeyPerMin = FinalReport._buildHoneyPerSec(self.hourlyReportStats["honey_per_min"])
         
-        #calculate some stats
         if len(set(self.hourlyReportStats["honey_per_min"])) <= 1:
             onlyValidHourlyHoney = self.hourlyReportStats["honey_per_min"].copy()
         else:
-            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x] #removes all zeroes
+            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x]
         # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
         sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney) if startHoney else 0

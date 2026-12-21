@@ -75,17 +75,6 @@ class fieldDriftCompensation():
         if not contours: return None
         # return the bounding with the largest area
         x, y, w, h = cv2.boundingRect(max(contours, key=cv2.contourArea))
-        #display results
-        '''
-        cv2.rectangle(imgSRC, (x, y), (x+w, y+h), (0, 255, 0), 2)
-        imgRST = cv2.bitwise_and(imgHLS, imgMSK)
-        imgBGR = cv2.cvtColor(imgRST, cv2.COLOR_HLS2BGR)
-        cv2.imshow("src", imgSRC)
-        cv2.imshow("result", imgBGR)
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()
-        '''
-        #get the center and return its coordinates
         return (x+w//2, y+h//2)
 
     def getSaturatorLocation(self):
@@ -161,14 +150,14 @@ class fieldDriftCompensation():
             return False
 
     def _preprocess_sprinkler_image(self, imgSRC):
-        resized = cv2.resize(
-            imgSRC,
-            (self._sprinkler_input_size, self._sprinkler_input_size),
-            interpolation=cv2.INTER_LINEAR,
-        )
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        size = (self._sprinkler_input_size, self._sprinkler_input_size)
+        resized = cv2.resize(imgSRC, size, interpolation=cv2.INTER_LINEAR)
         if self._sprinkler_input_is_image:
-            return Image.fromarray(rgb)
+            # CoreMLModel accepts BGR/BGRA numpy directly.
+            if resized.ndim == 3 and resized.shape[2] == 4:
+                return np.ascontiguousarray(resized)
+            return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         dtype = np.float16 if self._sprinkler_use_float16 else np.float32
         normalized = rgb.astype(dtype) / 255.0
         chw = np.transpose(normalized, (2, 0, 1))
@@ -408,7 +397,6 @@ class fieldDriftCompensation():
                         print("give up")
                         keyboard.releaseMovement()
                         break
-                    #update saturator location
                     saturatorLocation = locator()
                     if saturatorLocation is not None:
                         x,y = saturatorLocation
@@ -421,7 +409,6 @@ class fieldDriftCompensation():
                             if is_stopped():
                                 return
                             saturatorLocation = locator()
-                            #saturator found
                             if saturatorLocation:
                                 #move towards saturator
                                 if hmove:

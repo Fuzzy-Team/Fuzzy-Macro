@@ -205,7 +205,6 @@ UPTIME_BUFF_COLORS = {
     "blue_boost":   [0xff56a4e4, (4, 2)],
     "red_boost":    [0xffe46156, (4, 2)],
     "inspire":      [0xfff4ef14, (5, 1)],
-    # new buffs — colors for pixel detection (added to extend detection support)
     "reindeerfetch":[0xffcc2c2c, (5, 1)],
     "wealth_clock": [0xffe2ac35, (5, 1)],
     "tide_blessing":[0xff91c2fd, (5, 1)],
@@ -225,7 +224,6 @@ UPTIME_BUFF_COLORS = {
 
 # The in-game buff icons are sampled from a very small strip, and their
 # edge pixels vary with display scale, bloom, and background overlap.
-# These tolerances are tuned from the checked-in samples/ screenshots.
 UPTIME_BUFF_COLOR_VARIATIONS = {
     "baby_love": 8,
     "haste": 8,
@@ -304,7 +302,7 @@ class BuffDetector():
             return False
 
     def getBuffQuantityFromImg(self, bgrImg,transform, crop=True, buff=None, intOnly=False):
-        #buff size is 76x76
+        #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
         lower = np.array([0, 102, 0])
         upper = np.array([100, 255, 31])
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
@@ -324,17 +322,13 @@ class BuffDetector():
         
         mask = mask.resize((mask.width * 3, mask.height * 3), Image.LANCZOS)
 
-        #mask.save(f"{time.time()}.png")
-        #read the text
         ocrText = ''.join([x[1][0] for x in ocrRead(mask)]).replace(":", ".")
         buffCount = ''.join([x for x in ocrText if x.isdigit() or (not intOnly and x == ".")])
 
         # Clean up the buffCount to ensure it's a valid number format
         # Remove leading/trailing dots and handle multiple dots
         if not intOnly:
-            # Remove leading dots
             buffCount = buffCount.lstrip('.')
-            # Remove trailing dots
             buffCount = buffCount.rstrip('.')
             # Replace multiple consecutive dots with single dot
             import re
@@ -371,8 +365,6 @@ class BuffDetector():
         mask = cv2.dilate(mask, kernel)
         img = Image.fromarray(mask)
         img = img.resize((img.width * 3, img.height * 3), Image.LANCZOS)
-        #convert to black text on white background for ocr
-        #img = ImageOps.invert(img)
         if show:
             img.show()
         ocrText = ''.join([x[1][0] for x in ocrRead(img)])
@@ -649,7 +641,6 @@ class BuffDetector():
         lower = np.array([max(0, x-variation) for x in bgr])
         upper = np.array([min(255, x+variation) for x in bgr])
 
-        #crop screen
         if x2 is None:
             x2 = screen.shape[1]
         if y2 is None:
@@ -749,9 +740,6 @@ class BuffDetector():
         fullBuffImg = cv2.cvtColor(fullBuffImg, cv2.COLOR_RGBA2BGR)
         mask = cv2.cvtColor(fullBuffImg, cv2.COLOR_BGR2HLS)
         mask = cv2.inRange(mask, col[0], col[1])
-        #cv2.imshow("mask", mask)
-        #cv2.waitKey(0)
-        #mask = cv2.erode(mask, self.nectarKernel)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     
         if not contours:

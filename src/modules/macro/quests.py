@@ -525,7 +525,7 @@ class QuestMixin:
             screenshotHeight,
         )
 
-    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
+    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -879,7 +879,6 @@ class QuestMixin:
             raise Exception(f"Unknown Quest Giver: {questGiver}")
         
         def screenshotQuest(screenshotHeight, mode = "gray"):
-            #Take a screenshot of the quest page
             mode = mode.lower()
             if mode == "rgba":
                 screenshotFunction = mssScreenshotPillowRGBA
@@ -897,7 +896,14 @@ class QuestMixin:
             bestMatch = None
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
             observations = []
-            for bbox, (text, _conf) in ocr.ocrRead(screen):
+            cacheKey = id(screen)
+            if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
+                ocrResults = ocrCache[cacheKey]
+            else:
+                ocrResults = list(ocr.ocrRead(screen))
+                if ocrCache is not None and not manageQuestUi:
+                    ocrCache[cacheKey] = ocrResults
+            for bbox, (text, _conf) in ocrResults:
                 line = self.convertCyrillic(text.lower().strip())
                 if not line:
                     continue
@@ -1056,7 +1062,7 @@ class QuestMixin:
             res = None
             matchedTemplate = None
             for scale, template, label in questGiverTemplates:
-                res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 250 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 5 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
+                res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 300 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 7 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
                 if res:
                     matchedTemplate = template
                     break
@@ -1368,7 +1374,6 @@ class QuestMixin:
         lower = np.array([c - cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
-        #create a mask for the target color
         cropMask = cv2.inRange(screen, lower, upper)
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
@@ -1389,7 +1394,6 @@ class QuestMixin:
                 endIndex = i
                 break
         
-        #crop
         if endIndex:
             screen = screen[endIndex:, :]
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
@@ -1400,7 +1404,6 @@ class QuestMixin:
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
 
-        #convert to grayscale
         screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
         img = cv2.inRange(screenGray, 0, 50)
         img = cv2.GaussianBlur(img, (5, 5), 0)
@@ -1868,7 +1871,7 @@ class QuestMixin:
         if is_stopped():
             return False
         #player submitted a quest, then get a new one
-        if True: #submitQuest:
+        if True:
             sleep(1)
             if is_stopped(): return
             self.keyboard.press("e")

@@ -104,7 +104,6 @@ def loadOcrEngine():
 
 
 def paddleBounding(b):
-    #convert all values to int and unpack
     x1,y1,x2,y2 = [int(x) for x in b]
     return ([x1,y1],[x2,y1],[x2,y2],[x1,y2])
 

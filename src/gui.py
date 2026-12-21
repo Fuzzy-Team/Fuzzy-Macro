@@ -821,7 +821,6 @@ def importPatterns(patterns):
     """
     results = {"saved": [], "errors": []}
     target_dir = os.path.join(os.path.dirname(__file__), "..", "settings", "patterns")
-    # normalize path
     target_dir = os.path.normpath(target_dir)
     try:
         os.makedirs(target_dir, exist_ok=True)
@@ -1021,11 +1020,9 @@ def resetManualPlanterTimer(index):
         
         planterData = ast.literal_eval(planterDataRaw)
         
-        # Check if index is valid
         if index < 0 or index >= len(planterData.get("planters", [])):
             return False
         
-        # Clear the specific planter
         if "planters" in planterData and len(planterData["planters"]) > index:
             planterData["planters"][index] = ""
         if "fields" in planterData and len(planterData["fields"]) > index:
@@ -1053,11 +1050,9 @@ def resetAutoPlanterTimer(index):
             settingsManager.saveUserJson("auto_planters.json", data)
             return True
 
-        # Check if index is valid
         if index < 0 or index >= len(data.get("planters", [])):
             return False
         
-        # Clear the specific planter
         data["planters"][index] = emptyAutoPlanterSlot()
         
         settingsManager.saveUserJson("auto_planters.json", data)
@@ -1134,7 +1129,6 @@ def resetFieldToDefault(field_name, entry_index=None):
     try:
         default_fields = settingsManager.loadDefaultFields()
 
-        # Get the default settings for the specified field
         if field_name in default_fields:
             default_settings = settingsManager.normalizeFieldSettings(field_name, default_fields[field_name], default_fields)
             if entry_index is None:
@@ -1183,11 +1177,9 @@ def exportDebugZip(profile_name=None):
         import zipfile
         import platform
 
-        # Decide profile to export
         if not profile_name:
             profile_name = settingsManager.getCurrentProfile()
 
-        # Try to get exported profile JSON
         try:
             exported = settingsManager.exportProfile(profile_name)
         except Exception as e:
@@ -1201,7 +1193,6 @@ def exportDebugZip(profile_name=None):
                     _, json_content, json_fname = exported
                     zf.writestr(json_fname, json_content.encode("utf-8"))
                 else:
-                    # include error text
                     err = exported[1] if isinstance(exported, (list, tuple)) and len(exported) > 1 else str(exported)
                     zf.writestr("profile_export_error.txt", str(err).encode("utf-8"))
             except Exception as e:
@@ -1229,11 +1220,9 @@ def exportDebugZip(profile_name=None):
                 machine = platform.machine() or "unknown"
                 plat = platform.platform() or "unknown"
                 pyv = platform.python_version()
-                # include fuller python info (version string and executable path)
                 py_full = sys.version.replace('\n', ' ')
                 py_exec = sys.executable or "unknown"
                 macrov = settingsManager.getMacroVersion()
-                # Determine chip label
                 mlow = machine.lower()
                 if "x86" in mlow or "amd64" in mlow:
                     chip = "Intel"
@@ -1608,7 +1597,6 @@ def update():
             pass
 
     try:
-        # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
         updated = updateModule.update(update_channel=update_channel, progress_callback=send_update_progress)
@@ -1651,7 +1639,6 @@ def updateFromHash(commit_hash):
 def checkForUpdates():
     """Check for updates silently and return update information"""
     try:
-        # Get the update channel preference
         update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
         
         # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
@@ -1713,10 +1700,9 @@ eel.expose(settingsManager.exportProfile)
 eel.expose(settingsManager.importProfileContent)
 
 def updateGUI():
-    # Load settings, ensure Brown Bear keys exist, then load into frontend
+    # Load settings, add missing default task priorities, then load into frontend
     settings = settingsManager.loadAllSettings()
 
-    # Ensure any missing default settings are present in the profile.
     try:
         defaults = settingsManager.getDefaultProfileSettings()
 
@@ -1775,7 +1761,6 @@ def setRunState(state):
 def getRunState():
     return _run_state
 
-# Expose functions to eel
 eel.expose(getRunState)
 eel.expose(setRunState)
 
@@ -1791,7 +1776,6 @@ def getRecentLogs():
 @eel.expose
 def clearRecentLogs():
     global _recent_logs
-    # Clear the shared list
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):

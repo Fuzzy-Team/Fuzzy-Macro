@@ -180,31 +180,11 @@ class InventoryMixin:
             return
         # Cleared only once every pause is done, so an interrupt mid-close still lets reset close the panel.
         self.questMenuOpen = False
-        '''
-        self.keyboard.press("\\")
-        #align with first buff
-        for _ in range(7):
-            self.keyboard.press("w")
-        for _ in range(20):
-            self.keyboard.press("a")
-        #open inventory
-        if sys.platform == "darwin":
-            for _ in range(5):
-                self.keyboard.press("w")
-                time.sleep(0.1)
-            self.keyboard.press("s")
-            self.keyboard.press("a")
-            time.sleep(0.1)
-            self.keyboard.press("enter")
-        else:
-            self.keyboard.press("s")
-            self.keyboard.press("enter")
-        '''
 
-    #scroll to an item in the inventory and return the x,y coordinates
     def getStringSimilarity(self, str1, str2):
         return SequenceMatcher(None, str1, str2).ratio()
 
+    #scroll to an item in the inventory and return the x,y coordinates
     def findItemInInventory(self, itemName, stop_event=None):
         with self.inventoryInteraction():
             result = self._findItemInInventory(itemName, stop_event=stop_event)
@@ -303,13 +283,10 @@ class InventoryMixin:
     def _findItemInInventory(self, itemName, stop_event=None):
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
-        #for retina, just a regular image search
-        #for built-in, a transparency search
         try:
             itemImg = self.adjustImage("./images/inventory", itemName)
         except FileNotFoundError:
             return self._findItemInInventoryByText(itemName, stop_event)
-        #itemImg = cv2.cvtColor(itemImg, cv2.COLOR_RGB2GRAY)
 
         itemNameLower = itemName.lower()
         itemOCRName = itemNameLower.replace("planter", "") #the name of the item used to check with the ocr to verify its correct
@@ -318,14 +295,12 @@ class InventoryMixin:
         itemW //= self.robloxWindow.multi
         itemH //= self.robloxWindow.multi
 
-        #open inventory
         self.toggleInventory("open")
         time.sleep(0.3)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
-        #scroll to top
         self._scrollInventoryToTop(stop_event=stop_event)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
@@ -510,7 +485,6 @@ class InventoryMixin:
             self.clickYes()
             if self.checkPauseAndWait():
                 return False
-            #close inventory
             if closeInventoryAfter:
                 self.toggleInventory("close")
             return True

@@ -462,7 +462,6 @@ class CollectiblesMixin:
         time.sleep(0.1)
         mouse.click()
         time.sleep(0.2)
-        #click yes
         if is_stopped():
             return
         if not self.clickYes(detect=True):
@@ -481,7 +480,6 @@ class CollectiblesMixin:
             return
         self.logger.webhook("", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
         self.saveTiming("sticker_printer")
-        #close the inventory
         time.sleep(1)
         self.toggleInventory("close")
 
@@ -584,8 +582,7 @@ class CollectiblesMixin:
                     "fuzzy_ai_ignored_tokens": ",".join(ignored),
                 })
                 return
-            # Some collects (memory_match variants, sticker_stack) don't have
-            # a path file — allow missing files and continue to per-objective handling.
+            # Tolerate a missing path file and continue to per-objective handling.
             self.runPath(f"collect/{objective}", fileMustExist=False)
             if is_stopped():
                 updateHourlyTime()
@@ -609,7 +606,7 @@ class CollectiblesMixin:
         
         if not reached: 
             updateHourlyTime()
-            return #player failed to reach objective
+            return
         if objective == "robo_pass_dispenser":
             reachedText = str(reached).lower()
             if (
@@ -647,7 +644,7 @@ class CollectiblesMixin:
         #player has reached, get cooldown info
         #check if on cooldown
         cooldownSeconds = objectiveData[2]
-        returnVal = None #a return value
+        returnVal = None
         if "(" in reached and ":" in reached:
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
             if cd: cooldownSeconds = cd
@@ -667,7 +664,6 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
-            #memory match
             if "memory_match" in objective:
                 if objective == "memory_match":
                     mmType = "normal"
@@ -845,7 +841,7 @@ class CollectiblesMixin:
             # item already names the next slot; only advance when that saved
             # slot cannot be crafted (a fresh reset stores slot 1 here).
             if not canCraftSlot(itemNo):
-                itemNo = getNextItem() #get the first item
+                itemNo = getNextItem() #advance to the next craftable slot
             if not itemNo and blenderData["collectTime"] <= 0: #no items available and no craft to collect
                 blenderData["item"] = itemNo
                 blenderData["collectTime"] = -1
@@ -934,7 +930,6 @@ class CollectiblesMixin:
 
         def cancelCraft():
             self.logger.webhook("", "Unable to detect remaining crafting time, ending craft", "orange", "screen")
-            #mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-120), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+120)
             clickOnBlenderElement(*res[1])
 
         if res:
@@ -1022,9 +1017,8 @@ class CollectiblesMixin:
                     mouse.click()
                     sleep(0.03)
                 quantity2Img = quantityScreenshot()
-                if quantity2Img == quantity1Img: #check if screenshots are similar
+                if quantity2Img == quantity1Img:
                     break
-                #update the quantity
                 quantity1Img = quantity2Img
             quantity = ''.join([x[1][0] for x in ocr.ocrRead(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 23*2))])
             quantity = ''.join([x for x in quantity if x.isdigit()])
@@ -1064,7 +1058,6 @@ class CollectiblesMixin:
             updateHourlyTime()
             return
         self.logger.webhook("", f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}", "bright green", "screen", ping_category="ping_conversion_events")
-        #store the data
         saveBlenderData()
         self.closeBlenderGUI()
         return True

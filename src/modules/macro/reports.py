@@ -249,7 +249,6 @@ class ReportMixin:
                                 self.buffDetector.getBuffQuantityFromImgTight(buffImg)
                             )
                         x += 44*self.multi
-                #print(bd.detectBuffColorInImage(screen, 0xff242424, variation=12, minSize=(3*2,2*2), show=True))
 
                 if any(buff in monitoredBuffs for buff in ("blue_boost", "red_boost", "white_boost")):
                     x = screen.shape[1]

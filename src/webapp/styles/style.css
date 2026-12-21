@@ -373,7 +373,7 @@ select:focus {
   box-sizing: border-box;
 }
 
-/* the browser's own clear button is blue; Escape and backspace clear the box already */
+/* the browser's own clear button is blue; backspace clears the box (search.js prevents Escape from clearing) */
 .settings-search input::-webkit-search-cancel-button {
   display: none;
 }
@@ -829,7 +829,7 @@ select:focus {
 }
 
 
-/* Subtab panels: controlled by JS by adding/removing .active */
+/* Subtab panels: JS toggles inline style.display; .active marks the initially visible panel in HTML */
 .sub-tab-panel {
   display: none;
 }

@@ -145,7 +145,6 @@ class HiveMixin:
                 self.keyboard.press(",")
         
             while True:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     self.clear_task_status()
@@ -326,7 +325,6 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
-            #deal with the extra delay
             balloonLines = []
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
@@ -395,8 +393,6 @@ class HiveMixin:
             if is_stopped():
                 return _finish_reset(False)
             self.logger.webhook("", f"Resetting character, Attempt: {i+1}", "orange")
-            #set mouse and execute hotkeys
-            #mouse.teleport(self.robloxWindow.mw/(self.xsm*4.11)+40,(self.robloxWindow.mh/(9*self.ysm))+yOffset)
             self.canDetectNight = False
             st = time.time()
             closeImg = self.adjustImage("./images/menu", "close") #sticker printer
@@ -565,9 +561,7 @@ class HiveMixin:
         """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen."""
         for i in range(4):
             screen = pillowToCv2(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-100), self.robloxWindow.my+(self.robloxWindow.mh-10), 200, 10))
-            # Convert the image from BGR to HLS color space
             hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            # Create a mask for the color range
             mask1 = cv2.inRange(hsl, resetLower1, resetUpper1)
             mask2 = cv2.inRange(hsl, resetLower2, resetUpper2)
             mask = cv2.bitwise_or(mask1, mask2)

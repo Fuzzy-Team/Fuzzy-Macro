@@ -63,7 +63,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.itemCardColor = t["item_card"]
         self.itemCardTopColor = t["item_card_top"]
 
-        # canvas width is fixed; height is dynamic (cropped to content at the end)
+        # initial width; each layout sets its own canvas size (card layout sizes the height to its content up front)
         self.canvasW = 5800
         self.sidebarWidth = 1650
         self.leftPadding = 150

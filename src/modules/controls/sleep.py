@@ -217,7 +217,6 @@ def sleep(duration, get_now=time.perf_counter):
 
     raise_if_interrupted()
 
-    # Check for pause before sleeping
     if wait_while_paused():
         return  # Stop was requested
 

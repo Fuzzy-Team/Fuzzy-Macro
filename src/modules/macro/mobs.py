@@ -62,7 +62,7 @@ class MobMixin:
         if self.setdat.get("macro_mode", "normal") == "vic" or not self._getRejoinServerLinks(True):
             self.mondoHopped = False
             return False
-        # Keep the hop state on a failed return, so the main loop retries it (macro_loop.py:431).
+        # Keep the hop state on a failed return so runTask() in macro_loop.py can retry mondoHopReturn().
         if not self.rejoin(rejoinMsg="Mondo hop: over, going back to the private server", allowPublicFallback=False):
             return False
         self.mondoHopped = False
@@ -71,7 +71,6 @@ class MobMixin:
     def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
-        #go to mondo buff
         if not self.travelViaCannon("Mondo Buff"):
             self.clear_task_status()
             return False
@@ -207,7 +206,6 @@ class MobMixin:
             self.logger.webhook("", f"Collecting for: {mondo_buff_wait_label} minutes", "yellow")
             # if collecting tokens produced by bees
             if self.setdat["mondo_collect_token"]:
-                # enable shiftlock
                 self.enableShiftLock()
                 while time.perf_counter() < end_time and not is_stopped():
                     self.keyboard.walk("a", 0.45)
@@ -266,7 +264,6 @@ class MobMixin:
         return True
 
     #to be used by the mob run walk paths
-    #returns true if there are mobs in the field to be killed (enabled + respawned)
     #returns a list of mobs that have respawned
     def getRespawnedMobs(self, field):
         mobs = regularMobTypesInFields[field]
@@ -286,7 +283,6 @@ class MobMixin:
             timingName = self.formatMobTimingName(m, field)
             if not timingName in timings:
                 continue
-            #check respawn
             if self.hasMobRespawned(m, field, timings[timingName]):
                 timings[timingName] = time.time()
                 if killed:
@@ -294,7 +290,7 @@ class MobMixin:
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob
-    #time limit of 20s
+    #time limit of 20/30/40s depending on bee count
     def mobRunAttackingBackground(self):
         st = time.time()
         pausedAtStart = paused_seconds()
@@ -324,7 +320,7 @@ class MobMixin:
         if is_stopped():
             self.mobRunStatus = "done"
 
-    #background thread to check if token link is collected or the macro runs out of time (max 15s)
+    #background thread to check if token link is collected or the macro runs out of time (max 20s)
     def mobRunLootingBackground(self):
         st = time.time()
         pausedAtStart = paused_seconds()
@@ -484,7 +480,6 @@ class MobMixin:
                 if is_stopped():
                     self.mobRunStatus = "done"
                     break
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     self.mobRunStatus = "done"
@@ -551,7 +546,6 @@ class MobMixin:
                 startFrontKey = "w"
 
             while True:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     return  # Stop was requested
                 for _ in range(2):
@@ -1028,17 +1022,14 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 
@@ -1103,17 +1094,14 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 

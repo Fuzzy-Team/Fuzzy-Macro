@@ -1,8 +1,10 @@
 import ast
+import copy
 import os
 import shutil
 import json
 import tempfile
+import threading
 from datetime import datetime
 import re
 
@@ -32,7 +34,6 @@ from .settings_defaults import (
     deepcopy_default,
 )
 
-#returns a dictionary containing the settings
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
 _app_run_state = None
@@ -367,19 +368,52 @@ def loadUserText(filename):
 def saveUserText(filename, text):
     _writeTextFile(getUserDataPath(filename), str(text))
 
+_USER_LITERAL_CACHE = {}
+_USER_LITERAL_CACHE_LOCK = threading.Lock()
+
+
+def _cloneLiteral(value):
+    if isinstance(value, dict):
+        return {k: copy.deepcopy(v) if isinstance(v, (list, dict, set)) else v for k, v in value.items()}
+    if isinstance(value, (list, set)):
+        return copy.deepcopy(value)
+    return value
+
+
 def loadUserLiteral(filename):
     path = ensureUserFile(filename)
+    try:
+        stat = os.stat(path)
+        stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    except OSError:
+        stamp = None
+    if stamp is not None:
+        with _USER_LITERAL_CACHE_LOCK:
+            cached = _USER_LITERAL_CACHE.get(path)
+        if cached is not None and cached[0] == stamp:
+            return _cloneLiteral(cached[1])
     raw = readFile(path, "r").strip()
     if not raw:
         if filename == "manualplanters.txt":
-            return []
-        if filename == "hourly_report_history.txt":
-            return []
-        return None
-    return ast.literal_eval(raw)
+            value = []
+        elif filename == "hourly_report_history.txt":
+            value = []
+        else:
+            value = None
+    else:
+        value = ast.literal_eval(raw)
+    if stamp is not None:
+        with _USER_LITERAL_CACHE_LOCK:
+            _USER_LITERAL_CACHE[path] = (stamp, value)
+        return _cloneLiteral(value)
+    return value
+
 
 def saveUserLiteral(filename, value):
-    _writeLiteralFile(getUserDataPath(filename), value)
+    path = getUserDataPath(filename)
+    _writeLiteralFile(path, value)
+    with _USER_LITERAL_CACHE_LOCK:
+        _USER_LITERAL_CACHE.pop(path, None)
 
 def _defaultsForSettingsPath(path):
     """Resolve hardcoded defaults for known settings-style files."""
@@ -656,7 +690,6 @@ def switchProfile(name):
     ensureProfileFiles(name)
 
     profileName = name
-    # Save the profile selection persistently
     saveCurrentProfile()
     # Switching is the explicit repair/migration point for the selected profile.
     _getMacroProfileStore().initialize(name)
@@ -715,18 +748,15 @@ def createProfile(name):
     if not _isValidProfileName(name):
         return False, "Invalid profile name"
 
-    # Check if profile already exists
     new_profile_path = os.path.join(profiles_dir, name)
     if os.path.exists(new_profile_path):
         return False, f"Profile '{name}' already exists"
 
-    # Create the new profile directory
     try:
         os.makedirs(new_profile_path, exist_ok=True)
         ensureProfileFiles(name)
         return True, f"Created profile: {name}"
     except Exception as e:
-        # Clean up partial profile if creation failed
         if os.path.exists(new_profile_path):
             shutil.rmtree(new_profile_path)
         return False, f"Failed to create profile: {str(e)}"
@@ -737,11 +767,9 @@ def deleteProfile(name):
         return False, "Invalid profile name"
     profiles_dir = getProfilesDir()
 
-    # Cannot delete current profile
     if name == profileName:
         return False, "Cannot delete the currently active profile"
     
-    # Cannot delete if it's the only profile
     profiles = listProfiles()
     if len(profiles) <= 1:
         return False, "Cannot delete the only remaining profile"
@@ -779,7 +807,6 @@ def renameProfile(old_name, new_name):
     
     try:
         os.rename(old_path, new_path)
-        # If we renamed the current profile, update the reference
         if old_name == profileName:
             profileName = new_name
             saveCurrentProfile()
@@ -908,9 +935,7 @@ def saveSettingFile(setting,value, path):
     else:
         defaults = _defaultsForSettingsPath(path)
         data = deepcopy_default(defaults) if defaults is not None else {}
-    #update the dictionary
     data[setting] = value
-    #write it
     saveDict(path, data)
 
 def loadFields():
@@ -979,7 +1004,6 @@ def exportFieldSettings(field_name, entry_index=None):
     if field_name in fields_data:
         source = fields_data[field_name] if entry_index is None else loadGatherEntry(entry_index)
         field_settings = _fieldSettingsWithCurrentPatternPreset(source)
-        # Create export data with metadata
         export_data = {
             "metadata": {
                 "field_name": field_name,
@@ -1009,7 +1033,6 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             exported_field = "unknown"
             macro_version = "unknown"
         
-        # Validate that settings is a dictionary
         if not isinstance(settings, dict):
             raise ValueError("Invalid JSON format: expected object")
 
@@ -1073,7 +1096,6 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if not os.path.exists(sprinkler_model) and not os.path.exists(sprinkler_model_onnx):
                 warnings.append("Missing sprinkler model: src/data/models/sprinkler_detection_standard.mlmodelc or src/data/models/sprinkler_detection_standard.onnx")
 
-        # Save the imported settings
         if entry_index is None:
             saveField(field_name, settings)
         else:
@@ -1081,7 +1103,6 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 
-        # Return success with information about any pattern replacements and metadata
         result = {
             "success": True,
             "missing_patterns": missing_patterns,
@@ -1285,7 +1306,6 @@ def exportProfile(profile_name):
     if not os.path.exists(profile_path):
         return False, f"Profile '{profile_name}' not found"
 
-    # Read profile data
     try:
         settings_file = os.path.join(profile_path, "settings.txt")
         fields_file = os.path.join(profile_path, "fields.txt")
@@ -1307,7 +1327,6 @@ def exportProfile(profile_name):
                 if isSensitiveSetting(k, v):
                     data[k] = ""
 
-        # Create export data structure
         export_data = {
             "profile_name": profile_name,
             "export_date": datetime.now().isoformat(),
@@ -1317,11 +1336,9 @@ def exportProfile(profile_name):
             "generalsettings": generalsettings_data
         }
 
-        # Generate filename
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"profile_{profile_name}_{timestamp}.json"
 
-        # Return JSON content and filename
         json_content = json.dumps(export_data, indent=2, ensure_ascii=False)
         return True, json_content, filename
 
@@ -1334,7 +1351,6 @@ def importProfile(import_path, new_profile_name=None):
         return False, f"Import file '{import_path}' not found"
 
     try:
-        # Read and validate import data
         with open(import_path, 'r', encoding='utf-8') as f:
             import_data = json.load(f)
 
@@ -1355,7 +1371,6 @@ def importProfileContent(json_content, new_profile_name=None):
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""
     try:
-        # Validate structure
         required_keys = ["profile_name", "settings", "fields", "generalsettings"]
         for key in required_keys:
             if key not in import_data:
@@ -1377,7 +1392,6 @@ def _importProfileData(import_data, new_profile_name=None):
         if not _isValidProfileName(new_profile_name):
             return False, "Invalid profile name"
 
-        # Check if profile already exists
         new_profile_path = os.path.join(getProfilesDir(), new_profile_name)
         if os.path.exists(new_profile_path):
             return False, f"Profile '{new_profile_name}' already exists"
@@ -1417,7 +1431,6 @@ try:
 except Exception as exc:
     print(f"Warning: Could not initialize Macro Profile '{profileName}': {exc}")
 
-#clear a file
 def clearFile(filePath):
     directory = os.path.dirname(os.path.abspath(filePath))
     if directory:

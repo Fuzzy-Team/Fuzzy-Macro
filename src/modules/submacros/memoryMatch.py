@@ -200,10 +200,8 @@ class MemoryMatch:
         """Get grid coordinates, size, and offsets based on memory match type."""
         mm_type_lower = mm_type.lower()
         
-        # Get grid size
         grid_size = self.GRID_SIZES.get(mm_type_lower, self.GRID_SIZES["default"])
         
-        # Get offsets
         offset_x, offset_y = self.GRID_OFFSETS.get(mm_type_lower, self.GRID_OFFSETS["default"])
         
         # Calculate grid coordinates
@@ -217,7 +215,6 @@ class MemoryMatch:
                 y = middle_y - 200 + 80 * j
                 grid_coords.append((x, y))
         
-        # Randomize the grid positions
         random.shuffle(grid_coords)
         
         return grid_coords, grid_size, (offset_x, offset_y)
@@ -256,7 +253,6 @@ class MemoryMatch:
         Returns True when the board finished (the result was seen or the board was
         confirmed closed), False when it was left open.
         """
-        # Get grid configuration
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
         self.reward_templates = self.reward_templates_by_type.get(self._normalize_mm_type(mm_type), {})
         # Reset seen buckets for this memory match game
@@ -689,7 +685,6 @@ class MemoryMatch:
         if self.debug:
             print(f"[MM] Created new hash-bucket for index {index}")
 
-    # Reference-image support removed: operating in hash-only mode
 
     def _normalize_reward_name(self, reward: str) -> str:
         return str(reward).strip().lower().replace("_", " ")

@@ -225,7 +225,6 @@ class FinalReport:
 
     def generateFinalReport(self, setdat, stop_time=None):
         """Generate a comprehensive final report covering the entire macro session"""
-        # Load the saved data
         try:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
@@ -336,13 +335,11 @@ class FinalReport:
         normalizedHoneyPerMin = self._normalizeCumulativeHoneySeries(rawHoneyPerMin, baseline=startHoney)
         sourceStats["honey_per_min"] = normalizedHoneyPerMin
 
-        # Build per-second gain from the normalized cumulative timeline.
         honeyPerSec = self._buildHoneyPerSec(normalizedHoneyPerMin)
         
         # Calculate session statistics
         onlyValidHourlyHoney = [x for x in normalizedHoneyPerMin if x > 0] or normalizedHoneyPerMin.copy()
         
-        # Calculate total session honey and time
         sessionHoney = 0
         sessionTime = 0
         if onlyValidHourlyHoney and startHoney:
@@ -350,7 +347,6 @@ class FinalReport:
         
         sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, originalHoneySampleCount, stop_time)
         
-        # Calculate average honey per hour for the entire session
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
         # Calculate peak honey rate (filter out zeros for more accurate peak)
@@ -364,7 +360,6 @@ class FinalReport:
             hourlyReportStats["start_time"] = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         timeBreakdown = self._buildSessionTimeBreakdown(sourceStats, sessionTime)
         
-        # Add session summary stats
         sessionStats = {
             "total_session_time": sessionTime,
             "total_honey": sessionHoney,
@@ -412,7 +407,6 @@ class FinalReport:
         # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
         self.drawer.sessionEndKnown = bool(stop_time)
 
-        # Draw the comprehensive final report
         try:
             canvas = self.drawer.drawFinalReport(
                 hourlyReportStats, sessionStats, honeyPerSec,
@@ -428,7 +422,6 @@ class FinalReport:
             saveReportCanvas(canvas, "finalReport.png")
             print("Final report saved successfully to finalReport.png")
 
-            # generate embed fields for session report
             if send_embed_text:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
                     hourlyReportStats, sessionTime, sessionHoney,
