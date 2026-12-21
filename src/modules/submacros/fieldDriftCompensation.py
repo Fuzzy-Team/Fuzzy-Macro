@@ -168,9 +168,11 @@ class fieldDriftCompensation():
             if resized.ndim == 3 and resized.shape[2] == 4:
                 return np.ascontiguousarray(resized)
             return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
-        if resized.ndim == 3 and resized.shape[2] == 4:
-            resized = cv2.cvtColor(resized, cv2.COLOR_BGRA2BGR)
-        return cv2.dnn.blobFromImage(resized, swapRB=True) / 255.0
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        dtype = np.float16 if self._sprinkler_use_float16 else np.float32
+        normalized = rgb.astype(dtype) / 255.0
+        chw = np.transpose(normalized, (2, 0, 1))
+        return np.expand_dims(chw, axis=0)
 
     def _postprocess_sprinkler_output(self, output):
         outputs = np.squeeze(output[0])

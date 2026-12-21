@@ -208,10 +208,12 @@ def _preprocess_token_frame(frame, runtime, already_cropped=False):
 
     if runtime.get("token_model_kind") == "opencv_onnx":
         if cropped.ndim == 3 and cropped.shape[2] == 4:
-            bgr = cv2.cvtColor(cropped, cv2.COLOR_BGRA2BGR)
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
         else:
-            bgr = cropped
-        return cv2.dnn.blobFromImage(bgr, swapRB=True) / 255.0
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
+        normalized = rgb.astype(np.float32) / 255.0
+        chw = np.transpose(normalized, (2, 0, 1))
+        return np.expand_dims(chw, axis=0)
 
     # CoreMLModel accepts BGRA/BGR numpy directly.
     if cropped.ndim == 3 and cropped.shape[2] == 4:
