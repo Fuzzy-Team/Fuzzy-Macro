@@ -220,14 +220,10 @@ def preprocess_coreml_image(frame, input_width, input_height):
     if frame.shape[1] != int(input_width) or frame.shape[0] != int(input_height):
         frame = cv2.resize(frame, (int(input_width), int(input_height)), interpolation=cv2.INTER_LINEAR)
 
+    # CoreMLModel accepts BGRA/BGR numpy directly and avoids a PIL round-trip.
     if frame.ndim == 3 and frame.shape[2] == 4:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML inference.")
-    return Image.fromarray(rgb)
+        return np.ascontiguousarray(frame)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
 
 
 def letterbox_rgb(frame, input_width, input_height):
@@ -251,30 +247,23 @@ def letterbox_rgb(frame, input_width, input_height):
 
 def preprocess_petal_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML petal inference.")
-    return Image.fromarray(letterboxed), transform
+    # CoreMLModel accepts BGRA numpy; letterbox_rgb already produced RGB, so swap once.
+    return cv2.cvtColor(letterboxed, cv2.COLOR_RGB2BGRA), transform
 
 
 def preprocess_petal_onnx_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    normalized = letterboxed.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0), transform
+    # letterboxed is already RGB, so keep channel order directly.
+    return cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, swapRB=False), transform
 
 
 def preprocess_onnx_image(frame, input_width, input_height):
     if frame.shape[1] != int(input_width) or frame.shape[0] != int(input_height):
         frame = cv2.resize(frame, (int(input_width), int(input_height)), interpolation=cv2.INTER_LINEAR)
-
+    # Resize before dropping alpha so BGRA input matches earlier releases exactly.
     if frame.ndim == 3 and frame.shape[2] == 4:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    normalized = rgb.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0)
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    return cv2.dnn.blobFromImage(frame, scalefactor=1 / 255.0, swapRB=True)
 
 
 def postprocess(output, confidence_threshold):
