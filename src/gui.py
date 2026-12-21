@@ -769,7 +769,8 @@ def getPatterns():
     }
     patterns = []
     try:
-        for x in os.listdir(settingsManager.getPatternsDir()):
+        patterns_dir = settingsManager.getPatternsDir()
+        for x in os.listdir(patterns_dir):
             root, ext = os.path.splitext(x)
             if ext.lower() not in (".py", ".ahk"):
                 continue
@@ -784,7 +785,7 @@ def getPatterns():
                     "requires_models": metadata.get("requires_models", False),
                     "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
-                    "controls": pattern_controls(os.path.join(settingsManager.getPatternsDir(), x)),
+                    "controls": pattern_controls(os.path.join(patterns_dir, x)),
                 }
             )
     except Exception:
@@ -1200,7 +1201,7 @@ def exportDebugZip(profile_name=None):
 
             # Add recent logs from in-memory store
             try:
-                logs = list(_recent_logs) if _recent_logs else []
+                logs = _recent_logs[:] if _recent_logs else []
                 log_lines = []
                 for entry in logs:
                     try:
@@ -1771,7 +1772,7 @@ def setRecentLogs(logs):
 @eel.expose
 def getRecentLogs():
     # Return as a list of dicts for the frontend
-    return list(_recent_logs)
+    return _recent_logs[:]
 
 @eel.expose
 def clearRecentLogs():

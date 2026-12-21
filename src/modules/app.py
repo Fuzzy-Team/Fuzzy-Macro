@@ -93,6 +93,7 @@ def runApp(macroTarget):
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
+    refreshTasks = multiprocessing.Event()
     skipTask = manager.Value('i', INTERRUPT_NONE)  # interrupt action for the running task
     skipServer = manager.Value('i', 0)  # one-shot request to abandon the active private-server join
     status = manager.Value(ctypes.c_wchar_p, "none")
@@ -373,6 +374,7 @@ def runApp(macroTarget):
     # Cache settings for main GUI loop to avoid reloading every 0.5 seconds
     gui_settings_cache = {}
     last_gui_settings_load = 0
+    last_task_refresh = time.monotonic()
     gui_settings_cache_duration = 1.0  # Reload settings every 1 second max
 
     def parseAutoStopHours(settings):
@@ -611,10 +613,11 @@ def runApp(macroTarget):
 
         current_time = time.time()
         processStandbyCommands()
+        standby_active = standbyState.active
 
         # Standby has already stopped the macro. A stop hotkey can still assign
         # 0; acknowledge it here so subsequent start requests are accepted.
-        if standbyState.active and run.value == 0:
+        if standby_active and run.value == 0:
             run.value = 3
             gui.setRunState(3)
             try:
@@ -622,9 +625,10 @@ def runApp(macroTarget):
             except Exception:
                 pass
 
-        if standbyState.active and standbyState.deadline and current_time >= standbyState.deadline:
+        if standby_active and standbyState.deadline and current_time >= standbyState.deadline:
             stopStandbyKeepAwake()
             standbyState.active = False
+            standby_active = False
             standbyState.deadline = 0.0
             status.value = "idle_main_menu"
             logger.webhook("Macro Standby Ended", "The requested standby duration has ended. The macro remains stopped.", "orange", route_category="macro_status")
@@ -632,14 +636,15 @@ def runApp(macroTarget):
         # /start and the configured start hotkey both set run to 1. Let them
         # wake the normal supervisor without requiring a separate standby
         # toggle first.
-        if standbyState.active and run.value == 1:
+        if standby_active and run.value == 1:
             stopStandbyKeepAwake()
             standbyState.active = False
+            standby_active = False
             standbyState.deadline = 0.0
             status.value = "idle_main_menu"
             logger.webhook("Macro Standby Disabled", "Starting the macro.", "orange", route_category="macro_status")
 
-        if standbyState.active:
+        if standby_active:
             continue
 
         if current_time - last_gui_settings_load > gui_settings_cache_duration:
@@ -665,14 +670,14 @@ def runApp(macroTarget):
                 autoStopHours = latestAutoStopHours
                 autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
 
-        if autoStopDeadline is not None and run.value in (2, 4, 6) and current_time >= autoStopDeadline:
-            logger.webhook(
-                "Macro Auto Stopped",
-                f"Stopped after {autoStopHours:g} hour{'s' if autoStopHours != 1 else ''}.",
-                "orange",
-                route_category="macro_status",
-            )
-            run.value = 0
+            if autoStopDeadline is not None and current_time >= autoStopDeadline:
+                logger.webhook(
+                    "Macro Auto Stopped",
+                    f"Stopped after {autoStopHours:g} hour{'s' if autoStopHours != 1 else ''}.",
+                    "orange",
+                    route_category="macro_status",
+                )
+                run.value = 0
 
         #discord bot. Restart it when the token changes or the process has died
         # Coerce to str: settings parser may turn digit-only values into ints
@@ -692,7 +697,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle), daemon=True)
+            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
@@ -719,10 +724,11 @@ def runApp(macroTarget):
             richPresenceManager.set_enabled(discord_rp_enabled)
             
             # Update status based on macro run state
-            if standbyState.active:
+            run_value = run.value
+            if standby_active:
                 if status.value != "standby":
                     status.value = "standby"
-            elif run.value == 0 or run.value == 3:  # Stopped
+            elif run_value in (0, 3):  # Stopped
                 # Clear any presence override and show "On main menu" when not running
                 try:
                     if presence is not None:
@@ -731,13 +737,15 @@ def runApp(macroTarget):
                     pass
                 if status.value != "idle_main_menu":
                     status.value = "idle_main_menu"
-            elif run.value == 6:  # Paused
+            elif run_value == 6:  # Paused
                 if status.value != "paused":
                     status.value = "paused"
 
-        if run.value != prevRunState:
+        # Stream, Discord and presence operations can block while a hotkey changes run.
+        run_value = run.value
+        if run_value != prevRunState:
             # Check for resume (transition from paused to running)
-            if prevRunState == 6 and run.value == 2:
+            if prevRunState == 6 and run_value == 2:
                 try:
                     appManager.openApp("Roblox")
                 except Exception:
@@ -751,9 +759,10 @@ def runApp(macroTarget):
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
                         continue
-                logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
+                if run.value == 2:
+                    logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
             # Check for pause (transition from running to paused)
-            elif prevRunState == 2 and run.value == 6:
+            elif prevRunState == 2 and run_value == 6:
                 keyboardModule.releaseMovement()
                 mouse.mouseUp()
                 if virtual_display.active():
@@ -765,12 +774,17 @@ def runApp(macroTarget):
                     except virtual_display.DisplayError as error:
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
-                logger.webhook("Macro Paused", "Use F2 or /resume to continue", "orange", route_category="macro_status")
+                        run_value = 0
+                if run.value == 6:
+                    logger.webhook("Macro Paused", "Use F2 or /resume to continue", "orange", route_category="macro_status")
 
+            # Remember the transition we handled, but display the latest request
+            # if another command arrived while the window was moving.
+            prevRunState = run_value
             showRunState(run.value)
-            prevRunState = run.value
+            run_value = run.value
 
-        if run.value == 1:
+        if run_value == 1:
             # Taken first so a start that fails below can't leave the request for the next start.
             nightHopRun = gui.takeNightHopRequest()
             disconnectDetected = False
@@ -882,7 +896,7 @@ def runApp(macroTarget):
                     gui.hideOnRun()
                 except Exception as error:
                     print(f"Could not hide the window on run: {error!r}")
-        elif run.value == 0:
+        elif run_value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None
             autoStopDeadline = None
@@ -982,7 +996,7 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        elif run.value == 4 or (run.value == 2 and disconnectDetected): #disconnected
+        elif run_value == 4 or (run_value == 2 and disconnectDetected): #disconnected
             if macroProc and macroProc.is_alive():
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
@@ -1111,8 +1125,22 @@ def runApp(macroTarget):
                 pass  # the manager process may be shutting down
         
         if updateGUI.value:
-            gui.updateGUI()
+            # Eel yields during a refresh. Don't clear a profile or task update that
+            # arrived while the frontend was still loading the previous one.
             updateGUI.value = 0
+            refreshTasks.clear()  # The full refresh already includes loadTasks.
+            gui.updateGUI()
+            last_task_refresh = time.monotonic()
+        elif refreshTasks.is_set() or (
+            run_value in (2, 6) and setdat.get("macro_mode", "normal") == "normal"
+            and setdat.get("planters_mode") in (1, 2, "1", "2")
+            and time.monotonic() - last_task_refresh >= 60
+        ):
+            # Home renders harvest times in minutes. Reconcile them without
+            # replacing unsaved edits on the active tab, even for a Discord reset.
+            refreshTasks.clear()
+            eel.loadTasks()
+            last_task_refresh = time.monotonic()
         
         # Only read the screen once a macro process is actually running; during a
         # crash backoff Roblox may be gone and the pending restart owns the window.
