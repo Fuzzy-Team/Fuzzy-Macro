@@ -78,7 +78,6 @@ def runApp(macroTarget):
     nextRestartAt = 0.0
     crashRestartCount = 0
     displaySession = virtual_display.DisplaySession()
-    #set screen data
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
     #value to control if macro main loop is running
@@ -87,9 +86,10 @@ def runApp(macroTarget):
     #2: already running (do nothing)
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
+    #6: paused (resume with F2 or /resume)
     manager = multiprocessing.Manager()
     run = manager.Value('i', 3)
-    gui.setRunState(3)  # Initialize the global run state
+    gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
@@ -108,7 +108,7 @@ def runApp(macroTarget):
     standbyState = manager.Namespace()
     standbyState.active = False
     standbyState.deadline = 0.0
-    pin_requests = manager.Queue()  # Shared queue for pin requests
+    pin_requests = manager.Queue()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
@@ -148,7 +148,6 @@ def runApp(macroTarget):
             except:
                 messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
     
-    #setup stream class
     stream = cloudflaredStream()
     gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
@@ -251,7 +250,6 @@ def runApp(macroTarget):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
-        #print(sockets)
         if macroProc and macroProc.is_alive():
             # Give the macro process a chance to observe run.value == 0 and run
             # gather cleanup hooks, including AI gather video finalization.
@@ -272,7 +270,6 @@ def runApp(macroTarget):
             stream.stopVideo()
         else:
             stream.stop()
-        #if discordBotProc.is_alive(): killProcess(discordBotProc)
         releaseInputsSafely()
         releaseInputsSafely()
     
@@ -314,7 +311,7 @@ def runApp(macroTarget):
     gui.run = run
     settingsManager.setAppRunState(run)
     gui.launch()
-    # Ensure GUI loads current settings immediately on open (adds Brown Bear if missing)
+    # Ensure GUI loads current settings immediately on open (adds missing default task priorities)
     try:
         gui.updateGUI()
     except Exception:
@@ -371,7 +368,6 @@ def runApp(macroTarget):
     autoStopDeadline = None
     autoStopHours = 0.0
     
-    # Initialize Rich Presence Manager
     richPresenceManager = None
     
     # Cache settings for main GUI loop to avoid reloading every 0.5 seconds
@@ -646,7 +642,6 @@ def runApp(macroTarget):
         if standbyState.active:
             continue
 
-        # Get cached settings
         if current_time - last_gui_settings_load > gui_settings_cache_duration:
             gui_settings_cache = settingsManager.loadAllSettings()
             last_gui_settings_load = current_time
@@ -716,7 +711,6 @@ def runApp(macroTarget):
         discord_rp_enabled = setdat.get("discord_rich_presence", False)
         
         if richPresenceManager is None and discord_rp_enabled:
-            # Initialize Rich Presence Manager
             richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence)
             richPresenceManager.start()
             print("Discord Rich Presence started")
@@ -738,11 +732,9 @@ def runApp(macroTarget):
                 if status.value != "idle_main_menu":
                     status.value = "idle_main_menu"
             elif run.value == 6:  # Paused
-                # Show "Paused" status
                 if status.value != "paused":
                     status.value = "paused"
 
-        # Check if run state changed
         if run.value != prevRunState:
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run.value == 2:
@@ -942,7 +934,6 @@ def runApp(macroTarget):
                 from modules.reports.final import FinalReport
                 import os
                 
-                # Create final report object
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
                 try:
@@ -951,7 +942,6 @@ def runApp(macroTarget):
                 except Exception as exc:
                     print(f"Error sending Vic Hop session report: {exc}")
                 
-                # Check if report was generated successfully
                 if sessionStats and os.path.exists("finalReport.png"):
                     # Format session summary for webhook
                     sessionTime = sessionStats.get("total_session_time", 0)
@@ -972,7 +962,6 @@ def runApp(macroTarget):
                     avgLabel = "Est. Avg/Hour" if sessionTime < 3600 else "Avg/Hour"
                     description = f"Runtime: {timeStr}\nTotal Honey: {millify(totalHoney)}\n{avgLabel}: {millify(avgHoneyPerHour)}"
                     
-                    # Send final report webhook
                     logger.finalReport("Session Complete", description, "purple", fields=getattr(finalReportObj, "lastEmbedFields", None))
                     print("Final report sent successfully")
 
@@ -1106,7 +1095,6 @@ def runApp(macroTarget):
             elif time.time() >= nextRestartAt:
                 nextRestartAt = 0.0
                 appManager.openApp("Roblox")
-                # restart macro process
                 macroProc = startMacroProcess()
                 macroProcStartedAt = time.time()
 
@@ -1122,7 +1110,6 @@ def runApp(macroTarget):
             except Exception:
                 pass  # the manager process may be shutting down
         
-        #detect if the gui needs to be updated
         if updateGUI.value:
             gui.updateGUI()
             updateGUI.value = 0

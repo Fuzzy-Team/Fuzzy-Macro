@@ -6,21 +6,16 @@ Config Tab
 
 async function switchConfigTab(target) {
   setActiveSubtab("activeConfigSubtab", target.id);
-  //remove the active classes and hide all tabs
   Array.from(document.getElementsByClassName("config-tab-item")).forEach(
     (x) => {
       x.classList.remove("active");
       document.getElementById(x.id.split("-")[1]).style.display = "none";
     }
   );
-  //add active class
   target.classList.add("active");
-  //get the element of the page to show
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
-  //scroll back to top
   showElement.scrollTo(0, 0);
-  // If switching to profiles subtab, load profiles content
   if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
     await loadProfiles();
   }
@@ -48,10 +43,8 @@ async function loadConfig() {
   // Initialize drag and drop for priority list
   initializeDragAndDrop();
 
-  // Initialize search functionality
   initializePrioritySearch();
 
-  // Initialize quick action buttons
   initializeQuickActions();
 }
 
@@ -453,7 +446,6 @@ function saveDragOrder(container) {
           (item) => item.dataset.id
         );
 
-  // Save to settings
   const data = { task_priority_order: order };
   eel.saveDictProfileSettings(data);
 }
@@ -496,7 +488,6 @@ function initializeQuickActions() {
   if (priorityQuickActionsInitialized) return;
   priorityQuickActionsInitialized = true;
 
-  // Handle move to top buttons
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("move-to-top")) {
       const item = e.target.closest(".drag-item");
@@ -508,7 +499,6 @@ function initializeQuickActions() {
       saveDragOrder(container);
     }
 
-    // Handle move to bottom buttons
     if (e.target.classList.contains("move-to-bottom")) {
       const item = e.target.closest(".drag-item");
       const container = item?.parentElement;
@@ -552,7 +542,7 @@ $("#config-placeholder")
   .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
   .on("click", ".config-tab-item", (event) =>
     switchConfigTab(event.currentTarget)
-  ) //navigate between fields
+  ) //navigate between sub-tabs
   .on("click", "#reset-task-priorities-button", (event) => {
     event.preventDefault();
     resetTaskPriorities();
@@ -560,7 +550,7 @@ $("#config-placeholder")
 
 /*
 =============================================
-Profiles subtab logic (migrated from tabs/profiles.js)
+Profiles subtab logic
 =============================================
 */
 
@@ -569,7 +559,6 @@ async function loadProfiles() {
   loadInputs(settings);
   updateDiscordUniversalRouteText(); // loadInputs puts the saved command style back, which an old macOS ignores
 
-  // Load profile list
   await loadProfileList();
 
   // Set up file input event listener after HTML is loaded
@@ -673,7 +662,6 @@ async function switchToProfile(profileName) {
       // Fully refresh GUI like a page reload
       await refreshAllSettings();
 
-      // Reload profile list
       await loadProfileList();
     } else {
       showProfileStatus("create-profile-status", message, "error");
@@ -690,7 +678,6 @@ async function refreshAllSettings() {
       await restoreAlarms();
     }
 
-    // Load all settings from the new profile
     const settings = await loadAllSettings();
 
     // Update all input elements with new settings
@@ -707,27 +694,22 @@ async function refreshAllSettings() {
       if (field1Tab) await switchGatherTab(field1Tab);
     }
 
-    // Reload collect tab
     if (typeof loadCollect === "function") {
       await loadCollect();
     }
 
-    // Reload boost tab
     if (typeof loadBoost === "function") {
       loadBoost();
     }
 
-    // Reload kill tab
     if (typeof loadKill === "function") {
       loadKill();
     }
 
-    // Reload quests tab
     if (typeof loadQuests === "function") {
       loadQuests();
     }
 
-    // Reload planters tab
     if (typeof loadPlanters === "function") {
       await loadPlanters();
     }
@@ -737,7 +719,6 @@ async function refreshAllSettings() {
       await loadTasks();
     }
 
-    // Reload config tab
     if (typeof loadConfig === "function") {
       await loadConfig();
     }
@@ -956,7 +937,6 @@ function showImportModal(fileName) {
         );
       }
 
-      // Add keyboard event listener for Enter/Escape
       const handleKeyPress = function (e) {
         if (e.key === "Enter") {
           confirmImportProfile();
@@ -1027,10 +1007,8 @@ async function confirmImportProfile() {
   const file = fileInput.files[0];
 
   try {
-    // Read file content as text
     const fileContent = await file.text();
 
-    // Import the profile
     const [success, message] = await eel.importProfileContent(
       fileContent,
       profileName
@@ -1067,7 +1045,6 @@ function setupFileInputListener() {
         // Store the selected file temporarily
         e.target.dataset.selectedFile = fileName;
 
-        // Show the import modal
         showImportModal(fileName);
 
         console.log("Modal shown for file:", fileName);
@@ -1114,7 +1091,6 @@ async function triggerBetaUpdate() {
 
   try {
     if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
-    // call backend updater
     // The app closes on success, so returning at all means the update failed.
     await eel.updateFromHash(hash)();
     alert("Update failed or was aborted. Check logs for details.");

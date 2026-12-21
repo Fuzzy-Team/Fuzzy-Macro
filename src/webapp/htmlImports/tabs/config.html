@@ -284,7 +284,6 @@
     <script>
       const parentPriorities = document.getElementById("priorities");
 
-      // Helper function to get category for a task
       function getTaskCategory(taskId) {
         // Keep these in step with getCategory() in script.js.
         if (taskId === "planters") return "planters";
@@ -307,7 +306,6 @@
         return "special";
       }
 
-      // Helper function to get category badge text
       function getCategoryBadge(category, taskId) {
         const badges = {
           gather: "GATHER",
@@ -332,10 +330,8 @@
         return badges[category] || "";
       }
 
-      // Create standard container using shared builder
       buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.", []);
 
-      // Find the container we just created
       const priorityContainer = parentPriorities.querySelector('.standard-container');
 
       // Insert search input and drag list

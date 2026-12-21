@@ -116,8 +116,6 @@ class EventDetectionMixin:
         except Exception as error:
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
 
-    #thread to detect night
-    #night detection is done by converting the screenshot to hsv and checking the average brightness
     #TODO:
     # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering
     def detectNight(self):
@@ -174,11 +172,9 @@ class EventDetectionMixin:
             else:
                 nightDetected = isGrassNight(bgr)
 
-            #night detected
             if nightDetected:
                 self.nightDetectStreaks += 1
             else: 
-                #failed to detect night, reset streak counter
                 self.nightDetectStreaks = 0
 
             #detected night consecutively for 5 times or more

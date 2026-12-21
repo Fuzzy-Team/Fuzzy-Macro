@@ -197,7 +197,7 @@ class ViciousMixin:
             return True
         def waitUntil(until):
             while time.time() < until:
-                # is_stopped() also feeds the hang watchdog, which sleep() does not.
+                # sleep() returns early on stop without telling the caller, so check is_stopped() to end the wait.
                 if self.checkPauseAndWait() or is_stopped():
                     return False
                 sleep(min(5, until - time.time()))

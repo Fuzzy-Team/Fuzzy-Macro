@@ -39,7 +39,7 @@ PATTERN_SIZES = {"xs": 0.25, "s": 0.5, "m": 1, "l": 1.5, "xl": 2}
 
 
 def field_pattern_variables(field_setting):
-    """Names a gather pattern reads for a field: movement keys (with its invert settings) and size."""
+    """Names a gather pattern reads for a field: movement, camera and zoom keys (with its invert settings), size, width, alignment and repetitions."""
     fwdkey, leftkey, backkey, rightkey = "w", "a", "s", "d"
     invert_lr = bool(field_setting.get("invert_lr", False))
     invert_fb = bool(field_setting.get("invert_fb", False))

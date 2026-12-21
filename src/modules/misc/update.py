@@ -766,7 +766,6 @@ def _raise_walk_error(error):
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root, dirs, files in os.walk(destination, onerror=_raise_walk_error):
-            # skip the backup file itself and src extraction folders
             rel_root = os.path.relpath(root, destination)
             if rel_root == ".":
                 rl = ""
@@ -980,7 +979,6 @@ def update(t="main", update_channel="stable", progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
-    # download zip
     try:
         _report_update_progress(progress_callback, 35, f"Downloading v{remote_version}")
         zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
@@ -1099,7 +1097,6 @@ def update_from_commit(commit_hash, progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
-    # download zip for the commit
     try:
         _report_update_progress(progress_callback, 35, f"Downloading {commit_hash}")
         zipf = _download_update_zip(remote_zip, progress_callback, 35, 65)
@@ -1195,7 +1192,6 @@ def check_for_updates_silent(update_channel="stable"):
         except Exception:
             local_version = "0.0.0"
         
-        # Query GitHub releases API
         headers = {
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
@@ -1210,7 +1206,6 @@ def check_for_updates_silent(update_channel="stable"):
             return None
         remote_version = release["tag_name"].lstrip("v")
 
-        # Check if remote is newer
         is_newer = _is_remote_newer(local_version, remote_version)
         
         return {

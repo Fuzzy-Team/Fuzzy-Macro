@@ -194,7 +194,5 @@ class HasteCompensationRevamped():
         if bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=buffVariance):
             speedMultiplier *= 1.25
             
-        #print(end_time-start_time)
-        #print(f"{(self.baseMoveSpeed + bearmorphSpeed) * (1 + (0.1 * haste))} --- {self.baseMoveSpeed}, {haste}")
         
         return (self.baseMoveSpeed + bearmorphSpeed + coconutHasteSpeed) * (1 + (0.1 * haste)) * speedMultiplier

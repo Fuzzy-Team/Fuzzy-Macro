@@ -354,7 +354,6 @@ class webhookQueue:
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
-                # Send the webhook
                 logWebhook.webhook(**data)
             except Exception as exc:
                 print(f"Webhook queue error: {exc}")

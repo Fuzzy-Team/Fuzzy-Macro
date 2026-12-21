@@ -2,7 +2,7 @@
 Pattern: BloomsAI
 Description: Finds blooms, waits for them to pop, then sweeps around them to collect petals.
 Best for: Petal-focused gathering using bloom detection.
-Width: Expands the leash radius and target clustering range.
+Width: Expands the leash radius and the idle patrol square.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
 Requirements:

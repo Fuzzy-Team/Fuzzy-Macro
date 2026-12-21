@@ -45,7 +45,7 @@ const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
         name: "button",
         triggerFunction: "func()",
         text: "reset" //button text
-        length: 10, //in rem units, defaults to 5 if not included
+        length: 10, //in rem units, width is auto when omitted
     }
     color: (#RRGGBB hex textbox plus a picker, for the Custom theme)
     type: {
@@ -86,7 +86,6 @@ function setDropdownData(id, data) {
     }
     html += `<div class = "option" data-value = "${value}">${display}</div>`;
   });
-  //add it to the element
   const container = document.getElementById(id);
   if (container && container.children[1] && container.children[1].children[0]) {
     container.children[1].children[0].innerHTML = html;
@@ -143,7 +142,7 @@ function buildInput(id, type) {
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
         value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, ""); //remove emojis
-        value = value.trim().toLowerCase(); //remove leading/trailing white space, also set to lowercase
+        value = value.trim().toLowerCase();
       }
       html += `<div class = "option" data-value = "${value}">${display}</div>`;
     }

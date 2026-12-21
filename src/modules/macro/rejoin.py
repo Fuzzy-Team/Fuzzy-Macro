@@ -356,8 +356,8 @@ class RejoinMixin:
 
         # Loading the text engine can take most of a minute: Apple Vision runs its
         # self-test on the first read and waits up to 120 seconds for it, and Windows and
-        # older Intel Macs may download their text models. Done here, before Roblox is
-        # closed and before the load timeout starts. Left to the join loop's first read, it
+        # older Intel Macs may download their text models. Done here, before the deeplink is
+        # opened and before the load timeout starts. Left to the join loop's first read, it
         # uses up the load time limit and the loading screen passes unseen.
         if ocr.visionLevel is None:
             self.logger.webhook("", "Loading the text engine before rejoining", "dark brown")

@@ -266,7 +266,7 @@ async function loadPlanters(){
         nectarPriorityElement.innerHTML += html
     }
 
-    // Note: Allowed-planters is merged into per-planter panels (enable toggle embedded in each panel)
+    // Note: Each planter panel embeds its enable checkbox
     
     const planterFieldRestrictionsElement = document.getElementById("auto-planter-field-restrictions")
     // clear previous content to prevent duplication when reloading
@@ -313,7 +313,7 @@ async function loadPlanters(){
     const allowedFieldsElement = document.getElementById("auto-allowed-fields")
     // clear previous content to prevent duplication when reloading
     allowedFieldsElement.innerHTML = ""
-    //auto planter's nectar priority
+    //auto planter's allowed fields
     for(let i = 0; i < fields.length; i++){
         if (fields[i] == "none") continue
         const html = `
@@ -382,7 +382,7 @@ function clearManualPlantersData(){
     flashButton(document.getElementById("manual-planters-reset-btn"), () => eel.clearManualPlanters())
 }
 
-// Reset all auto-planter timers (harvest_time -> 0)
+// Clear every auto-planter slot (planter, field and timers)
 function resetAutoPlantersTimersAll(){
     flashButton(document.getElementById("auto-planters-reset-btn"), () => eel.resetAutoPlanterTimer('all'))
 }

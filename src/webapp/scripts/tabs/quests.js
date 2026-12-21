@@ -7,7 +7,7 @@ function switchQuestsTab(target){
 let questObjectiveTypes = [];
 let questPatterns = [];
 let questObjectiveSettingsRequest = 0;
-// Objective Type dropdown options. The catalog has 44 objectives, too many for one list.
+// Objective Type dropdown options. The catalog has too many objectives for one list.
 const questObjectiveGroups = [
     {label: "Pollen by Color", value: "pollen", kinds: ["pollen"]},
     {label: "Pollen in a Field", value: "gather", kinds: ["gather"]},
@@ -165,5 +165,5 @@ async function loadQuests(){
 }
 
 $("#quests-placeholder")
-.load("../htmlImports/tabs/quests.html", loadQuests) //load kill tab
+.load("../htmlImports/tabs/quests.html", loadQuests) //load quests tab
 .on("click", ".quests-tab-item", (event) => switchQuestsTab(event.currentTarget)) //navigate between tabs

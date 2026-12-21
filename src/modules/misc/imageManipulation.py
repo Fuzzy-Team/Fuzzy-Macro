@@ -27,7 +27,6 @@ def average_hash(img):
     pixels = np.asarray(img.convert("L").resize((8, 8), Image.LANCZOS))
     return ImageHash(pixels > pixels.mean())
 
-#accept a pillow image and return a cv2 one
 def pillowToCv2(img):
     return cv2.cvtColor(np.array(img), cv2.COLOR_BGR2RGB)
 
@@ -43,9 +42,7 @@ def adjustImage(folder, imageName, display_type):
 @lru_cache(maxsize=None)
 def _loadImage(folder, imageName, display_type):
     #get a list of all images and find the name of the one that matches
-    #images are named in the format itemname-width
-    #width is the width of the monitor used to take the image
-    #an item can have one file per width: use the one taken at the display's own width, else any
+    #images are named itemname-<display type> (retina, built-in or windows); use the file for this display type, else any
     found = {}
     for x in os.listdir(folder):
         if not "-" in x: continue
@@ -60,9 +57,7 @@ def _loadImage(folder, imageName, display_type):
         return None
     res, x = (display_type, found[display_type]) if display_type in found else next(iter(found.items()))
     img = Image.open(f"{folder}/{x}")
-    #get original size of image
     width, height = img.size
-    #calculate the scaling value 
     #retina has 2x more, built-in is 1x
     if display_type == res:
         scaling = 1
@@ -70,7 +65,5 @@ def _loadImage(folder, imageName, display_type):
         scaling = 2
     else: #screen is retina but image is built-in
         scaling = 0.5
-    #resize image
     img = img.resize((int(width/scaling), int(height/scaling)))
-    #convert to cv2
     return pillowToCv2(img)

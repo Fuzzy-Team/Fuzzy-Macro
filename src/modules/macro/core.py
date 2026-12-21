@@ -285,7 +285,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            # Update hourly report time format
             self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
@@ -424,7 +423,6 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        #night detection
         if self.enableNightDetection:
             self.detectNight()
         self.scanBlueTextAnnouncements()
@@ -541,7 +539,6 @@ class macro(
             if is_stopped() or is_paused():
                 return
             print(f"pressed hotbar {i}")
-            #press the key
             for _ in range(2):
                 keyboard.pagPress(str(i))
                 # One bean is used per press that actually went out, so count it now.
@@ -552,7 +549,6 @@ class macro(
                     break
             if slotUseWhen == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
-            #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
 
@@ -622,7 +618,6 @@ class macro(
         return _displayHasUnshieldedNotch() and _topStripIsBlack()
 
     def startDetect(self):
-        #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
         if self._hasUnscaledMacNotch():
@@ -631,8 +626,7 @@ class macro(
         self.moveMouseToDefault()
 
         #check for accessibility
-        #this is done by taking 2 different screenshots
-        #if they are both the same, we assume that the keypress didnt go through and hence accessibility is not enabled
+        #if the cursor didn't move, assume accessibility is not enabled
         originalX = mouse.getPos()[0]
         mouse.moveBy(100, 0)
         time.sleep(0.15)

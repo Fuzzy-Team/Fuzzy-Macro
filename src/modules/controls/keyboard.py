@@ -168,7 +168,7 @@ class keyboard:
                 keyboard.keyUp(k, False)
 
     @staticmethod
-    #call the press function of the pag library
+    # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
     def pagPress(k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         keys.press(k)
@@ -213,7 +213,7 @@ class keyboard:
     def timeWait(self, duration):
 
         baseSpeed = 28
-        target_distance = baseSpeed * duration  # Total distance the player should travel
+        target_distance = baseSpeed * duration
         traveledDistance = 0
         maxTime = baseSpeed/24*duration
 
@@ -233,7 +233,6 @@ class keyboard:
             # Apply trapezoidal integration to calculate traveled distance
             traveledDistance += ((prevSpeed + speed) / 2) * delta_t
 
-            # Update previous values
             prevTime = currentTime
             prevSpeed = speed
 

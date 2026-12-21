@@ -4,7 +4,7 @@ Home Tab
 =============================================
 */
 
-//show the start/stop button for a run state (0 = stopping, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
+//show the start/stop button for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
   const startKey = settings.start_keybind || "F1";
   const pauseKey = settings.pause_keybind || "F2";
@@ -83,7 +83,7 @@ async function toggleStartStop() {
   const settings = await loadAllSettings();
   try {
     renderRunButtons(await eel.getRunState()(), settings);
-    return true; // Success
+    return true;
   } catch (error) {
     return false;
   }
@@ -167,8 +167,6 @@ function secondsToMinsAndHours(time) {
   return `${hours}h ${minutes}m`;
 }
 
-//load the tasks
-//also set max-height for logs
 eel.expose(loadTasks);
 // Prevent updates while user is actively changing the dropdown
 let isUserChangingMode = false;
@@ -176,12 +174,10 @@ let modeUpdateTimeout = null;
 
 eel.expose(updateMacroMode);
 async function updateMacroMode() {
-  // Don't update if user is currently changing the dropdown
   if (isUserChangingMode) {
     return;
   }
 
-  // Clear any pending updates
   if (modeUpdateTimeout) {
     clearTimeout(modeUpdateTimeout);
   }
@@ -235,11 +231,9 @@ async function loadTasks() {
     const priorityOrder = setdat.task_priority_order || [];
     const fieldOnlyTasks = [];
 
-    // Filter priority order to only include gather tasks for enabled fields
     for (const taskId of priorityOrder) {
       if (taskId.startsWith("gather_")) {
         const fieldName = taskId.replace("gather_", "").replace("_", " ");
-        // Check if this field is enabled
         for (let i = 0; i < setdat.fields_enabled.length; i++) {
           if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
             fieldOnlyTasks.push(taskId);
@@ -270,7 +264,6 @@ async function loadTasks() {
       gatherIndex++;
     }
 
-    // Display the tasks
     document.getElementById("task-list").innerHTML = out;
     return;
   }
@@ -300,7 +293,6 @@ async function loadTasks() {
       }
     }
 
-    // Display the tasks
     document.getElementById("task-list").innerHTML = out;
     return;
   }
@@ -371,7 +363,6 @@ async function loadTasks() {
   function getTaskDisplayInfo(taskId) {
     if (taskId.startsWith("gather_")) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      // Check if this field is enabled
       for (let i = 0; i < setdat.fields_enabled.length; i++) {
         if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
           const emoji = fieldEmojis[fieldName.replaceAll(" ", "_")] || "";
@@ -561,7 +552,6 @@ async function loadTasks() {
 
   // Show all tasks in priority order, but expand gather tasks to show all instances from fields array
   if (priorityOrder && priorityOrder.length > 0) {
-    // Process each task in priority order
     for (const taskId of priorityOrder) {
       if (taskId.startsWith("gather_")) {
         // For gather tasks, show all instances of that field type from fields array
@@ -584,7 +574,7 @@ async function loadTasks() {
       }
     }
   } else if (!modeRunsTask) {
-    // Fallback to old order for non-gather tasks if no priority order is set
+    // No saved priority order (and no Boost/Resources filter): list tasks in the old fixed order, gather tasks last
     //load quest givers
     for (const [k, v] of Object.entries(questGiverEmojis)) {
       if (!setdat[k]) continue;
@@ -649,7 +639,6 @@ async function loadTasks() {
     }
   }
 
-  //display the tasks
   document.getElementById("task-list").innerHTML = out;
 
   //planter timers
@@ -733,7 +722,7 @@ async function checkAndUpdateButtonState() {
     const settings = cachedSettings;
     renderRunButtons(runState, settings);
 
-    // Update field-only mode dropdown to match current settings
+    // Update the macro mode dropdown to match current settings
     const macroModeDropdown = document.getElementById("macro_mode");
     if (macroModeDropdown && !isUserChangingMode) {
       const currentValue = settings.macro_mode || "normal";
@@ -783,17 +772,6 @@ $("#home-placeholder")
     // Start checking button state every 500ms
     if (!buttonStateInterval) buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
   }) //load home tab
-  // .on("click", "#pause-btn", async (event) => {
-  //   //pause/resume button - toggle between pause and resume
-  //   const runState = await eel.getRunState()();
-  //   if (runState === 2) {
-  //     // Running -> Pause
-  //     eel.pause();
-  //   } else if (runState === 6) {
-  //     // Paused -> Resume
-  //     eel.resume();
-  //   }
-  // })
   .on("click", "#clear-timers-btn", async (event) => {
     const btn = event.currentTarget;
     if (btn.classList.contains("active")) return;
@@ -825,7 +803,6 @@ $("#home-placeholder")
       await eel.resetAutoPlanterTimer(index)();
     }
     
-    // Remove the planter element from display
     const planterElement = btn.closest(".planter");
     if (planterElement) {
       planterElement.remove();
@@ -937,7 +914,6 @@ $(document)
     isUserChangingMode = true;
 
     try {
-      // Handle macro mode dropdown
       const selectedValue = event.currentTarget.value;
 
       await eel.saveGeneralSetting("macro_mode", selectedValue)();

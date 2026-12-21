@@ -132,7 +132,7 @@ def _detect(image):
     boxes = _wordBoxes(scores[:, :, 0], scores[:, :, 1])
     if not boxes:
         return []
-    # the score maps are half the input size; scale in double precision, then round to float32
+    # the score maps are half the input size
     boxes = (np.array(boxes) * (1 / ratio * 2)).astype(np.float32)
     return [box.astype(np.int32).reshape(-1) for box in boxes]
 

@@ -56,7 +56,7 @@ def setScreenData():
     }
 
     #for macs: check if its reina, set the screen width and height, set multipliers
-    #get a screenshot. The size of the screenshot is the true screen size
+    #grab 150x150 points; a 300 px wide result means retina
     region={'top':0,'left':0,'width':150,'height':150}
     with mss.mss() as sct:
         shot=sct.grab(region)
@@ -90,7 +90,6 @@ def setScreenData():
     screenData["x_length_multiplier"] = screenData["x_multiplier"]
     screenData["y_length_multiplier"] = screenData["y_multiplier"]
 
-    #save the data
     os.makedirs(os.path.dirname(screenPath), exist_ok=True)
     settingsManager.saveDict(screenPath, screenData)
 
