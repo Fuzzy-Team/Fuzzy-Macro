@@ -265,6 +265,7 @@ async function downloadMissingModels(modelNames = null) {
       return;
     }
     setModelDownloadStatus("Downloading models… This can take a few minutes.");
+    scheduleModelDownloadPoll(0);
     const result = await waitForModelDownload();
     await applyModelDownloadResult(result);
   } catch (error) {

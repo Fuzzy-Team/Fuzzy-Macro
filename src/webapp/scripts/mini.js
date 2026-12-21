@@ -97,45 +97,87 @@ function renderMini(status) {
   setIconButton(miniEls.hotbarPause, hotbarPaused ? "start" : "pause", `${hotbarPaused ? "Unpause" : "Pause"} Hotbar Buff${keyLabel(miniKeys.pause)}`);
 }
 
-async function refreshMini() {
+let miniRefreshInFlight = false;
+let miniAltInFlight = false;
+let miniSettingsInFlight = false;
+let miniPollTimer = null;
+const MINI_POLL_ACTIVE_MS = 1000;
+const MINI_POLL_IDLE_MS = 2000;
+
+function nextMiniPollDelay() {
+  const activeRun = miniRunState !== null && miniRunState !== 3;
+  const activeHotbar = miniHotbarState === "running" || miniHotbarState === "paused" || miniHotbarState === "stopping";
+  const hasPendingAlts = Object.keys(miniPendingAlts).length > 0;
+  return activeRun || activeHotbar || hasPendingAlts ? MINI_POLL_ACTIVE_MS : MINI_POLL_IDLE_MS;
+}
+
+function scheduleMiniPoll(delayMs = nextMiniPollDelay()) {
+  if (miniPollTimer) clearTimeout(miniPollTimer);
+  miniPollTimer = setTimeout(pollMiniTick, delayMs);
+}
+
+async function pollMiniTick() {
+  miniPollTimer = null;
+  if (document.hidden) return;
+  // An outstanding Alt status request must not stall the run controls.
+  refreshAltStatus().catch(() => {});
+  await refreshMini();
+  if (!miniPollTimer && !document.hidden) scheduleMiniPoll();
+}
+
+let miniRefreshVersion = 0;
+async function refreshMini(force = false) {
+  if (miniRefreshInFlight && !force) return;
+  const request = ++miniRefreshVersion;
+  miniRefreshInFlight = true;
   try {
-    renderMini(await eel.getMiniStatus()());
+    const status = await eel.getMiniStatus()();
+    if (request === miniRefreshVersion) renderMini(status);
   } catch (error) {
-    miniEls.state.textContent = "Not connected";
+    if (request === miniRefreshVersion) miniEls.state.textContent = "Not connected";
+  } finally {
+    if (request === miniRefreshVersion) miniRefreshInFlight = false;
   }
 }
 
 async function refreshAltStatus() {
+  if (miniAltInFlight) return;
   const pending = Object.entries(miniPendingAlts);
   if (!pending.length) return;
-  const status = await eel.getTadAltStatus()();
-  const now = Date.now() / 1000;
-  for (const [number, send] of pending) {
-    const entry = status[number];
-    if (entry?.at && entry.at >= send.at) {
-      const field = titleCase(entry.field);
-      miniEls.altStatus.textContent = entry.sent
-        ? `Sent Alt ${number} to ${field}.`
-        : `Could not send Alt ${number} to ${field}.`;
-    } else if (now - send.at > ALT_RESULT_GIVE_UP) {
-      // Nothing came back in ten minutes, so stop checking. Say so if the warning was never shown
-      // (e.g. the computer slept), so a cancelled send doesn't keep reading "Sending…".
-      if (!send.warned) miniEls.altStatus.textContent = `No result for Alt ${number}. It may not have been sent.`;
-    } else {
-      if (now - send.at > ALT_RESULT_WAIT && !send.warned) {
-        // No result was recorded yet, e.g. starting the macro cancelled the send. Don't claim it worked,
-        // and keep checking in case a slow send (a long Restart Delay) reports later.
-        send.warned = true;
-        miniEls.altStatus.textContent = `No result for Alt ${number} yet. It may not have been sent.`;
+  miniAltInFlight = true;
+  try {
+    const status = await eel.getTadAltStatus()();
+    const now = Date.now() / 1000;
+    for (const [number, send] of pending) {
+      if (miniPendingAlts[number] !== send) continue;
+      const entry = status[number];
+      if (entry?.at && entry.at >= send.at) {
+        const field = titleCase(entry.field);
+        miniEls.altStatus.textContent = entry.sent
+          ? `Sent Alt ${number} to ${field}.`
+          : `Could not send Alt ${number} to ${field}.`;
+      } else if (now - send.at > ALT_RESULT_GIVE_UP) {
+        // Nothing came back in ten minutes, so stop checking. Say so if the warning was never shown
+        // (e.g. the computer slept), so a cancelled send doesn't keep reading "Sending…".
+        if (!send.warned) miniEls.altStatus.textContent = `No result for Alt ${number}. It may not have been sent.`;
+      } else {
+        if (now - send.at > ALT_RESULT_WAIT && !send.warned) {
+          // No result was recorded yet, e.g. starting the macro cancelled the send. Don't claim it worked,
+          // and keep checking in case a slow send (a long Restart Delay) reports later.
+          send.warned = true;
+          miniEls.altStatus.textContent = `No result for Alt ${number} yet. It may not have been sent.`;
+        }
+        continue; // the send is still on its way
       }
-      continue; // the send is still on its way
+      if (miniPendingAlts[number] === send) delete miniPendingAlts[number];
     }
-    if (miniPendingAlts[number] === send) delete miniPendingAlts[number];
+  } finally {
+    miniAltInFlight = false;
   }
 }
 
 // Alt Sync's Send To Field, for the alts that are on and have a webhook
-async function loadMiniAlts(settings) {
+async function loadMiniAlts(settings, request) {
   const numbers = settings.tad_alt_sync_enabled
     ? [1, 2, 3].filter((n) => settings[`tad_alt_${n}_enabled`] && String(settings[`tad_alt_${n}_webhook`] || "").trim())
     : [];
@@ -156,6 +198,7 @@ async function loadMiniAlts(settings) {
   }
   if (!numbers.length || miniEls.altField.options.length) return;
   const fields = Object.keys(await eel.loadFields()()).sort();
+  if (request !== miniSettingsVersion) return;
   const preferred = String(settings.tad_alt_default_field || "pine tree");
   miniEls.altField.replaceChildren(...fields.map((field) => new Option(titleCase(field), field)));
   miniEls.altField.value = fields.includes(preferred) ? preferred : fields[0];
@@ -169,6 +212,7 @@ async function sendMiniAlt(number, button) {
     if (result.ok) {
       miniPendingAlts[number] = { at: startedAt };
       miniEls.altStatus.textContent = `Sending Alt ${number} to ${titleCase(miniEls.altField.value)}…`;
+      scheduleMiniPoll(MINI_POLL_ACTIVE_MS);
     } else {
       miniEls.altStatus.textContent = result.message;
     }
@@ -179,24 +223,33 @@ async function sendMiniAlt(number, button) {
   }
 }
 
-async function loadMiniSettings() {
-  const settings = await eel.loadAllSettings()();
-  miniKeys = {
-    start: settings.start_keybind || "",
-    pause: settings.pause_keybind || "",
-    stop: settings.stop_keybind || "",
-    hotbar: settings.hotbar_buff_start_keybind || "",
-  };
-  miniMode = MINI_MODE_LABELS[settings.macro_mode] || "";
-  // This window may not share the main window's storage, so take the look from the settings
-  const colors = { ...CUSTOM_THEME_COLORS };
-  for (const id of Object.keys(colors)) {
-    if (HEX_COLOR.test(settings[id])) colors[id] = normalizeHex(settings[id]);
+let miniSettingsVersion = 0;
+async function loadMiniSettings(force = false) {
+  if (miniSettingsInFlight && !force) return;
+  const request = ++miniSettingsVersion;
+  miniSettingsInFlight = true;
+  try {
+    const settings = await eel.loadAllSettings()();
+    if (request !== miniSettingsVersion) return;
+    miniKeys = {
+      start: settings.start_keybind || "",
+      pause: settings.pause_keybind || "",
+      stop: settings.stop_keybind || "",
+      hotbar: settings.hotbar_buff_start_keybind || "",
+    };
+    miniMode = MINI_MODE_LABELS[settings.macro_mode] || "";
+    // This window may not share the main window's storage, so take the look from the settings
+    const colors = { ...CUSTOM_THEME_COLORS };
+    for (const id of Object.keys(colors)) {
+      if (HEX_COLOR.test(settings[id])) colors[id] = normalizeHex(settings[id]);
+    }
+    setCustomColors(colors);
+    applyTheme(settings.gui_theme);
+    applyFont(settings.gui_font);
+    await loadMiniAlts(settings, request);
+  } finally {
+    if (request === miniSettingsVersion) miniSettingsInFlight = false;
   }
-  setCustomColors(colors);
-  applyTheme(settings.gui_theme);
-  applyFont(settings.gui_font);
-  await loadMiniAlts(settings);
 }
 
 function showMiniMessage(text) {
@@ -207,7 +260,8 @@ async function runAction(action) {
   showMiniMessage("");
   const result = await action();
   if (result && result.ok === false) showMiniMessage(result.message);
-  refreshMini();
+  await refreshMini(true);
+  scheduleMiniPoll(MINI_POLL_ACTIVE_MS);
 }
 
 miniEls.run.addEventListener("click", () => {
@@ -249,12 +303,18 @@ new ResizeObserver(() => {
 }).observe(document.querySelector(".mini-panel"));
 
 const reloadMiniSettings = () => loadMiniSettings().catch(() => {});
-reloadMiniSettings();
-refreshMini();
-setInterval(() => {
-  refreshMini();
-  refreshAltStatus().catch(() => {});
-}, 1000);
+if (!document.hidden) reloadMiniSettings();
+pollMiniTick();
 // The mode, keybinds, alts or theme may have changed in the main window
-setInterval(reloadMiniSettings, 10000);
-window.addEventListener("focus", reloadMiniSettings);
+setInterval(() => {
+  if (!document.hidden) reloadMiniSettings();
+}, 10000);
+function refreshMiniWindow() {
+  if (document.hidden) return;
+  loadMiniSettings(true).catch(() => {});
+  refreshMini(true);
+  scheduleMiniPoll(MINI_POLL_ACTIVE_MS);
+}
+
+document.addEventListener("visibilitychange", refreshMiniWindow);
+window.addEventListener("focus", refreshMiniWindow);
