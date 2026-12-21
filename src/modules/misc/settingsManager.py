@@ -1,8 +1,10 @@
 import ast
+import copy
 import os
 import shutil
 import json
 import tempfile
+import threading
 from datetime import datetime
 import re
 
@@ -367,19 +369,52 @@ def loadUserText(filename):
 def saveUserText(filename, text):
     _writeTextFile(getUserDataPath(filename), str(text))
 
+_USER_LITERAL_CACHE = {}
+_USER_LITERAL_CACHE_LOCK = threading.Lock()
+
+
+def _cloneLiteral(value):
+    if isinstance(value, dict):
+        return {k: copy.deepcopy(v) if isinstance(v, (list, dict, set)) else v for k, v in value.items()}
+    if isinstance(value, (list, set)):
+        return copy.deepcopy(value)
+    return value
+
+
 def loadUserLiteral(filename):
     path = ensureUserFile(filename)
+    try:
+        stat = os.stat(path)
+        stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    except OSError:
+        stamp = None
+    if stamp is not None:
+        with _USER_LITERAL_CACHE_LOCK:
+            cached = _USER_LITERAL_CACHE.get(path)
+        if cached is not None and cached[0] == stamp:
+            return _cloneLiteral(cached[1])
     raw = readFile(path, "r").strip()
     if not raw:
         if filename == "manualplanters.txt":
-            return []
-        if filename == "hourly_report_history.txt":
-            return []
-        return None
-    return ast.literal_eval(raw)
+            value = []
+        elif filename == "hourly_report_history.txt":
+            value = []
+        else:
+            value = None
+    else:
+        value = ast.literal_eval(raw)
+    if stamp is not None:
+        with _USER_LITERAL_CACHE_LOCK:
+            _USER_LITERAL_CACHE[path] = (stamp, value)
+        return _cloneLiteral(value)
+    return value
+
 
 def saveUserLiteral(filename, value):
-    _writeLiteralFile(getUserDataPath(filename), value)
+    path = getUserDataPath(filename)
+    _writeLiteralFile(path, value)
+    with _USER_LITERAL_CACHE_LOCK:
+        _USER_LITERAL_CACHE.pop(path, None)
 
 def _defaultsForSettingsPath(path):
     """Resolve hardcoded defaults for known settings-style files."""

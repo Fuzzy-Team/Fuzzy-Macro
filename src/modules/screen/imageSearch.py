@@ -1,9 +1,32 @@
+import atexit
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 from modules.screen.screenshot import mssScreenshotNP
 import numpy as np
 from functools import lru_cache
 from modules.screen.template_loader import load_template_for_display
 from modules.screen.screenData import getScreenData
+
+_PARALLEL_MATCH_MIN_WORK = 20_000_000
+_TEMPLATE_POOL = None
+_TEMPLATE_POOL_LOCK = threading.Lock()
+_TEMPLATE_POOL_WORKERS = min(4, os.cpu_count() or 1)
+
+
+def _get_template_pool():
+    global _TEMPLATE_POOL
+    if _TEMPLATE_POOL is None:
+        with _TEMPLATE_POOL_LOCK:
+            if _TEMPLATE_POOL is None:
+                _TEMPLATE_POOL = ThreadPoolExecutor(
+                    max_workers=_TEMPLATE_POOL_WORKERS,
+                    thread_name_prefix="tplmatch",
+                )
+                atexit.register(_TEMPLATE_POOL.shutdown, wait=False)
+    return _TEMPLATE_POOL
+
 
 class TemplateTooLargeError(Exception):
     def __init__(self, template_size, image_size):
@@ -12,11 +35,29 @@ class TemplateTooLargeError(Exception):
         super().__init__(f"Template size {template_size} is larger than image size {image_size}")
 
 def templateMatch(smallImg, bigImg):
-    if smallImg.shape[0] > bigImg.shape[0] or smallImg.shape[1] > bigImg.shape[1]:
+    th, tw = smallImg.shape[0], smallImg.shape[1]
+    bh, bw = bigImg.shape[0], bigImg.shape[1]
+    if th > bh or tw > bw:
         raise TemplateTooLargeError(
-            template_size=(smallImg.shape[1], smallImg.shape[0]),  # (width, height)
-            image_size=(bigImg.shape[1], bigImg.shape[0])          # (width, height)
+            template_size=(tw, th),  # (width, height)
+            image_size=(bw, bh)      # (width, height)
         )
+    out_h = bh - th + 1
+    out_w = bw - tw + 1
+    workers = _TEMPLATE_POOL_WORKERS
+    if workers > 1 and out_h >= workers * 16 and out_h * out_w * th * tw >= _PARALLEL_MATCH_MIN_WORK:
+        edges = np.linspace(0, out_h, workers + 1).astype(int)
+        pieces = [(a, b) for a, b in zip(edges[:-1], edges[1:]) if b > a]
+        if len(pieces) > 1:
+            pool = _get_template_pool()
+            futs = [
+                pool.submit(cv2.matchTemplate, bigImg[a:b + th - 1], smallImg, cv2.TM_CCOEFF_NORMED)
+                for a, b in pieces[:-1]
+            ]
+            last_a, last_b = pieces[-1]
+            last_res = cv2.matchTemplate(bigImg[last_a:last_b + th - 1], smallImg, cv2.TM_CCOEFF_NORMED)
+            res = np.vstack([fut.result() for fut in futs] + [last_res])
+            return cv2.minMaxLoc(res)
     res = cv2.matchTemplate(bigImg, smallImg, cv2.TM_CCOEFF_NORMED)
     return cv2.minMaxLoc(res)
 

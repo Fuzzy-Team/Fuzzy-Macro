@@ -241,12 +241,6 @@ class macro(
     def checkAndReloadSettings(self):
         """Reload settings for a new loop pass and apply profile changes"""
         profile = settingsManager.loadMacroProfile()
-        # Start every pass from the saved settings so quest overrides do not carry over.
-        self.setdat = copy.deepcopy(profile["settings"])
-        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
-        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
-        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
-            self.setdat["macro_mode"] = "night"
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
@@ -256,7 +250,15 @@ class macro(
             or profile["fields"] != last["fields"]
         )
         if settingsChanged:
-            self._loadedProfile = profile
+            self._loadedProfile = copy.deepcopy(profile)
+        # Start every pass from the saved settings so quest overrides do not carry over.
+        # loadMacroProfile() returns fresh containers; _loadedProfile kept its own copy above.
+        self.setdat = profile["settings"]
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
+        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
+        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
+            self.setdat["macro_mode"] = "night"
+        if settingsChanged:
             if profileChanged or not self.setdat.get("field_booster_glitter_extend_enabled", False):
                 with self._fieldBoosterGlitterLock:
                     self._fieldBoosterGlitterGeneration += 1
