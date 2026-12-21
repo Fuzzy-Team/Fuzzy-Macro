@@ -638,6 +638,7 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
+        useGoo = bool(fieldSetting.get("goo", False))
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -648,7 +649,7 @@ class GatherMixin:
         inactiveHoneyEvent = threading.Event()
 
         # Add goo status to webhook message
-        gooStatus = " - Goo Enabled" if fieldSetting.get("goo", False) else ""
+        gooStatus = " - Goo Enabled" if useGoo else ""
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         if isSproutGather:
             self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
@@ -661,11 +662,10 @@ class GatherMixin:
 
         def gooTimerThread():
             nonlocal lastGooTime
-            useGoo = fieldSetting.get("goo", False)
             gooInterval = int(fieldSetting.get("goo_interval", 3))
             while gooTimerActive:
                 currentTime = time.time()
-                if useGoo and not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
+                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
                     self.keyboard.press(str(self.setdat["goo_slot"]))
                     time.sleep(0.05)
                     lastGooTime = currentTime
@@ -760,8 +760,9 @@ class GatherMixin:
             stopGather()
             return
         try:
-            gooThread = threading.Thread(target=gooTimerThread, daemon=True)
-            gooThread.start()
+            if useGoo:
+                gooThread = threading.Thread(target=gooTimerThread, daemon=True)
+                gooThread.start()
             if inactiveHoneyResetEnabled:
                 inactiveHoneyThread = threading.Thread(target=inactiveHoneyTimerThread, daemon=True)
                 inactiveHoneyThread.start()

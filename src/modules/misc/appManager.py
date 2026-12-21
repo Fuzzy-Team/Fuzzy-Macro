@@ -271,9 +271,10 @@ def _storeRobloxContent(hwnd):
         return None
     return user32.FindWindowExW(hwnd, None, "ApplicationFrameInputSinkWindow", None) or None
 
-def _robloxWindows():
+def _robloxWindows(pids=None):
     """Visible windows of the Roblox player. For the Store version this is its content window inside the frame."""
-    pids = _robloxPids()
+    if pids is None:
+        pids = _robloxPids()
     found = []
     if not pids:
         return found
@@ -326,7 +327,10 @@ def isAppFocusedWin(app="Roblox"):
     foreground = user32.GetForegroundWindow()
     if not foreground:
         return False
-    return _windowPid(foreground) in _robloxPids() or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows())
+    pids = _robloxPids()
+    if not pids:
+        return False
+    return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()

@@ -7,6 +7,7 @@ import threading
 import traceback
 import ctypes
 import time as raw_time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
 import modules.logging.log as logModule
@@ -370,23 +371,53 @@ class macro(
             return True
         return time.monotonic() < self._inactiveHoneyResetResumeBlockUntil
 
+    @contextmanager
+    def timingSnapshot(self):
+        """Reuse one timings.txt read across calls on the current thread within a scan."""
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is None:
+            local = threading.local()
+            self._timingSnapshotLocal = local
+        if hasattr(local, "data"):
+            yield local
+            return
+        local.data = None
+        try:
+            yield local
+        finally:
+            del local.data
+
     def getTiming(self,name = None):
-        timings_path = settingsManager.getUserDataPath("timings.txt")
-        for _ in range(3):
-            data = settingsManager.readSettingsFile(timings_path)
-            if data: break #most likely another process is writing to the file
-            time.sleep(0.1)
-        data = data or {}
+        local = getattr(self, "_timingSnapshotLocal", None)
+        use_snapshot = local is not None and hasattr(local, "data")
+        if use_snapshot and local.data is not None:
+            data = local.data
+        else:
+            timings_path = settingsManager.getUserDataPath("timings.txt")
+            for _ in range(3):
+                data = settingsManager.readSettingsFile(timings_path)
+                if data: break #most likely another process is writing to the file
+                time.sleep(0.1)
+            data = data or {}
+            if use_snapshot:
+                local.data = data
         if name is not None:
             if not name in data:
                 print(f"could not find timing for {name}, setting a new one")
-                settingsManager.saveSettingFile(name, 0, timings_path)
+                settingsManager.saveSettingFile(name, 0, settingsManager.getUserDataPath("timings.txt"))
+                if use_snapshot:
+                    data[name] = 0
                 return 0
             return data[name]
         return data
 
     def saveTiming(self, name):
-        return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("timings.txt"))
+        now = time.time()
+        result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is not None and getattr(local, "data", None) is not None:
+            local.data[name] = now
+        return result
 
     #returns true if the cooldown is up
     #note that cooldown is in seconds

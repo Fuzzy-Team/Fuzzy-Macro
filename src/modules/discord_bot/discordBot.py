@@ -718,7 +718,7 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -2706,7 +2706,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def show_logs(interaction: discord.Interaction, count: int = 10):
         """Show recent actions from the macro log (limit by `count`)"""
         try:
-            if recentLogs is None or len(recentLogs) == 0:
+            if recentLogs is None:
                 await interaction.response.send_message("📝 No recent macro logs available.")
                 return
 
@@ -2723,8 +2723,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if count > 50:
                 count = 50
 
-            # Get the last `count` logs (or fewer if not available)
-            recent_actions = list(recentLogs)[-count:] if len(recentLogs) > count else list(recentLogs)
+            # Slice the proxy directly so only the last `count` entries cross IPC.
+            recent_actions = recentLogs[-count:]
+            if not recent_actions:
+                await interaction.response.send_message("📝 No recent macro logs available.")
+                return
 
             log_text = ""
             for log_entry in recent_actions:
@@ -3772,6 +3775,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             settings = get_cached_settings()
             success, message = _reset_planter_timer_by_name(settings, planter)
+            if success and refreshTasks is not None:
+                refreshTasks.set()
             await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error resetting planter timer: {str(e)}")

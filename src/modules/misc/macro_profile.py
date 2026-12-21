@@ -164,6 +164,8 @@ class MacroProfileStore:
         self._field_normalizer = field_normalizer
         self._lock = threading.RLock()
         self._read_cache = {}  # path -> (file stamp, parsed settings, warnings)
+        self._fields_norm_cache = {}  # path -> ((file stamp, normalizer), normalized fields, changed)
+        self._quest_objective_types_cache = None
 
     def initialize(self, profile):
         """Create missing files and run pending migrations, then return the profile like load()."""
@@ -250,9 +252,10 @@ class MacroProfileStore:
                 owners[setting] = owner
                 (next_profile if owner == "profile" else next_general)[setting] = copy.deepcopy(value)
                 combined[setting] = copy.deepcopy(value)
+            validation_cache = {}
             for setting, value in changes.items():
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
-                self._validate(setting, value, defaults, combined)
+                self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
             profile_dir = self._profile_dir(profile)
             if next_profile != profile_data:
                 self._write_file(os.path.join(profile_dir, self.PROFILE_FILE), next_profile,
@@ -293,9 +296,32 @@ class MacroProfileStore:
     def _read_and_normalize(self, profile):
         """Read the profile and fill in defaults. Migrations run in initialize, not here."""
         profile_data, general_data, errors, changed, warnings = self._read_settings(profile)
-        fields_data = self._safe_read_fields(os.path.join(self._profile_dir(profile), self.FIELDS_FILE), errors)
-        fields_data, changed[self.FIELDS_FILE] = self._normalize_fields(fields_data)
+        fields_path = os.path.join(self._profile_dir(profile), self.FIELDS_FILE)
+        fields_data, changed[self.FIELDS_FILE] = self._read_and_normalize_fields(fields_path, errors)
         return profile_data, general_data, fields_data, errors, changed, warnings
+
+    def _read_and_normalize_fields(self, path, errors):
+        try:
+            stat = os.stat(path)
+        except FileNotFoundError:
+            stamp = None
+        except OSError as exc:
+            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
+            return self._normalize_fields(copy.deepcopy(self._field_defaults))
+        else:
+            stamp = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        cache_key = (stamp, self._field_normalizer)
+        cached = self._fields_norm_cache.get(path)
+        if cached is not None and cached[0] == cache_key:
+            return copy.deepcopy(cached[1]), cached[2]
+        try:
+            raw = self._read_fields_file(path) if stamp is not None else copy.deepcopy(self._field_defaults)
+        except Exception as exc:
+            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
+            return self._normalize_fields(copy.deepcopy(self._field_defaults))
+        normalized, changed = self._normalize_fields(raw)
+        self._fields_norm_cache[path] = (cache_key, copy.deepcopy(normalized), changed)
+        return normalized, changed
 
     def _read_settings(self, profile):
         """Read and normalize only the two settings files."""
@@ -326,21 +352,6 @@ class MacroProfileStore:
         except Exception as exc:
             errors[os.path.basename(path)] = f"{os.path.basename(path)}: {exc}"
             return copy.deepcopy(defaults)
-
-    def _safe_read_fields(self, path, errors):
-        if not os.path.exists(path):
-            return copy.deepcopy(self._field_defaults)
-        try:
-            stat = os.stat(path)
-            stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-            cached = self._read_cache.get(path)
-            if cached is None or cached[0] != stamp:
-                cached = (stamp, self._read_fields_file(path))
-                self._read_cache[path] = cached
-            return copy.deepcopy(cached[1])
-        except Exception as exc:
-            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
-            return copy.deepcopy(self._field_defaults)
 
     @staticmethod
     def _read_fields_file(path):
@@ -553,10 +564,30 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "scope must be profile or general")
         return requested_scope
 
-    def _validate(self, setting, value, defaults, combined):
+    def _quest_objective_types(self, validation_cache=None):
+        if validation_cache is not None and "objective_types" in validation_cache:
+            return validation_cache["objective_types"]
+        from modules.quest_planning import QUEST_DATA_PATH, gather_objective_types, load_quest_catalog
+        try:
+            stat = os.stat(QUEST_DATA_PATH)
+            stamp = (QUEST_DATA_PATH, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        cached = self._quest_objective_types_cache
+        if stamp is not None and cached is not None and cached[0] == stamp:
+            types = cached[1]
+        else:
+            types = tuple(gather_objective_types(load_quest_catalog(QUEST_DATA_PATH)))
+            if stamp is not None:
+                self._quest_objective_types_cache = (stamp, types)
+        if validation_cache is not None:
+            validation_cache["objective_types"] = types
+        return types
+
+    def _validate(self, setting, value, defaults, combined, validation_cache=None):
         """Reject values that break a constraint. Types are not enforced: readers accept
         the formats the GUI saves (numeric strings, comma-separated lists, ...)."""
-        from modules.quest_planning import FIELDS, OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
+        from modules.quest_planning import FIELDS, OBJECTIVE_SETTING_CHOICES
 
         choices = {"quest_scheduling": ("quest giver priority", "optimize quest completion"),
                    "quest_progress_check_mode": ("interval", "every iteration")}
@@ -567,7 +598,7 @@ class MacroProfileStore:
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]
-            objective = next((item for item in gather_objective_types(load_quest_catalog())
+            objective = next((item for item in self._quest_objective_types(validation_cache)
                               if name.startswith(item["value"] + "_")), None)
             property_name = name[len(objective["value"]) + 1:] if objective else None
             if objective is None or (property_name not in ("field", "pattern", "mins", "backpack", "return")
@@ -634,7 +665,9 @@ class MacroProfileStore:
         if content and not content.endswith("\n"):
             content += "\n"
         stamp = self._atomic_write(path, content.encode("utf-8"))
-        if changed is not None and not fields:
+        if fields:
+            self._fields_norm_cache.pop(path, None)
+        elif changed is not None:
             self._remember_written(path, data, changed, stamp)
 
     def _remember_written(self, path, data, changed, stamp):

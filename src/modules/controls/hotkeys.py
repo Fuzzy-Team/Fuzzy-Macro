@@ -167,8 +167,11 @@ def watch_for_hotkeys(run):
                     if run.value != 0:
                         release_inputs()
                         set_run_state(0, 0)
+                    run_value = 0
+                else:
+                    run_value = run.value
 
-                if run.value == 3 and keys_match_keybind(settings.get("start_keybind", "F1")):
+                if run_value == 3 and keys_match_keybind(settings.get("start_keybind", "F1")):
                     if gui_call("isAnyToolRunning"):
                         show_message("Tool Running", "Stop the running tool before starting the macro.")
                         return
@@ -178,7 +181,7 @@ def watch_for_hotkeys(run):
                     return
 
                 for setting, default, start_tool, title in TOOL_KEYBINDS:
-                    if run.value == 3 and keys_match_keybind(settings.get(setting, default)):
+                    if run_value == 3 and keys_match_keybind(settings.get(setting, default)):
                         if debounced(setting):
                             return
                         result = gui_call(start_tool)
@@ -195,15 +198,18 @@ def watch_for_hotkeys(run):
                         return
 
                 if keys_match_keybind(settings.get("pause_keybind", "F2")):
-                    if debounced("pause"):
+                    if debounced("pause") or run_value == 0:
                         return
-                    if run.value == 2:
+                    # A concurrent stop must not be overwritten by a stale pause or resume.
+                    if run.value != run_value:
+                        return
+                    if run_value == 2:
                         #pause first so a walk stops counting distance straight away
                         set_run_state(6, 6)
                         release_inputs()
-                    elif run.value == 6:
+                    elif run_value == 6:
                         run.value = 2
-                    elif run.value == 3:
+                    elif run_value == 3:
                         gui_call("toggleHotbarBuffPause")
             except Exception as e:
                 print(f"Error in on_press: {e}")

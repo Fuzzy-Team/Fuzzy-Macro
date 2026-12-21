@@ -2,6 +2,7 @@
 
 import dis
 import os
+import threading
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
@@ -78,15 +79,36 @@ PATTERN_CONTROL_VARIABLES = {
 }
 
 
+_PATTERN_CONTROLS_CACHE = {}
+_PATTERN_CONTROLS_CACHE_LOCK = threading.Lock()
+
+
 def pattern_controls(path):
     """The gather controls a pattern file reads, or None when that can't be told
     (not Python, doesn't compile, or reads the whole field settings)."""
     if not str(path).lower().endswith(".py"):
         return None
+    abs_path = os.path.abspath(path)
     try:
-        with open(path, encoding="utf-8") as pattern_file:
+        stat = os.stat(abs_path)
+    except OSError:
+        with _PATTERN_CONTROLS_CACHE_LOCK:
+            _PATTERN_CONTROLS_CACHE.pop(abs_path, None)
+        return None
+    stamp = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _PATTERN_CONTROLS_CACHE_LOCK:
+        cached = _PATTERN_CONTROLS_CACHE.get(abs_path)
+    if cached is not None and cached[0] == stamp:
+        return list(cached[1]) if cached[1] is not None else None
+    try:
+        with open(abs_path, encoding="utf-8") as pattern_file:
             code = compile(pattern_file.read(), path, "exec")
+    except OSError:
+        # A transient read failure can clear without changing the file stamp.
+        return None
     except Exception:
+        with _PATTERN_CONTROLS_CACHE_LOCK:
+            _PATTERN_CONTROLS_CACHE[abs_path] = (stamp, None)
         return None
     # A name counts as read when the pattern loads it before assigning its own value.
     names = set()
@@ -103,8 +125,13 @@ def pattern_controls(path):
                      if instruction.opname in ("LOAD_GLOBAL", "LOAD_NAME") and instruction.argval not in stored)
         pending.extend(const for const in current.co_consts if hasattr(const, "co_code"))
     if "fieldSetting" in names:
+        with _PATTERN_CONTROLS_CACHE_LOCK:
+            _PATTERN_CONTROLS_CACHE[abs_path] = (stamp, None)
         return None
-    return [control for control, variables in PATTERN_CONTROL_VARIABLES.items() if names.intersection(variables)]
+    controls = tuple(control for control, variables in PATTERN_CONTROL_VARIABLES.items() if names.intersection(variables))
+    with _PATTERN_CONTROLS_CACHE_LOCK:
+        _PATTERN_CONTROLS_CACHE[abs_path] = (stamp, controls)
+    return list(controls)
 
 
 def gather_entries(settings, field_settings, field=None):
