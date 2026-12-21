@@ -6,7 +6,7 @@ import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.macro.game_data import allPlanters, cyrillicToLatin
 from modules.misc.imageManipulation import adjustImage
-from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen
+from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImage, locateTransparentImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.submacros.backpack import bpc
 
@@ -142,8 +142,10 @@ class ScreenMixin:
                 return True
         return False
 
-    def isBesideEImage(self, name):
+    def isBesideEImage(self, name, screen=None):
         template = self.adjustImage("./images/menu",name)
+        if screen is not None:
+            return locateTransparentImage(template, screen, 0.75)
         return locateTransparentImageOnScreen(template, self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140, 0.75)
 
     def isMakeHoneyPrompt(self, log=False):
@@ -151,7 +153,7 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    def _clickYesByColor(self, detectOnly=False, clickOnce=False):
+    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
         Yes is always the left green button; No is red on the right.
@@ -159,7 +161,8 @@ class ScreenMixin:
         x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270
         y = self.robloxWindow.my + self.robloxWindow.mh // 2 - 60
         w, h = 580, 265
-        screen = mssScreenshotNP(x, y, w, h)
+        if screen is None:
+            screen = mssScreenshotNP(x, y, w, h)
         if screen is None:
             return False
         if screen.ndim == 3 and screen.shape[2] == 4:
@@ -223,7 +226,9 @@ class ScreenMixin:
             return False
         threshold = 0
         if detect or detectOnly: threshold = 0.75
-        res = locateImageOnScreen(yesImg, x, y, 580, 265, threshold)
+        raw_screen = mssScreenshotNP(x, y, 580, 265)
+        bgr_screen = cv2.cvtColor(raw_screen, cv2.COLOR_BGRA2BGR) if (raw_screen is not None and raw_screen.ndim == 3 and raw_screen.shape[2] == 4) else raw_screen
+        res = locateImageInScreen(yesImg, bgr_screen, threshold) if bgr_screen is not None else None
         # Template match can land on the No button under some Retina/scale mismatches.
         # Yes is always left of center in this search region — reject right-side hits.
         matchOk = False
@@ -233,7 +238,7 @@ class ScreenMixin:
             if bestX <= 580 // 2:
                 matchOk = True
         if not matchOk:
-            return self._clickYesByColor(detectOnly=detectOnly, clickOnce=clickOnce)
+            return self._clickYesByColor(detectOnly=detectOnly, clickOnce=clickOnce, screen=bgr_screen)
         if detectOnly: return True
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))

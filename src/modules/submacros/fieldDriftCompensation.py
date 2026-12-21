@@ -159,9 +159,11 @@ class fieldDriftCompensation():
             return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         dtype = np.float16 if self._sprinkler_use_float16 else np.float32
-        normalized = rgb.astype(dtype) / 255.0
-        chw = np.transpose(normalized, (2, 0, 1))
-        return np.expand_dims(chw, axis=0)
+        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=dtype)
+        for c in range(3):
+            np.copyto(out[0, c], rgb[:, :, c])
+        out /= dtype(255.0)
+        return out
 
     def _postprocess_sprinkler_output(self, output):
         outputs = np.squeeze(output[0])
@@ -332,7 +334,7 @@ class fieldDriftCompensation():
         saturatorLocation = initialSaturatorLocation
         locator = locator or self.getSaturatorLocation
         _, correction_steps = self.correctionBudget(fieldDimensions)
-        for _ in range(correction_steps):
+        for step in range(correction_steps):
             if is_stopped(): break #a stop must not keep pressing movement keys
             if saturatorLocation is None: break #cant find saturator
             x,y = saturatorLocation
@@ -347,7 +349,8 @@ class fieldDriftCompensation():
             elif y > winDown:
                 self.press("s",0.2)
 
-            saturatorLocation = locator()
+            if step + 1 < correction_steps:
+                saturatorLocation = locator()
 
     #natro's field drift compensation
     #works well with fast detection times (<0.2s)

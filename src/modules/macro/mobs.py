@@ -777,6 +777,7 @@ class MobMixin:
             fightStart = cycleStart = time.time()
             def fightTimedOut():
                 return maxFightTime > 0 and time.time() - fightStart >= maxFightTime
+            nextVisionCheck = 0.0
             while keepOldData is None and not is_stopped():
                 backpackFull = False
                 if self.checkPauseAndWait():
@@ -791,6 +792,12 @@ class MobMixin:
                         self.clear_task_status()
                         return
                     fightStep()
+                    now = time.time()
+                    # A kill takes priority over leaving for a side task or timing out.
+                    sideTaskDue = sideTaskInterval > 0 and now - cycleStart >= sideTaskInterval
+                    if not useAIGather and now < nextVisionCheck and not sideTaskDue and not fightTimedOut():
+                        continue
+                    nextVisionCheck = now + 0.25
                     keepOldData = self.keepOldCheck()
                     if keepOldData is not None:
                         endFight()

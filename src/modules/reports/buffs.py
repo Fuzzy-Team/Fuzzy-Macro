@@ -1,5 +1,7 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
+from collections import OrderedDict
+from threading import Lock
 import sys
 import cv2
 import numpy as np
@@ -278,6 +280,37 @@ class BuffDetector():
             "satisfying": [[np.array([130, 163, 36]), np.array([140, 168, 40])], (-2,0)]
         }
         self.nectarKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
+        self._preprocessedTileCache = OrderedDict()
+        self._preprocessedTileCacheMax = 128
+        self._tileCacheLock = Lock()
+
+    def _tileCacheKey(self, kind, bgrImg, *params):
+        return (kind, params, bgrImg.shape, bgrImg.dtype.str, bgrImg.tobytes())
+
+    def _getCachedTile(self, key):
+        with self._tileCacheLock:
+            cached = self._preprocessedTileCache.get(key)
+            if cached is not None:
+                self._preprocessedTileCache.move_to_end(key)
+            return cached
+
+    def _putCachedTile(self, key, value):
+        with self._tileCacheLock:
+            self._preprocessedTileCache[key] = value
+            self._preprocessedTileCache.move_to_end(key)
+            if len(self._preprocessedTileCache) > self._preprocessedTileCacheMax:
+                self._preprocessedTileCache.popitem(last=False)
+
+    def _ocrReadVariant(self, pilImg, ocrCache=None):
+        if ocrCache is None:
+            return ocrRead(pilImg)
+        arr = np.asarray(pilImg)
+        key = (arr.shape, arr.dtype.str, arr.tobytes())
+        if key in ocrCache:
+            return ocrCache[key]
+        result = ocrRead(pilImg)
+        ocrCache[key] = result
+        return result
 
     def screenshotBuffArea(self):
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
@@ -301,28 +334,32 @@ class BuffDetector():
             print(f"Could not read the buff bar: {error}")
             return False
 
-    def getBuffQuantityFromImg(self, bgrImg,transform, crop=True, buff=None, intOnly=False):
+    def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _ocrCache=None):
         #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
-        lower = np.array([0, 102, 0])
-        upper = np.array([100, 255, 31])
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+        cacheKey = self._tileCacheKey("std", bgrImg, bool(transform), bool(crop))
+        mask = self._getCachedTile(cacheKey)
+        if mask is None:
+            lower = np.array([0, 102, 0])
+            upper = np.array([100, 255, 31])
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
 
-        mask = cv2.cvtColor(bgrImg, cv2.COLOR_BGR2HLS)
-        if crop:
-            #crop the text area
-            h, w, *_ = mask.shape
-            mask = mask[int(h * 0.58):, :]
-        if transform:
-            #extract only the text (white color)
-            mask = cv2.inRange(mask, lower, upper)
-            mask = cv2.erode(mask, kernel)
-        mask = Image.fromarray(mask)
-        if transform:
-            mask = ImageOps.invert(mask)
-        
-        mask = mask.resize((mask.width * 3, mask.height * 3), Image.LANCZOS)
+            mask = cv2.cvtColor(bgrImg, cv2.COLOR_BGR2HLS)
+            if crop:
+                #crop the text area
+                h, w, *_ = mask.shape
+                mask = mask[int(h * 0.58):, :]
+            if transform:
+                #extract only the text (white color)
+                mask = cv2.inRange(mask, lower, upper)
+                mask = cv2.erode(mask, kernel)
+            mask = Image.fromarray(mask)
+            if transform:
+                mask = ImageOps.invert(mask)
 
-        ocrText = ''.join([x[1][0] for x in ocrRead(mask)]).replace(":", ".")
+            mask = mask.resize((mask.width * 3, mask.height * 3), Image.LANCZOS)
+            self._putCachedTile(cacheKey, mask)
+
+        ocrText = ''.join([x[1][0] for x in self._ocrReadVariant(mask, _ocrCache)]).replace(":", ".")
         buffCount = ''.join([x for x in ocrText if x.isdigit() or (not intOnly and x == ".")])
 
         # Clean up the buffCount to ensure it's a valid number format
@@ -371,45 +408,49 @@ class BuffDetector():
         hasteVal = ''.join([x for x in ocrText if x.isdigit()])
         return hasteVal if hasteVal else '1'
 
-    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False):
-        # A buff tile is 38px wide at 1x. The tile crop runs a few pixels into the next tile, whose
-        # bright edge reads as a stray digit (x523 read as x5231).
-        img = bgrImg[:, :38 * self.robloxWindow.multi]
-        if crop:
-            h, *_ = img.shape
-            img = img[int(h * 0.50):, :]
-        # The stack text is white, so its darkest channel stays high while the tile colour does not.
-        # Upscale that grayscale first and threshold afterwards: at 1x the digits are only a couple of
-        # pixels wide, and thresholding before the upscale breaks the thin strokes (x1000 read as x100).
-        # Keep the threshold loose enough to include the anti-aliased edges of the tiny decimal point,
-        # and do NOT dilate: a kernel large enough to thicken the digits also swallows the "." so a
-        # value like x2.93 (bloat) would read as "293" and depend on a fragile repair guess.
-        gray = Image.fromarray(img.min(axis=2)).resize((img.shape[1] * 4, img.shape[0] * 4), Image.LANCZOS)
-        # Black text on a white background OCRs more reliably.
-        mask = np.where(np.array(gray) >= 160, 0, 255).astype(np.uint8)
-        # Bright specks outside the text (the icon's highlight, the next tile's edge at the strip's side)
-        # stretch the crop, and the reader then returns nothing (x1.11 read as x1). Keep only the ink that
-        # sits on the text's baseline and does not touch the strip's top or sides.
-        ink = (mask == 0).astype(np.uint8)
-        count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-        left, top, width, height = (stats[:, i] for i in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
-        inside = [i for i in range(1, count) if left[i] > 0 and top[i] > 0 and left[i] + width[i] < mask.shape[1]]
-        if inside:
-            tallest = max(inside, key=lambda i: height[i])
-            baseline = top[tallest] + height[tallest]
-            keep = [i for i in inside if abs(top[i] + height[i] - baseline) <= 0.2 * height[tallest]]
-            mask = np.where(np.isin(labels, keep), 0, 255).astype(np.uint8)
-        # The text sits at the right of a mostly blank strip, and a one-digit stack (x5) is then often not
-        # read at all, so cut the strip down to the text and pad it evenly. The reader is erratic about how
-        # much padding it wants (x5 needs a little, x1.11 sometimes a lot), so retry with more when it finds nothing.
-        ys, xs = np.where(mask == 0)
-        if len(xs):
-            mask = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False, _ocrCache=None):
+        cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), self.robloxWindow.multi)
+        mask = self._getCachedTile(cacheKey)
+        if mask is None:
+            # A buff tile is 38px wide at 1x. The tile crop runs a few pixels into the next tile, whose
+            # bright edge reads as a stray digit (x523 read as x5231).
+            img = bgrImg[:, :38 * self.robloxWindow.multi]
+            if crop:
+                h, *_ = img.shape
+                img = img[int(h * 0.50):, :]
+            # The stack text is white, so its darkest channel stays high while the tile colour does not.
+            # Upscale that grayscale first and threshold afterwards: at 1x the digits are only a couple of
+            # pixels wide, and thresholding before the upscale breaks the thin strokes (x1000 read as x100).
+            # Keep the threshold loose enough to include the anti-aliased edges of the tiny decimal point,
+            # and do NOT dilate: a kernel large enough to thicken the digits also swallows the "." so a
+            # value like x2.93 (bloat) would read as "293" and depend on a fragile repair guess.
+            gray = Image.fromarray(img.min(axis=2)).resize((img.shape[1] * 4, img.shape[0] * 4), Image.LANCZOS)
+            # Black text on a white background OCRs more reliably.
+            mask = np.where(np.array(gray) >= 160, 0, 255).astype(np.uint8)
+            # Bright specks outside the text (the icon's highlight, the next tile's edge at the strip's side)
+            # stretch the crop, and the reader then returns nothing (x1.11 read as x1). Keep only the ink that
+            # sits on the text's baseline and does not touch the strip's top or sides.
+            ink = (mask == 0).astype(np.uint8)
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+            left, top, width, height = (stats[:, i] for i in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+            inside = [i for i in range(1, count) if left[i] > 0 and top[i] > 0 and left[i] + width[i] < mask.shape[1]]
+            if inside:
+                tallest = max(inside, key=lambda i: height[i])
+                baseline = top[tallest] + height[tallest]
+                keep = [i for i in inside if abs(top[i] + height[i] - baseline) <= 0.2 * height[tallest]]
+                mask = np.where(np.isin(labels, keep), 0, 255).astype(np.uint8)
+            # The text sits at the right of a mostly blank strip, and a one-digit stack (x5) is then often not
+            # read at all, so cut the strip down to the text and pad it evenly. The reader is erratic about how
+            # much padding it wants (x5 needs a little, x1.11 sometimes a lot), so retry with more when it finds nothing.
+            ys, xs = np.where(mask == 0)
+            if len(xs):
+                mask = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            self._putCachedTile(cacheKey, mask)
         for padding in (10, 30):
             img = Image.fromarray(np.pad(mask, padding, constant_values=255))
             if show:
                 img.show()
-            ocrText = ''.join([x[1][0] for x in ocrRead(img)]).replace(":", ".").replace(",", ".")
+            ocrText = ''.join([x[1][0] for x in self._ocrReadVariant(img, _ocrCache)]).replace(":", ".").replace(",", ".")
             parts = [part for part in ''.join([x for x in ocrText if x.isdigit() or x == "."]).split(".") if part]
             if not parts:
                 continue
@@ -420,15 +461,17 @@ class BuffDetector():
 
     def getBuffQuantityFromImgOcrRobust(self, bgrImg, transform, buff=None):
         maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)
-        candidates = [
-            self.getBuffQuantityFromImg(bgrImg, transform),
-            self.getBuffQuantityFromImg(bgrImg, transform, crop=False),
-            self.getBuffQuantityFromImgTightDecimal(bgrImg),
-            self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False),
-        ]
+        ocrCache = {}
+        readers = (
+            lambda: self.getBuffQuantityFromImg(bgrImg, transform, _ocrCache=ocrCache),
+            lambda: self.getBuffQuantityFromImg(bgrImg, transform, crop=False, _ocrCache=ocrCache),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, _ocrCache=ocrCache),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False, _ocrCache=ocrCache),
+        )
         best = "1"
         bestValue = 1.0
-        for candidate in candidates:
+        for readCandidate in readers:
+            candidate = readCandidate()
             try:
                 value = float(candidate)
             except (TypeError, ValueError):
@@ -447,6 +490,8 @@ class BuffDetector():
             if value > bestValue:
                 best = candidate
                 bestValue = value
+                if maxValue is not None and bestValue == maxValue:
+                    break
         return best
 
     def _ensureBgrBuffScreen(self, screen):
@@ -586,27 +631,30 @@ class BuffDetector():
                     # Tiles sit on the bottom row of the strip, and the swaying Blessing balloon can pull the match above it
                     cropY = imgHeight - self.buffSize - 2
                 
+                tileRaw = screen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
+
                 #buff is not stackable, no need to extract text
                 if not stackable:
                     finalBuffValues.append(1)
                     if save:
-                        cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(screen)[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5])
+                        cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
                     break
 
-                # The screen is BGRA, so this OCR input has red and blue swapped. Its colour masks were
-                # tuned on it, so it is left as is and only the saved image is converted correctly.
-                fullBuffImgBGR = cv2.cvtColor(screen, cv2.COLOR_RGBA2BGR)[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
-
-                if fullBuffImgBGR.size == 0:
+                if tileRaw.size == 0:
                     print(f"Warning: Empty image for buff '{buff}' at ({cropX}, {cropY})")
                     finalBuffValues.append(1)
                     if not ownScreen:
                         break
-                    time.sleep(1)
+                    if attempt < 2:
+                        time.sleep(1)
                     continue
-                
+
+                # The screen is BGRA, so this OCR input has red and blue swapped. Its colour masks were
+                # tuned on it, so it is left as is and only the saved image is converted correctly.
+                fullBuffImgBGR = cv2.cvtColor(tileRaw, cv2.COLOR_RGBA2BGR)
+
                 if save:
-                    cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(screen)[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5])
+                    cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
 
                 # Match the hourly report detector from the provided reference file:
                 # crop the full buff tile and OCR the stack text from that tile.
@@ -614,7 +662,8 @@ class BuffDetector():
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
                     break
-                time.sleep(1)
+                if attempt < 2:
+                    time.sleep(1)
             
             maxFinalBuffValue = "0"
             for val in finalBuffValues:
@@ -693,7 +742,7 @@ class BuffDetector():
         if coords:
             coords.sort(key=sort_key)
             out = []
-            preview = screen.copy()
+            preview = screen.copy() if show else None
             for i in range(min(len(coords), instances)):
                 x, y, w, h = coords[i]
                 out.append(coords[i])

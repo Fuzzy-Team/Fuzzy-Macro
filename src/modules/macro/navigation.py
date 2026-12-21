@@ -1,5 +1,6 @@
 import os
 import sys
+import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 # path files run by runPath use time and sleep
@@ -11,7 +12,9 @@ from modules.macro.game_data import (
     REJOIN_COLOR_TOLERANCE,
     hiveHubStartLocationOffsets,
 )
-from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
+# Custom paths run with this module's globals.
+from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color  # noqa: F401
+from modules.screen.screenshot import mssScreenshotNP
 
 FAST_PLANTER_PATHS = False
 
@@ -233,15 +236,26 @@ class NavigationMixin:
                 percent_threshold = REJOIN_COLOR_PERCENT
                 color_tolerance = REJOIN_COLOR_TOLERANCE
                 sample_colors = get_sample_colors()
+                if not sample_colors:
+                    return None
+                arr = mssScreenshotNP(
+                    int(self.robloxWindow.mx),
+                    int(self.robloxWindow.my),
+                    int(self.robloxWindow.mw),
+                    int(self.robloxWindow.mh),
+                )
+                if arr is None or arr.ndim != 3 or arr.shape[2] < 3:
+                    return None
+                rgb = arr[..., :3][..., ::-1]
+                small = rgb[::max(1, rgb.shape[0] // 120), ::max(1, rgb.shape[1] // 120), :].astype(np.int32)
+                total = small.shape[0] * small.shape[1]
+                if not total:
+                    return None
+                tol2 = int(color_tolerance) * int(color_tolerance)
                 for col in sample_colors:
-                    pct = percent_pixels_similar_to_color(
-                        self.robloxWindow.mx,
-                        self.robloxWindow.my,
-                        self.robloxWindow.mw,
-                        self.robloxWindow.mh,
-                        col,
-                        tolerance=color_tolerance,
-                    )
+                    delta = small - np.array(col, dtype=np.int32)
+                    dist2 = np.sum(delta * delta, axis=2, dtype=np.int64)
+                    pct = float(np.sum(dist2 <= tol2)) / float(total)
                     if pct >= percent_threshold:
                         return col
             except Exception:
