@@ -401,6 +401,8 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
+        if self.drawer is not None:
+            self.drawer.releaseCanvas()
         self.drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
@@ -418,8 +420,11 @@ class FinalReport:
                 enabled_fields=enabled_fields,
                 field_patterns=field_patterns,
             )
-
-            saveReportCanvas(canvas, "finalReport.png")
+            try:
+                saveReportCanvas(canvas, "finalReport.png")
+            finally:
+                canvas = None
+                self.drawer.releaseCanvas()
             print("Final report saved successfully to finalReport.png")
 
             if send_embed_text:

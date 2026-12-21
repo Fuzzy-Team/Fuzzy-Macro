@@ -7,12 +7,15 @@ accumulates hourly totals, and feeds Fuzzy's hourly/session reports.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -56,6 +59,7 @@ OCR_EQUAL_REREAD_MS = 5000
 # Minimum bright-text pixel count (all RGB channels >= 160) required inside a
 # near-blue OCR crop so solid blue field/UI patches do not trigger Vision OCR.
 OCR_MIN_TEXT_PIXELS = 32
+BANNER_CACHE_MAX = 16
 BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
 
 # Detection key → display name / category / report icon slug
@@ -96,10 +100,23 @@ def _slug(name: str) -> str:
     return name.replace(" ", "_").replace("-", "_").lower()
 
 
-def _scale_image(img: Image.Image, scale: int) -> Image.Image:
-    if scale <= 1:
-        return img.convert("RGBA")
-    return img.convert("RGBA").resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
+def _in_range_mask(arr: np.ndarray, rgb, tol: int) -> np.ndarray:
+    r, g, b = rgb
+    lo = (max(0, r - tol), max(0, g - tol), max(0, b - tol))
+    hi = (min(255, r + tol), min(255, g + tol), min(255, b + tol))
+    if arr.ndim == 3 and arr.shape[2] == 4:
+        return cv2.inRange(arr, (*lo, 0), (*hi, 255))
+    return cv2.inRange(arr[..., :3], lo, hi)
+
+
+def _load_template(path: Path, scale: int) -> Image.Image:
+    with Image.open(path) as img:
+        rgba = img if img.mode == "RGBA" else img.convert("RGBA")
+        if scale <= 1:
+            # Image.open is lazy: load the pixels before closing the PNG file.
+            rgba.load()
+            return rgba
+        return rgba.resize((rgba.width * scale, rgba.height * scale), Image.Resampling.NEAREST)
 
 
 def _compact(text: str) -> str:
@@ -282,7 +299,7 @@ class ItemMonitor:
         self._ocr_job = None
         self._ocr_blank = False
         self._ocr_unavailable = False
-        self._load_templates()
+        self._banner_cache = OrderedDict()
 
     def _scale(self) -> int:
         return 2 if getattr(self.robloxWindow, "isRetina", False) else max(
@@ -294,21 +311,24 @@ class ItemMonitor:
         if self._templates_loaded_for == scale and self.item_templates:
             return
 
-        self.item_templates = {}
+        items = {}
         for key in TEMPLATE_KEYS:
             path = ASSET_DIR / f"item_{_slug(key)}.png"
             if path.exists():
-                self.item_templates[key] = _scale_image(Image.open(path), scale)
+                items[key] = _load_template(path, scale)
 
-        self.digit_templates = {}
+        digits = {}
         for n in range(10):
             path = ASSET_DIR / f"digit_{n}.png"
             if path.exists():
-                self.digit_templates[n] = _scale_image(Image.open(path), scale)
+                digits[n] = _load_template(path, scale)
 
         plus_path = ASSET_DIR / "plus.png"
-        self.plus_template = _scale_image(Image.open(plus_path), scale) if plus_path.exists() else None
+        self.plus_template = _load_template(plus_path, scale) if plus_path.exists() else None
+        self.item_templates = items
+        self.digit_templates = digits
         self._templates_loaded_for = scale
+        self._banner_cache.clear()
 
     def reset_hourly(self):
         self._hourly_reset_at = time.time()
@@ -368,27 +388,22 @@ class ItemMonitor:
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
         try:
-            return mssScreenshotPillowRGBA(left, top, w, h).convert("RGBA")
+            shot = mssScreenshotPillowRGBA(left, top, w, h)
+            return shot if shot.mode == "RGBA" else shot.convert("RGBA")
         except Exception:
             return None
 
     def _banner_bounds(self, haystack: Image.Image):
         arr = np.asarray(haystack, dtype=np.uint8)
-        r, g, b = BANNER_RGB
-        rgb = arr[..., :3].astype(np.int16)
-        mask = (
-            (np.abs(rgb[..., 0] - r) <= 2)
-            & (np.abs(rgb[..., 1] - g) <= 2)
-            & (np.abs(rgb[..., 2] - b) <= 2)
-        )
-        ys, xs = np.where(mask)
-        if len(xs) < 2 or len(ys) < 2:
+        mask = _in_range_mask(arr, BANNER_RGB, 2)
+        x, y, bw, bh = cv2.boundingRect(mask)
+        if bw == 0 or bh == 0:
             return None
-        x1, x2 = int(xs.min()), int(xs.max())
-        y1, y2 = int(ys.min()), int(ys.max())
+        x1, x2 = x, x + bw - 1
+        y1, y2 = y, y + bh - 1
         if x2 - x1 < 8 or y2 - y1 < 4:
             return None
-        return x1, x2, y1, y2, rgb
+        return x1, x2, y1, y2, arr[..., :3]
 
     def _isolate_haystack(self, haystack: Image.Image) -> Image.Image:
         """Crop to the blue toast banner. None when there is no banner on screen."""
@@ -406,12 +421,11 @@ class ItemMonitor:
         do not drop earlier rows.
         """
         arr = np.asarray(haystack, dtype=np.uint8)
-        rgb = arr[..., :3].astype(np.int16)
-        h, w = rgb.shape[:2]
+        h, w = arr.shape[:2]
         if h < 1 or w < 1:
             return None
-        near = np.abs(rgb - np.array(BANNER_RGB, dtype=np.int16)).max(axis=2) <= OCR_BANNER_TOLERANCE
-        rows = np.where(near.sum(axis=1) >= max(8, w // 4))[0]
+        near = _in_range_mask(arr, BANNER_RGB, OCR_BANNER_TOLERANCE)
+        rows = np.flatnonzero(near.sum(axis=1, dtype=np.int32) >= max(8, w // 4) * 255)
         if len(rows) == 0:
             return None
         min_row, max_row = int(rows[0]), int(rows[-1])
@@ -420,7 +434,7 @@ class ItemMonitor:
         band = near[min_row:max_row + 1]
         # Threshold columns by actual near-blue row count (not full span) so a
         # gap between stacked bars or a small top sliver does not drop columns.
-        cols = np.where(band.sum(axis=0) >= max(8, len(rows) // 4))[0]
+        cols = np.flatnonzero(band.sum(axis=0, dtype=np.int32) >= max(8, len(rows) // 4) * 255)
         if len(cols) == 0:
             return None
         best_start = best_end = run_start = run_prev = int(cols[0])
@@ -435,29 +449,30 @@ class ItemMonitor:
             best_start, best_end = run_start, run_prev
         if best_end - best_start + 1 < max(8, w // 4):
             return None
-        crop_rgb = rgb[min_row:max_row + 1, best_start:best_end + 1]
-        text_pixels = int(
-            ((crop_rgb[..., 0] >= 160) & (crop_rgb[..., 1] >= 160) & (crop_rgb[..., 2] >= 160)).sum()
-        )
-        if text_pixels < OCR_MIN_TEXT_PIXELS:
+        crop = arr[min_row:max_row + 1, best_start:best_end + 1]
+        if crop.ndim == 3 and crop.shape[2] == 4:
+            text_mask = cv2.inRange(crop, (160, 160, 160, 0), (255, 255, 255, 255))
+        else:
+            text_mask = cv2.inRange(crop[..., :3], (160, 160, 160), (255, 255, 255))
+        if cv2.countNonZero(text_mask) < OCR_MIN_TEXT_PIXELS:
             return None
         return haystack.crop((best_start, min_row, best_end + 1, max_row + 1))
 
     @staticmethod
     def _prepare_ocr_image(image: Image.Image) -> Image.Image:
         """Clear non-banner rows and pad with banner blue so fast OCR keeps descenders."""
-        arr = np.asarray(image.convert("RGB"), dtype=np.int16)
-        banner = np.array(BANNER_RGB, dtype=np.int16)
-        is_blue = np.abs(arr - banner).max(axis=2) <= 45
-        is_bar = is_blue.sum(axis=1) >= max(8, arr.shape[1] // 4)
+        rgb_img = image if image.mode == "RGB" else image.convert("RGB")
+        arr = np.asarray(rgb_img, dtype=np.uint8)
+        is_blue = _in_range_mask(arr, BANNER_RGB, 45)
+        is_bar = is_blue.sum(axis=1, dtype=np.int32) >= max(8, arr.shape[1] // 4) * 255
         if not is_bar.any():
-            return image.convert("RGB")
+            return rgb_img
         cleaned = arr.copy()
         cleaned[~is_bar] = BANNER_RGB
         # Vision can merge two sliding lines just six pixels apart. Look for
         # sustained text, ignoring sparse descenders, and insert blue before
         # the lower line without discarding any rows (even a clipped top line).
-        text = (cleaned.min(axis=2) >= 160).sum(axis=1) >= 10
+        text = cv2.inRange(cleaned, (160, 160, 160), (255, 255, 255)).sum(axis=1, dtype=np.int32) >= 10 * 255
         bands = np.flatnonzero(np.diff(text, prepend=False, append=False)).reshape(-1, 2)
         cuts = [
             start for (prev_start, prev_end), (start, end) in zip(bands, bands[1:])
@@ -471,11 +486,12 @@ class ItemMonitor:
         padded[OCR_BANNER_PAD:OCR_BANNER_PAD + h, OCR_BANNER_PAD:OCR_BANNER_PAD + w] = cleaned
         return Image.fromarray(padded)
 
-    def _isolate_digits(self, haystack: Image.Image, item_needle: Image.Image):
+    def _isolate_digits(self, haystack: Image.Image, item_needle: Image.Image, item_hit=None):
         if self.plus_template is None:
             return None
         plus_hit = bitmap_matcher.find_bitmap_cython(haystack, self.plus_template, variance=6)
-        item_hit = bitmap_matcher.find_bitmap_cython(haystack, item_needle, variance=0)
+        if item_hit is None:
+            item_hit = bitmap_matcher.find_bitmap_cython(haystack, item_needle, variance=0)
         if not plus_hit or not item_hit:
             return None
         plus_w = self.plus_template.size[0]
@@ -870,25 +886,39 @@ class ItemMonitor:
                         self._ocr_job["next_ended"] = "next_banner" in self._ocr_job
             return completed
 
-        matched_key = None
-        matched_needle = None
-        for key, needle in self.item_templates.items():
-            if bitmap_matcher.find_bitmap_cython(banner, needle, variance=0):
-                matched_key = key
-                matched_needle = needle
-                break
+        scale = self._scale()
+        cache_key = (
+            scale,
+            banner.size,
+            banner.mode,
+            hashlib.blake2b(banner.tobytes(), digest_size=16).digest(),
+        )
+        # Only the bitmap search is reusable. Counting and OCR depend on timing
+        # and the full capture, including rows outside the template crop.
+        cached = self._banner_cache.get(cache_key)
+        if cached is not None:
+            self._banner_cache.move_to_end(cache_key)
+        else:
+            cached = (None, 0)
+            for key, needle in self.item_templates.items():
+                hit = bitmap_matcher.find_bitmap_cython(banner, needle, variance=0)
+                if hit:
+                    digits = self._isolate_digits(banner, needle, item_hit=hit)
+                    if digits is not None:
+                        cached = (key, self._detect_digits(digits))
+                    break
+            self._banner_cache[cache_key] = cached
+            if len(self._banner_cache) > BANNER_CACHE_MAX:
+                self._banner_cache.popitem(last=False)
 
-        if matched_key:
-            digits_img = self._isolate_digits(banner, matched_needle)
-            if digits_img is not None:
-                n = self._detect_digits(digits_img)
-                if n > 0:
-                    # The template path owns this toast; drop the OCR digest.
-                    if self._scale() == 2:
-                        self._last_ocr_banner = None
-                    return self._record_detection(matched_key, n)
+        matched_key, n = cached
+        if matched_key and n > 0:
+            # The template path owns this toast; drop the OCR digest.
+            if scale == 2:
+                self._last_ocr_banner = None
+            return self._record_detection(matched_key, n)
 
-        if self._scale() != 2:
+        if scale != 2:
             return None
         self._ocr_fallback(haystack)
         return completed

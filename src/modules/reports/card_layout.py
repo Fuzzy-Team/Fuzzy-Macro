@@ -82,6 +82,16 @@ def _duration(seconds):
 class CardLayoutMixin:
     """Drawing for the card layout. Expects the host drawer's canvas, fonts and theme colours."""
 
+    def releaseCanvas(self):
+        canvas = getattr(self, "canvas", None)
+        self.draw = None
+        self.canvas = None
+        if canvas is not None:
+            try:
+                canvas.close()
+            except (AttributeError, OSError):
+                pass
+
     # ---- drawing primitives (all coordinates in layout units) ----
     def _u(self, value):
         return int(round(value * SCALE))
@@ -254,23 +264,26 @@ class CardLayoutMixin:
         self.canvasW, self.canvasMaxH = PAGE_W * SCALE, pageH * SCALE
         self.canvasSize = (self.canvasW, self.canvasMaxH)
         self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
-        self.draw = ImageDraw.Draw(self.canvas)
+        try:
+            self.draw = ImageDraw.Draw(self.canvas)
+            self._drawHoneyPanel(honeyH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals)
+            belowHoney = MARGIN + honeyH + GAP
+            if stripH:
+                honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
+                self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
+            gather = buffGatherIntervals or []
+            for i, key in enumerate(buffKeys):
+                self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),
+                                   uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90)
 
-        self._drawHoneyPanel(honeyH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals)
-        belowHoney = MARGIN + honeyH + GAP
-        if stripH:
-            honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
-            self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
-        gather = buffGatherIntervals or []
-        for i, key in enumerate(buffKeys):
-            self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),
-                               uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90)
-
-        gap = min(SIDE_MAX_GAP, (pageH - SIDE_TOP - SIDE_BOTTOM - sideNatural) / (len(sidebar) - 1))
-        y = SIDE_TOP
-        for height, draw in sidebar:
-            draw(y)
-            y += height + gap
+            gap = min(SIDE_MAX_GAP, (pageH - SIDE_TOP - SIDE_BOTTOM - sideNatural) / (len(sidebar) - 1))
+            y = SIDE_TOP
+            for height, draw in sidebar:
+                draw(y)
+                y += height + gap
+        except BaseException:
+            self.releaseCanvas()
+            raise
         return self.canvas
 
     def _drawHoneyPanel(self, panelH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals):
