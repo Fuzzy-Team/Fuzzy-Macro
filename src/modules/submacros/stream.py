@@ -294,9 +294,8 @@ class cloudflaredStream:
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
 
-        #enable garbage collection
+        # Keep default GC thresholds; aggressive (700, 10, 5) caused periodic stalls while streaming.
         gc.enable()
-        gc.set_threshold(700, 10, 5)
 
         #get the cloudflared path
         paths = [
@@ -411,7 +410,8 @@ class cloudflaredStream:
         last_error = None
         with mss.mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
-            
+            encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
+
             while self.videoActive:
                 iteration_start = time.monotonic()
                 with self.viewers_lock:
@@ -424,22 +424,27 @@ class cloudflaredStream:
                         x, y = virtual_display.origin()
                         width, height = virtual_display.size()
                         monitor = {"left": x, "top": y, "width": width, "height": height}
-                    screen = np.array(sct.grab(monitor), dtype=np.uint8)
-                    
+                    screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
+
                     #resolution scaling if needed
                     if self.resolution < 1.0:
                         h, w = screen.shape[:2]
                         new_h, new_w = int(h * self.resolution), int(w * self.resolution)
                         screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
-                    
+
                     #drop alpha channel
                     screen = screen[:, :, :3]
 
+                    # Encode once in the capture thread; every viewer reuses the JPEG bytes.
+                    encode_param[1] = int(self.jpeg_quality)
+                    ret, buffer = cv2.imencode('.jpg', screen, encode_param)
                     with self.frame_condition:
-                        self.frame_buffer = screen
-                        self.frame_condition.notify_all()
+                        # On a failed encode, clear the slot so no viewer gets the previous frame as live.
+                        self.frame_buffer = buffer.tobytes() if ret else None
+                        if ret:
+                            self.frame_condition.notify_all()
                     last_error = None
-                        
+
                 except virtual_display.DisplayError as e:
                     msg = str(e)
                     # "no verified game area" is normal while rejoining; a real helper
@@ -451,87 +456,59 @@ class cloudflaredStream:
                     continue
                 except Exception as e:
                     print(f"Capture error: {e}")
-                
+
                 # no point capturing faster than frames are sent
                 time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
 
     def generateFrames(self):
         self.start_capture_thread()
-        
+
         #timing variables
         frame_interval = 1.0 / self.target_fps
-        frames_since_gc = 0
-        
-        #JPEG encoding parameters
-        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
-        
+
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.
         last_frame_time = 0
         last_frame_obj = None
         fps_history = deque(maxlen=60)
-        
+
         while self.videoActive:
             current_time = time.time()
             elapsed = current_time - last_frame_time
-            
+
             if elapsed < frame_interval:
                 sleep_time = frame_interval - elapsed
                 if sleep_time > 0.001:
                     time.sleep(sleep_time - 0.001)  #slightly less to account for processing
                 continue
-            
-            #get the latest frame if this viewer has not sent it yet
+
+            #get the latest JPEG if this viewer has not sent it yet
             with self.frame_condition:
-                frame = self.frame_buffer
-                if frame is None or frame is last_frame_obj:
+                frame_data = self.frame_buffer
+                if frame_data is None or frame_data is last_frame_obj:
                     # Block (rather than poll) until the capture thread publishes a frame.
                     # Waiting on the shared condition wakes every viewer, so no viewer can
                     # clear the signal out from under the others.
                     self.frame_condition.wait(timeout=0.5)
                     continue
-                
-                last_frame_obj = frame
-                frame = frame.copy()
-            
+
+                last_frame_obj = frame_data
+
             try:
                 #update timing and counters
                 last_frame_time = time.time()
                 self.frame_count += 1
-                frames_since_gc += 1
-                
+
                 #update FPS for /stats from this viewer's own frame history
                 self.update_fps(fps_history)
-                
-                #apply quality changes to this frame
-                encode_param[1] = int(self.jpeg_quality)
-                
-                #encode frame
-                ret, buffer = cv2.imencode('.jpg', frame, encode_param)
-                
-                if not ret:
-                    continue
-                
-                #yield frame
-                frame_data = buffer.tobytes()
+
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_data + b'\r\n')
-                
-                frame = None
-                buffer = None
-                frame_data = None
-                
-                #garbage collection
-                if frames_since_gc >= 180:
-                    gc.collect()
-                    frames_since_gc = 0
-                
+
             except Exception as e:
                 print(f"Frame processing error: {e}")
-                # Force cleanup
-                gc.collect()
                 time.sleep(0.1)
-            
+
             time.sleep(0.0001)
 
     def _run_server(self):

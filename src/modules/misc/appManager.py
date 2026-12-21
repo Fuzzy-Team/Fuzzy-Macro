@@ -249,6 +249,7 @@ if IS_WINDOWS:
     user32.FindWindowExW.restype = HWND
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = ctypes.c_long
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
 
 def _robloxPids():
     names = {exe.lower() for exe in ROBLOX_EXES}
@@ -286,7 +287,7 @@ def _robloxWindows():
             if content:
                 found.append(content)
         return True
-    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)(visit), 0)
+    user32.EnumWindows(_WNDENUMPROC(visit), 0)
     return found
 
 def _clientBounds(hwnd):
