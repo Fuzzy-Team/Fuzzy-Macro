@@ -56,16 +56,23 @@ def useSessionEventTap():
     grant, which can no longer be given. The session tap works once Terminal may control Roblox under
     System & App Protection Override. The HID tap also belongs to the account on the physical screen, so
     from an account running in the background (Screen Sharing, RmacDP) input would go to the wrong desktop.
-    pyautogui, pynput and the macro's own events all read this name when they post, so in either case
-    point it at the session tap."""
+    pyautogui, pynput and the macro's own events all post through CGEventPost, so pick the tap there. The
+    account is checked for every event because it can move to the background while the macro runs."""
     import Quartz
-    session = Quartz.CGSessionCopyCurrentDictionary() or {}
+    from pynput.keyboard import _darwin  # binds the function when imported, so it needs its own switch
+    if _darwin.CGEventPost is Quartz.CGEventPost and hasattr(Quartz.CGEventPost, "hidAllowed"):
+        return  # mouse.py and keyboard.py both call this
     preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
-    if session.get("kCGSSessionOnConsoleKey", True) and (preflight is None or preflight()):
-        return
-    Quartz.kCGHIDEventTap = Quartz.kCGSessionEventTap
-    from pynput.keyboard import _darwin  # binds the name when imported, so it needs its own switch
-    _darwin.kCGHIDEventTap = Quartz.kCGSessionEventTap
+    systemPost = Quartz.CGEventPost
+
+    def post(tap, event):
+        if tap == Quartz.kCGHIDEventTap and not (
+                post.hidAllowed and (Quartz.CGSessionCopyCurrentDictionary() or {}).get("kCGSSessionOnConsoleKey", True)):
+            tap = Quartz.kCGSessionEventTap
+        systemPost(tap, event)
+
+    post.hidAllowed = preflight is None or preflight()
+    Quartz.CGEventPost = _darwin.CGEventPost = post
 
 def missingPermissions():
     """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
@@ -101,11 +108,11 @@ def missingPermissions():
         pass  # framework or function missing on this macOS, so skip the check
     return missing
 
-def openWith(*args):
+def openWith(*args, timeout=30):
     """Run macOS open and return whether it worked. It can hang when Launch Services is stuck, so give up
-    after 30 seconds instead of freezing the main app's crash recovery or the macro's rejoin."""
+    after the timeout instead of freezing the main app's crash recovery or the macro's rejoin."""
     try:
-        return subprocess.run(["open", *args], timeout=30).returncode == 0
+        return subprocess.run(["open", *args], timeout=timeout).returncode == 0
     except subprocess.TimeoutExpired:
         print("open timed out")
         return False
@@ -160,7 +167,9 @@ def openDeeplink(link):
         return
     #open keeps failing until the new Roblox has registered with macOS
     deadline = time.monotonic() + 20
-    while not openWith(link) and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        if openWith(link, timeout=deadline - time.monotonic()):
+            return
         time.sleep(1)
 
 def closeApp(app):

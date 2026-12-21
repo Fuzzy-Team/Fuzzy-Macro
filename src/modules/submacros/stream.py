@@ -49,6 +49,11 @@ class _TunnelLaunch:
         self.superseded = False
 
 
+class _StreamServer(ThreadingHTTPServer):
+    # Lets a restart take its port back at once. On Windows it would also let two servers share a port.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class cloudflaredStream:
     def __init__(self):
         # The server and tunnel are up. videoEnabled says whether the screen is also
@@ -571,19 +576,21 @@ class cloudflaredStream:
     port = PORTS[0]
 
     def _startServerThread(self):
+        """Take a port and serve on it; serverThread is None afterwards if every port is in use."""
+        server = None
         for port in self.PORTS:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the server does
-                try:
-                    probe.bind(("127.0.0.1", port))
-                except OSError:
-                    continue
+            try:
+                server = _StreamServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+            except OSError:
+                continue
             self.port = port
             break
-        self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-        self.serverThread.start()
+        thread = self.serverThread = threading.Thread(target=self._run_server, args=(server,), daemon=True)
+        thread.start()
+        if server is None:
+            thread.join()  # let it cancel this start before a tunnel can open to another instance's port
 
-    def _run_server(self):
+    def _run_server(self, server):
         stream = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -678,7 +685,10 @@ class cloudflaredStream:
                 pass
 
         try:
-            ThreadingHTTPServer(("127.0.0.1", self.port), Handler).serve_forever()
+            if server is None:
+                raise OSError(f"ports {self.PORTS[0]} to {self.PORTS[-1]} are in use")
+            server.RequestHandlerClass = Handler
+            server.serve_forever()
         except OSError as error:
             # A server that cannot bind (another instance or app already owns the port)
             # must not leave the stream advertised as running. The tunnel would
@@ -1103,6 +1113,7 @@ class cloudflaredStream:
 
         if not self.serverThread or not self.serverThread.is_alive():
             self._startServerThread()
+        if self.serverThread:
             print(f"Stream started on http://localhost:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
@@ -1133,6 +1144,8 @@ class cloudflaredStream:
         """Serve the report on this computer only; returns whether the server is answering."""
         if not self.serverThread or not self.serverThread.is_alive():
             self._startServerThread()
+        if not self.serverThread:
+            return False  # anything answering on the port belongs to another instance
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             try:

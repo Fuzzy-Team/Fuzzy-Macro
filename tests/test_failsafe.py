@@ -85,22 +85,57 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
     """The HID tap belongs to the account on the physical screen, so a second account must not use it."""
     from types import ModuleType, SimpleNamespace
 
-    def tap(session, allowed=True):
-        quartz = SimpleNamespace(kCGHIDEventTap='hid', kCGSessionEventTap='session',
-                                 CGPreflightPostEventAccess=lambda: allowed,
-                                 CGSessionCopyCurrentDictionary=lambda: session)
-        pynput_keyboard = ModuleType('pynput.keyboard')
-        pynput_keyboard._darwin = SimpleNamespace(kCGHIDEventTap='hid')
-        monkeypatch.setitem(sys.modules, 'Quartz', quartz)
-        monkeypatch.setitem(sys.modules, 'pynput.keyboard', pynput_keyboard)
-        _app_manager_function('useSessionEventTap')()
-        assert pynput_keyboard._darwin.kCGHIDEventTap == quartz.kCGHIDEventTap
-        return quartz.kCGHIDEventTap
+    session, posted = {}, []
+    allowed = True
+    quartz = SimpleNamespace(kCGHIDEventTap=0, kCGSessionEventTap=1,
+                             CGEventPost=lambda tap, event: posted.append(tap),
+                             CGPreflightPostEventAccess=lambda: allowed,
+                             CGSessionCopyCurrentDictionary=lambda: session)
+    pynput_keyboard = ModuleType('pynput.keyboard')
+    monkeypatch.setitem(sys.modules, 'Quartz', quartz)
+    monkeypatch.setitem(sys.modules, 'pynput.keyboard', pynput_keyboard)
+    system_post = quartz.CGEventPost
 
-    assert tap({'kCGSSessionOnConsoleKey': True}) == 'hid'
-    assert tap(None) == 'hid'
-    assert tap({'kCGSSessionOnConsoleKey': False}) == 'session'
-    assert tap({'kCGSSessionOnConsoleKey': True}, allowed=False) == 'session'
+    def install():
+        quartz.CGEventPost = system_post
+        pynput_keyboard._darwin = SimpleNamespace(CGEventPost=system_post)
+        _app_manager_function('useSessionEventTap')()
+        _app_manager_function('useSessionEventTap')()  # mouse.py and keyboard.py both install it
+
+    def taps():
+        posted.clear()
+        quartz.CGEventPost(0, 'event')
+        pynput_keyboard._darwin.CGEventPost(0, 'event')
+        return posted
+
+    install()
+    assert taps() == [0, 0]
+    session['kCGSSessionOnConsoleKey'] = False  # another account takes the screen mid-run
+    assert taps() == [1, 1]
+    session['kCGSSessionOnConsoleKey'] = True
+    assert taps() == [0, 0]
+    session = None
+    assert taps() == [0, 0]
+    allowed = False
+    install()
+    assert taps() == [1, 1]
+
+
+def test_macos_link_retries_stop_at_the_deadline():
+    from types import SimpleNamespace
+
+    clock, timeouts = [0], []
+
+    def open_with(link, timeout):
+        timeouts.append(timeout)
+        clock[0] += 9.5
+        return False
+
+    _app_manager_function(
+        'openDeeplink', startRobloxBesideOtherAccount=lambda: True, openWith=open_with,
+        time=SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
+    )('roblox://')
+    assert timeouts == [20, 9.5]
 
 
 def test_macos_starts_roblox_directly_only_beside_another_account():
