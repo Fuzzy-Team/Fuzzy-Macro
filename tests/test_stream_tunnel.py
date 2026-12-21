@@ -88,3 +88,19 @@ def test_quick_tunnel_removes_config_when_launch_fails(monkeypatch, stream_modul
 
     assert len(paths) == 1
     assert not os.path.exists(paths[0])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows lets two servers bind one port")
+def test_stream_uses_the_next_port_when_another_account_has_the_first(monkeypatch, stream_module):
+    """A second account on the same Mac must not open the first account's stream or report."""
+    import socket
+
+    tunnel = _bare_tunnel(stream_module)
+    monkeypatch.setattr(tunnel, "_run_server", lambda: None)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        first = taken.getsockname()[1]
+        monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", (first, 0))
+        tunnel._startServerThread()
+    assert tunnel.port == 0

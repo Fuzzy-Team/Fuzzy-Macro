@@ -68,3 +68,60 @@ def test_macos_close_forces_only_the_app_that_ignored_quit():
     with pytest.raises(RuntimeError, match='did not exit'):
         namespace['closeApp']('Roblox')
     assert clock[0] < 27
+
+
+def _app_manager_function(name, **namespace):
+    import ast
+    from pathlib import Path
+
+    source = Path('modules/misc/appManager.py').read_text()
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == name)
+    exec(compile(ast.Module(body=[function], type_ignores=[]), source, 'exec'), namespace)
+    return namespace[name]
+
+
+def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
+    """The HID tap belongs to the account on the physical screen, so a second account must not use it."""
+    from types import ModuleType, SimpleNamespace
+
+    def tap(session, allowed=True):
+        quartz = SimpleNamespace(kCGHIDEventTap='hid', kCGSessionEventTap='session',
+                                 CGPreflightPostEventAccess=lambda: allowed,
+                                 CGSessionCopyCurrentDictionary=lambda: session)
+        pynput_keyboard = ModuleType('pynput.keyboard')
+        pynput_keyboard._darwin = SimpleNamespace(kCGHIDEventTap='hid')
+        monkeypatch.setitem(sys.modules, 'Quartz', quartz)
+        monkeypatch.setitem(sys.modules, 'pynput.keyboard', pynput_keyboard)
+        _app_manager_function('useSessionEventTap')()
+        assert pynput_keyboard._darwin.kCGHIDEventTap == quartz.kCGHIDEventTap
+        return quartz.kCGHIDEventTap
+
+    assert tap({'kCGSSessionOnConsoleKey': True}) == 'hid'
+    assert tap(None) == 'hid'
+    assert tap({'kCGSSessionOnConsoleKey': False}) == 'session'
+    assert tap({'kCGSSessionOnConsoleKey': True}, allowed=False) == 'session'
+
+
+def test_macos_starts_roblox_directly_only_beside_another_account():
+    import os
+    from types import SimpleNamespace
+
+    player = '/Applications/Roblox.app/Contents/MacOS/RobloxPlayer'
+
+    def launched(listing):
+        started = []
+        start = _app_manager_function(
+            'startRobloxBesideOtherAccount',
+            os=SimpleNamespace(getuid=lambda: 502, path=os.path),
+            subprocess=SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=listing),
+                                       Popen=lambda args, **k: started.append(args),
+                                       DEVNULL=-3, SubprocessError=subprocess.SubprocessError),
+            NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: SimpleNamespace(
+                URLForApplicationWithBundleIdentifier_=lambda _: SimpleNamespace(path=lambda: '/Applications/Roblox.app'))))
+        assert start() == bool(started)
+        return started
+
+    assert launched(f'  501 {player}\n') == [[player]]
+    assert launched(f'  501 {player}\n  502 {player}\n') == []
+    assert launched('  501 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio\n') == []

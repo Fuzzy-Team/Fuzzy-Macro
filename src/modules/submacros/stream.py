@@ -566,6 +566,23 @@ class cloudflaredStream:
                 print(f"Frame processing error: {e}")
                 time.sleep(0.1)
 
+    # Another macOS account or instance can already be serving its own stream, so take the first free port.
+    PORTS = range(8081, 8091)
+    port = PORTS[0]
+
+    def _startServerThread(self):
+        for port in self.PORTS:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the server does
+                try:
+                    probe.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+            self.port = port
+            break
+        self.serverThread = threading.Thread(target=self._run_server, daemon=True)
+        self.serverThread.start()
+
     def _run_server(self):
         stream = self
 
@@ -661,9 +678,9 @@ class cloudflaredStream:
                 pass
 
         try:
-            ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+            ThreadingHTTPServer(("127.0.0.1", self.port), Handler).serve_forever()
         except OSError as error:
-            # A server that cannot bind (another instance or app already owns 8081)
+            # A server that cannot bind (another instance or app already owns the port)
             # must not leave the stream advertised as running. The tunnel would
             # publish a URL with nothing behind it, and every later start would
             # short-circuit on the stale streaming flag instead of retrying.
@@ -849,7 +866,7 @@ class cloudflaredStream:
         print("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
             [self.cloudflaredPath, "tunnel", "--config", configPath,
-             "--url", "http://127.0.0.1:8081"],
+             "--url", f"http://127.0.0.1:{self.port}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1085,9 +1102,8 @@ class cloudflaredStream:
         self._terminateProc(oldProc)
 
         if not self.serverThread or not self.serverThread.is_alive():
-            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-            self.serverThread.start()
-            print(f"Stream started on http://localhost:8081/?k={self.videoKey} (Target: {self.target_fps} FPS)")
+            self._startServerThread()
+            print(f"Stream started on http://localhost:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:
@@ -1116,12 +1132,11 @@ class cloudflaredStream:
     def ensureServer(self):
         """Serve the report on this computer only; returns whether the server is answering."""
         if not self.serverThread or not self.serverThread.is_alive():
-            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-            self.serverThread.start()
+            self._startServerThread()
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             try:
-                with socket.create_connection(("127.0.0.1", 8081), timeout=0.5):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
                     return True
             except OSError:
                 time.sleep(0.1)

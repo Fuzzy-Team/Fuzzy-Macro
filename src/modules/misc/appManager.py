@@ -18,7 +18,8 @@ def runAppleScript(code):
     os.system(cmd)
 
 def isAppOpenMac(app="roblox"):
-    tmp = os.popen("ps -Af").read()
+    #only this macOS account's processes: another account can have its own Roblox open
+    tmp = os.popen("ps -xf").read()
     return app.lower() in tmp.lower()
 
 def _promptAccessibility(ax):
@@ -53,11 +54,14 @@ def _promptAccessibility(ax):
 def useSessionEventTap():
     """macOS 27.3 refuses input posted at the HID event tap unless Terminal has the old Accessibility
     grant, which can no longer be given. The session tap works once Terminal may control Roblox under
-    System & App Protection Override. pyautogui, pynput and the macro's own events all read this name
-    when they post, so when posting is denied, point it at the session tap."""
+    System & App Protection Override. The HID tap also belongs to the account on the physical screen, so
+    from an account running in the background (Screen Sharing, RmacDP) input would go to the wrong desktop.
+    pyautogui, pynput and the macro's own events all read this name when they post, so in either case
+    point it at the session tap."""
     import Quartz
+    session = Quartz.CGSessionCopyCurrentDictionary() or {}
     preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
-    if preflight is None or preflight():
+    if session.get("kCGSSessionOnConsoleKey", True) and (preflight is None or preflight()):
         return
     Quartz.kCGHIDEventTap = Quartz.kCGSessionEventTap
     from pynput.keyboard import _darwin  # binds the name when imported, so it needs its own switch
@@ -98,12 +102,32 @@ def missingPermissions():
     return missing
 
 def openWith(*args):
-    """Run macOS open. It can hang when Launch Services is stuck, so give up after 30 seconds
-    instead of freezing the main app's crash recovery or the macro's rejoin."""
+    """Run macOS open and return whether it worked. It can hang when Launch Services is stuck, so give up
+    after 30 seconds instead of freezing the main app's crash recovery or the macro's rejoin."""
     try:
-        subprocess.run(["open", *args], timeout=30)
+        return subprocess.run(["open", *args], timeout=30).returncode == 0
     except subprocess.TimeoutExpired:
         print("open timed out")
+        return False
+
+def startRobloxBesideOtherAccount():
+    """Start Roblox when only another macOS account has it open. Returns whether it was started.
+    Roblox's Info.plist sets LSMultipleInstancesProhibited, so open refuses to launch it in a second
+    account. Running its executable directly is allowed."""
+    try:
+        listing = subprocess.run(["ps", "-Axo", "uid=,comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    owners = {int(line.split(None, 1)[0]) for line in listing.splitlines() if line.rstrip().endswith("/RobloxPlayer")}
+    if not owners or os.getuid() in owners:
+        return False
+    app = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_("com.roblox.RobloxPlayer")
+    if app is None:
+        return False
+    #its own session, so closing Terminal doesn't close Roblox
+    subprocess.Popen([os.path.join(app.path(), "Contents/MacOS/RobloxPlayer")], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
 
 def openAppMac(app="Roblox"):
     if not isAppOpenMac(app): return False
@@ -131,7 +155,13 @@ def isAppFocusedMac(app="Roblox"):
         return False
 
 def openDeeplink(link):
-    openWith(link)
+    if not startRobloxBesideOtherAccount():
+        openWith(link)
+        return
+    #open keeps failing until the new Roblox has registered with macOS
+    deadline = time.monotonic() + 20
+    while not openWith(link) and time.monotonic() < deadline:
+        time.sleep(1)
 
 def closeApp(app):
     runningApps = [

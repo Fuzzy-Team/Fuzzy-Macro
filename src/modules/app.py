@@ -44,9 +44,9 @@ def killProcess(proc):
         print(f"Process {proc.pid} did not exit after terminate")
 
 def isRobloxPlayerRunningMac():
-    """True while the Roblox player app runs on macOS; Roblox Studio and Roblox's menu bar helper do not match."""
+    """True while this macOS account runs the Roblox player; Roblox Studio and Roblox's menu bar helper do not match."""
     try:
-        listing = subprocess.run(["ps", "-Axo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+        listing = subprocess.run(["ps", "-xo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return True  # keep the old "still open" answer when the process list cannot be read
     for line in listing.splitlines():
