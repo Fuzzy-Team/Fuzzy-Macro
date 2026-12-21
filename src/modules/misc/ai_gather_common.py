@@ -254,7 +254,7 @@ def preprocess_petal_image(frame, input_width, input_height):
 def preprocess_petal_onnx_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
     # letterboxed is already RGB, so keep channel order directly.
-    return cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, swapRB=False), transform
+    return cv2.dnn.blobFromImage(letterboxed, swapRB=False) / 255.0, transform
 
 
 def preprocess_onnx_image(frame, input_width, input_height):
@@ -263,7 +263,7 @@ def preprocess_onnx_image(frame, input_width, input_height):
     # Resize before dropping alpha so BGRA input matches earlier releases exactly.
     if frame.ndim == 3 and frame.shape[2] == 4:
         frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    return cv2.dnn.blobFromImage(frame, scalefactor=1 / 255.0, swapRB=True)
+    return cv2.dnn.blobFromImage(frame, swapRB=True) / 255.0
 
 
 def postprocess(output, confidence_threshold):

@@ -211,7 +211,7 @@ def _preprocess_token_frame(frame, runtime, already_cropped=False):
             bgr = cv2.cvtColor(cropped, cv2.COLOR_BGRA2BGR)
         else:
             bgr = cropped
-        return cv2.dnn.blobFromImage(bgr, scalefactor=1 / 255.0, swapRB=True)
+        return cv2.dnn.blobFromImage(bgr, swapRB=True) / 255.0
 
     # CoreMLModel accepts BGRA/BGR numpy directly.
     if cropped.ndim == 3 and cropped.shape[2] == 4:

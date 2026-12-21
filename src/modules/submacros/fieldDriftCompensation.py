@@ -170,7 +170,7 @@ class fieldDriftCompensation():
             return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
         if resized.ndim == 3 and resized.shape[2] == 4:
             resized = cv2.cvtColor(resized, cv2.COLOR_BGRA2BGR)
-        return cv2.dnn.blobFromImage(resized, scalefactor=1 / 255.0, swapRB=True)
+        return cv2.dnn.blobFromImage(resized, swapRB=True) / 255.0
 
     def _postprocess_sprinkler_output(self, output):
         outputs = np.squeeze(output[0])

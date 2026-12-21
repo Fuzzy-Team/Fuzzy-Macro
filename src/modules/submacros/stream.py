@@ -438,9 +438,10 @@ class cloudflaredStream:
                     # Encode once in the capture thread; every viewer reuses the JPEG bytes.
                     encode_param[1] = int(self.jpeg_quality)
                     ret, buffer = cv2.imencode('.jpg', screen, encode_param)
-                    if ret:
-                        with self.frame_condition:
-                            self.frame_buffer = buffer.tobytes()
+                    with self.frame_condition:
+                        # On a failed encode, clear the slot so no viewer gets the previous frame as live.
+                        self.frame_buffer = buffer.tobytes() if ret else None
+                        if ret:
                             self.frame_condition.notify_all()
                     last_error = None
 
