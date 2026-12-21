@@ -12,7 +12,7 @@ import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
-from modules.screen.imageSearch import locateImageOnScreen
+from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 
@@ -310,10 +310,27 @@ class InventoryMixin:
         prevHash = None
         unchanged = 0
         time.sleep(0.3)
-        for _ in range(180):
+        for step in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
-            max_val, max_loc = locateImageOnScreen(itemImg, self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180) or (0, None)
+            listHeight = self.robloxWindow.mh - 180
+            listCapture = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+90, 100, listHeight)
+            if step:
+                # Only reuse a complete 200-point strip at the capture display's scale.
+                scale = listCapture.shape[1] // 100
+                if listHeight >= 210 and scale in (1, 2) and listCapture.shape[:2] == (listHeight * scale, 100 * scale):
+                    hashCrop = listCapture[10 * scale:210 * scale, :]
+                else:
+                    hashCrop = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+100, 100, 200)
+                screen = cv2.cvtColor(hashCrop, cv2.COLOR_BGRA2RGB)
+                hash = average_hash(Image.fromarray(screen))
+                # A frame lagging behind a scroll can't end the scan above the item's row.
+                unchanged = unchanged + 1 if hash == prevHash else 0
+                if unchanged >= 3:
+                    break
+                prevHash = hash
+            listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
+            max_val, max_loc = locateImageInScreen(itemImg, listBGR) or (0, None)
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             #most likely the correct item, stop searching
@@ -330,17 +347,6 @@ class InventoryMixin:
                 return None
             mouse.scroll(-2, True)
             time.sleep(0.06)
-            if self.checkPauseAndWait(stop_event=stop_event):
-                return None
-
-            screen = cv2.cvtColor(mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+100, 100, 200), cv2.COLOR_BGRA2RGB)
-            hash = average_hash(Image.fromarray(screen))
-            #stop only once the list has held still for 3 screens in a row, so a frame
-            #that lags behind a scroll can't end the scan above the item's row
-            unchanged = unchanged + 1 if hash == prevHash else 0
-            if unchanged >= 3:
-                break
-            prevHash = hash
 
         if bestY is None:
             if not (self.run is not None and is_stopped()) and not (stop_event is not None and stop_event.is_set()):

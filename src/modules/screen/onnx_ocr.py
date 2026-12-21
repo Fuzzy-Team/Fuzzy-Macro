@@ -81,6 +81,11 @@ def _toColorAndGrey(image):
 
 # Detection
 
+_DETECTOR_MEAN = np.array([0.485 * 255.0, 0.456 * 255.0, 0.406 * 255.0], dtype=np.float32)
+_DETECTOR_STD = np.array([0.229 * 255.0, 0.224 * 255.0, 0.225 * 255.0], dtype=np.float32)
+_DETECTOR_PAD_VALUES = ((np.zeros(3, dtype=np.float32) - _DETECTOR_MEAN) / _DETECTOR_STD).astype(np.float32)
+
+
 def _detectorInput(image):
     """Scale the image so its long side is at most CANVAS_SIZE, pad it to multiples of 32 and
     normalise it. Returns the input and the scale used."""
@@ -88,11 +93,23 @@ def _detectorInput(image):
     ratio = min(CANVAS_SIZE, max(height, width)) / max(height, width)
     targetH, targetW = int(height * ratio), int(width * ratio)
     resized = cv2.resize(image, (targetW, targetH), interpolation=cv2.INTER_LINEAR)
-    canvas = np.zeros((targetH + (-targetH) % 32, targetW + (-targetW) % 32, image.shape[2]), dtype=np.float32)
-    canvas[:targetH, :targetW] = resized
-    canvas -= np.array([0.485 * 255.0, 0.456 * 255.0, 0.406 * 255.0], dtype=np.float32)
-    canvas /= np.array([0.229 * 255.0, 0.224 * 255.0, 0.225 * 255.0], dtype=np.float32)
-    return np.transpose(canvas, (2, 0, 1))[np.newaxis], ratio
+    padH = targetH + (-targetH) % 32
+    padW = targetW + (-targetW) % 32
+    channels = image.shape[2]
+    out = np.empty((1, channels, padH, padW), dtype=np.float32)
+    chw = out[0]
+    for c in range(channels):
+        plane = chw[c]
+        region = plane[:targetH, :targetW]
+        np.copyto(region, resized[:, :, c])
+        region -= _DETECTOR_MEAN[c]
+        region /= _DETECTOR_STD[c]
+        padVal = _DETECTOR_PAD_VALUES[c]
+        if padH != targetH:
+            plane[targetH:, :] = padVal
+        if padW != targetW:
+            plane[:targetH, targetW:] = padVal
+    return out, ratio
 
 
 def _wordBoxes(textmap, linkmap):

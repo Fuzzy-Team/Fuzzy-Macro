@@ -771,7 +771,7 @@ class QuestMixin:
                 })
             return panels
 
-        def extractQuestObjectiveChunks(screen, questTitleYPos):
+        def extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True):
             screenBgr = cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)
             screenCropped = screenBgr[questTitleYPos:, :]
 
@@ -841,6 +841,9 @@ class QuestMixin:
             if sectionEnd:
                 parseScreen = screenCropped[:sectionEnd, :]
             parseScreen = parseScreen[:findLogEnd(parseScreen), :]
+
+            if not readChunks:
+                return titleScreen, displayScreen, parseScreen, [], bool(sectionEnd)
 
             screenGray = cv2.cvtColor(parseScreen, cv2.COLOR_BGR2GRAY)
             img = cv2.inRange(screenGray, 0, 50)
@@ -1139,7 +1142,7 @@ class QuestMixin:
         
         if questGiver == "brown bear":
             titleObjectives = parseBrownBearTitleObjectives(questTitle)
-            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos)
+            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
 
             def rowsCutOff():
                 fullRows = [panel for panel in detectObjectivePanels(parseScreen)
@@ -1166,9 +1169,10 @@ class QuestMixin:
                     self.questMenuStep += 1
                     self.questGiverSteps[questGiver] = self.questMenuStep
                 screen, questTitleYPos = scrolledScreen, scrolledMatch[2]
-                titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos)
+                titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
             if not manageQuestUi and rowsCutOff():
                 return None  # the captured screens never showed all the rows; the caller reads this giver on its own
+            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True)
             incompleteObjectives = []
             completedObjectives = []
             observedStatuses = {}
@@ -1404,41 +1408,6 @@ class QuestMixin:
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
 
-        screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
-        img = cv2.inRange(screenGray, 0, 50)
-        img = cv2.GaussianBlur(img, (5, 5), 0)
-        #dilute the image so that texts can be merged into chunks
-        kernelSize = 10 if self.robloxWindow.isRetina else 7
-        kernel = np.ones((kernelSize, kernelSize), np.uint8) 
-        img = cv2.dilate(img, kernel, iterations=1)
-
-        contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-        #filter out the contour sizes
-        minArea = 4000*self.robloxWindow.multi       #too small = noise
-        maxArea = 40000*self.robloxWindow.multi     #too big = background or large UI elements
-        maxHeight = 75*self.robloxWindow.multi       #cap height to filter out title bar
-
-        indexedContours = []
-        for contour in contours:
-            x, y, w, h = cv2.boundingRect(contour)
-            indexedContours.append((y, contour))
-        indexedContours.sort(key=lambda item: item[0])
-
-        objectiveTextChunks = []
-        for _, contour in indexedContours:
-            x, y, w, h = cv2.boundingRect(contour)
-            area = w*h
-            if area < minArea or area > maxArea or h > maxHeight:
-                continue
-            textImg = Image.fromarray(screen[y:y+h, x:x+w])
-            textChunk = []
-            for line in ocr.ocrRead(textImg):
-                textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
-            textChunk = ''.join(textChunk)
-            if textChunk:
-                objectiveTextChunks.append(textChunk)
-
         completedObjectives = []
         incompleteObjectives = []
         objectivePanels = detectObjectivePanels(screen)
@@ -1492,12 +1461,13 @@ class QuestMixin:
                     return
                 mouse.scroll(-1, True)
                 time.sleep(0.06)
-                if not listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA")):
+                scrolledScreen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                if not listEnd.moved(scrolledScreen):
                     if listEnd.ended:
                         return
                     continue
                 self.questMenuStep += 1
-                yield screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                yield scrolledScreen
 
         def notchHeight(before, after):
             """How far one scroll notch moved the list: the offset that lines the two screens up."""
@@ -1632,20 +1602,48 @@ class QuestMixin:
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
         else:
-            i = 0
-            for _, contour in indexedContours:
+            screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
+            img = cv2.inRange(screenGray, 0, 50)
+            img = cv2.GaussianBlur(img, (5, 5), 0)
+            kernelSize = 10 if self.robloxWindow.isRetina else 7
+            kernel = np.ones((kernelSize, kernelSize), np.uint8)
+            img = cv2.dilate(img, kernel, iterations=1)
+
+            contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+            minArea = 4000*self.robloxWindow.multi
+            maxArea = 40000*self.robloxWindow.multi
+            maxHeight = 75*self.robloxWindow.multi
+
+            indexedContours = []
+            for contour in contours:
                 x, y, w, h = cv2.boundingRect(contour)
-                #check if contour meets size requirements
+                indexedContours.append((y, x, w, h))
+            indexedContours.sort(key=lambda item: item[0])
+
+            contourReadings = []
+            objectiveTextChunks = []
+            for y, x, w, h in indexedContours:
                 area = w*h
                 if area < minArea or area > maxArea or h > maxHeight:
-                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1) #draw a yellow bounding box
+                    contourReadings.append((x, y, w, h, None, None))
                     continue
-                textImg =  Image.fromarray(screen[y:y+h, x:x+w])
-                textChunk = []
-                for line in ocr.ocrRead(textImg):
-                    textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
-                completionText = ' '.join(textChunk)
-                textChunk = ''.join(textChunk)
+                textImg = Image.fromarray(screen[y:y+h, x:x+w])
+                textParts = [
+                    self.convertCyrillic(line[1][0].strip().lower())
+                    for line in ocr.ocrRead(textImg)
+                ]
+                completionText = ' '.join(textParts)
+                textChunk = ''.join(textParts)
+                if textChunk:
+                    objectiveTextChunks.append(textChunk)
+                contourReadings.append((x, y, w, h, completionText, textChunk))
+
+            i = 0
+            for x, y, w, h, completionText, textChunk in contourReadings:
+                if completionText is None:
+                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1)
+                    continue
                 if logDetection:
                     print(textChunk)
 

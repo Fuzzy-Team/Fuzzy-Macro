@@ -121,20 +121,18 @@ class EventDetectionMixin:
     def detectNight(self):
 
         def isNightSky(bgr):
-            y = 30*self.robloxWindow.multi
-            #crop the image to only the area above buff
-            bgr = bgr[0:y, 180*self.robloxWindow.multi:int(self.robloxWindow.mw * self.robloxWindow.multi)]
             rows, cols = bgr.shape[:2]
             if rows <= 15 or cols <= 15:
                 return False
-            black = np.all(bgr == 0, axis=2).astype(np.uint8)
-            sums = cv2.integral(black)
-            windows = sums[15:rows, 15:cols] - sums[:rows-15, 15:cols] - sums[15:rows, :cols-15] + sums[:rows-15, :cols-15]
-            return bool((windows == 225).any())
-        
+            # Match original integral-image bounds, which exclude the last row and column.
+            black = cv2.inRange(bgr[:rows - 1, :cols - 1], (0, 0, 0), (0, 0, 0))
+            kernel = np.ones((15, 15), np.uint8)
+            windows = cv2.erode(black, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            return bool(windows[:rows - 15, :cols - 15].any())
+
         #detect the color of the grass in fields
         #useful when gathering
-        def isGrassNight(bgr):       
+        def isGrassNight(bgr, dayOffset, nightOffset):
             dayColors = [
                 [(47, 117, 57), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))], #ground
                 [(46, 117, 58), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))], #dande
@@ -149,28 +147,53 @@ class EventDetectionMixin:
                 [(17, 71, 28), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))], #dande
             ]
 
-            bgr = bgr[0:bgr.shape[0]- (100*self.robloxWindow.multi)]
-            dayScreen = bgr[int(bgr.shape[0]*2/5):bgr.shape[0]]
+            dayScreen = bgr[dayOffset:]
+            nightScreen = bgr[nightOffset:]
             #detect day
             for color, kernel in dayColors:
                 if colorObjectPresent(dayScreen, color, variance=6, kernel=kernel):
                     return False
             #day not found, detect Night
-            nightScreen = bgr[int(bgr.shape[0]/2):bgr.shape[0]]
             for color, kernel in nightColors:
                 if colorObjectPresent(nightScreen, color, variance=6, kernel=kernel):
                     return True
-                
+
             return False
 
         def isNight():
-            screen = mssScreenshotNP(self.robloxWindow.mx,self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh)
-            bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-
+            win = self.robloxWindow
             if self.converting:
-                nightDetected = isNightSky(bgr)
+                skyW = int(win.mw - 180)
+                skyH = int(min(30, win.mh))
+                if skyW <= 0 or skyH <= 0:
+                    nightDetected = False
+                else:
+                    screen = mssScreenshotNP(win.mx + 180, win.my, skyW, skyH)
+                    # On mixed-scale displays the original pixel bounds need not lie in this logical crop.
+                    if screen.shape[:2] != (skyH * win.multi, skyW * win.multi):
+                        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
+                        screen = screen[:30 * win.multi, 180 * win.multi:int(win.mw * win.multi)]
+                    nightDetected = isNightSky(cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)) if screen.size else False
             else:
-                nightDetected = isGrassNight(bgr)
+                grassEnd = max(0, int(win.mh - 100))
+                grassStart = int(grassEnd * 2 / 5)
+                grassH = grassEnd - grassStart
+                if grassH <= 0 or win.mw <= 0:
+                    nightDetected = False
+                else:
+                    screen = mssScreenshotNP(win.mx, win.my + grassStart, win.mw, grassH)
+                    if screen.shape[:2] != (grassH * win.multi, win.mw * win.multi):
+                        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
+                        screen = screen[:screen.shape[0] - 100 * win.multi]
+                        grassStart = 0
+                    fullH = screen.shape[0] + grassStart * win.multi
+                    dayOffset = fullH * 2 // 5 - grassStart * win.multi
+                    nightOffset = fullH // 2 - grassStart * win.multi
+                    if screen.size:
+                        bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
+                        nightDetected = isGrassNight(bgr, dayOffset, nightOffset)
+                    else:
+                        nightDetected = False
 
             if nightDetected:
                 self.nightDetectStreaks += 1

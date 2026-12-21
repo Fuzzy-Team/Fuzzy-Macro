@@ -68,10 +68,11 @@ class HasteCompensationRevamped():
         bodyY, bodyX, shade, (surroundY, surroundX) = self.hasteFigure
 
         # the white time-left bar ends sharply at the bottom of the icon (rows 37-46 as the icon pops in)
-        white = np.zeros((strip.shape[0], strip.shape[1] + 1), np.int32)
-        np.cumsum(np.abs(strip - 240).max(axis=2) <= 2, axis=1, out=white[:, 1:])
+        barBand = strip[37:48]
+        white = np.zeros((barBand.shape[0], barBand.shape[1] + 1), np.int32)
+        np.cumsum(np.abs(barBand - 240).max(axis=2) <= 2, axis=1, out=white[:, 1:])
         share = (white[:, 36:] - white[:, 2:-34]) / 34
-        xs = np.nonzero((share[37:47] - share[38:48]).max(axis=0) >= 0.5)[0]
+        xs = np.nonzero((share[:-1] - share[1:]).max(axis=0) >= 0.5)[0]
         xs = xs[xs <= strip.shape[1] - 38]
         if not xs.size:
             return []
