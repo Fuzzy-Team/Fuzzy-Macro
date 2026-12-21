@@ -126,22 +126,8 @@ class CoreMLModel:
     def _pixelBuffer(self, image):
         import numpy as np
         import Quartz
-        # Prefer a BGRA/BGR numpy frame from the capture path; PIL is still accepted for callers
-        # that have not switched over.
-        if hasattr(image, "convert"):
-            bgr = np.asarray(image.convert("RGB"), dtype=np.uint8)[..., ::-1]
-            bgra = None
-        else:
-            arr = np.asarray(image)
-            if arr.ndim != 3 or arr.shape[2] not in (3, 4):
-                raise TypeError("Core ML pixel input must be a PIL image or HxWx3/4 numpy array")
-            if arr.shape[2] == 4:
-                bgra = np.ascontiguousarray(arr, dtype=np.uint8)
-                bgr = None
-            else:
-                bgr = np.ascontiguousarray(arr, dtype=np.uint8)
-                bgra = None
-        height, width = (bgra if bgra is not None else bgr).shape[:2]
+        bgr = np.asarray(image.convert("RGB"))[..., ::-1]
+        height, width = bgr.shape[:2]
         status, buffer = Quartz.CVPixelBufferCreate(None, width, height, Quartz.kCVPixelFormatType_32BGRA, None, None)
         if status != 0:
             raise RuntimeError(f"Could not create a {width}x{height} pixel buffer ({status})")
@@ -150,10 +136,7 @@ class CoreMLModel:
             rowBytes = Quartz.CVPixelBufferGetBytesPerRow(buffer)
             raw = Quartz.CVPixelBufferGetBaseAddress(buffer).as_buffer(rowBytes * height)
             pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, rowBytes)[:, :width * 4].reshape(height, width, 4)
-            if bgra is not None:
-                pixels[:] = bgra
-            else:
-                pixels[..., :3] = bgr
+            pixels[..., :3] = bgr
             pixels[..., 3] = 255
         finally:
             Quartz.CVPixelBufferUnlockBaseAddress(buffer, 0)

@@ -9,8 +9,6 @@ from modules.screen.screenshot import mssScreenshotNP
 from modules.screen import virtual_display
 
 _template_cache = None
-_resized_template_cache = {}
-_RESIZED_TEMPLATE_CACHE_MAX = 64
 
 
 def _load_templates():
@@ -48,19 +46,11 @@ def _resize_template(color, mask, scale):
     if scale == 1.0:
         return color, mask
 
-    key = (id(color), id(mask), float(scale))
-    cached = _resized_template_cache.get(key)
-    if cached is not None and cached[0] is color and cached[1] is mask:
-        return cached[2], cached[3]
-
     interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
     resized_color = cv2.resize(color, None, fx=scale, fy=scale, interpolation=interpolation)
     resized_mask = None
     if mask is not None:
         resized_mask = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-    if len(_resized_template_cache) >= _RESIZED_TEMPLATE_CACHE_MAX:
-        _resized_template_cache.clear()
-    _resized_template_cache[key] = (color, mask, resized_color, resized_mask)
     return resized_color, resized_mask
 
 def _template_pixel_diff(icon_crop_bgr, icon_template_bgr, icon_mask):
