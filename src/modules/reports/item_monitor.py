@@ -44,17 +44,14 @@ OCR_SERIES_MAX = 256
 # Padding around the banner crop keeps descenders (p, y) and closing parens intact
 # when Apple Vision falls back to fast mode.
 OCR_BANNER_PAD = 16
-# Tolerant near-blue mask for Retina OCR banner cropping: faded saved frames
-# (e.g. RUN2 0027/0029, diff 5-6) have zero pixels within +-2 of BANNER_RGB.
+# Tolerant near-blue mask for Retina OCR banner cropping: faded banners can
+# drift past the +-2 tolerance around BANNER_RGB.
 OCR_BANNER_TOLERANCE = 35
 OCR_BANNER_COL_GAP = 8
-# After a row has been absent past the new-popup threshold (15 s), a single
-# higher total counts as a brand-new popup rather than running-total growth
-# (e.g. RUN2 0025 -> 0033 Treat +1 -> +5 across an 18 s real-time gap).
+# Past this gap, a single higher total counts as a new pop-up instead of growth.
 OCR_NEW_POPUP_MS = 15000
-# Shorter window for suppressing a faded single-row equal reread right after its
-# crisp frame (e.g. RUN2 0026 -> 0027 BB +50 at dt=2.98 s) without hiding
-# distinct same-amount popups that arrive 5-15 s apart.
+# Suppresses a faded single-row equal reread shortly after its prior read
+# without hiding distinct same-amount popups past this window.
 OCR_EQUAL_REREAD_MS = 5000
 # Minimum bright-text pixel count (all RGB channels >= 160) required inside a
 # near-blue OCR crop so solid blue field/UI patches do not trigger Vision OCR.
@@ -402,12 +399,11 @@ class ItemMonitor:
         return haystack.crop((x1, y1, x2 + 1, y2 + 1))
 
     def _isolate_ocr_banner(self, haystack: Image.Image):
-        """Retina OCR crop: tolerant near-blue row/column bounds across all stacked rows.
+        """Retina OCR crop using tolerant near-blue bounds across all stacked rows.
 
-        Uses OCR_BANNER_TOLERANCE instead of the exact +-2 mask so faded banners
-        (e.g. RUN2 0027/0029) are still cropped, and keeps all wide near-blue rows
-        (no groups[-1] anchor or max-gap cutoff) so yellow dividers, overlapping
-        mid-slide bars, and bottom slivers never drop stacked rows or return None.
+        Uses OCR_BANNER_TOLERANCE so faded banners are still cropped, and spans
+        from the first to last wide near-blue row so gaps between stacked bars
+        do not drop earlier rows.
         """
         arr = np.asarray(haystack, dtype=np.uint8)
         rgb = arr[..., :3].astype(np.int16)
@@ -423,8 +419,7 @@ class ItemMonitor:
             return None
         band = near[min_row:max_row + 1]
         # Threshold columns by actual near-blue row count (not full span) so a
-        # large gap (e.g. RUN2 0019 yellow banner) or small top sliver never
-        # truncates or drops a full 41 px bar across white text columns.
+        # gap between stacked bars or a small top sliver does not drop columns.
         cols = np.where(band.sum(axis=0) >= max(8, len(rows) // 4))[0]
         if len(cols) == 0:
             return None
@@ -540,8 +535,8 @@ class ItemMonitor:
         sorted tuples of the visible amounts, so position and sliding do not matter.
         Extra visible rows (including stacked same-name same-amount rows) count in
         full. A single row whose total grows counts only the increase, so a running
-        pop-up counts its final value once. A lower single row seen inside the short
-        window is ignored and keeps the mark so an OCR misread cannot count twice.
+        pop-up counts its final value once. A lower single row is ignored and
+        keeps the mark so an OCR misread cannot count twice.
         """
         if amounts == prev:
             return 0, True, high
@@ -594,12 +589,10 @@ class ItemMonitor:
             last_seen = now
             missed = ()
         elif (now - last_seen >= OCR_ABSENT_MS and not continuous) or now - last_seen >= OCR_NEW_POPUP_MS:
-            # A row gone for at least the threshold and now back counts again;
-            # past OCR_NEW_POPUP_MS it resets even after an empty/Honey-only retry.
-            # Inside OCR_NEW_POPUP_MS, a single higher total is growth only.
-            # Inside the shorter OCR_EQUAL_REREAD_MS window, a single equal total
-            # is a faded reread (e.g. RUN2 0026 -> 0027 BB +50 at dt=2.98 s) and
-            # adds 0 without refreshing last_seen so repeats cannot lock out.
+            # Reset past OCR_ABSENT_MS (or OCR_NEW_POPUP_MS even during a retry).
+            # Within OCR_NEW_POPUP_MS, a single higher total is growth only.
+            # Within OCR_EQUAL_REREAD_MS, a single equal total is treated as a
+            # faded reread; skip refreshing last_seen so repeats cannot lock out.
             gap_ms = now - last_seen
             keep_last_seen = False
             if len(amounts) == 1 and amounts[0] > high and gap_ms < OCR_NEW_POPUP_MS:
