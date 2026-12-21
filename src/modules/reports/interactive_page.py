@@ -251,7 +251,7 @@ const pct = (n) => Math.round(n) + "%";
 
 const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[location.hash] || "hourly";
 let DATA = null, kind = kindFromHash();
-let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "";
+let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "", dataVersion = 0;
 const viewId = { hourly: "live", session: "live" };
 let hidden = new Set();
 try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
@@ -368,15 +368,17 @@ function runs(t0, step, arr, X, Y, stepped, v0, v1) {
   flush();
   return out;
 }
-function drawChart(ch) {
-  const r = rep(), th = C();
-  const ents = ch.type[0] !== "o" ? [] : ch.slot ? sideEntries().filter((e) => e.slot === ch.slot) : pickedEntries();
-  const [g, w, h] = prep(ch.canvas);
+function drawChartBase(ch, r, th, ents, sideAll, w, h, dpr, W, H, v0, v1, key) {
+  const base = ch.baseCanvas || (ch.baseCanvas = document.createElement("canvas"));
+  if (base.width !== W || base.height !== H) { base.width = W; base.height = H; }
+  const g = base.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
   const big = ch.type !== "buff";
   const L = big ? 54 : 2, R = big ? 10 : 2, T = big ? 10 : 4, B = big ? 24 : 2;
-  const pw = w - L - R, ph = h - T - B, [v0, v1] = view(ch);
+  const pw = w - L - R, ph = h - T - B;
   const X = (t) => L + (t - v0) / (v1 - v0) * pw;
-  ch.geo = { L, R, pw, v0, v1 };
   g.font = "11px system-ui, sans-serif";
   g.fillStyle = th.dim; g.strokeStyle = th.grid; g.lineWidth = 1;
 
@@ -391,7 +393,7 @@ function drawChart(ch) {
     ticks = [0, .25, .5, .75, 1].map((f) => [f * yMax, fmt(f * yMax)]);
   };
   if (ch.type === "honey") honeySets([{ h: r.honey, color: th.honey }]);
-  else if (ch.type === "ohoney") honeySets(ch.slot ? sideEntries().map((e) => ({ h: e.honey, color: e.color, skip: e.slot !== ch.slot })) : ents.map((e) => ({ h: e.honey, color: e.color })));
+  else if (ch.type === "ohoney") honeySets(ch.slot ? sideAll.map((e) => ({ h: e.honey, color: e.color, skip: e.slot !== ch.slot })) : ents.map((e) => ({ h: e.honey, color: e.color })));
   else if (ch.type === "bp") {
     yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
     sets = [{ t0: r.backpack.t0, step: r.backpack.step, arr: r.backpack.values, color: "grad", stepped: false }];
@@ -438,6 +440,47 @@ function drawChart(ch) {
       area(g, run, Y(0), color, ch.type[0] === "o" && !ch.slot ? .1 : ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
     }
   }
+  g.restore();
+  ch.geo = { L, R, pw, v0, v1 };
+  ch.overlay = { T, ph, yMax, big, sets, any };
+  ch.baseKey = key;
+  ch.baseRow = ch.row;
+  if (kind === "compare") ch.baseHistory = cmp.list;
+}
+function chartBaseKey(ch, th, w, h, dpr) {
+  // Check even on hover: a history response or a zoom can land before the queued frame.
+  const parts = [dataVersion, kind, viewId[kind], zoom, w, h, dpr, DATA.timeFormat, th.grid, th.dim, th.honey];
+  if (kind === "compare") {
+    parts.push(cmp.mode, cmp.scope, cmp.buff, ch.slot ? cmp.side : cmp.picks[cmp.scope]);
+  }
+  return JSON.stringify(parts);
+}
+function drawChart(ch) {
+  const c = ch.canvas, dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (W <= 0 || H <= 0) return;
+  const th = C(), key = chartBaseKey(ch, th, w, h, dpr);
+  if (ch.baseKey !== key || ch.baseRow !== ch.row || (kind === "compare" && ch.baseHistory !== cmp.list)) {
+    const sideAll = ch.slot ? sideEntries() : [];
+    const ents = kind !== "compare" ? [] : ch.slot ? sideAll.filter((e) => e.slot === ch.slot) : pickedEntries();
+    const [v0, v1] = view(ch);
+    drawChartBase(ch, rep(), th, ents, sideAll, w, h, dpr, W, H, v0, v1, key);
+  }
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext("2d");
+  // Blit the cached chart layer so hover/drag redraws never rebuild series geometry.
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.drawImage(ch.baseCanvas, 0, 0);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const geo = ch.geo, ov = ch.overlay;
+  if (!geo || !ov) return;
+  const { L, pw, v0, v1 } = geo;
+  const { T, ph, yMax, big, sets } = ov;
+  const X = (t) => L + (t - v0) / (v1 - v0) * pw;
+  const Y = (v) => T + ph - Math.min(1, Math.max(0, v / yMax)) * ph;
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
   if (drag) {
     const a = X(Math.min(drag.a, drag.b)), b = X(Math.max(drag.a, drag.b));
     g.fillStyle = th.accent; g.globalAlpha = .25; g.fillRect(a, T, b - a, ph); g.globalAlpha = 1;
@@ -453,7 +496,10 @@ function drawChart(ch) {
     }
   }
   g.restore();
-  if (!any && big) { g.fillStyle = th.dim; g.textAlign = "center"; g.fillText("Waiting for data…", L + pw / 2, T + ph / 2); }
+  if (!ov.any && big) {
+    g.font = "11px system-ui, sans-serif"; g.fillStyle = th.dim; g.textAlign = "center";
+    g.fillText("Waiting for data…", L + pw / 2, T + ph / 2);
+  }
 }
 function drawDonut() {
   const r = rep(), th = C(), s = r.split;
@@ -468,17 +514,21 @@ function drawDonut() {
     a += sweep;
   }
 }
-let queued = false;
-function draw() {
+let queued = false, pendingFull = false;
+function draw(overlayOnly) {
+  const only = overlayOnly === true;
+  if (!only) pendingFull = true;
   if (queued || !DATA) return;
   queued = true;
   requestAnimationFrame(() => {
+    const onlyOverlay = !pendingFull;
     queued = false;
+    pendingFull = false;
     if (!DATA) return;
     if (kind === "compare") { ocharts.filter((c) => !!c.slot === (cmp.mode === "side")).forEach(drawChart); updateReadouts(); return; }
     if (!rep()) return;
     for (const ch of charts) if (!ch.card || !ch.card.hidden) drawChart(ch);
-    drawDonut();
+    if (!onlyOverlay) drawDonut();
     updateReadouts();
   });
 }
@@ -600,13 +650,13 @@ function refresh() {
   if (!DATA) return;
   const comparing = kind === "compare";
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
+  renderPick();
   const r = rep();
   $("#compare").hidden = !comparing;
   $("#empty").hidden = comparing || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
   $("#export").hidden = comparing || !r;
-  renderPick();
   if (comparing) { renderCompare(); draw(); return; }
   if (!r) return;
   renderStatic(); buildBuffs(); refreshSubs();
@@ -631,7 +681,7 @@ async function load() {
   try {
     const res = await fetch("report/data", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
-    DATA = await res.json(); fetchedAt = Date.now(); failed = false;
+    DATA = await res.json(); dataVersion++; fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
     loadHistory();
   } catch (e) { failed = true; }
@@ -723,7 +773,17 @@ async function loadHistory() {
     if (!res.ok) throw new Error(res.status);
     cmp.list = await res.json();
     cmp.loaded = true;
-    if (kind === "compare") renderCompare(); else renderPick();
+    if (kind === "compare") {
+      renderCompare();
+    } else {
+      const previous = viewId[kind];
+      renderPick();
+      if (previous !== viewId[kind]) {
+        // Refresh can remove the canvas holding pointer capture before pointerup.
+        drag = null; document.body.classList.remove("dragging");
+        zoom = null; hover = null; refresh();
+      }
+    }
   } catch (e) { /* the list stays as it was */ }
 }
 function fetchEntry(id) {
@@ -731,7 +791,7 @@ function fetchEntry(id) {
   if (cmp.pending[id]) return cmp.pending[id];
   return (cmp.pending[id] = fetch("report/history/" + id, { cache: "no-store" })
     .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
-    .then((entry) => (cmp.cache[id] = entry))
+    .then((entry) => { dataVersion++; return (cmp.cache[id] = entry); })
     .catch(() => { cmp.bad[id] = true; return null; })
     .finally(() => { delete cmp.pending[id]; }));
 }
@@ -874,9 +934,9 @@ function track(canvas) {
     pointer = { x: e.clientX, y: e.clientY };
     hover = timeAt(ch, e.clientX);
     if (drag) drag.b = hover;
-    draw();
+    draw(true);
   });
-  canvas.addEventListener("pointerleave", () => { if (!drag) { hover = null; draw(); } });
+  canvas.addEventListener("pointerleave", () => { if (!drag) { hover = null; draw(true); } });
   canvas.addEventListener("pointerdown", (e) => {
     const ch = find();
     if (!ch || !ch.geo || e.button !== 0 || e.pointerType === "touch") return;
@@ -890,7 +950,7 @@ function track(canvas) {
     const moved = Math.abs(e.clientX - drag.x) > 8, a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b);
     drag = null; document.body.classList.remove("dragging");
     if (moved && e.type !== "pointercancel") setZoom([a, Math.max(b, a + 30)]);
-    else draw();
+    else draw(true);
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
@@ -902,8 +962,8 @@ function track(canvas) {
       const base = hover === null ? (v0 + v1) / 2 : hover;
       hover = Math.min(v1, Math.max(v0, base + (e.key === "ArrowRight" ? step : -step)));
       const rect = canvas.getBoundingClientRect(); pointer = { x: rect.left + rect.width / 2, y: rect.top };
-      draw();
-    } else if (e.key === "Escape") { hover = null; draw(); }
+      draw(true);
+    } else if (e.key === "Escape") { hover = null; draw(true); }
   });
 }
 function setZoom(z) {

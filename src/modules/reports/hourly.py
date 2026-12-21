@@ -85,8 +85,15 @@ def enabledFieldPatterns(setdat):
 def saveReportCanvas(canvas, path):
     w, h = canvas.size
     # Flatten to RGB so Discord/webhooks never composite leftover alpha.
-    canvas = canvas.convert("RGB").resize((int(w*1.2), int(h*1.2)))
-    canvas.save(path)
+    rgb = canvas.convert("RGB")
+    try:
+        resized = rgb.resize((int(w*1.2), int(h*1.2)))
+    finally:
+        rgb.close()
+    try:
+        resized.save(path)
+    finally:
+        resized.close()
 
 
 class HourlyReport():
@@ -426,6 +433,7 @@ class HourlyReport():
         card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
         # the Custom theme keeps its name while its colours change, so compare the colours too
         if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
+            self.hourlyReportDrawer.releaseCanvas()
             self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
@@ -438,7 +446,11 @@ class HourlyReport():
                                                           configuredUptimeBuffs=uptime_buffs,
                                                           configuredHourlyBuffs=hourly_buffs,
                                                           sessionStats=sessionStats)
-        saveReportCanvas(canvas, "hourlyReport.png")
+        try:
+            saveReportCanvas(canvas, "hourlyReport.png")
+        finally:
+            canvas = None
+            self.hourlyReportDrawer.releaseCanvas()
 
         # generate embed text fields (stored as attribute for caller to use)
         if send_embed_text:
@@ -533,41 +545,62 @@ class HourlyReport():
         self.saveHourlyReportData()
     
     def saveHourlyReportData(self):
-        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         with self._saveLock:
+            started = time.time()
+            # A stat bump during fsync must stay dirty for the next checkpoint.
             self._dirty = False
-            self._lastSave = time.time()
-            # dumps snapshots the stats in one pass; no separate deep copy needed
-            data = pickle.dumps({
-                "hourlyReportStats": self.hourlyReportStats,
-                "sessionReportStats": self.sessionReportStats,
-                "vicLastSession": self.vicLastSession,
-                "vicCompletedTotals": self.vicCompletedTotals,
-                "uptimeBuffsValues": self.uptimeBuffsValues,
-                "buffGatherIntervals": self.buffGatherIntervals,
-                "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
-                "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
-                "sessionUptimeStride": self.sessionUptimeStride,
-                "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
-                "latestBuffQuantity": self.latestBuffQuantity,
-                "latestBuffKeys": self.latestBuffKeys,
-                "latestNectarQuantity": self.latestNectarQuantity,
-                "itemMonitorSnapshot": self.itemMonitorSnapshot,
-            })
-            tmpPath = None
             try:
-                with tempfile.NamedTemporaryFile("wb", dir=os.path.dirname(path), prefix="hourly-report-", suffix=".tmp", delete=False) as f:
-                    tmpPath = f.name
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmpPath, path)
-            finally:
-                if tmpPath and os.path.exists(tmpPath):
-                    os.unlink(tmpPath)
-    
+                self._writeHourlySnapshot()
+            except BaseException:
+                self._dirty = True
+                raise
+            self._lastSave = started
+
+    def _writeHourlySnapshot(self):
+        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+        # dumps snapshots the stats in one pass; no separate deep copy needed
+        data = pickle.dumps({
+            "hourlyReportStats": self.hourlyReportStats,
+            "sessionReportStats": self.sessionReportStats,
+            "vicLastSession": self.vicLastSession,
+            "vicCompletedTotals": self.vicCompletedTotals,
+            "uptimeBuffsValues": self.uptimeBuffsValues,
+            "buffGatherIntervals": self.buffGatherIntervals,
+            "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
+            "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
+            "sessionUptimeStride": self.sessionUptimeStride,
+            "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
+            "latestBuffQuantity": self.latestBuffQuantity,
+            "latestBuffKeys": self.latestBuffKeys,
+            "latestNectarQuantity": self.latestNectarQuantity,
+            "itemMonitorSnapshot": self.itemMonitorSnapshot,
+        })
+        # The interactive report uses mtime for session duration, even for identical snapshots.
+        directory = os.path.dirname(path)
+        options = dict(dir=directory, prefix="hourly-report-", suffix=".tmp", delete=False)
+        try:
+            tmp = tempfile.NamedTemporaryFile("wb", **options)
+        except FileNotFoundError:
+            os.makedirs(directory, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile("wb", **options)
+        try:
+            with tmp:
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        except BaseException:
+            try:
+                os.unlink(tmp.name)
+            except FileNotFoundError:
+                pass
+            raise
+
     def loadHourlyReportData(self, quarantine=True):
+        with self._saveLock:
+            self._loadHourlyReportData(quarantine)
+
+    def _loadHourlyReportData(self, quarantine):
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -582,15 +615,16 @@ class HourlyReport():
             self.vicLastSession = data.get("vicLastSession", {})
             self.vicCompletedTotals = data.get("vicCompletedTotals", {})
             self.hourlyReportStats = data["hourlyReportStats"]
-            self.sessionReportStats = data.get("sessionReportStats", self._defaultSessionReportStats())
+            self.sessionReportStats = data["sessionReportStats"] if "sessionReportStats" in data else self._defaultSessionReportStats()
             # Backfill stats added after older saves were written.
-            defaults = self._defaultSessionReportStats()
-            for key, value in defaults.items():
-                self.hourlyReportStats.setdefault(key, copy.deepcopy(value))
-                self.sessionReportStats.setdefault(key, copy.deepcopy(value))
-            self.uptimeBuffsValues = data.get("uptimeBuffsValues", self._defaultHourlyUptimeBuffs())
-            self.buffGatherIntervals = data.get("buffGatherIntervals", [0]*600)
-            self.sessionUptimeBuffsValues = data.get("sessionUptimeBuffsValues", self._defaultSessionUptimeBuffs())
+            for key, value in self._defaultSessionReportStats().items():
+                if key not in self.hourlyReportStats:
+                    self.hourlyReportStats[key] = copy.deepcopy(value)
+                if key not in self.sessionReportStats:
+                    self.sessionReportStats[key] = copy.deepcopy(value)
+            self.uptimeBuffsValues = data["uptimeBuffsValues"] if "uptimeBuffsValues" in data else self._defaultHourlyUptimeBuffs()
+            self.buffGatherIntervals = data["buffGatherIntervals"] if "buffGatherIntervals" in data else [0]*600
+            self.sessionUptimeBuffsValues = data["sessionUptimeBuffsValues"] if "sessionUptimeBuffsValues" in data else self._defaultSessionUptimeBuffs()
             self.sessionBuffGatherIntervals = data.get("sessionBuffGatherIntervals", [])
             self.sessionUptimeStride = data.get("sessionUptimeStride", 1)
             self.sessionUptimeSampleCount = data.get("sessionUptimeSampleCount", len(self.sessionBuffGatherIntervals))
