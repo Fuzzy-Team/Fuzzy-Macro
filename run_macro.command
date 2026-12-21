@@ -7,17 +7,33 @@ VENV_PATH="$HOME/$VENV_NAME"
 # Python child processes left behind by a macro that died. On macOS the venv's python
 # re-launches as the framework Python, so the process shows up as ".../Python main.py"
 # rather than under the venv path. A Fuzzy process is a Python main.py or
-# multiprocessing child running in a folder next to a run_macro.command, which leaves
+# multiprocessing child running in the src folder next to a run_macro.command, which leaves
 # other Python apps alone.
 stop_fuzzy_macro() {
     fuzzy_pids=""
-    for pid in $(pgrep -f "[Pp]ython[0-9.]* (main\.py|-c from multiprocessing)" 2>/dev/null); do
-        cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
-        if [ -n "$cwd" ] && [ -f "$cwd/../run_macro.command" ]; then
-            fuzzy_pids="$fuzzy_pids $pid"
-        fi
-    done
-    fuzzy_pids=$(echo $fuzzy_pids)
+    candidate_pids=$(pgrep -f '(^|/)[Pp]ython[0-9.]* (main\.py([[:space:]]|$)|-c from multiprocessing\.)' 2>/dev/null | paste -sd, -)
+    if [ -n "$candidate_pids" ]; then
+        current_pid=""
+        while IFS= read -r line; do
+            case "$line" in
+                p*)
+                    current_pid="${line#p}"
+                    case "$current_pid" in ''|0|*[!0-9]*) current_pid="" ;; esac
+                    ;;
+                n*)
+                    cwd="${line#n}"
+                    if [ -n "$current_pid" ] && [ "${cwd##*/}" = src ] && [ -f "$cwd/../run_macro.command" ]; then
+                        case ",$candidate_pids," in
+                            *",$current_pid,"*) fuzzy_pids="${fuzzy_pids:+$fuzzy_pids }$current_pid" ;;
+                        esac
+                    fi
+                    current_pid=""
+                    ;;
+            esac
+        done <<EOF
+$(lsof -a -p "$candidate_pids" -d cwd -Fpn 2>/dev/null)
+EOF
+    fi
     if [ -z "$fuzzy_pids" ]; then
         return
     fi
@@ -26,15 +42,18 @@ stop_fuzzy_macro() {
     kill $fuzzy_pids 2>/dev/null || true
 
     # The app stops the macro and releases held keys before it exits, so give it time.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+    attempt=0
+    while [ "$attempt" -lt 100 ]; do
         still_running=""
         for pid in $fuzzy_pids; do
             if kill -0 "$pid" 2>/dev/null; then
                 still_running=1
+                break
             fi
         done
         [ -z "$still_running" ] && break
-        sleep 1
+        sleep 0.1
+        attempt=$((attempt + 1))
     done
 
     # Fall back to SIGKILL only if a stale process did not exit cleanly.

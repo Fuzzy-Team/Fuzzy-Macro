@@ -107,15 +107,24 @@ fi
 # Only use a framework build of Python (python.org's, which the .pkg below installs, or
 # Homebrew's). A python3.x found on PATH can be a pyenv shim, which is not a framework build,
 # and a venv built from that is slow and has no Python Dock icon.
-brew_prefix="$(brew --prefix 2>/dev/null)"
+# Set PYTHON_CMD in this shell: command substitution loses the cached brew prefix.
+brew_prefix_checked=""
+brew_prefix=""
 framework_python() {
-	local framework="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
-	local brew="$brew_prefix/opt/python@$1/bin/python$1"
-	if [ ! -x "$framework" ] && [ -n "$brew_prefix" ] && [ -x "$brew" ]; then
-		echo "$brew"
-	else
-		echo "$framework"
+	PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/$1/bin/python$1"
+	if [ -x "$PYTHON_CMD" ] && "$PYTHON_CMD" --version >/dev/null 2>&1; then
+		return 0
 	fi
+	if [ -z "$brew_prefix_checked" ]; then
+		brew_prefix_checked=1
+		brew_prefix="$(brew --prefix 2>/dev/null || true)"
+	fi
+	local brew="$brew_prefix/opt/python@$1/bin/python$1"
+	if [ -n "$brew_prefix" ] && [ -x "$brew" ] && "$brew" --version >/dev/null 2>&1; then
+		PYTHON_CMD="$brew"
+		return 0
+	fi
+	PYTHON_CMD=""
 }
 
 constraints=$'numpy<2'
@@ -131,7 +140,8 @@ if [ "$chip" = 'arm64' ]; then
 			3.9|3.10|3.11|3.12) ;;
 			*) continue ;;
 		esac
-		if [ -x "$(framework_python "$ver")" ]; then
+		framework_python "$ver"
+		if [ -n "$PYTHON_CMD" ]; then
 			python_ver="$ver"
 			break
 		fi
@@ -158,11 +168,11 @@ elif [ "$chip" = 'i386' ]; then
 fi
 
 if [ -z "$venv_ready" ]; then
-	PYTHON_CMD="$(framework_python "$python_ver")"
+	if [ "$chip" != 'arm64' ]; then
+		framework_python "$python_ver"
+	fi
 
-	filename=$(echo "${python_link}" | sed -e 's/\/.*\///g')
-
-	if "$PYTHON_CMD" --version; then
+	if [ -n "$PYTHON_CMD" ]; then
 		printf "\033[1;32mPython is already installed\033[0m\n"
 			if [ "$chip" = "arm64" ]; then
 				# Resolve the real python executable (pyenv shims may point to a shim script)
@@ -185,7 +195,9 @@ if [ -z "$venv_ready" ]; then
 			fi
 	else
 		printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
-		curl -O "https:/${python_link}" && open "${filename}"
+		PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/$python_ver/bin/python$python_ver"
+		filename=${python_link##*/}
+		curl -fO "https:/${python_link}" && open "${filename}" || exit 1
 		# Wait until python installation has finished.
 		until "$PYTHON_CMD" --version &> /dev/null; do
 		  sleep 5;
@@ -205,7 +217,6 @@ if [ -z "$venv_ready" ]; then
 
 	printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
 	"$PYTHON_CMD" -m ensurepip
-	"$PYTHON_CMD" -m pip cache purge
 	upgrade_pip_tools
 
 	printf "\033[1;35mInstalling SSL certificates for Python\033[0m\n"
