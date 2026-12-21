@@ -161,18 +161,16 @@ class fieldDriftCompensation():
             return False
 
     def _preprocess_sprinkler_image(self, imgSRC):
-        resized = cv2.resize(
-            imgSRC,
-            (self._sprinkler_input_size, self._sprinkler_input_size),
-            interpolation=cv2.INTER_LINEAR,
-        )
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        size = (self._sprinkler_input_size, self._sprinkler_input_size)
+        resized = cv2.resize(imgSRC, size, interpolation=cv2.INTER_LINEAR)
         if self._sprinkler_input_is_image:
-            return Image.fromarray(rgb)
-        dtype = np.float16 if self._sprinkler_use_float16 else np.float32
-        normalized = rgb.astype(dtype) / 255.0
-        chw = np.transpose(normalized, (2, 0, 1))
-        return np.expand_dims(chw, axis=0)
+            # CoreMLModel accepts BGR/BGRA numpy directly.
+            if resized.ndim == 3 and resized.shape[2] == 4:
+                return np.ascontiguousarray(resized)
+            return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
+        if resized.ndim == 3 and resized.shape[2] == 4:
+            resized = cv2.cvtColor(resized, cv2.COLOR_BGRA2BGR)
+        return cv2.dnn.blobFromImage(resized, scalefactor=1 / 255.0, swapRB=True)
 
     def _postprocess_sprinkler_output(self, output):
         outputs = np.squeeze(output[0])
