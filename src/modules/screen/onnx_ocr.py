@@ -102,20 +102,19 @@ def _wordBoxes(textmap, linkmap):
         size = stats[k, cv2.CC_STAT_AREA]
         if size < 10:
             continue
+        if np.max(textmap[labels == k]) < TEXT_THRESHOLD:
+            continue
+        segmap = np.zeros(textmap.shape, dtype=np.uint8)
+        segmap[labels == k] = 255
+        segmap[np.logical_and(linkScore == 1, textScore == 0)] = 0
         x, y = stats[k, cv2.CC_STAT_LEFT], stats[k, cv2.CC_STAT_TOP]
         w, h = stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT]
-        if np.max(textmap[y:y + h, x:x + w][labels[y:y + h, x:x + w] == k]) < TEXT_THRESHOLD:
-            continue
         niter = int(math.sqrt(size * min(w, h) / (w * h)) * 2)
         sx, ex, sy, ey = max(0, x - niter), min(mapW, x + w + niter + 1), max(0, y - niter), min(mapH, y + h + niter + 1)
-        segmap = np.zeros((ey - sy, ex - sx), dtype=np.uint8)
-        segmap[labels[sy:ey, sx:ex] == k] = 255
-        segmap[np.logical_and(linkScore[sy:ey, sx:ex] == 1, textScore[sy:ey, sx:ex] == 0)] = 0
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1 + niter, 1 + niter))
-        segmap = cv2.dilate(segmap, kernel)
+        segmap[sy:ey, sx:ex] = cv2.dilate(segmap[sy:ey, sx:ex], kernel)
 
-        ys, xs = np.where(segmap != 0)
-        points = np.column_stack((xs + sx, ys + sy)).reshape(-1, 2)
+        points = np.roll(np.array(np.where(segmap != 0)), 1, axis=0).transpose().reshape(-1, 2)
         box = cv2.boxPoints(cv2.minAreaRect(points))
         # a nearly square box can come out as a diamond, so use the axis-aligned bounds instead
         w, h = np.linalg.norm(box[0] - box[1]), np.linalg.norm(box[1] - box[2])
