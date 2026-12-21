@@ -70,7 +70,9 @@ def mssScreenshotNP(x,y,w,h, save = False):
             if screen is not None:
                 return screen
         with mss.mss() as sct:
+            # The screen part to capture
             monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
+            # Grab the data and convert to opencv img
             sct_img = sct.grab(monitor)
             if virtual_display.active() and sct_img.size != (int(w), int(h)):
                 raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
@@ -98,7 +100,9 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
                 if save: img.save(filename if filename else f"screen-{time.time()}.png")
                 return img
         with mss.mss() as sct:
+            # The screen part to capture
             monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
+            # Grab the data and convert to pillow img
             sct_img = sct.grab(monitor)
             if virtual_display.active() and sct_img.size != (int(w), int(h)):
                 raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")

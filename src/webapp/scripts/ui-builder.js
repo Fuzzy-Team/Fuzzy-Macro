@@ -45,7 +45,7 @@ const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
         name: "button",
         triggerFunction: "func()",
         text: "reset" //button text
-        length: 10, //in rem units, width is auto when omitted
+        length: 10, //button width in rem
     }
     color: (#RRGGBB hex textbox plus a picker, for the Custom theme)
     type: {

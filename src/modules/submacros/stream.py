@@ -294,6 +294,7 @@ class cloudflaredStream:
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
 
+        #enable garbage collection
         gc.enable()
         gc.set_threshold(700, 10, 5)
 
@@ -499,17 +500,19 @@ class cloudflaredStream:
                 self.frame_count += 1
                 frames_since_gc += 1
                 
-                #update FPS for /fps (and adaptive quality) from this viewer's own frame history
+                #update FPS for /stats from this viewer's own frame history
                 self.update_fps(fps_history)
                 
                 #apply quality changes to this frame
                 encode_param[1] = int(self.jpeg_quality)
                 
+                #encode frame
                 ret, buffer = cv2.imencode('.jpg', frame, encode_param)
                 
                 if not ret:
                     continue
                 
+                #yield frame
                 frame_data = buffer.tobytes()
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_data + b'\r\n')
@@ -518,12 +521,14 @@ class cloudflaredStream:
                 buffer = None
                 frame_data = None
                 
+                #garbage collection
                 if frames_since_gc >= 180:
                     gc.collect()
                     frames_since_gc = 0
                 
             except Exception as e:
                 print(f"Frame processing error: {e}")
+                # Force cleanup
                 gc.collect()
                 time.sleep(0.1)
             

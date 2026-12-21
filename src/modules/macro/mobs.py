@@ -62,7 +62,7 @@ class MobMixin:
         if self.setdat.get("macro_mode", "normal") == "vic" or not self._getRejoinServerLinks(True):
             self.mondoHopped = False
             return False
-        # Keep the hop state on a failed return, so the main loop retries it (src/modules/macro_loop.py:522-523).
+        # Keep the hop state on a failed return so runTask() in macro_loop.py can retry mondoHopReturn().
         if not self.rejoin(rejoinMsg="Mondo hop: over, going back to the private server", allowPublicFallback=False):
             return False
         self.mondoHopped = False
