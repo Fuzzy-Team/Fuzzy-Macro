@@ -9,7 +9,7 @@ from modules.controls.sleep import pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot
 from modules.macro.events import BUFF_BAND_HEIGHT
-from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS
+from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
 # The 70px field icons are about 38px on the buff bar. In a real buff bar the Pine Tree tile scored 0.03 against its icon, the other two icons scored 0.12 or more.
@@ -121,6 +121,9 @@ class ReportMixin:
                         except Exception:
                             self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
 
+                    from modules.reports.interactive import archiveHour
+                    archiveHour(self.hourlyReport, self.setdat)
+
                     #add to history
                     try:
                         history = settingsManager.loadUserLiteral("hourly_report_history.txt")
@@ -179,7 +182,8 @@ class ReportMixin:
 
             if self.status.value != "rejoining" and not currSec%6 and currSec != self.prevSec:
                 i = (60*currMin + currSec)//6
-                screen = cv2.cvtColor(self.buffDetector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
+                rawScreen = self.buffDetector.screenshotBuffArea()
+                screen = cv2.cvtColor(rawScreen, cv2.COLOR_BGRA2BGR)
                 height, width = screen.shape[:2]
                 uptimeBuffsColors = self.hourlyReport.uptimeBuffsColors
                 uptimeBuffsColorVariations = getattr(self.hourlyReport, "uptimeBuffsColorVariations", {})
@@ -205,7 +209,15 @@ class ReportMixin:
                     if any(bearBuffRes):
                         sampleValues["bear"] = 1
 
-                for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear"}]:
+                # Their colours also match the hive and the field, so these are found by their icons.
+                iconBuffs = {key: ["top", True, True] for key in ICON_UPTIME_BUFFS if key in selectedUptimeRows}
+                if iconBuffs:
+                    for j, value in zip(iconBuffs, self.buffDetector.getBuffsWithImage(iconBuffs, screen=rawScreen)):
+                        value = parseOcrBuffValue(value, default=0)
+                        if value:
+                            sampleValues[j] = min(BUFF_RENDER_CONFIG[j][1], value)
+
+                for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS}]:
                     res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
                     if res:
                         chartType = BUFF_RENDER_CONFIG.get(j, ("binary",))[0]

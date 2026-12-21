@@ -60,6 +60,12 @@ pushd "%PROJECT_ROOT%src"
 if errorlevel 1 echo Could not download the text models. The macro will try again the first time it reads text.
 popd
 
+:: Install the tunnel binary alongside Python so no separate install is needed.
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($env:VENV_PATH + '\Scripts\cloudflared.exe.download'); Move-Item -Force ($env:VENV_PATH + '\Scripts\cloudflared.exe.download') ($env:VENV_PATH + '\Scripts\cloudflared.exe') } catch { Write-Error $_; exit 1 }"
+if errorlevel 1 goto :failed
+"%VENV_PATH%\Scripts\cloudflared.exe" --version
+if errorlevel 1 goto :failed
+
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 call "%PROJECT_ROOT%run_macro.bat"

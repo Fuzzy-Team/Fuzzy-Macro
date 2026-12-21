@@ -11,6 +11,7 @@ import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
+import modules.screen.mini_window as mini_window
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -24,12 +25,14 @@ from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 from modules.submacros.mutationRoller import MutationRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
+from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
 from modules.submacros import tadAltSync
 
-# eel parses every matching file for eel.expose() at launch. Only these two scripts expose
+# eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -549,7 +552,14 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
+    def _buff_conditions_met(self, conditions):
+        if self._buff_detector is None:
+            self._buff_detector = BuffDetector(RobloxWindowBounds())
+        self._buff_detector.robloxWindow.setRobloxWindowBounds(setYOffset=False)
+        return self._buff_detector.buffConditionsMet(conditions)
+
     def _run(self):
+        self._buff_detector = None
         try:
             while not self._stop_event.is_set():
                 if self._paused_at is not None:
@@ -560,6 +570,7 @@ class HotbarBuffRunner:
                 timings = self._load_timings()
                 used_slot = None
                 enabled_count = 0
+                waiting_for_buffs = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
@@ -573,9 +584,15 @@ class HotbarBuffRunner:
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
                         continue
+                    conditions = normalizeHotbarBuffConditions(settings.get(f"hotbar_buff_tool_slot{slot}_buff_conditions"))
+                    if conditions and not self._buff_conditions_met(conditions):
+                        waiting_for_buffs.append(slot)
+                        continue
+                    if self._stop_event.is_set() or self._paused_at is not None:
+                        break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
                     for _ in range(2):
-                        if self._stop_event.is_set():
+                        if self._stop_event.is_set() or self._paused_at is not None:
                             break
                         keyboardModule.keyboard.pagPress(str(slot))
                         if self._stop_event.wait(0.4):
@@ -584,7 +601,7 @@ class HotbarBuffRunner:
                     # reload under the lock so a pause that was resumed meanwhile keeps its shift
                     with self._lock:
                         timings = self._load_timings()
-                        timings[slot] = time.time()
+                        timings[slot] = self._paused_at if self._paused_at is not None else time.time()
                         self._save_timings(timings)
                     used_slot = slot
                     self._update_status(
@@ -604,7 +621,11 @@ class HotbarBuffRunner:
                     self._update_status(
                         running=True,
                         state="running",
-                        message="Hotbar buff tool running. Waiting for the next configured slot timer.",
+                        message=(
+                            f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
+                            if waiting_for_buffs
+                            else "Hotbar buff tool running. Waiting for the next configured slot timer."
+                        ),
                     )
                 if self._stop_event.wait(1):
                     break
@@ -633,6 +654,26 @@ def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=No
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+
+
+_report_stream = None
+
+
+def configureInteractiveReport(stream):
+    global _report_stream
+    _report_stream = stream
+
+
+@eel.expose
+def openInteractiveReport(kind="hourly"):
+    """Open the interactive report in a browser tab; returns whether the page could be served."""
+    if _report_stream is None or not _report_stream.ensureServer():
+        return False
+    kind = "session" if kind == "session" else "hourly"
+    webbrowser.open(f"http://localhost:8081/report#{kind}", new=2)
+    return True
+
+
 @eel.expose
 def openLogFolder():
     if sys.platform == "win32":
@@ -1708,6 +1749,7 @@ def toggleStartStop():
 
 def closeWindow():
     """Ask the app window to close itself, then give the message a moment to reach it."""
+    mini_window.close_mini()
     try:
         eel.closeWindow()
         eel.sleep(0.5)
@@ -1761,6 +1803,89 @@ def clearRecentLogs():
         # Fallback to re-initializing if clear fails
         _recent_logs = []
 
+# The mini window (webapp/mini.html) and Hide on Run. mini_window finds and moves the windows themselves.
+_app_window = {}  # the app browser and the page addresses, set by launch()
+_status_reader = None
+_RUN_STATE_LABELS = {0: "Stopping…", 1: "Starting…", 2: "Running", 3: "Stopped", 4: "Reconnecting…", 6: "Paused"}
+
+
+def _isPageOpen(*pages):
+    return any(page in pages for page, _ in list(eel._websockets))
+
+
+def _currentTask():
+    """What the macro is doing, in the words the Discord status uses."""
+    global _status_reader
+    if _tool_status is None:
+        return ""
+    if _status_reader is None:
+        from modules.discord_bot.richPresence import RichPresenceManager
+        _status_reader = RichPresenceManager(None)
+    try:
+        presence = _tool_presence.value if _tool_presence is not None else ""
+        current = presence if presence and presence.strip().lower() != "none" else _tool_status.value
+        return _status_reader.parse_activity(current).get("state", "")
+    except Exception:
+        return ""
+
+
+@eel.expose
+def getMiniStatus():
+    state = _run_state
+    return {
+        "runState": state,
+        "label": _RUN_STATE_LABELS.get(state, "Stopped"),
+        "task": _currentTask() if state in (2, 6) else "",
+        "onTop": mini_window.is_on_top(),
+        "hotbarBuff": _hotbar_buff_runner.get_status().get("state", "idle"),
+    }
+
+
+@eel.expose
+def fitMiniWindow(height):
+    """The mini page reports its content height so its window fits it."""
+    mini_window.fit_height(height)
+
+
+@eel.expose
+def openMiniWindow():
+    if not _app_window.get("port_url"):
+        return
+    on_top = bool(settingsManager.loadAllSettings().get("mini_window_on_top", False))
+    mini_window.open_mini(f"{_app_window['port_url']}/mini.html", on_top, _app_window.get("browser"), appBrowser.command)
+
+
+@eel.expose
+def openFullWindow():
+    """Bring the main window back, or open it again if it was closed."""
+    if _isPageOpen("", "index.html"):
+        mini_window.restore_main()
+        return
+    start_url, browser = _app_window.get("start_url"), _app_window.get("browser")
+    if not start_url:
+        return
+    try:
+        if not browser:
+            raise OSError("no app browser")
+        subprocess.Popen(appBrowser.command(browser, start_url))
+    except OSError:
+        webbrowser.open(start_url, new=2)
+
+
+@eel.expose
+def setMiniWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("mini_window_on_top", bool(on_top))
+    mini_window.set_on_top(bool(on_top))
+
+
+def hideOnRun():
+    """When the macro starts with Hide on Run on, open the mini window and minimize the main one."""
+    if not settingsManager.loadAllSettings().get("hide_on_run", False):
+        return
+    openMiniWindow()
+    mini_window.minimize_main()
+
+
 def launch():
 
     import socket
@@ -1801,6 +1926,8 @@ def launch():
         webbrowser.open(start_url, new=2)
 
     browser = appBrowser.find()
+    _app_window.update(browser=browser, port_url=port_url, start_url=start_url)
+    mini_window.set_main_url(port_url)
     try:
         if not browser:
             raise EnvironmentError("no browser found")
@@ -1812,7 +1939,7 @@ def launch():
 
 @eel.expose
 def sendTadAltToField(number, field):
-    """Send one TAD alt to a field now."""
+    """Send one alt to a field now."""
     sync = tadAltSync.host_sync(settingsManager.loadAllSettings(), _tool_logger)
     error = sync.send_to_field(int(number), field)
     return {"ok": error is None, "message": error or ""}

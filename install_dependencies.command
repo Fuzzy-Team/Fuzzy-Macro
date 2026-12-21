@@ -250,7 +250,7 @@ printf "\033[1;35mInstalling libraries\033[0m\n\n"
 # Everything is installed in one pip call at the end so pip resolves it together, and the
 # numpy<2 below (and the constraints file) keeps numpy below 2. Each branch below adds its own
 # packages. Only easyocr gets a separate call because it needs --no-deps.
-packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil"
+packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil pyobjc-framework-WebKit"
 # Wheels built for macOS 10.12 on Intel (github.com/Fuzzy-Team/Fuzzy-Macro-Wheels). PyPI has no
 # Intel OpenCV wheel that runs on macOS 10.12-11 and loads the AI Gather ONNX models (they need
 # OpenCV 4.8+), and its aiohttp 3.7.4 has none below 10.14. pip checks the sha256 after the #.
@@ -365,4 +365,22 @@ def main():
 if __name__ == '__main__':
     main()
 EOF
+# Keep the tunnel binary inside the macro environment; no Homebrew is needed.
+cf_arch=amd64
+[ "$chip" = "arm64" ] && cf_arch=arm64
+cf_release=latest/download
+# Go 1.20 was the last Go release supporting macOS 10.12.
+if ! version_at_least "$os_ver" "10.13.0"; then
+    cf_release=download/2023.8.2
+fi
+cf_tmp=$(mktemp -d) || exit 1
+if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||
+   ! tar -xzf "$cf_tmp/cloudflared.tgz" -C "$cf_tmp" ||
+   ! chmod +x "$cf_tmp/cloudflared" ||
+   ! "$cf_tmp/cloudflared" --version ||
+   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
+    echo "Installing cloudflared failed. Run this installer again."
+    exit 1
+fi
+
 printf "\n\n\n\033[32;1mInstallation complete!\033[0m\n"

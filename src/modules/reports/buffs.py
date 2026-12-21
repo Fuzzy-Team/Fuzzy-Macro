@@ -5,9 +5,11 @@ import cv2
 import numpy as np
 import time
 from PIL import Image, ImageOps
+from modules.misc import appManager
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 from modules.screen.ocr import ocrRead
+from modules.screen import virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -41,7 +43,7 @@ BUFF_RENDER_CONFIG = {
     "balloon_aura":  ("stackable", 10,  (50,  80,  200), "balloon_aura_buff"),
     "inspire":       ("stackable", 10,  (195, 191, 18),  "inspire_buff"),
     "reindeerfetch": ("stackable", 10,  (204, 44,  44),  "reindeerfetch_buff"),
-    "wealth_clock":  ("stackable", 10,  (255, 215, 0),   "wealth_clock_buff"),
+    "wealth_clock":  ("stackable", 5,   (255, 215, 0),   "wealth_clock_buff"),
     "tide_blessing": ("stackable", 1.2, (91,  211, 255), "tide_blessing_buff"),
     "mondo":         ("stackable", 10,  (128, 255, 0),   "mondo_buff"),
     "blessing":      ("stackable", 100, (204, 68,  255), "blessing_buff"),
@@ -57,6 +59,18 @@ BUFF_RENDER_CONFIG = {
     "scorching_star": ("binary",   1,   (255, 52,  0),   "scorching_star_buff"),
     "gummy_star":    ("binary",    1,   (241, 145, 255), "gummy_star_buff"),
     "guiding":       ("binary",    1,   (255, 255, 128), "guiding_buff"),
+}
+
+
+# Names shown on report cards
+BUFF_LABELS = {
+    "boost": "Boost", "pine_tree_boost": "Pine Tree Boost", "bamboo_boost": "Bamboo Boost",
+    "blue_flower_boost": "Blue Flower Boost", "haste": "Haste", "focus": "Focus", "bomb_combo": "Bomb Combo",
+    "balloon_aura": "Balloon Aura", "inspire": "Inspire", "reindeerfetch": "Reindeer Fetch",
+    "honey_mark": "Honey Mark", "pollen_mark": "Pollen Mark", "festive_mark": "Festive Mark", "popstar": "Pop Star",
+    "scorching_star": "Scorching Star", "gummy_star": "Gummy Star", "melody": "Melody", "bear": "Bear Morph",
+    "baby_love": "Baby Love", "jb_share": "Jelly Bean Share", "guiding": "Guiding Star", "mondo": "Mondo Chick",
+    "blessing": "Balloon Blessing", "bloat": "Bloat", "tide_blessing": "Tide Blessing", "wealth_clock": "Wealth Clock",
 }
 
 
@@ -84,6 +98,10 @@ HOURLY_BUFF_OCR_MAX_VALUES = {
     "bloat": 6,
     "tide_blessing": 1.2,
 }
+
+
+# Uptime rows found by their buff bar icon instead of a colour.
+ICON_UPTIME_BUFFS = ("mondo", "wealth_clock")
 
 
 # Grayscale matching ignores contrast, so at 1x a faded copy of the Tabby icon and dark blobs on a bright
@@ -175,6 +193,77 @@ def normalizeHourlyBuffSelection(rawBuffs, fallback=None):
     return normalized or list(fallback)
 
 
+# Pixel-colour detection for buffs on the buff bar: key -> [colour (ARGB), minimum blob size].
+UPTIME_BUFF_COLORS = {
+    "baby_love":    [0xff8de4f3, (5, 1)],
+    "haste":        [0xfff0f0f0, (5, 1)],
+    "melody":       [0xff242424, (3, 2)],
+    "focus":        [0xff22ff06, (5, 1)],
+    "bomb_combo":   [0xff272727, (5, 1)],
+    "balloon_aura": [0xfffafd38, (5, 1)],
+    "boost":        [0xff90ff8e, (5, 1)],
+    "blue_boost":   [0xff56a4e4, (4, 2)],
+    "red_boost":    [0xffe46156, (4, 2)],
+    "inspire":      [0xfff4ef14, (5, 1)],
+    # new buffs — colors for pixel detection (added to extend detection support)
+    "reindeerfetch":[0xffcc2c2c, (5, 1)],
+    "wealth_clock": [0xffe2ac35, (5, 1)],
+    "tide_blessing":[0xff91c2fd, (5, 1)],
+    "mondo":        [0xff80ff00, (5, 1)],
+    "blessing":     [0xffc8ca3c, (5, 1)],
+    "bloat":        [0xff4880cc, (4, 1)],
+    "honey_mark":   [0xffffd119, (5, 1)],
+    "pollen_mark":  [0xffffe994, (5, 1)],
+    "jb_share":     [0xfff9ccff, (5, 1)],
+    "festive_mark": [0xffc84335, (5, 1)],
+    "popstar":      [0xff0096ff, (5, 1)],
+    "scorching_star": [0xffff3400, (5, 1)],
+    "gummy_star":   [0xfff191ff, (5, 1)],
+    "guiding":      [0xffffff80, (5, 1)],
+}
+
+
+# The in-game buff icons are sampled from a very small strip, and their
+# edge pixels vary with display scale, bloom, and background overlap.
+# These tolerances are tuned from the checked-in samples/ screenshots.
+UPTIME_BUFF_COLOR_VARIATIONS = {
+    "baby_love": 8,
+    "haste": 8,
+    "melody": 5,
+    "focus": 6,
+    "bomb_combo": 5,
+    "balloon_aura": 8,
+    "boost": 8,
+    "blue_boost": 8,
+    "red_boost": 8,
+    "inspire": 8,
+    "reindeerfetch": 8,
+    "wealth_clock": 10,
+    "tide_blessing": 10,
+    "mondo": 10,
+    "blessing": 10,
+    "bloat": 10,
+    "honey_mark": 8,
+    "pollen_mark": 8,
+    "jb_share": 8,
+    "festive_mark": 8,
+    "popstar": 8,
+    "scorching_star": 30,
+    "gummy_star": 30,
+    "guiding": 8,
+}
+
+
+# Buffs a hotbar slot can wait for before it is used. Each is read by its colour on the buff bar.
+HOTBAR_BUFF_CONDITIONS = ("scorching_star", "gummy_star", "popstar")
+
+
+def normalizeHotbarBuffConditions(raw):
+    """The known conditions in a saved list, in HOTBAR_BUFF_CONDITIONS order. Anything else means none."""
+    selected = raw if isinstance(raw, (list, tuple)) else []
+    return [key for key in HOTBAR_BUFF_CONDITIONS if key in selected]
+
+
 class BuffDetector():
     def __init__(self, robloxWindow: RobloxWindowBounds):
 
@@ -194,6 +283,25 @@ class BuffDetector():
 
     def screenshotBuffArea(self):
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
+
+    def buffConditionsMet(self, conditions):
+        """True only when every condition's buff is on the buff bar right now. Roblox not in front
+        or a capture that fails counts as not met, so an unreadable bar never lets a slot be used."""
+        if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+            return False
+        try:
+            screen = cv2.cvtColor(self.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
+            return all(
+                self.detectBuffColorInImage(
+                    screen, UPTIME_BUFF_COLORS[key][0], UPTIME_BUFF_COLORS[key][1],
+                    y1=30*self.robloxWindow.multi, y2=50*self.robloxWindow.multi,
+                    variation=UPTIME_BUFF_COLOR_VARIATIONS.get(key, 0), searchDirection=7,
+                )
+                for key in conditions
+            )
+        except Exception as error:
+            print(f"Could not read the buff bar: {error}")
+            return False
 
     def getBuffQuantityFromImg(self, bgrImg,transform, crop=True, buff=None, intOnly=False):
         #buff size is 76x76

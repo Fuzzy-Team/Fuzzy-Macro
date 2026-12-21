@@ -21,3 +21,4 @@ pyobjc-framework-ScreenCaptureKit
 pyobjc-framework-ColorSync<12.0
 pyobjc-framework-ApplicationServices
 pyobjc-framework-Quartz
+pyobjc-framework-WebKit

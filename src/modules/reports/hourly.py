@@ -12,6 +12,8 @@ from modules.misc.formatting import millify
 from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
+    UPTIME_BUFF_COLORS,
+    UPTIME_BUFF_COLOR_VARIATIONS,
     expandUptimeBuffDataKeys,
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,
@@ -108,63 +110,8 @@ class HourlyReport():
             "bearmorph6": ["top", True, False],
         }
 
-        # pixel-color detection for continuous uptime buffs
-        self.uptimeBuffsColors = {
-            "baby_love":    [0xff8de4f3, (5, 1)],
-            "haste":        [0xfff0f0f0, (5, 1)],
-            "melody":       [0xff242424, (3, 2)],
-            "focus":        [0xff22ff06, (5, 1)],
-            "bomb_combo":   [0xff272727, (5, 1)],
-            "balloon_aura": [0xfffafd38, (5, 1)],
-            "boost":        [0xff90ff8e, (5, 1)],
-            "blue_boost":   [0xff56a4e4, (4, 2)],
-            "red_boost":    [0xffe46156, (4, 2)],
-            "inspire":      [0xfff4ef14, (5, 1)],
-            # new buffs — colors for pixel detection (added to extend detection support)
-            "reindeerfetch":[0xffcc2c2c, (5, 1)],
-            "wealth_clock": [0xffe2ac35, (5, 1)],
-            "tide_blessing":[0xff91c2fd, (5, 1)],
-            "mondo":        [0xff80ff00, (5, 1)],
-            "blessing":     [0xffc8ca3c, (5, 1)],
-            "bloat":        [0xff4880cc, (4, 1)],
-            "honey_mark":   [0xffffd119, (5, 1)],
-            "pollen_mark":  [0xffffe994, (5, 1)],
-            "jb_share":     [0xfff9ccff, (5, 1)],
-            "festive_mark": [0xffc84335, (5, 1)],
-            "popstar":      [0xff0096ff, (5, 1)],
-            "scorching_star": [0xffff3400, (5, 1)],
-            "gummy_star":   [0xfff191ff, (5, 1)],
-            "guiding":      [0xffffff80, (5, 1)],
-        }
-        # The in-game buff icons are sampled from a very small strip, and their
-        # edge pixels vary with display scale, bloom, and background overlap.
-        # These tolerances are tuned from the checked-in samples/ screenshots.
-        self.uptimeBuffsColorVariations = {
-            "baby_love": 8,
-            "haste": 8,
-            "melody": 5,
-            "focus": 6,
-            "bomb_combo": 5,
-            "balloon_aura": 8,
-            "boost": 8,
-            "blue_boost": 8,
-            "red_boost": 8,
-            "inspire": 8,
-            "reindeerfetch": 8,
-            "wealth_clock": 10,
-            "tide_blessing": 10,
-            "mondo": 10,
-            "blessing": 10,
-            "bloat": 10,
-            "honey_mark": 8,
-            "pollen_mark": 8,
-            "jb_share": 8,
-            "festive_mark": 8,
-            "popstar": 8,
-            "scorching_star": 30,
-            "gummy_star": 30,
-            "guiding": 8,
-        }
+        self.uptimeBuffsColors = UPTIME_BUFF_COLORS
+        self.uptimeBuffsColorVariations = UPTIME_BUFF_COLOR_VARIATIONS
 
         self.buffDetector = buffDetector
         self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
@@ -483,9 +430,10 @@ class HourlyReport():
         displayBuffQuantity = [detectedBuffByKey.get(key, 0) for key in hourly_buffs]
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
+        card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
         # the Custom theme keeps its name while its colours change, so compare the colours too
-        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format:
-            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
+        if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
+            self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
 
@@ -543,6 +491,8 @@ class HourlyReport():
             self.loadHourlyReportData()
         except Exception as exc:
             print(f"Could not load previous report statistics: {exc}")
+        from modules.reports.interactive import archiveSession
+        archiveSession(self)
         from modules.reports.vicious import METRICS
         if self.sessionReportStats.get("vic_servers", 0):
             self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}
@@ -624,7 +574,7 @@ class HourlyReport():
                 if tmpPath and os.path.exists(tmpPath):
                     os.unlink(tmpPath)
     
-    def loadHourlyReportData(self):
+    def loadHourlyReportData(self, quarantine=True):
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -659,8 +609,10 @@ class HourlyReport():
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                os.replace(path, corruptPath)
-                print(f"Moved corrupt hourly report data to {corruptPath}")
+                # a reader that is not the writer must not move a file the macro may just have replaced
+                if quarantine:
+                    os.replace(path, corruptPath)
+                    print(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 print(f"Warning: Could not quarantine hourly report data: {moveError}")
             self.vicLastSession = {}

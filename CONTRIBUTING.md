@@ -35,7 +35,7 @@ After each change, run `python check.py`. It stops at the first failure. You can
 
 ## Full macOS suite
 
-Some tests import Apple frameworks. To match [CI](.github/workflows/checks.yml), open a fresh terminal at the repo root and use Python 3.9.
+Some tests import Apple frameworks. Open a fresh terminal at the repo root and use Python 3.9.
 
 ```sh
 python3.9 -m venv .venv-macos

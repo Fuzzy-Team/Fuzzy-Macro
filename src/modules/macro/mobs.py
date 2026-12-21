@@ -53,7 +53,7 @@ class MobMixin:
             if now.minute + now.second/60 >= MONDO_HOP_UNTIL:
                 return False    #too late; the main loop takes us back to the private server
             servers += 1
-            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False, keepOpen=True):
+            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False):
                 return True
         return False
 

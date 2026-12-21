@@ -835,6 +835,12 @@ $("#home-placeholder")
       btn.classList.remove("active");
     }, 700);
   })
+  .on("click", ".open-report-btn", async (event) => {
+    const opened = await eel.openInteractiveReport(event.currentTarget.dataset.kind)();
+    if (!opened) {
+      alert("The report could not be opened. Another program may be using port 8081.");
+    }
+  })
   .on("click", "#clear-logs-btn", async (event) => {
     if (confirm("Are you sure you want to clear all logs?")) {
       await eel.clearRecentLogs()();

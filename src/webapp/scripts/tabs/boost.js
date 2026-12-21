@@ -109,7 +109,7 @@ async function loadBoost(){
             if (dropdown) setDropdownValue(dropdown, settings[id] || "default");
         }
     } catch (error) {
-        console.error("Could not load TAD Alt patterns", error);
+        console.error("Could not load Alt Sync patterns", error);
     }
     const sendField = document.getElementById("tad_alt_send_field");
     if (sendField && getDropdownValue(sendField) === "none") setDropdownValue(sendField, "pine tree");
@@ -150,7 +150,7 @@ async function refreshTadAltStatus() {
                 : `Could not send ${field} at ${time}.`;
         }
     } catch (error) {
-        console.error("Could not read TAD Alt status", error);
+        console.error("Could not read Alt Sync status", error);
     }
 }
 
@@ -208,7 +208,7 @@ async function copyHostFieldSettingsToTadAlt(button) {
         loadInputs(copied);
         button.textContent = "Copied";
     } catch (error) {
-        console.error("Could not copy host field settings to TAD Alt", error);
+        console.error("Could not copy host field settings to Alt Sync", error);
         button.textContent = "Copy Failed";
     } finally {
         setTimeout(() => {

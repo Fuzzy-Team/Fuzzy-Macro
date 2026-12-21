@@ -103,7 +103,7 @@ function hotbarItemSettings() {
     {
       id: "glitter_slot",
       title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and TAD alts have their own Glitter slots.",
+      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and alts have their own Glitter slots.",
       type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
     },
   ];
@@ -536,6 +536,7 @@ async function resetTaskPriorities() {
 
     const settings = await loadAllSettings();
     loadInputs(settings);
+    updateDiscordUniversalRouteText();
     if (typeof loadTasks === "function") {
       await loadTasks();
     }
@@ -566,6 +567,7 @@ Profiles subtab logic (migrated from tabs/profiles.js)
 async function loadProfiles() {
   const settings = await loadAllSettings();
   loadInputs(settings);
+  updateDiscordUniversalRouteText(); // loadInputs puts the saved command style back, which an old macOS ignores
 
   // Load profile list
   await loadProfileList();
@@ -769,6 +771,41 @@ function updateDiscordUniversalRouteText() {
   if (botTokenForm) botTokenForm.style.display = mode === "webhook" ? "none" : "flex";
   if (webhookForm) webhookForm.style.display = mode === "discord_bot" ? "none" : "flex";
   if (channelForm) channelForm.style.display = mode === "discord_bot" ? "flex" : "none";
+  updateDiscordCommandStyleText();
+}
+
+// Shows which activation command the bot answers to. Old macOS (discord.py 1.x) only supports fuzz!, so the choice is locked there.
+async function updateDiscordCommandStyleText() {
+  const styleElement = document.getElementById("discord_command_style");
+  const modeElement = document.getElementById("discord_delivery_mode");
+  const form = styleElement?.closest("form");
+  if (!styleElement || !form) return;
+
+  let legacy = false;
+  try {
+    legacy = await eel.usesLegacyDiscordBot()();
+  } catch (error) {
+    console.error("Could not check the Discord bot version:", error);
+  }
+  if (legacy) setDropdownValue(styleElement, "prefix");
+  const prefix = legacy || getDropdownValue(styleElement) === "prefix";
+
+  const mode = modeElement ? getDropdownValue(modeElement) || "both" : "both";
+  form.style.display = mode === "webhook" ? "none" : "flex";
+  styleElement.style.pointerEvents = legacy ? "none" : "";
+  styleElement.style.opacity = legacy ? "0.6" : "";
+
+  const desc = form.querySelector("p");
+  if (!desc) return;
+  const example = prefix ? "<code>fuzz!status</code>" : "<code>/status</code>";
+  let html = `Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}.`;
+  if (legacy) {
+    html += " This macOS version only supports <code>fuzz!</code> commands.";
+  }
+  if (prefix) {
+    html += " Enable Message Content access in the Discord Developer Portal so the bot can read them. If it is unavailable, mention the bot instead, for example <code>@Bot status</code>.";
+  }
+  desc.innerHTML = html;
 }
 
 async function createNewProfile() {

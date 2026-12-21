@@ -43,6 +43,18 @@ def killProcess(proc):
     except PermissionError:
         print(f"Process {proc.pid} did not exit after terminate")
 
+def isRobloxPlayerRunningMac():
+    """True while the Roblox player app runs on macOS; Roblox Studio and Roblox's menu bar helper do not match."""
+    try:
+        listing = subprocess.run(["ps", "-Axo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True  # keep the old "still open" answer when the process list cannot be read
+    for line in listing.splitlines():
+        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
+            return True
+    return False
+
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -90,6 +102,8 @@ def runApp(macroTarget):
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
     streamControlQueue = manager.Queue()
+    gui.remoteStreamControl = streamControlQueue
+    gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
     standbyState.active = False
@@ -98,6 +112,8 @@ def runApp(macroTarget):
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.remoteStatus = status
+    gui.remotePresence = presence
 
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
@@ -134,6 +150,7 @@ def runApp(macroTarget):
     
     #setup stream class
     stream = cloudflaredStream()
+    gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
 
@@ -230,7 +247,7 @@ def runApp(macroTarget):
         except NameError:
             pass
         
-    def stopApp(page= None, sockets = None):
+    def stopApp(page= None, sockets = None, keepReport=False):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
@@ -250,7 +267,11 @@ def runApp(macroTarget):
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
         macroProc = None
-        stream.stop()
+        # a normal Stop leaves a requested report link up so the session report can still be opened
+        if keepReport:
+            stream.stopVideo()
+        else:
+            stream.stop()
         #if discordBotProc.is_alive(): killProcess(discordBotProc)
         releaseInputsSafely()
         releaseInputsSafely()
@@ -258,6 +279,16 @@ def runApp(macroTarget):
     def startMacroProcess():
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
         proc.start()
+        if sys.platform == "darwin":
+            try:
+                # Watch the worker so Stop, crashes and forced termination release the assertion.
+                subprocess.Popen(
+                    ["/usr/bin/caffeinate", "-di", "-w", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as error:
+                print(f"Failed to start macro keep-awake process: {error}")
         return proc
 
     def showRunState(state):
@@ -333,6 +364,7 @@ def runApp(macroTarget):
 
     discordBotProc = None
     prevDiscordBotToken = None
+    prevDiscordCommandStyle = None
     discordBotStartedAt = 0.0
     prevRunState = run.value  # Track previous run state for GUI updates
     autoStopStartTime = None
@@ -355,10 +387,14 @@ def runApp(macroTarget):
         return max(0.0, hours)
 
     def startStreamIfNeeded(settings):
-        if stream.streaming:
+        # Retry a failed URL file write before an already-active video skips the start.
+        stream.retryStreamURLSync()
+        if stream.videoActive:
             return True
 
         def postStreamStarted(url):
+            # The announced link must open the screen, which publicURL alone does not.
+            url = stream.streamURL or url
             logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
 
             # If bot is enabled, request pinning of the stream message
@@ -433,7 +469,17 @@ def runApp(macroTarget):
         showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
         return False
 
+    def retireUnpublishedReport(launch):
+        # The Discord reply gives up after STREAM_URL_WAIT_SECONDS, so a tunnel with no link by then is closed.
+        deadline = time.monotonic() + STREAM_URL_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            if stream.publicURL or launch.done.is_set():
+                return
+        stream._abandonTunnel(launch.token, launch, keepPublished=True)
+
     def processStreamControlCommands(settings):
+        stream.expireReport()
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()
@@ -441,14 +487,30 @@ def runApp(macroTarget):
                 break
 
             action = str(command.get("action", "")).lower()
-            if action == "enable":
+            if action == "report":
+                # Discord /interactivereport: bring the server and tunnel up without the video.
+                # A request older than the command's wait already got its failure reply, so it opens nothing.
+                requestedAt = command.get("requested_at")
+                if requestedAt and time.time() - float(requestedAt) > STREAM_URL_WAIT_SECONDS:
+                    continue
+                alreadyUp = stream.streaming
+                launch = stream.startReport()
+                if not alreadyUp and launch is not None:
+                    Thread(target=retireUnpublishedReport, args=(launch,), daemon=True).start()
+            elif action == "enable":
                 if run.value in (2, 4, 6):
                     startStreamIfNeeded(settings)
+            elif action == "rotate":
+                # A new quick tunnel gets a new address, which retires the old viewing link.
+                if stream.videoActive:
+                    stream.stopVideo()
+                    if run.value in (2, 4, 6):
+                        startStreamIfNeeded(settings)
             elif action == "disable":
-                if stream.streaming:
-                    stream.stop()
+                if stream.videoActive:
+                    stream.stopVideo()
                     logger.webhook("Stream Stopped", "Stream disabled from Discord.", "orange", route_category="stream")
-                else:
+                elif not stream.streaming:
                     stream.stop()
 
     def processStandbyCommands():
@@ -509,6 +571,9 @@ def runApp(macroTarget):
                 stopApp()
                 run.value = 3
                 gui.setRunState(3)
+            elif stream.streaming and not stream.videoEnabled:
+                # Standby is a stopped state; close a report-only tunnel so it does not stay public.
+                stream.stop()
             # Standby is a stopped state: remove any virtual display the macro
             # was using, just as the normal stop path does.
             displaySession.close()
@@ -621,18 +686,20 @@ def runApp(macroTarget):
         discordBotDead = discordBotProc is None or not discordBotProc.is_alive()
         # a bot that keeps dying (e.g. a bad token) is retried once a minute, not every tick
         retryDeadDiscordBot = discordBotDead and current_time - discordBotStartedAt >= 60
-        if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or retryDeadDiscordBot):
+        currentDiscordCommandStyle = "prefix" if str(setdat.get("discord_command_style") or "").strip().lower() == "prefix" else "slash"
+        if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or currentDiscordCommandStyle != prevDiscordCommandStyle or retryDeadDiscordBot):
             # Keep discord.py out of the GUI process until a bot token actually enables it.
             from modules.discord_bot.discordBot import discordBot
             if discordBotProc is not None and discordBotProc.is_alive():
-                print("Detected change in discord bot token, killing previous bot process")
+                print("Detected change in discord bot token or command style, killing previous bot process")
                 discordBotProc.terminate()
                 discordBotProc.join(timeout=2)
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand), daemon=True)
+            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
+            prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
@@ -819,6 +886,10 @@ def runApp(macroTarget):
                     gui.startAlarmsWithMacro()
                 except Exception as error:
                     print(f"Could not start alarms with the macro: {error}")
+                try:
+                    gui.hideOnRun()
+                except Exception as error:
+                    print(f"Could not hide the window on run: {error!r}")
         elif run.value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None
@@ -841,7 +912,7 @@ def runApp(macroTarget):
                 except Exception:
                     pass
 
-                stopApp()
+                stopApp(keepReport=True)
                 macroProcStartedAt = 0.0
                 nextRestartAt = 0.0
                 crashRestartCount = 0
@@ -947,8 +1018,12 @@ def runApp(macroTarget):
             time.sleep(0.2)
             try:
                 appManager.closeApp("Roblox")
+                # Closing can take 15 seconds, so the pause starts once Roblox is gone.
+                disconnectPopupIgnoredUntil = time.time() + 120
             except RuntimeError as exc:
                 print(f"Could not close Roblox: {exc}")
+                # The old pop-up is still up, so check for it again instead of waiting out the pause.
+                disconnectPopupIgnoredUntil = 0
             # Stop can arrive while Roblox is closing. A paused reconnect (6)
             # is not a cancellation: it still needs a replacement process so
             # /resume has something to resume.
@@ -1004,8 +1079,7 @@ def runApp(macroTarget):
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
                 logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
                 macroProc.join()
-                keyboardModule.releaseMovement()
-                mouse.mouseUp()
+                releaseInputsSafely()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:
@@ -1070,9 +1144,10 @@ def runApp(macroTarget):
                     pass
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
-            # It runs during the pop-up's 5 minute pause, since only the replacement macro's own window counts.
-            if sys.platform == "win32":
-                if appManager.hasRobloxWindow():
+            # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
+            # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
+            if sys.platform in ("win32", "darwin"):
+                if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
                 elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
                     robloxWindowMisses += 1
@@ -1083,4 +1158,4 @@ def runApp(macroTarget):
                 print("disconnected")
                 disconnectDetected = True
                 # Keep the detection local so it cannot overwrite a concurrent Stop.
-                disconnectPopupIgnoredUntil = time.time() + 300
+                disconnectPopupIgnoredUntil = time.time() + 120

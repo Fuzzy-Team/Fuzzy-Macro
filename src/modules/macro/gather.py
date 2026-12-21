@@ -9,7 +9,8 @@ from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
-from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt
+from modules.submacros import patternSync
+from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     collectData,
@@ -174,6 +175,31 @@ class GatherMixin:
         self.placedSprinklerSpots = [(px - startOffset[0], py - startOffset[1]) for px, py in placed]
         #walk back to the start location, where gathering begins
         return self.walkTiles(startOffset[0] - x, startOffset[1] - y)
+
+    def waitForPatternSync(self, field):
+        """Pattern Sync: post this alt's arrival and wait for the main's go, so alts sent to one field
+        start their patterns together. Once per field per run. Returns False if the macro was stopped."""
+        if not patternSync.is_synced_alt(self.setdat) or getattr(self, "patternSyncedField", None) == field:
+            return True
+        # a field alt waits only in the main's boosted field; its own fields have nobody to wait for
+        if is_field_alt(self.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time()) != field:
+            return True
+        self.patternSyncedField = field
+        postedAt = time.time()
+        if not patternSync.post(self.setdat, patternSync.arrived_message(field)):
+            self.logger.webhook("Pattern Sync", "Could not post to the Pattern Sync webhook, starting without the other alts", "red", route_category="gathering")
+            return True
+        self.logger.webhook("Pattern Sync", f"Waiting for the other alts in {field.title()}", "light blue", route_category="gathering")
+        deadline = time.monotonic() + patternSync.ALT_WAIT_LIMIT
+        while time.monotonic() < deadline:
+            if is_stopped() or self.checkPauseAndWait():
+                return False
+            if patternSync.go_since(field, postedAt):
+                self.logger.webhook("Pattern Sync", f"Starting the pattern after waiting {time.time() - postedAt:.1f}s", "light blue", route_category="gathering")
+                return True
+            sleep(0.1)
+        self.logger.webhook("Pattern Sync", f"No go from the main after {patternSync.ALT_WAIT_LIMIT}s, starting anyway", "orange", route_category="gathering")
+        return True
 
     def waitForBees(self):
         if self.alreadyConverted:
@@ -397,6 +423,10 @@ class GatherMixin:
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
         if not landedInField: #failed too many times
+            if isHiveHubField and not is_stopped():
+                # The Hive Hub only has its own field, so no other task can run from there.
+                self.logger.webhook("", "Could not reach the Hive Hub; returning to the main game", "red", "screen")
+                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             return
         if is_stopped():
             return
@@ -724,6 +754,15 @@ class GatherMixin:
                 finally:
                     gatherSession.finish(gatherNameSpace)
 
+        try:
+            synced = self.waitForPatternSync(normalized_field)
+        except InterruptRequested:
+            self.skipTask.value = INTERRUPT_NONE
+            stopGather()
+            raise
+        if not synced:
+            stopGather()
+            return
         try:
             gooThread = threading.Thread(target=gooTimerThread, daemon=True)
             gooThread.start()

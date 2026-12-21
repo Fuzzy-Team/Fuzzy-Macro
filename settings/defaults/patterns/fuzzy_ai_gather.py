@@ -206,19 +206,17 @@ def _preprocess_token_frame(frame, runtime, already_cropped=False):
     if cropped.shape[1] != input_width or cropped.shape[0] != input_height:
         cropped = cv2.resize(cropped, (input_width, input_height), interpolation=cv2.INTER_LINEAR)
 
-    if cropped.ndim == 3 and cropped.shape[2] == 4:
-        rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-
     if runtime.get("token_model_kind") == "opencv_onnx":
-        normalized = rgb.astype(np.float32) / 255.0
-        chw = np.transpose(normalized, (2, 0, 1))
-        return np.expand_dims(chw, axis=0)
+        if cropped.ndim == 3 and cropped.shape[2] == 4:
+            bgr = cv2.cvtColor(cropped, cv2.COLOR_BGRA2BGR)
+        else:
+            bgr = cropped
+        return cv2.dnn.blobFromImage(bgr, scalefactor=1 / 255.0, swapRB=True)
 
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML token inference.")
-    return Image.fromarray(rgb)
+    # CoreMLModel accepts BGRA/BGR numpy directly.
+    if cropped.ndim == 3 and cropped.shape[2] == 4:
+        return np.ascontiguousarray(cropped)
+    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
 
 
 def _record_debug_frame(runtime, frame, detections, target):
