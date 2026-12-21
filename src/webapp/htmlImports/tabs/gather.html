@@ -210,7 +210,7 @@
         {
           id: "return",
           title: "Return To Hive",
-          desc: "The method used to return to hive", //<br> - Reset is best for blue hives with balloons<br> - Walk is generally good but inconsistent<br> - Rejoin is best for those without balloons",
+          desc: "The method used to return to hive",
           type: {
             name: "dropdown",
             data: ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"],
@@ -226,19 +226,6 @@
             triggerFunction: triggerFunction,
           },
         },
-        /*
-                {
-                    id: "whirligig_slot",
-                    title: "Whirligig slot",
-                    desc: "Hotbar slot of whirligig. Only required if you selected whirligig as the return to hive method",
-                    type: {
-                        name: "dropdown",
-                        data: slotArray,
-                        triggerFunction: triggerFunction
-
-                    }
-                }
-                */
       ]);
       buildStandardContainer(
         parentElement,

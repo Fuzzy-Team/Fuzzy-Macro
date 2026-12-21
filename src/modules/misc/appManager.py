@@ -388,7 +388,6 @@ if IS_WINDOWS:
     enterRobloxFullscreen = enterRobloxFullscreenWin
     missingPermissions = missingPermissionsWin
 else:
-    # Set the functions to use macOS implementations
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac

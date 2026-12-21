@@ -22,14 +22,10 @@ class NavigationMixin:
     def runPath(self, name, fileMustExist = True):
         ws = self.setdat["movespeed"]  # read by path files
         path = f"../paths/{name}"
-        #try running a automator workflow
-        #if it doesnt exist, run the .py file instead
-
         if sys.platform == "darwin" and os.path.exists(path+".workflow"):
             os.system(f"/usr/bin/automator {path}.workflow")
         else:
             pyPath = f"{path}.py"
-            #ensure that path exists
             if not fileMustExist and not os.path.isfile(pyPath): return
             # A path may set result when its caller needs a success value.
             namespace = locals()

@@ -838,7 +838,6 @@ class cloudflaredStream:
             return ("stopped", None)
 
         #extract the cloudflare link
-        # keep reading after the URL is found so cloudflared never blocks on a full pipe
         # Keep the last non-URL lines so a tunnel that dies without a URL can
         # still show why, instead of leaving "Check terminal" pointing at nothing.
         tail = deque(maxlen=20)
@@ -1041,7 +1040,6 @@ class cloudflaredStream:
             self._launch = launch
         self._terminateProc(oldProc)
 
-        #start the server thread if not already running
         if not self.serverThread or not self.serverThread.is_alive():
             self.serverThread = threading.Thread(target=self._run_server, daemon=True)
             self.serverThread.start()
@@ -1145,7 +1143,6 @@ class cloudflaredStream:
         
         self._terminateProc(proc)
         
-        #clear frame buffer
         with self.frame_condition:
             self.frame_buffer = None
             self.frame_condition.notify_all()

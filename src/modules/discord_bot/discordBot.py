@@ -735,7 +735,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     else:
         bot = commands.Bot(command_prefix="fuzz!", intents=intents)
     
-    # Store pin requests queue
     _pin_requests = pin_requests
     _discord_message_queue = discord_message_queue
     _planter_command_queue = planter_command_queue
@@ -1052,7 +1051,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                             for embed in pinned_msg.embeds:
                                 title = getattr(embed, 'title', '') or ''
                                 desc = getattr(embed, 'description', '') or ''
-                                # If title mentions Stream Started and description contains a URL or Stream URL text
                                 if ("Stream Started" in title) and ("http" in desc or "Stream URL" in desc):
                                     should_unpin = True
                                     break
@@ -1060,7 +1058,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                                 if "http" in desc and ("stream" in desc.lower() or "stream url" in desc.lower()):
                                     should_unpin = True
                                     break
-                        # Also check message content for URLs
                         if not should_unpin and pinned_msg.content:
                             content = pinned_msg.content or ''
                             if "http" in content and ("stream" in content.lower() or "stream url" in content.lower()):
@@ -1076,7 +1073,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     print(f"Error checking/unpinning old messages: {e}")
                 
                 # Now search for and pin the new message
-                # Get recent messages (last 10)
                 messages = []
                 async for message in channel.history(limit=10):
                     messages.append(message)
@@ -1084,7 +1080,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 # Search for message with the search text
                 for message in messages:
                     found = False
-                    # Check embeds
                     if message.embeds:
                         for embed in message.embeds:
                             title = getattr(embed, 'title', '') or ''
@@ -1092,7 +1087,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                             if search_text.lower() in title.lower() or search_text.lower() in desc.lower():
                                 found = True
                                 break
-                    # Check message content
                     if not found and message.content and search_text.lower() in message.content.lower():
                         found = True
                     
@@ -1317,7 +1311,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         return bool(settings.get(task_id, False))
 
     def _task_toggle_change(task_id: str, enabled: bool, settings: Dict) -> Optional[Tuple[str, object]]:
-        """The (setting, value) that turns a task on or off, or None when the task is unknown."""
+        """The (setting, value) that turns a task on or off, or None when a gather_ task names a field that is not in the gather list."""
         if task_id.startswith("quest_"):
             quest_key = f"{task_id.replace('quest_', '')}_quest"
             return quest_key, enabled
@@ -1798,7 +1792,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             for mob_key, _ in MOB_SETTINGS:
                 if settings.get(mob_key, False):
                     enabled_tasks.append(f"kill_{mob_key}")
-            # include ant challenge and stinger hunt if enabled
             if settings.get("ant_challenge", False):
                 enabled_tasks.append("ant_challenge")
             if settings.get("stinger_hunt", False):
@@ -2739,7 +2732,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 title = log_entry.get('title', 'Unknown')
                 desc = log_entry.get('desc', '')
 
-                # Format the log entry
                 if desc:
                     log_text += f"`{time_str}` **{title}** - {desc}\n"
                 else:
@@ -2799,13 +2791,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             deadline = float(getattr(standby_state, "deadline", 0) or 0)
             until = "Until disabled" if not deadline else f"Until <t:{int(deadline)}:R>"
         elif run.value == 2:
-            embed_color = 0x00ff00  # Green
+            embed_color = 0x00ff00
             until = None
         elif run.value == 6:
-            embed_color = 0xffa500  # Orange for paused
+            embed_color = 0xffa500
             until = None
         else:
-            embed_color = 0xff0000  # Red
+            embed_color = 0xff0000
             until = None
 
         embed = discord.Embed(title="📊 Macro Status", color=embed_color)
@@ -3121,7 +3113,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if sys.platform != "darwin":
                 raise OSError("Not running on macOS")
             state = "true" if muted else "false"
-            # Use osascript to set the output muted state
             subprocess.check_call(["osascript", "-e", f'set volume output muted {state}' ])
         except Exception:
             raise
@@ -3201,13 +3192,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def goo_status(interaction: discord.Interaction):
         print("goostatus command called")
         try:
-            # Import the settings functions
             from modules.misc.settingsManager import loadFields
 
-            # Load current field settings
             fieldSettings = loadFields()
 
-            # Create status message
             statusMessage = "**Goo Status for All Fields:**\n"
             enabledFields = []
             disabledFields = []
@@ -3263,7 +3251,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
-            # Attempt profile switch
             success, message = settingsManager.switchProfile(profile)
             if success:
                 # Clear settings cache to reload new profile settings
@@ -3473,7 +3460,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def all_fields_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for all possible field names"""
-        # All possible field names in the game
         all_possible_fields = [
             "sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawberry",
             "spider", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree",
@@ -3611,7 +3597,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # Normalize field names for comparison
             normalized_fields = [f.lower().replace("_", " ").strip() for f in field_list]
 
-            # Check if current field exists
             if current_field not in normalized_fields:
                 available = ', '.join([f.replace('_', ' ').title() for f in normalized_fields])
                 await interaction.response.send_message(f"❌ Current field '{current}' not found. Available fields: {available}")
@@ -3625,14 +3610,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(f"❌ New field '{new}' not found. Available fields: {available}")
                 return
 
-            # Find the field index
             field_index = normalized_fields.index(current_field)
 
-            # Update the field in the list
             original_field_name = field_list[field_index]
             field_list[field_index] = new_field
 
-            # Save the updated fields list
             update_setting("fields", field_list)
 
             await interaction.response.send_message(f"✅ Swapped field: **{original_field_name.title()}** → **{new_field.replace('_', ' ').title()}**")
@@ -4011,7 +3993,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def hive_slot(interaction: discord.Interaction, slot: int):
         """Change the preferred hive slot."""
         try:
-            # Validate slot range
             if slot < 1 or slot > 6:
                 await interaction.response.send_message("❌ Preferred hive slot must be between 1 and 6")
                 return
@@ -4110,7 +4091,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             success, message = update_setting("macro_mode", mode)
 
-            # Update GUI if available
             try:
                 import eel
                 eel.updateMacroMode()
@@ -4199,7 +4179,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def hourlyReport(interaction: discord.Interaction):
         await interaction.response.defer()
         try:
-            # Load settings and prepare report objects
             setdat = get_cached_settings()
 
             def _generate():
@@ -4321,7 +4300,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.followup.send(f"❌ Error generating final session report: {str(e)}")
 
         
-    #start bot
     try:
         bot.run(token)
     except discord.errors.LoginFailure:

@@ -38,7 +38,6 @@ if __name__ == "__main__":
     except ModuleNotFoundError:
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")
 
-    # delete backup from previous update if pending
     try:
         from modules.misc.update import delete_backup_if_pending
         delete_backup_if_pending()

@@ -391,7 +391,7 @@ async function loadGatherPatterns() {
   });
 }
 
-// Hidden patterns (Config > Other Settings) are left out, except the one the field already uses.
+// Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
@@ -541,7 +541,6 @@ function saveFieldPatternChange() {
 }
 //save the fields_enabled
 async function updateFieldEnable(ele) {
-  //save
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
@@ -623,7 +622,6 @@ async function switchGatherTab(target) {
     );
     target.classList.add("active");
     document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-    //scroll back to top
     document.getElementById("gather").scrollTo(0, 0);
     //load the fields
     const fieldDropdown = document.getElementById("field");
@@ -669,7 +667,7 @@ $("#gather-placeholder")
   .on("click", "#import-patterns-button", async (event) => {
     event.preventDefault();
 
-    // Create a file input to select pattern .py files
+    // Create a file input to select .py or .ahk pattern files
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.py,.ahk';
@@ -714,7 +712,6 @@ $("#gather-placeholder")
   .on("click", "#reset-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -764,7 +761,6 @@ $("#gather-placeholder")
   .on("click", "#export-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -774,7 +770,6 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the export function
       const jsonSettings = await eel.exportFieldSettings(currentFieldName, fieldNo - 1)();
 
       if (jsonSettings) {
@@ -787,7 +782,6 @@ $("#gather-placeholder")
           // If parsing fails, that's okay - just use empty metadata
         }
 
-        // Copy to clipboard
         await navigator.clipboard.writeText(jsonSettings);
         
         // Build success message with metadata
@@ -811,7 +805,6 @@ $("#gather-placeholder")
   .on("click", "#import-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -828,7 +821,6 @@ $("#gather-placeholder")
   })
   .on("click", "#cancel-import-button", (event) => {
     event.preventDefault();
-    // Hide the import modal
     document.getElementById("import-modal").style.display = "none";
   })
   .on("click", "#confirm-import-button", async (event) => {
@@ -845,12 +837,10 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the import function
       const result = await eel.importFieldSettings(currentFieldName, jsonSettings, fieldNo - 1)();
 
       if (result && result.success) {
         await loadGatherEntryInputs();
-        // Hide the modal
         document.getElementById("import-modal").style.display = "none";
 
         // Build success message with metadata

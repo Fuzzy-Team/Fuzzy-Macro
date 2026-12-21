@@ -39,14 +39,12 @@ if (window.eel) eel.expose(window.updateProgress, "updateProgress");
 // Auto-update check functionality
 async function checkForUpdatesOnStartup() {
   try {
-    // Check if auto-update checking is disabled
     const isDisabled = await eel.getAutoUpdateCheckDisabled()();
     if (isDisabled) {
       console.log("Auto-update check is disabled");
       return;
     }
 
-    // Check for updates
     const updateInfo = await eel.checkForUpdates()();
     if (updateInfo && updateInfo.available) {
       showUpdateModal(updateInfo);
@@ -57,13 +55,11 @@ async function checkForUpdatesOnStartup() {
 }
 
 function showUpdateModal(updateInfo) {
-  // Remove any existing modal
   const existingModal = document.getElementById("update-notification-modal");
   if (existingModal) {
     existingModal.remove();
   }
 
-  // Create modal
   const modal = document.createElement("div");
   modal.id = "update-notification-modal";
   modal.style.cssText = `
@@ -190,7 +186,6 @@ document.addEventListener("DOMContentLoaded", function () {
 //element: the purple button element
 //label: the text labels of the button [not-active-label, active-label]
 function purpleButtonToggle(element, labels) {
-  //check for active class
   if (element.classList.contains("active")) {
     element.innerText = labels[0];
     element.classList.remove("active");
@@ -555,12 +550,10 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     if (searchInput) searchInput.value = "";
   }
 
-  // Clear existing items
   container.innerHTML = "";
 
   const renderOrder = orderArray.slice();
 
-  // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
     if (taskId.startsWith("gather_")) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
@@ -632,7 +625,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return false;
   }
 
-  // Helper function to get category
   function getCategory(taskId) {
     // Chip colour follows the chip word: config.html mirrors this mapping.
     if (taskId === "planters") return "planters";
@@ -655,7 +647,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return "special";
   }
 
-  // Helper function to get category badge
   function getCategoryBadge(category, taskId) {
     const badges = {
       gather: "GATHER",
@@ -836,13 +827,11 @@ function loadInputs(obj, save = "") {
     } else if (ele.className.includes("custom-select")) {
       setDropdownValue(ele, v);
     } else if (ele.className.includes("keybind-input")) {
-      // Handle keybind elements
       const keybind = normalizeKeybindString(v);
       ele.dataset.keybind = keybind;
       const displayText = keybind ? keybindDisplayText(keybind) : "Click to record";
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
-      // Handle drag list elements
       loadDragListOrder(ele, v, obj);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
@@ -879,7 +868,6 @@ function loadInputs(obj, save = "") {
       if (boundEle !== ele) setInputElementValue(boundEle, v);
     });
 
-    //check if element exists
     if (!ele && !document.querySelector(`[data-setting-id="${k}"]`)) {
       continue;
     }
@@ -914,7 +902,7 @@ function loadInputs(obj, save = "") {
   }
 }
 
-// Show/hide inputs that depend on the 'return' dropdown value
+// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar)
 function updateDependentFields() {
   updateReturnDependentFields();
   updateScheduledRejoinDependentFields();
@@ -969,8 +957,7 @@ Utils
 =============================================
 */
 
-//utility to run after content has loaded
-//to be fired as a callback in ajax .load
+//keypress filter for numeric textboxes: enforces data-input-limit and int/float characters
 function textboxRestriction(ele, evt) {
   var charCode = evt.which ? evt.which : evt.keyCode;
   if (ele.dataset.inputLimit != 0 && ele.value.length >= ele.dataset.inputLimit)
@@ -1052,15 +1039,6 @@ function pickCustomColor(picker) {
   saveCustomColor(box);
 }
 
-//disable browser actions
-/*
-window.oncontextmenu = function(event) {
-    // block right-click / context-menu
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-};
-*/
 const keybindModifierOrder = ["Ctrl", "Alt", "Shift", "Cmd"];
 const keybindIds = [
   "start_keybind",
@@ -1251,7 +1229,7 @@ function isConfiguredKeybind(event) {
 
   const currentComboString = keybindFromEvent(event);
 
-  // Check if it matches either configured keybind
+  // Check if it matches any configured keybind
   return (
     currentComboString === startKeybind ||
     currentComboString === pauseKeybind ||
@@ -1398,10 +1376,8 @@ function updateDropDownDisplay(optionEle) {
     updateMultiDropdownDisplay(parentEle, nextValues);
     return;
   }
-  //set the data-value attribute of the select
   const selectEle = parentEle.children[0].children[0];
   selectEle.dataset.value = optionEle.dataset.value;
-  //set the display to match the option
   selectEle.innerHTML = optionEle.innerHTML;
   selectEle.title = "";
   // Ensure dependent fields reflect this change
@@ -1575,7 +1551,6 @@ function startKeybindRecording(elementId) {
   element.querySelector(".keybind-display").textContent =
     "Press key combination... (Backspace/Delete to clear)";
 
-  // Reset sequence
   keybindSequence = [];
 
   // Add event listeners for key recording
@@ -1695,7 +1670,6 @@ function stopKeybindRecording() {
   currentKeybindElement = null;
   keybindSequence = [];
 
-  // Remove event listeners
   document.removeEventListener("keydown", handleKeybindKeyDown);
   document.removeEventListener("keyup", handleKeybindKeyUp);
   document.removeEventListener("click", handleKeybindClickOutside);
@@ -1717,12 +1691,10 @@ function handleKeybindKeyDown(event) {
     return;
   }
 
-  // Add to sequence if not already present
   if (!keybindSequence.includes(keyName)) {
     keybindSequence.push(keyName);
   }
 
-  // Update display
   const displayText = sortKeybindKeys(keybindSequence).join(" + ");
   currentKeybindElement.querySelector(".keybind-display").textContent =
     displayText;
@@ -1774,7 +1746,6 @@ let translateX = 0;
 let translateY = 0;
 
 function initializeImageZoom() {
-  // Create zoom modal if it doesn't exist
   if (!zoomModal) {
     zoomModal = document.createElement("div");
     zoomModal.id = "zoom-modal";
@@ -1920,7 +1891,6 @@ function openZoomModal(imageSrc) {
   zoomModal.style.display = "block";
   document.body.style.overflow = "hidden";
 
-  // Reset transform origin to center
   zoomedImage.style.transformOrigin = "center center";
 }
 
@@ -1943,7 +1913,6 @@ function zoomImageAtMouse(factor, clientX, clientY) {
   const mouseOffsetX = clientX - containerCenterX;
   const mouseOffsetY = clientY - containerCenterY;
 
-  // Calculate new zoom level
   const newZoomLevel = zoomLevel * factor;
   const clampedZoom = Math.max(0.5, Math.min(newZoomLevel, 5));
 

@@ -57,14 +57,11 @@ class ScreenMixin:
         return self.convertCyrillic(textRaw)
 
     def isBesideE(self, includeList = [], excludeList = [], log=False):
-        #get text
         text = self.getTextBesideE()
 
-        #check if text is to be rejected
         if log: print(f"output text: {text}")
         for i in excludeList:
             if i in text: return False
-        #check if its to be accepted
         for i in includeList:
             if i in text:  return text
         return False
@@ -152,9 +149,6 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    #click the yes popup
-    #if detect is set to true, the macro will check if the yes button is there
-    #if detectOnly is set to true, the macro will not click
     def _clickYesByColor(self, detectOnly=False, clickOnce=False):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
@@ -215,6 +209,9 @@ class ScreenMixin:
             mouse.click()
         return True
 
+    #click the yes popup
+    #if detect is set to true, the macro will check if the yes button is there
+    #if detectOnly is set to true, the macro will not click
     def clickYes(self, detect = False, detectOnly = False, clickOnce=False):
         yesImg = self.adjustImage("./images/menu", "yes")
         x = self.robloxWindow.mx+self.robloxWindow.mw//2-270
@@ -303,7 +300,7 @@ class ScreenMixin:
             cooldownRaw = rawText
         #clean it up, extract only valid characters
         cooldownRaw = ''.join([x for x in cooldownRaw if x.isdigit() or x == ":" or x == "s"])
-        cooldownSeconds = None #cooldown in seconds
+        cooldownSeconds = None
 
         def extractNumFromText(text):
             return ''.join(filter(str.isdigit, text))
@@ -313,7 +310,6 @@ class ScreenMixin:
         if ":" in cooldownRaw:
             times = cooldownRaw.split(":")
             cooldownSeconds = 0
-            #convert
             for i,e in enumerate(times[::-1]):
                 num = extractNumFromText(e)
                 if not num:

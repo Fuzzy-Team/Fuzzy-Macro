@@ -39,10 +39,8 @@ def _ensure_channel_compat(template, image):
     if template is None or image is None:
         return template, image
 
-    # if template grayscale and image BGR -> convert template to BGR
     if template.ndim == 2 and image.ndim == 3:
         template = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
-    # if template BGR and image grayscale -> convert image to BGR
     if template.ndim == 3 and image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
@@ -68,7 +66,6 @@ def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
     if img is None:
         return None
 
-    # if alpha present but not needed, convert to BGR
     if not need_alpha and img.ndim == 3 and img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
 
@@ -194,7 +191,6 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
     except Exception:
         return None
 
-    # Build default scales if not provided
     if scales is None:
         multi = 2 if display_type == "retina" else 1
         # include 1.0, multi, and reciprocal scales (handles retina asset on non-retina screen)
@@ -239,7 +235,6 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
         new_w = max(1, int(round(t_w * scale)))
         new_h = max(1, int(round(t_h * scale)))
 
-        # Skip if resized template is larger than search area
         if new_h > screen.shape[0] or new_w > screen.shape[1]:
             continue
 
@@ -354,14 +349,11 @@ def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", be
         tuple or list: Coordinates of the center or bounding boxes.
     """
     
-    # Convert image from BGR to RGB
     imgRGB = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     
-    # Compute lower and upper bounds
     lower_bound = np.clip(np.array(rgbTarget) - variance, 0, 255).astype(np.uint8)
     upper_bound = np.clip(np.array(rgbTarget) + variance, 0, 255).astype(np.uint8)
     
-    # Thresholding to create a binary mask
     binary_mask = cv2.inRange(imgRGB, lower_bound, upper_bound)
     
     if kernel is not None:

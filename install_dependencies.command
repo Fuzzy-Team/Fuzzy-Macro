@@ -68,9 +68,7 @@ upgrade_pip_tools() {
 chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
-# BSD sort on macOS supports version sorting.  The old checks compared the
-# result to an exact version (for example, 10.15.0), which misclassified every
-# later patch release such as Catalina 10.15.7 and Monterey 12.3.3.
+# BSD sort on macOS supports version sorting.
 version_at_least() {
 	# sw_vers reports ".0" releases without the patch number (13.0), which sort -V
 	# ranks below 13.0.0, so pad both versions to major.minor.patch first.
@@ -192,8 +190,6 @@ if [ -z "$venv_ready" ]; then
 		until "$PYTHON_CMD" --version &> /dev/null; do
 		  sleep 5;
 		done
-		#printf "\033[1;35mPress enter to continue when python is installed\033[0m"
-		#read
 	fi
 
 	if xcode-select --print-path &> /dev/null; then
@@ -207,8 +203,6 @@ if [ -z "$venv_ready" ]; then
 		done
 	fi
 
-	#echo "Enter your password (the password used to log into the admin user). Note: the password is not visible"
-	#sudo xcode-select --switch /Library/Developer/CommandLineTools
 	printf "\033[1;35mMaking sure pip is installed\033[0m\n\n"
 	"$PYTHON_CMD" -m ensurepip
 	"$PYTHON_CMD" -m pip cache purge
@@ -249,7 +243,8 @@ printf "\033[1;35mInstalling libraries\033[0m\n\n"
 
 # Everything is installed in one pip call at the end so pip resolves it together, and the
 # numpy<2 below (and the constraints file) keeps numpy below 2. Each branch below adds its own
-# packages. Only easyocr gets a separate call because it needs --no-deps.
+# packages. Only the pyobjc ColorSync/ApplicationServices/CoreText packages on the
+# oldest-macOS branch get a separate --no-deps call.
 packages="numpy<2 pyautogui pillow discord-webhook pypresence fuzzywuzzy python-Levenshtein pyscreeze<0.1.29 gevent eel requests pynput psutil pyobjc-framework-WebKit"
 # Wheels built for macOS 10.12 on Intel (github.com/Fuzzy-Team/Fuzzy-Macro-Wheels). PyPI has no
 # Intel OpenCV wheel that runs on macOS 10.12-11 and loads the AI Gather ONNX models (they need
@@ -343,7 +338,6 @@ def main():
     import certifi
 
     try:
-        # change working directory to the default SSL directory
         os.chdir(openssl_dir)
         relpath_to_certifi_cafile = os.path.relpath(certifi.where())
         print(" -- removing any existing file or link")

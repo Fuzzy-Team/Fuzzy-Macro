@@ -75,17 +75,6 @@ class fieldDriftCompensation():
         if not contours: return None
         # return the bounding with the largest area
         x, y, w, h = cv2.boundingRect(max(contours, key=cv2.contourArea))
-        #display results
-        '''
-        cv2.rectangle(imgSRC, (x, y), (x+w, y+h), (0, 255, 0), 2)
-        imgRST = cv2.bitwise_and(imgHLS, imgMSK)
-        imgBGR = cv2.cvtColor(imgRST, cv2.COLOR_HLS2BGR)
-        cv2.imshow("src", imgSRC)
-        cv2.imshow("result", imgBGR)
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()
-        '''
-        #get the center and return its coordinates
         return (x+w//2, y+h//2)
 
     def getSaturatorLocation(self):
@@ -408,7 +397,6 @@ class fieldDriftCompensation():
                         print("give up")
                         keyboard.releaseMovement()
                         break
-                    #update saturator location
                     saturatorLocation = locator()
                     if saturatorLocation is not None:
                         x,y = saturatorLocation
@@ -421,7 +409,6 @@ class fieldDriftCompensation():
                             if is_stopped():
                                 return
                             saturatorLocation = locator()
-                            #saturator found
                             if saturatorLocation:
                                 #move towards saturator
                                 if hmove:
