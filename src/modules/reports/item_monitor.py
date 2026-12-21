@@ -211,7 +211,8 @@ class ItemMonitor:
             for x, _y in hits:
                 if n == 1 and found.get(x - 5 * scale) == 4:
                     continue
-                if n == 3 and found.get(x - 1 * scale) == 8:
+                # The 3 mask also matches the bundled 8 at the same x.
+                if n == 3 and (found.get(x) == 8 or found.get(x - scale) == 8):
                     continue
                 found[x] = n
 
