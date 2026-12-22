@@ -193,6 +193,7 @@ def _walk(runtime, end, should_stop):
                     try:
                         self.keyboard.keyUp(key, False)
                     except Exception:
+                        # Keep releasing the remaining held keys even if one keyUp fails.
                         pass
             if not finished or is_stopped() or self.keyboard.currentSpeed() <= 0:
                 return False
