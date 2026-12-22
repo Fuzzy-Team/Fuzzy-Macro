@@ -2675,6 +2675,17 @@ select:focus {
   padding: 0 0.25rem 0.25rem 0;
 }
 
+.multi-checklist-stickers .multi-check-tile {
+  gap: 0.4rem;
+  padding: 0.25rem 0.7rem 0.25rem 0.4rem;
+}
+
+.standard-container .multi-checklist-stickers .multi-check-tile img {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: 0 0 auto;
+}
+
 .sticker-keep-group {
   flex-basis: 100%;
   font-weight: 600;

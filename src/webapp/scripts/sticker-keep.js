@@ -16,7 +16,12 @@ async function buildStickerKeepList() {
     const chips = document.createElement("div");
     chips.innerHTML = buildInput("sticker_stack_keep_group", {
       name: "multicheck",
-      data: names,
+      variant: "stickers",
+      data: names.map((name) => ({
+        value: name,
+        label: name,
+        image: `assets/stickers/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`,
+      })),
       triggerFunction: "saveStickerKeepList()",
     });
     list.insertAdjacentHTML("beforeend", `<div class="sticker-keep-group">${group}</div>`);
