@@ -374,6 +374,7 @@ async function saveFuzzyAITokenPopup() {
     await saveFuzzyAITokenDrafts(fieldName, currentHive);
   } catch (error) {
     console.error("Failed to save token settings:", error);
+    alert(`Token settings were not saved: ${error?.errorText || error}`);
     return;
   } finally {
     setFuzzyAITokenPending(null);
