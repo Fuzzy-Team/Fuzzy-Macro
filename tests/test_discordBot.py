@@ -109,6 +109,25 @@ def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
     assert len(saved["fields_settings"]) == 3
 
 
+def test_changing_a_slots_field_keeps_another_slots_edit(profile, monkeypatch):
+    """An edit saved to another slot while the field changed was put back to its old value."""
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    edited = {**settingsManager.loadGatherEntry(1), "mins": 77}
+    store = settingsManager._getMacroProfileStore()
+    load = store.load
+
+    def load_then_other_edit(name):
+        result = load(name)
+        store.save_gather_entry(name, 1, "clover", edited)
+        return result
+
+    monkeypatch.setattr(store, "load", load_then_other_edit)
+    settingsManager.setGatherEntryField(0, "bamboo")
+    monkeypatch.setattr(store, "load", load)
+    assert settingsManager.loadSettings()["fields"] == ["bamboo", "clover"]
+    assert settingsManager.loadGatherEntry(1)["mins"] == 77
+
+
 @given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))
 @example([("Title", "x" * 5000)] * 50)
 def test_logs_fit_a_discord_embed(entries):

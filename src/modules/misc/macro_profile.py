@@ -237,12 +237,17 @@ class MacroProfileStore:
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
-        """Validate every change first, then save them."""
-        if not isinstance(changes, dict):
+        """Validate every change first, then save them.
+
+        changes can be a function that takes the profile settings and returns the changes. It runs
+        under the lock, so changes built from the current values can't undo another save."""
+        if not callable(changes) and not isinstance(changes, dict):
             raise MacroProfileValidationError("changes", "expected an object")
         with self._lock, self._file_lock(profile):
             profile_data, general_data, errors, _, _ = self._read_settings(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.GENERAL_FILE)
+            if callable(changes):
+                changes = changes(copy.deepcopy(profile_data))
             next_profile = copy.deepcopy(profile_data)
             next_general = copy.deepcopy(general_data)
             combined = {**next_profile, **next_general}

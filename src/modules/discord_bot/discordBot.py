@@ -627,25 +627,10 @@ def _recent_log_chunks(entries, limit=5500):
             chunks.append(line)
     return chunks
 
-def _ensure_gather_slot(slot_index):
-    """Add gather-list entries up to a slot the panels show before it exists."""
-    settings = settingsManager.loadSettings()
-    fields = list(settings.get("fields") or [])
-    if slot_index >= len(fields):
-        new_len = slot_index + 1
-        fields_enabled = list(settings.get("fields_enabled") or [])
-        fields_settings = list(settings.get("fields_settings") or [])
-        changes = {"fields": fields + ["sunflower"] * (new_len - len(fields))}
-        if len(fields_enabled) < new_len:
-            changes["fields_enabled"] = fields_enabled + [False] * (new_len - len(fields_enabled))
-        if len(fields_settings) < new_len:
-            changes["fields_settings"] = fields_settings + [{} for _ in range(new_len - len(fields_settings))]
-        settingsManager.saveDictProfileSettings(changes)
-
 def _set_gather_slot_field(slot_index, field):
     """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
     try:
-        _ensure_gather_slot(slot_index)
+        settingsManager.ensureGatherEntry(slot_index)
         settingsManager.setGatherEntryField(slot_index, field)
         clear_settings_cache()
         return True, f"✅ Gather {slot_index + 1} is now {field.title()}"
@@ -980,7 +965,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if value not in valid_fields:
                     print(f"Ignored Alt Sync field: {value}")
                     return
-                _ensure_gather_slot(2)
+                settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
                 settingsManager.setGatherEntryField(0, value)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
@@ -1618,7 +1603,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return False, "Invalid gather slot."
         field_name = fields[slot_index]
         try:
-            _ensure_gather_slot(slot_index)
+            settingsManager.ensureGatherEntry(slot_index)
             field_data = _load_slot_field_data(slot_index, field_name)
             field_data[setting_key] = setting_value
             settingsManager.saveGatherEntry(slot_index, field_name, field_data)
@@ -2095,7 +2080,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 success_fields, _ = _set_gather_slot_field(self.slot_index, requested_field)
             else:
                 try:
-                    _ensure_gather_slot(self.slot_index)
+                    settingsManager.ensureGatherEntry(self.slot_index)
                     clear_settings_cache()
                 except (OSError, ValueError, settingsManager.MacroProfileError):
                     success_fields = False

@@ -41,3 +41,5 @@ def test_missing_glitter_goes_back_to_dice(monkeypatch):
     assert host.AFBglitter is False
     assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
+    # a conversion that called this continues at the hive
+    host.reset.assert_called_once_with()

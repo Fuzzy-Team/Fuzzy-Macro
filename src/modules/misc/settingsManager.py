@@ -989,24 +989,48 @@ def setGatherEntryField(index, field):
     profile = _getMacroProfileStore().load(profileName)
     if field not in profile["fields"]:
         raise MacroProfileValidationError("fields", f"unknown field {field}")
-    settings = profile["profile_settings"]
-    fields = list(settings["fields"])
-    entries = list(settings.get("fields_settings") or [])
-    entries.extend({} for _ in range(len(fields) - len(entries)))
-    fields[index] = field
-    entries[index] = profile["fields"][field]
-    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields": fields, "fields_settings": entries[:len(fields)]})
+
+    def changes(settings):
+        fields = list(settings["fields"])
+        entries = list(settings.get("fields_settings") or [])
+        entries.extend({} for _ in range(len(fields) - len(entries)))
+        fields[index] = field
+        entries[index] = profile["fields"][field]
+        return {"fields": fields, "fields_settings": entries[:len(fields)]}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+
+def ensureGatherEntry(index):
+    """Add gather-list entries, turned off, up to this one."""
+    def changes(settings):
+        fields = list(settings.get("fields") or [])
+        if index < len(fields):
+            return {}
+        size = index + 1
+        enabled = list(settings.get("fields_enabled") or [])
+        entries = list(settings.get("fields_settings") or [])
+        return {
+            "fields": fields + ["sunflower"] * (size - len(fields)),
+            "fields_enabled": enabled + [False] * (size - len(enabled)),
+            "fields_settings": entries + [{} for _ in range(size - len(entries))],
+        }
+
+    loadCurrentProfile()
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
     loadCurrentProfile()
     profile = _getMacroProfileStore().load(profileName)
-    settings = profile["profile_settings"]
-    entries = list(settings.get("fields_settings") or [])
-    for index, name in enumerate(settings["fields"]):
-        if name == field and index < len(entries) and entries[index]:
-            entries[index] = {**entries[index], **changes}
-    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields_settings": entries})
+
+    def entryChanges(settings):
+        entries = list(settings.get("fields_settings") or [])
+        for index, name in enumerate(settings["fields"]):
+            if name == field and index < len(entries) and entries[index]:
+                entries[index] = {**entries[index], **changes}
+        return {"fields_settings": entries}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})
 
 def exportFieldSettings(field_name, entry_index=None):
