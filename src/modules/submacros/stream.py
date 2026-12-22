@@ -442,7 +442,7 @@ class cloudflaredStream:
     def _capture_screen(self, videoKey=None):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
-        from modules.screen import virtual_display
+        from modules.screen import screen_stream, virtual_display
         if videoKey is None:
             videoKey = self.videoKey
         last_error = None
@@ -467,7 +467,12 @@ class cloudflaredStream:
                         x, y = virtual_display.origin()
                         width, height = virtual_display.size()
                         monitor = {"left": x, "top": y, "width": width, "height": height}
-                    screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
+                    screen = None
+                    if not virtual_display.active():
+                        screen = screen_stream.grab_without_notifications(
+                            monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+                    if screen is None:
+                        screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
 
                     #resolution scaling if needed
                     if self.resolution < 1.0:

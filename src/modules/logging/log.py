@@ -437,7 +437,7 @@ class log:
         try:
             for _ in range(2):
                 try:
-                    mssScreenshot(*screenshotRegions[ss], save=True, filename=webhookImgPath)
+                    mssScreenshot(*screenshotRegions[ss], save=True, filename=webhookImgPath, hide_notifications=True)
                     return webhookImgPath
                 except mss.exception.ScreenShotError:
                     timeModule.sleep(0.5)
