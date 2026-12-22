@@ -1,0 +1,187 @@
+import math
+import random
+
+import numpy as np
+import pytest
+
+from modules.misc import ai_gather_common as agc, red_ai
+from modules.misc.red_ai import Goal, RedBrain
+
+RED_ORDER = red_ai.TOKEN_ORDER
+NEAR, FAR, HIT = "Unactivated Target", "Precise Mark Target", "Activated Target"
+SET = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, -3, 1)]
+
+
+def brain(precision=True, now=0.0, **buffs):
+    made = RedBrain(RED_ORDER, {"Focus"}, leash=8)
+    made.read_buffs(now, precision, buffs.get("star", False), buffs.get("bag_full", False))
+    return made
+
+
+def test_missing_precision_fills_all_three_targets():
+    b, position, walked = brain(precision=False), (0, 0), []
+    b.observe(SET, 0)
+    for _ in range(3):
+        goal = b.choose(position, 0)
+        walked.append((goal.x, goal.y))
+        b.arrived(goal, 0)
+        position = goal.x, goal.y
+    assert sorted(walked) == [(-3, 1), (0, 3), (2, 0)]
+
+
+def test_safe_precision_takes_only_the_far_target():
+    b = brain()
+    b.observe(SET, 1)
+    goal = b.choose((0, 0), 1)
+    assert goal == Goal("target", "far", -3, 1)
+    b.arrived(goal, 1)
+    after = b.choose((-3, 1), 1)
+    assert after.kind == "stay"     # off the target before it is shot
+    assert min(math.hypot(after.x - x, after.y - y) for _, x, y in SET) >= red_ai.CLEAR_DISTANCE
+
+
+def test_precision_is_refreshed_before_it_runs_out():
+    b = brain(now=0)
+    assert b.mode(1) == "marks"
+    b.read_buffs(red_ai.PRECISION_HOLD + 1, True, False, False)
+    assert b.mode(red_ai.PRECISION_HOLD + 1) == "fill"
+
+
+def test_full_sets_count_as_precision_without_the_icon():
+    b, now = brain(precision=False), 0.0
+    for _ in range(red_ai.PRECISION_FULL):
+        b.observe(SET, now)
+        for _, x, y in SET:
+            b.arrived(Goal("target", "", x, y), now)
+        now += 1
+        b.observe([(HIT, x, y) for _, x, y in SET], now)
+        now += 4
+        b.observe([], now)
+    assert b.precision_safe(now)
+
+
+def test_a_target_still_shown_as_not_hit_is_walked_again():
+    b = brain(precision=False)
+    b.observe([SET[0]], 0)
+    b.arrived(Goal("target", "near", 2, 0), 0)
+    b.observe([SET[0]], 0.2)
+    assert not b.open_targets()
+    b.observe([SET[0]], 0.8)
+    assert len(b.open_targets()) == 1
+
+
+def test_a_target_survives_frames_that_miss_it():
+    b = brain(precision=False)
+    b.observe([SET[0]], 0)
+    b.observe([], 1)
+    assert b.choose((0, 0), 1).kind == "target"
+    b.observe([], 2)
+    assert b.choose((0, 0), 2) is None
+
+
+def test_full_bag_stands_on_a_hit_target_but_never_during_a_star():
+    b = brain(bag_full=True)
+    b.observe([(HIT, 2, 0)], 1)
+    assert b.choose((2, 0), 1).kind == "shot"
+    b.read_buffs(1, True, True, True)
+    assert b.mode(1) == "star"
+    assert b.choose((2, 0), 1).kind == "stay"
+    b.read_buffs(20, True, False, True)
+    assert b.mode(20) == "marks"     # nothing shot the bag empty, so carry on
+
+
+def test_star_stays_close():
+    b = brain(star=True)
+    b.observe([(NEAR, 6, 0), ("Token Link", 0, 6)], 1)
+    assert b.choose((0, 0), 1) is None
+    b.observe([(NEAR, 2, 0)], 1)
+    assert b.choose((0, 0), 1).kind == "target"
+
+
+def test_stands_in_a_precise_mark_and_stays_still_there():
+    b = brain()
+    b.observe([("Pollen Mark Station", 1, 0), ("Precise Mark Station", 5, 0)], 1)
+    goal = b.choose((-1, 0), 1)
+    assert goal.kind == "stay"
+    assert math.hypot(goal.x - 5, goal.y) <= red_ai.MARK_REACH["Precise Mark Station"]
+    assert b.choose((goal.x, goal.y), 1) is None
+
+
+def test_names_match_the_token_model():
+    assert {*red_ai.TOKEN_ORDER, *red_ai.TARGET_KINDS, *red_ai.MARK_REACH} <= set(agc.LABELS_TOKENS.values())
+
+
+def test_tokens():
+    b = brain()
+    b.observe([("Focus", 1, 0), ("Red Boost", 5, 0), ("Token Link", 0, 6)], 1)
+    assert b.choose((0, 0), 1).name == "Token Link"     # Focus is ignored, Red Boost isn't worth the walk
+    b.arrived(Goal("token", "Token Link", 0, 6), 1)
+    b.observe([("Token Link", 0, 6)], 1.2)               # still in a frame taken before it was picked up
+    assert b.choose((0, 0), 1.2) is None
+
+
+def test_token_on_a_target_left_for_red_boost_is_skipped():
+    b = brain()
+    b.observe([(NEAR, 2, 0), ("Token Link", 2.2, 0)], 1)
+    assert b.choose((0, 0), 1) is None
+
+
+def test_nothing_past_the_leash():
+    b = brain(precision=False)
+    b.observe([(NEAR, 9, 0), ("Token Link", 0, 9)], 1)
+    assert b.choose((0, 0), 1) is None
+
+
+def test_steering_never_touches_an_avoidable_target():
+    rng = random.Random(4)
+    spot = lambda: (rng.uniform(-6, 6), rng.uniform(-6, 6))
+    for _ in range(500):
+        start, end = spot(), spot()
+        obstacles = [spot() for _ in range(rng.randint(1, 3))]
+        obstacles = [o for i, o in enumerate(obstacles)
+                     if min(red_ai.distance(o, start), red_ai.distance(o, end)) > 1.6
+                     and all(red_ai.distance(o, other) > 3.2 for other in obstacles[:i])]
+        here = start
+        for _ in range(8):
+            step = red_ai.steer(here, end, obstacles)
+            assert red_ai.path_clear(here, step, obstacles)
+            here = step
+            if here == end:
+                break
+        assert here == end
+
+
+def test_position_at_a_frames_time():
+    path = [(10.0, 0.0, 0.0), (10.1, 1.0, 0.0), (10.2, 1.0, 2.0)]
+    assert red_ai.position_at(path, 10.05, (9, 9)) == pytest.approx((0.5, 0))
+    assert red_ai.position_at(path, 10.15, (9, 9)) == pytest.approx((1, 1))
+    assert red_ai.position_at(path, 10.3, (9, 9)) == (9, 9)
+    assert red_ai.position_at(path, 9.0, (9, 9)) == (0, 0)
+    assert red_ai.position_at([], 9.0, (9, 9)) == (9, 9)
+
+
+def _ring(frame, centre, colour, size=(26, 14)):
+    import cv2
+    cv2.ellipse(frame, centre, size, 0, 0, 360, colour, 4)
+
+
+def test_target_rings_are_found_by_colour():
+    import cv2
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, (500, 300), (0x6B, 0xCD, 0xFF, 255))
+    _ring(frame, (800, 400), (0xFF, 0x66, 0xCD, 255))
+    _ring(frame, (650, 350), (0x01, 0xFF, 0x01, 255))
+    cv2.line(frame, (500, 300 - 14), (520, 140), (0x6B, 0xCD, 0xFF, 255), 4)   # the bee's beam
+    frame[200, 700:702, :3] = (0x6B, 0xCD, 0xFF)                                # a speck
+    rings = {class_id: box for class_id, box in red_ai.find_target_rings(frame, (186, 128, 992, 480))}
+    assert set(rings) == {128, 105, 0}
+    for class_id, centre in ((128, (500, 300)), (105, (800, 400)), (0, (650, 350))):
+        x1, y1, x2, y2 = rings[class_id]
+        assert abs((x1 + x2) / 2 - centre[0]) <= 4 and abs((y1 + y2) / 2 - centre[1]) <= 6
+
+
+def test_colour_replaces_the_models_guess():
+    labels = {128: NEAR, 105: FAR, 79: "Fully Collected Target", 114: "Smiley"}
+    detections = [((0, 0, 50, 30), 128, 0.9), ((200, 0, 240, 40), 79, 0.4), ((200, 0, 240, 40), 114, 0.8)]
+    ring = ((2, 1, 48, 30), 105, 1.0)
+    assert red_ai.merge_rings(detections, [ring], labels) == [detections[2], ring]

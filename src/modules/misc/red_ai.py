@@ -1,0 +1,448 @@
+"""Decisions for the Red AI gather pattern.
+
+Token AI walks to the best token on screen. A red hive earns more from Precise Bee's targets, so Red AI
+plans around them:
+
+- Target Practice puts three targets on the field, and a target counts once the player walks over it.
+- Hitting all three adds a stack of Precision and picks up every ability token.
+- Hitting only the far (violet) target drops a Precise Mark, which boosts crits while the player stands in it.
+- Every target left alone becomes a Red Boost token, and Red Boost charges Scorching Star.
+- The bee then shoots the hit targets. Standing on one spends Flame Heat to convert the bag.
+
+So it fills all three while Precision is missing or about to run out, takes only the far one otherwise,
+stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
+detections and does the walking; nothing here touches the screen or the keyboard.
+
+Positions are tiles from where the gather started: x to the right, y away from the camera.
+"""
+import itertools
+import math
+from collections import deque, namedtuple
+
+import cv2
+import numpy as np
+
+from modules.misc.sense_patterns import TARGET_COLOURS, colour_bounds
+
+TARGET_KINDS = {
+    "Unactivated Target": "near",
+    "Precise Mark Target": "far",
+    "Activated Target": "hit",
+    "Fully Collected Target": "hit",
+}
+# The token model's class for each target colour, in the order TARGET_COLOURS lists them.
+TARGET_CLASSES = {"orange": 128, "violet": 105, "green": 0, "purple": 79}
+
+# Tiles from a mark's sign that still count as inside it. Precise Marks reach 4.5 tiles and the others 3.5;
+# staying a tile further in allows for position error.
+MARK_REACH = {
+    "Precise Mark Station": 3.5,
+    "Pollen Mark Station": 2.5,
+    "Honey Mark Station": 2.5,
+    "Festive Mark Station": 2.5,
+}
+
+# Tokens worth picking up between targets, most wanted first. Anything else is left alone.
+TOKEN_ORDER = (
+    "Token Link", "Target Practice Token", "Baby Love", "Melody",
+    "Black Bear Morph", "Brown Bear Morph", "Mother Bear Morph", "Panda Bear Morph", "Polar Bear Morph",
+    "Science Bear Morph", "Inspire Token", "Haste", "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel",
+    "Triangulate Token", "Mark Surge Token", "Rage Token", "Bomb", "Festive Gift Token",
+    "Honey Mark Token", "Pollen Mark Token", "Festive Mark Token", "Red Boost",
+)
+
+TARGET_RADIUS = 0.75
+REACHED = 0.3
+CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
+SAME_TARGET = 1.0           # detections this close together are one target
+SAME_TOKEN = 0.7
+TARGET_MEMORY = 1.5         # the model loses targets for a few frames at a time under flames and bees
+MARK_MEMORY = 3.0
+TOKEN_MEMORY = 0.5
+HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
+SET_SECONDS = 8.0           # the three hits of one full set land within this long
+HOME_SLACK = 1.5
+STAR_REACH = 4.5
+NEAR_TOKEN = 3.0
+SAME_GOAL = 0.4
+
+PRECISION_FULL = 8          # stacks that count as built up
+PRECISION_SECONDS = 60.0
+PRECISION_HOLD = 30.0       # fill a new set this long after the last one, so one missed set doesn't lose the stacks
+STAR_GRACE = 2.5            # the buff bar is read about once a second
+BAG_HIT_SECONDS = 10.0
+
+Goal = namedtuple("Goal", "kind name x y")
+
+
+def distance(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+# --- reading targets ---
+
+
+def find_target_rings(frame, rect):
+    """Targets by their exact colours, as (class id, box) in frame pixels. rect is the (left, top, width,
+    height) to search. Every fog level's colours are tried together. This sees the violet target, which
+    the model rarely does, and works on frames where the model loses the others."""
+    left, top, width, height = rect
+    crop = np.ascontiguousarray(frame[top:top + height, left:left + width, :3])
+    view = frame.shape[0]
+    run = max(2, int(view * 0.003)) + 1
+    join = max(3, int(view * 0.02)) | 1
+    rings = []
+    for index, name in enumerate(("orange", "violet", "green", "green", "purple")):
+        if index == 3:      # the Scorching Star greens lie inside the normal ones
+            continue
+        mask = np.zeros(crop.shape[:2], np.uint8)
+        for colours in TARGET_COLOURS.values():
+            mask |= cv2.inRange(crop, *colour_bounds(colours[index]))
+        # specks of a matching colour in flames and tokens are thinner than a ring
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, run), np.uint8))
+        if not cv2.countNonZero(mask):
+            continue
+        joined = cv2.dilate(mask, np.ones((join, join), np.uint8))
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
+        for label in range(1, count):
+            x, y, w, h = stats[label][:4]
+            ys, xs = np.nonzero((labels[y:y + h, x:x + w] == label) & (mask[y:y + h, x:x + w] > 0))
+            if ys.max() - ys.min() > view * 0.12:
+                # the bee's beam runs down to the target, so the target is its lower end
+                keep = ys >= ys.max() - view * 0.05
+                ys, xs = ys[keep], xs[keep]
+            x1, x2, y1, y2 = xs.min(), xs.max(), ys.min(), ys.max()
+            if x2 - x1 > view * 0.2 or math.hypot(x2 - x1, y2 - y1) < view * (0.01 if name == "violet" else 0.021):
+                continue
+            rings.append((TARGET_CLASSES[name], tuple(float(v) for v in (left + x + x1, top + y + y1, left + x + x2 + 1, top + y + y2 + 1))))
+    return rings
+
+
+def merge_rings(detections, rings, labels):
+    """Model detections plus the colour rings (box, class id, confidence), both in model pixels. A ring
+    replaces the model's own target on the same spot, because the colour is exact. The model also reads a
+    glowing Smiley token as a finished target, so one that sits on a token is dropped."""
+    def overlaps(a, b):
+        x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+        pad = max(a[2] - a[0], b[2] - b[0]) * 0.25
+        return b[0] - pad <= x <= b[2] + pad and b[1] - pad <= y <= b[3] + pad
+
+    kept = []
+    for box, class_id, confidence in detections:
+        name = labels.get(class_id)
+        if name in TARGET_KINDS and any(overlaps(box, ring[0]) for ring in rings):
+            continue
+        if name == "Fully Collected Target" and any(
+                other_id != class_id and labels.get(other_id) not in TARGET_KINDS and overlaps(box, other)
+                for other, other_id, _ in detections):
+            continue
+        kept.append((box, class_id, confidence))
+    return kept + list(rings)
+
+
+# --- walking ---
+
+
+def position_at(history, when, current):
+    """Where the player was at a frame's time, from (time, x, y) points kept while walking. Frames are a
+    moment old by the time they are read, which is most of a tile at red hive speeds."""
+    points = tuple(history)
+    if not points or when >= points[-1][0]:
+        return current
+    for (t1, x1, y1), (t2, x2, y2) in zip(reversed(points[:-1]), reversed(points[1:])):
+        if t1 <= when:
+            part = (when - t1) / (t2 - t1) if t2 > t1 else 0.0
+            return x1 + (x2 - x1) * part, y1 + (y2 - y1) * part
+    return points[0][1], points[0][2]
+
+
+def walk_path(start, end):
+    """The corner points of a walk: the diagonal first, then what is left of the longer axis."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    diagonal = min(abs(dx), abs(dy))
+    return [start, (start[0] + math.copysign(diagonal, dx), start[1] + math.copysign(diagonal, dy)), end]
+
+
+def _point_to_segment(point, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    along = 0.0 if not length else max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length))
+    return distance(point, (a[0] + along * dx, a[1] + along * dy))
+
+
+def path_clear(start, end, obstacles, radius=CLEAR_DISTANCE):
+    points = walk_path(start, end)
+    return all(_point_to_segment(o, a, b) >= radius for o in obstacles for a, b in zip(points, points[1:]))
+
+
+def steer(start, end, obstacles):
+    """Where to walk next so the way to end misses the obstacles, or end itself when nothing is in the way.
+    An obstacle the player or the end already touches can't be avoided, so it is left out."""
+    obstacles = [o for o in obstacles if distance(o, start) >= CLEAR_DISTANCE and distance(o, end) >= CLEAR_DISTANCE]
+    if path_clear(start, end, obstacles):
+        return end
+    best, best_cost = end, math.inf
+    for obstacle in obstacles:
+        for step in range(16):
+            angle = step * math.pi / 8
+            via = (obstacle[0] + 1.5 * math.cos(angle), obstacle[1] + 1.5 * math.sin(angle))
+            if distance(via, start) < REACHED or not path_clear(start, via, obstacles):
+                continue
+            cost = distance(start, via) + distance(via, end) + (0 if path_clear(via, end, obstacles) else 3)
+            if cost < best_cost:
+                best, best_cost = via, cost
+    return best
+
+
+# --- deciding ---
+
+
+class RedBrain:
+    """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
+    on the gather's thread, so callers hold one lock around every call."""
+
+    def __init__(self, token_order=(), ignored=(), leash=8.0):
+        self.token_order = {name: index for index, name in enumerate(token_order)}
+        self.ignored = set(ignored)
+        self.leash = leash
+        self.version = 0
+        self.targets = []   # {kind, x, y, seen, walked, counted}
+        self.marks = []     # {name, x, y, seen}
+        self.tokens = []    # {name, x, y, seen}
+        self.taken = []     # tokens just walked over: (name, x, y, time)
+        self.hits = deque()
+        self.stacks = 0
+        self.precision_at = -math.inf
+        self.icon = False
+        self.icon_gone_since = -math.inf
+        self.star_seen = -math.inf
+        self.bag_full_since = None
+
+    # --- what is on the field ---
+
+    def observe(self, seen, now):
+        """seen: (token label, x, y) for every detection in one frame."""
+        self.version += 1
+        for name, x, y in seen:
+            if name in TARGET_KINDS:
+                self._see_target(TARGET_KINDS[name], x, y, now)
+            elif name in MARK_REACH:
+                self._remember(self.marks, name, x, y, now, SAME_TARGET)
+            elif name not in self.ignored and not any(
+                    name == taken and distance((x, y), (tx, ty)) < SAME_TARGET for taken, tx, ty, _ in self.taken):
+                self._remember(self.tokens, name, x, y, now, SAME_TOKEN)
+        self._count_full_set(now)
+        self.targets = [t for t in self.targets if now - t["seen"] <= TARGET_MEMORY]
+        self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
+        self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
+        self.taken = [t for t in self.taken if now - t[3] <= 1.0]
+
+    @staticmethod
+    def _remember(known, name, x, y, now, radius):
+        same = [item for item in known if item["name"] == name and distance((item["x"], item["y"]), (x, y)) < radius]
+        if same:
+            min(same, key=lambda item: distance((item["x"], item["y"]), (x, y))).update(x=x, y=y, seen=now)
+        else:
+            known.append({"name": name, "x": x, "y": y, "seen": now})
+
+    def _see_target(self, kind, x, y, now):
+        near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
+        if not near:
+            self.targets.append({"kind": kind, "x": x, "y": y, "seen": now,
+                                 "walked": now if kind == "hit" else None, "counted": False})
+            return
+        target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
+        target.update(x=x, y=y, seen=now)
+        if kind == "hit":
+            target["kind"] = "hit"
+            target["walked"] = target["walked"] or now
+        elif target["walked"] is not None and now - target["walked"] > HIT_CONFIRM:
+            # still not hit: walk over it again
+            target.update(kind=kind, walked=None, counted=False)
+        elif target["kind"] == "near" and kind == "far":
+            target["kind"] = "far"
+
+    def _count_full_set(self, now):
+        """Count hits that weren't shown as missed, and treat three with none left over as a full set. Hits made
+        while only the far targets are wanted come from different sets, so they don't count."""
+        marks_only = self.mode(now) == "marks"
+        for target in self.targets:
+            if target["walked"] is not None and not target["counted"] and now - target["walked"] > HIT_CONFIRM:
+                target["counted"] = True
+                if not marks_only:
+                    self.hits.append(target["walked"])
+        while self.hits and now - self.hits[0] > SET_SECONDS:
+            self.hits.popleft()
+        if len(self.hits) >= 3 and not self.open_targets():
+            self.hits.clear()
+            if now - self.precision_at > PRECISION_SECONDS:
+                self.stacks = 0
+            self.stacks = min(10, self.stacks + 1)
+            self.precision_at = now
+
+    def open_targets(self):
+        return [t for t in self.targets if t["walked"] is None and self._in_leash(t)]
+
+    def _in_leash(self, item):
+        return math.hypot(item["x"], item["y"]) <= self.leash
+
+    def arrived(self, goal, now):
+        """The player reached a goal."""
+        if goal.kind == "target":
+            for target in self.targets:
+                if target["walked"] is None and distance((target["x"], target["y"]), (goal.x, goal.y)) < SAME_TARGET:
+                    target["walked"] = now
+        elif goal.kind == "token":
+            self.taken.append((goal.name, goal.x, goal.y, now))
+            self.tokens = [t for t in self.tokens
+                           if t["name"] != goal.name or distance((t["x"], t["y"]), (goal.x, goal.y)) >= SAME_TARGET]
+
+    # --- buffs ---
+
+    def read_buffs(self, now, precision_icon, star, bag_full):
+        """precision_icon: the buff bar shows 8 or more Precision. The icon only says when the stacks appeared,
+        not when they run out, so it restarts the timer only after it was seen to be gone for a while."""
+        if precision_icon:
+            if self.icon_gone_since is not None and now - self.icon_gone_since > 5:
+                self.precision_at = now
+            self.icon_gone_since = None
+        elif self.icon_gone_since is None:
+            self.icon_gone_since = now
+        self.icon = precision_icon
+        if star:
+            self.star_seen = now
+        if not bag_full:
+            self.bag_full_since = None
+        elif self.bag_full_since is None:
+            self.bag_full_since = now
+
+    def precision_safe(self, now):
+        built = self.icon or self.stacks >= PRECISION_FULL
+        return built and now - self.precision_at < PRECISION_HOLD
+
+    def star_active(self, now):
+        return now - self.star_seen <= STAR_GRACE
+
+    def mode(self, now):
+        """'star' and 'fill' go for whole sets, 'marks' for the far target only, and 'convert' stands on a hit
+        target to be shot. Being shot spends Flame Heat, so 'convert' never runs during Scorching Star."""
+        if self.star_active(now):
+            return "star"
+        if self.bag_full_since is not None and now - self.bag_full_since <= BAG_HIT_SECONDS:
+            return "convert"
+        return "marks" if self.precision_safe(now) else "fill"
+
+    # --- where to go ---
+
+    def obstacles(self, now, goal=None):
+        """Targets a walk must not touch: the near ones, while they are being left for Red Boost."""
+        if self.mode(now) != "marks" or (goal and goal.kind == "target" and goal.name == "near"):
+            return []
+        return [(t["x"], t["y"]) for t in self.open_targets() if t["kind"] == "near"]
+
+    def choose(self, position, now, current=None):
+        """The next Goal, or None to stand still. current is the goal being walked to; it is kept while it is
+        still a good one, so close calls don't make the player dither."""
+        mode = self.mode(now)
+        if mode == "convert":
+            goal = self._shot_goal(position)
+            if goal:
+                return goal
+        return self._target_goal(position, now, mode, current) or self._token_goal(position, now, mode, current) \
+            or self._stay_goal(position, now)
+
+    def _shot_goal(self, position):
+        hit = [t for t in self.targets if t["walked"] is not None and self._in_leash(t)]
+        nearest = min(hit, key=lambda t: distance((t["x"], t["y"]), position), default=None)
+        return Goal("shot", "", nearest["x"], nearest["y"]) if nearest else None
+
+    def _target_goal(self, position, now, mode, current):
+        targets = self.open_targets()
+        if mode == "marks":
+            targets = [t for t in targets if t["kind"] == "far"]
+        elif mode == "star" and self.precision_safe(now):
+            centre = self._mark(position) or {"x": 0.0, "y": 0.0}
+            targets = [t for t in targets if distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
+        if not targets:
+            return None
+        if current and current.kind == "target":
+            same = [t for t in targets if distance((t["x"], t["y"]), (current.x, current.y)) < SAME_TARGET]
+            if same:
+                return self._as_target_goal(same[0])
+        nearest = sorted(targets, key=lambda t: distance((t["x"], t["y"]), position))[:3]
+
+        def length(order):
+            points = [position] + [(t["x"], t["y"]) for t in order]
+            return sum(distance(a, b) for a, b in zip(points, points[1:]))
+        return self._as_target_goal(min(itertools.permutations(nearest), key=length)[0])
+
+    @staticmethod
+    def _as_target_goal(target):
+        return Goal("target", target["kind"], target["x"], target["y"])
+
+    def _token_goal(self, position, now, mode, current):
+        dangers = self.obstacles(now)
+        mark = self._mark(position)
+        inside = mark and distance((mark["x"], mark["y"]), position) <= MARK_REACH[mark["name"]]
+        best, best_cost = None, math.inf
+        for token in self.tokens:
+            spot = token["x"], token["y"]
+            if not self._in_leash(token) or any(distance(spot, d) < TARGET_RADIUS for d in dangers):
+                continue
+            rank = self.token_order.get(token["name"], len(self.token_order))
+            away = distance(spot, position)
+            if mode == "star":
+                # leaving the marks or the flames costs more than any token is worth
+                centre, reach = ((mark["x"], mark["y"]), MARK_REACH[mark["name"]]) if inside else ((0.0, 0.0), STAR_REACH)
+                if distance(spot, centre) > reach:
+                    continue
+            elif rank >= len(self.token_order) / 2 and away > NEAR_TOKEN:
+                continue
+            cost = away + 0.1 * rank
+            if current and current.kind == "token" and current.name == token["name"] \
+                    and distance(spot, (current.x, current.y)) < SAME_TOKEN:
+                cost -= 0.75
+            if cost < best_cost:
+                best, best_cost = token, cost
+        return Goal("token", best["name"], best["x"], best["y"]) if best else None
+
+    def _mark(self, position):
+        """The mark worth standing in: a Precise Mark before any other, then the closest."""
+        marks = [m for m in self.marks if self._in_leash(m)]
+        return min(marks, key=lambda m: (m["name"] != "Precise Mark Station", distance((m["x"], m["y"]), position)),
+                   default=None)
+
+    def _stay_goal(self, position, now):
+        """Stand in a mark, or near the middle without one, and off every target that would be hit or shot."""
+        mark = self._mark(position)
+        if mark:
+            centre, reach = (mark["x"], mark["y"]), MARK_REACH[mark["name"]]
+            spot = position
+            if distance(position, centre) > reach:
+                # the part of the mark closest to the middle of the field
+                from_home = math.hypot(*centre)
+                pull = min(from_home, reach * 0.6) / from_home if from_home else 0
+                spot = centre[0] * (1 - pull), centre[1] * (1 - pull)
+        else:
+            spot = position if math.hypot(*position) <= HOME_SLACK else (0.0, 0.0)
+        dangers = [(t["x"], t["y"]) for t in self.targets if t["walked"] is not None] + self.obstacles(now)
+        spot = self._clear_spot(spot, dangers)
+        return None if distance(spot, position) < REACHED else Goal("stay", "", *spot)
+
+    @staticmethod
+    def _clear_spot(spot, dangers):
+        """The closest place to spot that isn't on a target."""
+        if all(distance(spot, d) >= CLEAR_DISTANCE for d in dangers):
+            return spot
+        options = [(spot[0] + reach * math.cos(step * math.pi / 8), spot[1] + reach * math.sin(step * math.pi / 8))
+                   for reach in (0.6, 1.2, 1.8, 2.4) for step in range(16)]
+        # a little past the edge, so it doesn't step again when the target's position wobbles
+        free = [o for o in options if all(distance(o, d) >= CLEAR_DISTANCE + 0.2 for d in dangers)]
+        return min(free, key=lambda o: (round(distance(o, spot), 3), math.hypot(*o)), default=spot)
+
+
+def same_goal(a, b):
+    """Whether a walk to a can carry on now that the plan says b."""
+    if a is None or b is None:
+        return a is b
+    return a.kind == b.kind and a.name == b.name and distance((a.x, a.y), (b.x, b.y)) <= SAME_GOAL

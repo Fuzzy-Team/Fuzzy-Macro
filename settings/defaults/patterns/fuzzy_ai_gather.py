@@ -18,7 +18,6 @@ Requirements:
 
 import heapq
 import math
-import threading
 import time
 
 from modules.misc import ai_gather_common as agc
@@ -57,51 +56,7 @@ PREFERRED_TOKENS = {}
 IGNORED_TOKENS = set()
 _DEBUG_LOG_TIMES = {}
 
-LABELS_TOKENS = {
-    0: "Activated Target", 1: "Baby Love", 2: "Beamstorm", 3: "Beesmas Cheer Token",
-    4: "Black Bear Morph", 5: "Bloom", 6: "Blue Bomb Sync", 7: "Blue Boost",
-    8: "Blueberry", 9: "Bomb", 10: "Brown Bear Morph", 11: "Coconut",
-    12: "ComboCoconut", 13: "Duped Baby Love", 14: "Duped Beamstorm",
-    15: "Duped Beesmas Cheer Token", 16: "Duped Black Bear Morph",
-    17: "Duped Blue Bomb Sync", 18: "Duped Blue Boost", 19: "Duped Blueberry",
-    20: "Duped Bomb", 21: "Duped Brown Bear Morph", 22: "Duped Festive Blessing Token",
-    23: "Duped Festive Gift Token", 24: "Duped Festive Mark Token", 25: "Duped Fetch",
-    26: "Duped Flame Fuel", 27: "Duped Focus", 28: "Duped Fuzz Bombs Token",
-    29: "Duped Glitch Token", 30: "Duped Glob", 31: "Duped Gumdrop Barrage",
-    32: "Duped Haste", 33: "Duped Honey Mark Token", 34: "Duped Honey Token",
-    35: "Duped Impale", 36: "Duped Inferno Token", 37: "Duped Inflate Balloons",
-    38: "Duped Inspire Token", 39: "Duped Jelly Bean", 40: "Duped Map Corruption",
-    41: "Duped Mark Surge Token", 42: "Duped Melody", 43: "Duped Mind Hack",
-    44: "Duped Mother Bear Morph", 45: "Duped Panda Bear Morph", 46: "Duped Pineapple",
-    47: "Duped Polar Bear Morph", 48: "Duped Pollen Haze", 49: "Duped Pollen Mark Token",
-    50: "Duped Pulse", 51: "Duped Puppy Love", 52: "Duped Rage Token",
-    53: "Duped Rain Cloud", 54: "Duped Red Bomb Sync", 55: "Duped Red Boost",
-    56: "Duped Science Bear Morph", 57: "Duped Scratch", 58: "Duped Snowflake",
-    59: "Duped Snowglobe Shake", 60: "Duped Strawberry", 61: "Duped Summon Frog Token",
-    62: "Duped Sunflower Seed", 63: "Duped Surprise Party", 64: "Duped Tabby Love",
-    65: "Duped Target Practice Token", 66: "Duped Token Link", 67: "Duped Tornado",
-    68: "Duped Treat", 69: "Duped Triangulate Token", 70: "Duped White Boost",
-    71: "Falling Star", 72: "Festive Blessing Token", 73: "Festive Gift Token",
-    74: "Festive Mark Station", 75: "Festive Mark Token", 76: "Fetch",
-    77: "Flame Fuel", 78: "Focus", 79: "Fully Collected Target",
-    80: "Fuzz Bombs Token", 81: "Glitch Token", 82: "Glob",
-    83: "Gumdrop Barrage", 84: "Haste", 85: "Honey Mark Station",
-    86: "Honey Mark Token", 87: "Honey Token", 88: "Impale",
-    89: "Inferno Token", 90: "Inflate Balloons", 91: "Inspire Token",
-    92: "Jelly Bean", 93: "Map Corruption", 94: "Mark Surge Token",
-    95: "Melody", 96: "Mind Hack", 97: "Mother Bear Morph",
-    98: "Panda Bear Morph", 99: "Pineapple", 100: "Polar Bear Morph",
-    101: "Pollen Haze", 102: "Pollen Mark Station", 103: "Pollen Mark Token",
-    104: "Precise Mark Station", 105: "Precise Mark Target", 106: "Pulse",
-    107: "Puppy Love", 108: "Rage Token", 109: "Rain Cloud",
-    110: "Red Bomb Sync", 111: "Red Boost", 112: "Science Bear Morph",
-    113: "Scratch", 114: "Smiley", 115: "Snowflake",
-    116: "Snowglobe Shake", 117: "Strawberry", 118: "Summon Frog Token",
-    119: "Sunflower Seed", 120: "Surprise Party", 121: "Tabby Love",
-    122: "Target Practice Token", 123: "TennisBall", 124: "Token Link",
-    125: "Tornado", 126: "Treat", 127: "Triangulate Token",
-    128: "Unactivated Target", 129: "White Boost",
-}
+LABELS_TOKENS = agc.LABELS_TOKENS
 
 
 (
@@ -295,10 +250,7 @@ def _scan_tokens_once(runtime):
     scoring_elapsed = time.time() - scoring_start
     total_elapsed = time.time() - detection_start
 
-    agc.record_scan_timing(
-        runtime, _debug_log, screenshot_elapsed, preprocess_elapsed, inference_elapsed,
-        postprocess_elapsed, scoring_elapsed, total_elapsed,
-    )
+    agc.record_scan_timing(runtime, _debug_log, *timings, scoring_elapsed, total_elapsed)
     _record_debug_frame(runtime, full_frame, detections, target)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_TOKENS, IGNORED_TOKENS)
 

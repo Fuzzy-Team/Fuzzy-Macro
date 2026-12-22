@@ -321,7 +321,7 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern == "fuzzy_ai_gather":
+        if pattern in ("fuzzy_ai_gather", "red_ai_gather"):
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True

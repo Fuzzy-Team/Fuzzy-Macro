@@ -1,0 +1,278 @@
+"""
+Pattern: Red AI
+Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
+far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
+Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
+Width and size: How far from the start it may go.
+
+Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are in modules/misc/red_ai.py.
+"""
+
+import math
+import time
+from collections import deque
+
+from modules.controls.sleep import InterruptRequested
+from modules.misc import ai_gather_common as agc
+from modules.misc import red_ai
+from modules.screen.imageSearch import locateImageOnScreen
+
+CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
+SCAN_INTERVAL = 0.05
+LEASH_HARD_MARGIN = 2.5
+MOVES_BEFORE_RECALIBRATION = 10
+RECALIBRATION_INTERVAL = 1.5
+# Start emptying the bag this many percent before the gather's backpack limit ends the gather.
+CONVERT_BEFORE_LIMIT = 10
+PRECISION_ICONS = ("./images/buffs/precision_8x", "./images/buffs/precision_9x", "./images/buffs/precision_10x")
+PRECISION_ICON_THRESHOLD = 0.8
+
+(
+    SPRINKLER_CONFIDENCE_THRESHOLD,
+    MAX_SPRINKLER_DISTANCE,
+    TARGET_SPRINKLER_LABEL,
+    FIELD_DRIFT_COMPENSATION,
+    FIELD_DIMENSIONS,
+    USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
+    CAPTURE_BACKEND,
+    DEBUG_MODE,
+    _RECORD_VIDEO,
+    _RECORD_VIDEO_FPS,
+) = agc.common_pattern_settings(globals(), 0.6, 10.0, False, False, 12.0)
+LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
+CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), 0.3)
+BACKPACK_LIMIT = agc.coerce_float(globals().get("pattern_backpack_limit"), 100.0)
+IGNORED_TOKENS = set(agc.LABELS_TOKENS.values()) - set(red_ai.TOKEN_ORDER) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
+_DEBUG_LOG_TIMES = {}
+
+size, width = agc.parse_size_and_width(size, sizeword, width)
+LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
+
+
+def _debug_log(message, min_interval=0.0, key=None):
+    agc.debug_log("red_ai_gather", message, DEBUG_MODE, min_interval=min_interval, key=key, log_times=_DEBUG_LOG_TIMES)
+
+
+def _runtime_state():
+    return agc.get_runtime_state(self, "_red_ai_gather_state", "_RED_AI_GATHER_STATE", globals())
+
+
+def _sprinkler_kwargs():
+    return {
+        "confidence_threshold": SPRINKLER_CONFIDENCE_THRESHOLD,
+        "max_distance": MAX_SPRINKLER_DISTANCE,
+        "target_label": TARGET_SPRINKLER_LABEL,
+    }
+
+
+def _anchor_kwargs():
+    return {
+        "field_drift_compensation": FIELD_DRIFT_COMPENSATION,
+        "use_sprinkler_model": USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
+        "anchor_refresh_interval": 0.75,
+        "max_passive_distance": 8.0,
+        "debug_log_fn": _debug_log,
+        **_sprinkler_kwargs(),
+    }
+
+
+def onGatherEnd():
+    state = _runtime_state()
+    agc.shutdown_runtime(state, _debug_log)
+    # the next gather starts with nothing remembered
+    state["red_brain"] = None
+
+
+def _initialise_runtime():
+    return agc.initialise_token_runtime(
+        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, "red_ai_gather", _debug_log
+    )
+
+
+def _position(runtime):
+    return runtime["current_x"], runtime["current_y"]
+
+
+def _ground_offset(runtime, name, box):
+    """Tiles from the player to a detection. relative_distance reads a point 15 px above the ground, where
+    tokens float. Targets lie on the ground and a mark's sign stands on it."""
+    x1, y1, x2, y2 = box
+    x, y = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    if name in red_ai.MARK_REACH:
+        y = y2
+    x, y = agc.model_point_to_capture(runtime, x, y)
+    if name in red_ai.MARK_REACH or name in red_ai.TARGET_KINDS:
+        y -= 15
+    return agc.relative_distance(x, y, runtime["homography"])
+
+
+def _scan_once(runtime):
+    stop_event = runtime.get("scanner_stop_event")
+    started = time.time()
+    frame, detections, timings = agc.scan_token_frame(runtime, SCAN_INTERVAL, CONFIDENCE_THRESHOLD)
+    labels = runtime["token_labels"]
+    rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
+             for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"])]
+    detections = red_ai.merge_rings(detections, rings, labels)
+    x, y = red_ai.position_at(runtime["red_path"], runtime["token_frame_time"], _position(runtime))
+    seen = []
+    for box, class_id, _confidence in detections:
+        name = labels.get(class_id)
+        if name:
+            tx, ty = _ground_offset(runtime, name, box)
+            seen.append((name, x + tx, y + ty))
+    scored = time.time()
+    with agc.scan_lock_for(runtime):
+        # A scan that outlived its scanner being stopped must not reach the next gather.
+        if agc.scan_stopped(stop_event):
+            return
+        runtime["red_brain"].observe(seen, time.monotonic())
+        runtime["latest_scan_time"] = time.time()
+    agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
+    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
+
+
+def _read_buffs(runtime):
+    window = self.robloxWindow
+    precision = any(
+        locateImageOnScreen(path, window.mx, window.my, window.mw, 100, PRECISION_ICON_THRESHOLD, scales=[1.0]) is not None
+        for path in PRECISION_ICONS
+    )
+    star = self.buffDetector.buffConditionsMet(["scorching_star"])
+    bag_full = self.getBackpack() >= BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
+    with agc.scan_lock_for(runtime):
+        runtime["red_brain"].read_buffs(time.monotonic(), precision, star, bag_full)
+
+
+def _walk(runtime, end, should_stop):
+    """Walk to a position, tracking where the player is on the way. Returns whether it got there."""
+    path = runtime["red_path"]
+    runtime["movement_active"] = True
+    path.append((time.time(), *_position(runtime)))
+    try:
+        tx, ty = end[0] - runtime["current_x"], end[1] - runtime["current_y"]
+        for kind, keys, tiles in agc.movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
+            start_x, start_y = _position(runtime)
+            step_x = math.copysign(math.sqrt(0.5), tx) if kind == "diagonal" else (math.copysign(1, tx) if abs(tx) > abs(ty) else 0.0)
+            step_y = math.copysign(math.sqrt(0.5), ty) if kind == "diagonal" else (0.0 if abs(tx) > abs(ty) else math.copysign(1, ty))
+            walked, last = 0.0, time.perf_counter()
+
+            def place(distance):
+                runtime["current_x"] = start_x + step_x * distance
+                runtime["current_y"] = start_y + step_y * distance
+                path.append((time.time(), *_position(runtime)))
+
+            def tick():
+                nonlocal walked, last
+                now = time.perf_counter()
+                # a pause leaves a gap in the ticks, and nothing is walked during it
+                walked = min(tiles, walked + self.keyboard.currentSpeed() * min(now - last, 0.05) / 4)
+                last = now
+                place(walked)
+                return should_stop()
+
+            try:
+                for key in keys:
+                    self.keyboard.keyDown(key, False)
+                finished = self.keyboard.tileWait(tiles, until=tick)
+            finally:
+                for key in reversed(keys):
+                    self.keyboard.keyUp(key, False)
+            if not finished:
+                return False
+            place(tiles)
+        return True
+    finally:
+        runtime["movement_count"] += 1
+        runtime["movement_active"] = False
+
+
+def _recalibrate(runtime):
+    """Correct the tracked position from the sprinkler, without walking to it."""
+    now = time.time()
+    if (runtime["movement_count"] < MOVES_BEFORE_RECALIBRATION
+            or now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL):
+        return
+    runtime["last_idle_return_time"] = now
+    time.sleep(0.06)  # let a frame from after the last step arrive
+    result = agc.find_sprinkler(runtime, **_sprinkler_kwargs())
+    if agc.apply_sprinkler_anchor_result(
+            runtime, result, max_passive_distance=MAX_SPRINKLER_DISTANCE, debug_log_fn=_debug_log):
+        runtime["movement_count"] = 0
+
+
+def _step(runtime):
+    """Take one decision and walk it. A walk ends early when a newer frame changes the plan."""
+    brain, lock = runtime["red_brain"], agc.scan_lock_for(runtime)
+    with lock:
+        now = time.monotonic()
+        goal = brain.choose(_position(runtime), now, runtime.get("red_goal"))
+        waypoint = goal and red_ai.steer(_position(runtime), (goal.x, goal.y), brain.obstacles(now, goal))
+        version = brain.version
+        mode = brain.mode(now)
+    runtime["red_goal"] = goal
+    if goal is None or (goal.kind == "shot" and red_ai.distance(_position(runtime), waypoint) < red_ai.REACHED):
+        _debug_log(f"mode={mode} staying at ({runtime['current_x']:.2f},{runtime['current_y']:.2f})", 0.5, "stay")
+        time.sleep(0.05)
+        return
+    _debug_log(f"mode={mode} goal={goal} via=({waypoint[0]:.2f},{waypoint[1]:.2f})", 0.25, "goal")
+
+    def plan_changed():
+        nonlocal version
+        if brain.version == version:
+            return False
+        with lock:
+            version = brain.version
+            return not red_ai.same_goal(goal, brain.choose(_position(runtime), time.monotonic(), goal))
+
+    finished = _walk(runtime, waypoint, plan_changed)
+    if finished and waypoint == (goal.x, goal.y):
+        with lock:
+            brain.arrived(goal, time.monotonic())
+
+
+def _fallback_pattern():
+    travel = 0.12 * max(size, 0.75)
+    for keys in ((tcfbkey, tclrkey), (afcfbkey, afclrkey), (tcfbkey, afclrkey), (afcfbkey, tclrkey)):
+        self.keyboard.multiWalk(list(keys), travel)
+
+
+runtime = _runtime_state()
+if not runtime.get("ready"):
+    agc.start_runtime(
+        runtime,
+        _initialise_runtime,
+        _debug_log,
+        lambda: f"runtime ready kind={runtime['token_model_kind']} leash={LEASH:.1f} ignored={sorted(IGNORED_TOKENS)}",
+    )
+
+warmup_only = agc.coerce_bool(globals().get("pattern_ai_warmup_only"), False)
+
+if not runtime.get("ready"):
+    print(f"[red_ai_gather] {runtime.get('error', 'initialisation failed')}")
+    if not warmup_only:
+        _fallback_pattern()
+elif not warmup_only:
+    try:
+        if runtime.get("red_brain") is None:
+            runtime["red_brain"] = red_ai.RedBrain(red_ai.TOKEN_ORDER, IGNORED_TOKENS, LEASH)
+            runtime["red_path"] = deque(maxlen=200)
+            runtime["red_goal"] = None
+        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
+        runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
+        runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
+        agc.start_scanners(runtime, _scan_once, SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log)
+        _read_buffs(runtime)
+        _recalibrate(runtime)
+        cycle_end = time.monotonic() + CYCLE_SECONDS
+        while time.monotonic() < cycle_end and runtime.get("ready"):
+            if self.checkPauseAndWait():
+                break
+            _step(runtime)
+    except InterruptRequested:
+        raise
+    except Exception as exc:
+        runtime["ready"] = False
+        runtime["error"] = str(exc)
+        print(f"[red_ai_gather] runtime error: {exc}")
+        _fallback_pattern()
