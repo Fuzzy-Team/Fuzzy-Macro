@@ -566,6 +566,7 @@ def _reset_planter_timer_by_name(settings: Dict, planter_name: str) -> Tuple[boo
         planters = auto_data.get("planters", [])
         if target_index >= len(planters) or not isinstance(planters[target_index], dict):
             return False, "❌ Auto planter data is out of sync."
+        cleared_slot = dict(planters[target_index])
         planters[target_index] = {
             "planter": "",
             "nectar": "",
@@ -580,6 +581,8 @@ def _reset_planter_timer_by_name(settings: Dict, planter_name: str) -> Tuple[boo
             settingsManager.saveUserJson("auto_planters.json", auto_data)
         except Exception as error:
             return False, f"❌ Failed to reset planter timer: {error}"
+        from modules.macro import planter_bonus_loot as planterBonusLoot
+        planterBonusLoot.trackCollectedSlot(cleared_slot)
     else:
         return False, "❌ Unsupported planter mode."
 

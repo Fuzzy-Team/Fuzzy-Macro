@@ -379,6 +379,28 @@ with open("./data/bss/auto_planter_ranking.json", "r") as f:
     autoPlanterRankings = json.load(f)
 
 
+def planterFullGrowSeconds(planter, field, glitter=False):
+    '''
+    Seconds for a planter to grow fully in a field. The per-field rankings scale colour bonuses by
+    how much of the field is that colour, so they are used when they list the pair.
+    '''
+    planter = str(planter).lower().replace("_", " ")
+    if planter == "heat treated":
+        planter = "heat-treated"
+    field = str(field).lower().replace("_", " ")
+    for ranking in autoPlanterRankings.get(field, []):
+        if ranking["name"] == planter:
+            growBonus = ranking["grow_bonus"]
+            baseSeconds = ranking["grow_time"] * growBonus * 3600
+            break
+    else:
+        baseSeconds, bonusFields, fieldBonus = planterGrowthData[planter]
+        growBonus = 1 + (fieldBonus if field in bonusFields else 0)
+    if glitter:
+        growBonus += 0.25
+    return baseSeconds / growBonus
+
+
 # Quest completer name mappings
 questCompleterFieldNames = {
     # Common field name variations
