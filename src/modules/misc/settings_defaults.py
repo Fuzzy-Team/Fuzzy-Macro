@@ -394,8 +394,8 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': 'Token Link,Coconut,Pineapple,Blueberry,Strawberry,Sunflower Seed,Jelly '
-                             'Bean,Snowflake,Beesmas Cheer Token,Festive Blessing Token,Treat,Honey Token',
+ 'sprouts_preferred_tokens': 'Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
+                             'Bean,Snowflake,Coconut,Honey Token,Token Link',
  'sprouts_ignored_tokens': 'Activated Target,Baby Love,Beamstorm,Black Bear Morph,Bloom,Blue Bomb Sync,Blue '
                            'Boost,Bomb,Brown Bear Morph,ComboCoconut,Duped Baby Love,Duped Beamstorm,Duped Beesmas '
                            'Cheer Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '

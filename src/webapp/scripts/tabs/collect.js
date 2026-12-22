@@ -101,18 +101,18 @@ function switchCollectTab(target){
     tab.scrollTo(0, 0)
 }
 
-const sproutAITokenPriority = [
-    "Token Link",
-    "Coconut",
-    "Pineapple",
-    "Blueberry",
-    "Strawberry",
+// sprout drops that aren't ability tokens, most wanted first
+const sproutLootTokens = [
+    "Festive Blessing Token",
+    "Beesmas Cheer Token",
+    "Treat",
     "Sunflower Seed",
+    "Pineapple",
+    "Strawberry",
+    "Blueberry",
     "Jelly Bean",
     "Snowflake",
-    "Beesmas Cheer Token",
-    "Festive Blessing Token",
-    "Treat",
+    "Coconut",
     "Honey Token",
 ]
 
@@ -143,7 +143,7 @@ function getAllSproutAITokenNames() {
     if (typeof fuzzyAITokenNames !== "undefined" && Array.isArray(fuzzyAITokenNames)) {
         return fuzzyAITokenNames
     }
-    return sproutAITokenPriority
+    return [...sproutLootTokens, "Token Link"]
 }
 
 function getSproutAITokenNames() {
@@ -194,23 +194,29 @@ function getSelectedSproutField() {
     return fieldDropdown ? getDropdownValue(fieldDropdown) : "sunflower"
 }
 
-function applySproutAITokenPreset(presetName) {
+async function applySproutAITokenPreset(presetName) {
     const allTokenNames = getAllSproutAITokenNames()
     const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
+    const color = document.getElementById("sprout-ai-token-list").dataset.hive
     let preferred = []
     // duped tokens stay listed but start off
     const singles = tokenNames.filter((token) => !token.startsWith("Duped "))
-    if (presetName === "all") {
-        preferred = singles
-    } else if (presetName === "field") {
-        const fieldTokens = sproutAIFieldTokens[getSelectedSproutField()] || []
-        preferred = [...fieldTokens, ...singles].filter((token) => singles.includes(token))
+    if (presetName === "loot" || presetName === "all") {
+        // the field's own drop leads, since its sprouts spawn the most of it
+        const field = getSelectedSproutField()
+        preferred = [...(sproutAIFieldTokens[field] || []), ...sproutLootTokens]
+        if (presetName === "all") {
+            // abilities follow the loot, in the picked hive colour's order
+            const ranking = await eel.loadFuzzyAITokenRanking(field, color)()
+            preferred.push("Token Link", ...parseSproutAITokenList(ranking?.preferred_tokens), ...singles)
+        }
+        preferred = preferred.filter((token) => singles.includes(token))
     }
     preferred = preferred.filter((token, index, arr) => arr.indexOf(token) === index)
     const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))
     document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
     document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
-    renderSproutAITokenList(document.getElementById("sprout-ai-token-list").dataset.hive)
+    renderSproutAITokenList(color)
 }
 
 async function saveSproutAITokenPopup() {
