@@ -348,3 +348,22 @@ def trackHarvest(planter, field, isFullyGrown):
             changed = True
     if changed:
         saveState(state)
+
+
+def trackCollectedSlot(slot):
+    '''
+    Call when a saved auto planter slot is cleared as already collected (a GUI or Discord timer
+    reset). A planter that was due has had its drop taken, so its cooldown starts even though the
+    macro did not harvest it; without this the next pick could be harvested before the game's cooldown ends.
+    '''
+    if not isinstance(slot, dict) or not slot.get("planter") or not slot.get("field"):
+        return
+    try:
+        harvestTime = float(slot.get("harvest_time", 0) or 0)
+        if not (0 < harvestTime <= time.time()):
+            return
+        trackHarvest(slot["planter"], slot["field"], fullyGrown(
+            slot["planter"], slot["field"], slot.get("placed_time", 0), slot.get("natural_grow_duration") or None))
+    except Exception:
+        # A corrupt slot or an unwritable state file must not stop the timer reset that clears it.
+        return

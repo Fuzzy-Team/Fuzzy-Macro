@@ -1,3 +1,6 @@
+import time
+
+import pytest
 from hypothesis import given, example, strategies as st
 
 from modules.discord_bot.discordBot import parse_standby_duration, parse_tad_alt_sync_command
@@ -69,3 +72,26 @@ def test_help_alt_sync_field_fits_a_discord_embed_field():
     from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
 
     assert 0 < len(TAD_ALT_SYNC_HELP_SUMMARY) <= 1024
+
+
+def test_resetting_a_due_auto_planter_timer_starts_the_drop_cooldown(monkeypatch):
+    """The reset command clears an auto planter slot without the macro, so it records the drop
+    a due planter gave; otherwise the Bonus Loot scheduler treats the stale deadline as expired."""
+    from modules.macro import planter_bonus_loot
+    from modules.discord_bot import discordBot
+
+    now = time.time()
+    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
+           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
+    written = {}
+    monkeypatch.setattr(discordBot, "_get_active_planter_choices", lambda settings: [("heat_treated", 0)])
+    monkeypatch.setattr(discordBot, "_load_auto_planter_data", lambda: {"planters": [due]})
+    monkeypatch.setattr(discordBot.settingsManager, "saveUserJson", lambda name, data: written.update({name: data}))
+    monkeypatch.setattr(planter_bonus_loot, "loadState", lambda: {})
+    monkeypatch.setattr(planter_bonus_loot, "saveState", lambda state: written.update({"state": state}))
+
+    ok, message = discordBot._reset_planter_timer_by_name({"planters_mode": 2}, "heat treated")
+
+    assert ok and "auto mode" in message
+    assert written["auto_planters.json"]["planters"][0]["planter"] == ""
+    assert written["state"]["heat_treated_loaded"] == pytest.approx(now + 86400, abs=5)

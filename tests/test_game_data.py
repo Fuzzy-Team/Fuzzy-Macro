@@ -68,3 +68,40 @@ def test_non_daily_singles_do_not_plant_early(monkeypatch):
     setdat = {"planter_bonus_loot": True, f"auto_field_{field.replace(' ', '_')}": True}
     picks, _ = pbl.choosePicks(setdat, [planter], [], 1, {"motivating": 10}, lambda f: 0)
     assert picks == []
+
+
+def test_clearing_a_due_slot_starts_the_drop_cooldown(monkeypatch):
+    """A GUI or Discord timer reset clears the slot outside the macro. A planter that was due has
+    had its drop taken, so the reset must start the cooldown or the next harvest comes too early."""
+    from modules.macro import planter_bonus_loot as pbl
+
+    now = 1_000_000.0
+    grow_seconds = pbl.growHours("heat-treated", "mushroom") * 3600
+    monkeypatch.setattr(pbl.time, "time", lambda: now)
+    saved = {}
+    monkeypatch.setattr(pbl, "loadState", lambda: dict(saved))
+    monkeypatch.setattr(pbl, "saveState", lambda state: saved.update(state))
+    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
+           "placed_time": now - grow_seconds - 60, "natural_grow_duration": grow_seconds}
+
+    pbl.trackCollectedSlot(due)
+    assert saved["heat_treated_loaded"] == now + 86400
+
+    # A planter still growing, with no timer, or an empty/missing slot is nothing to record.
+    saved.clear()
+    saved["heat_treated_red_extract_counter"] = 2
+    pbl.trackCollectedSlot({**due, "harvest_time": now + 3600})
+    pbl.trackCollectedSlot({**due, "harvest_time": 0, "placed_time": now - 60})
+    pbl.trackCollectedSlot({**due, "harvest_time": float("nan"), "placed_time": now - 60})
+    pbl.trackCollectedSlot({"planter": "", "field": "", "harvest_time": 0})
+    pbl.trackCollectedSlot(None)
+    assert "heat_treated_loaded" not in saved
+    assert saved["heat_treated_red_extract_counter"] == 2
+    # A corrupt slot must not raise: the timer reset is how the user clears it.
+    pbl.trackCollectedSlot({**due, "harvest_time": "soon", "placed_time": [1], "natural_grow_duration": "x"})
+    assert "heat_treated_loaded" not in saved
+    # An unwritable state file must not stop the timer reset either.
+    def unwritable(state):
+        raise OSError("disk full")
+    monkeypatch.setattr(pbl, "saveState", unwritable)
+    pbl.trackCollectedSlot(due)

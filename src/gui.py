@@ -987,6 +987,8 @@ def clearAutoPlanters():
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
     except Exception:
         data = defaultAutoPlanterData()
+    for slot in data["planters"]:
+        planterBonusLoot.trackCollectedSlot(slot)
     data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
     settingsManager.saveUserJson("auto_planters.json", data)
 
@@ -1047,6 +1049,13 @@ def resetAutoPlanterTimer(index):
     """Reset one auto planter slot by index (0-2), or every slot with 'all'"""
     try:
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
+        if index == "all":
+            slots = data["planters"]
+        else:
+            slots = data["planters"][index:index + 1] if isinstance(index, int) and index >= 0 else []
+        for slot in slots:
+            # A planter that was due has had its drop taken, so clearing its timer starts the drop cooldown.
+            planterBonusLoot.trackCollectedSlot(slot)
 
         if index == "all":
             data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
