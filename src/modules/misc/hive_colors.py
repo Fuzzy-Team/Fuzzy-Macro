@@ -161,8 +161,8 @@ HIVE_PRESETS = {
     "white": (
         "Token Link",
         "Unactivated Target", "Target Practice Token", *_BEAR_MORPHS,
-        "Focus", "Melody", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
-        "Triangulate Token", "Mark Surge Token", "Gumdrop Barrage", "Scratch", "Bomb",
+        "Focus", "Melody", "Triangulate Token", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
+        "Mark Surge Token", "Gumdrop Barrage", "Scratch", "Bomb",
         *_MARKS, "Fuzz Bombs Token", "Festive Gift Token",
     ),
 }
