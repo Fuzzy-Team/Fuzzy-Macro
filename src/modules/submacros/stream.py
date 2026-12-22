@@ -364,26 +364,29 @@ class cloudflaredStream:
         if self.adaptive_quality and len(fps_history) >= 30:
             self._adjust_quality()
     
+    _qualityLock = threading.Lock()
+
     def _adjust_quality(self):
-        # Runs for every frame, so give each change time to show in the frame rate before the next one.
-        now = time.monotonic()
-        if now - self.last_quality_change < 2:
-            return
-        self.last_quality_change = now
+        with self._qualityLock:  # every viewer has its own thread
+            # Runs for every frame, so give each change time to show in the frame rate before the next one.
+            now = time.monotonic()
+            if now - self.last_quality_change < 2:
+                return
+            self.last_quality_change = now
 
-        if self.current_fps < 30:
-            if self.jpeg_quality > 40:
-                self.jpeg_quality -= 5
-                
-            elif self.resolution > 0.5:
-                self.resolution = max(0.5, self.resolution - 0.1)
+            if self.current_fps < 30:
+                if self.jpeg_quality > 40:
+                    self.jpeg_quality -= 5
 
-        elif self.current_fps > 55:
-            if self.resolution < self.max_resolution:
-                self.resolution = min(self.max_resolution, self.resolution + 0.1)
-            elif self.jpeg_quality < 80:
-                self.jpeg_quality += 5
-    
+                elif self.resolution > 0.5:
+                    self.resolution = max(0.5, self.resolution - 0.1)
+
+            elif self.current_fps > 55:
+                if self.resolution < self.max_resolution:
+                    self.resolution = min(self.max_resolution, self.resolution + 0.1)
+                elif self.jpeg_quality < 80:
+                    self.jpeg_quality += 5
+
     def _generate_frames_with_restart(self, videoKey=None):
         max_restarts = 5
         restart_count = 0

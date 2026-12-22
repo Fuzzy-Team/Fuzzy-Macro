@@ -109,6 +109,18 @@ def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
     assert len(saved["fields_settings"]) == 3
 
 
+def test_swapfield_refuses_a_slot_that_moved(profile):
+    """Removing an earlier slot during /swapfield made it replace the slot that moved up."""
+    from modules.discord_bot.discordBot import _set_gather_slot_field
+
+    settingsManager.saveProfileSetting("fields", ["clover"])
+    for slot in (0, 1):
+        success, message = _set_gather_slot_field(slot, "bamboo", "rose")
+        assert not success and "no longer rose" in message
+    assert settingsManager.loadSettings()["fields"] == ["clover"]
+    assert _set_gather_slot_field(0, "bamboo", "clover")[0]
+
+
 def test_changing_a_slots_field_keeps_another_slots_edit(profile, monkeypatch):
     """An edit saved to another slot while the field changed was put back to its old value."""
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])

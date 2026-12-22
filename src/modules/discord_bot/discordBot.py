@@ -627,11 +627,12 @@ def _recent_log_chunks(entries, limit=5500):
             chunks.append(line)
     return chunks
 
-def _set_gather_slot_field(slot_index, field):
+def _set_gather_slot_field(slot_index, field, current=None):
     """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
     try:
-        settingsManager.ensureGatherEntry(slot_index)
-        settingsManager.setGatherEntryField(slot_index, field)
+        if current is None:
+            settingsManager.ensureGatherEntry(slot_index)
+        settingsManager.setGatherEntryField(slot_index, field, current)
         clear_settings_cache()
         return True, f"✅ Gather {slot_index + 1} is now {field.title()}"
     except Exception as e:
@@ -3658,7 +3659,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             original_field_name = field_list[field_index]
             if new_field != current_field:
-                success, message = _set_gather_slot_field(field_index, new_field)
+                success, message = _set_gather_slot_field(field_index, new_field, original_field_name)
                 if not success:
                     await interaction.response.send_message(message)
                     return

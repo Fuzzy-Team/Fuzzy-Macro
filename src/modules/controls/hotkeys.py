@@ -90,8 +90,9 @@ def listener_key_name(key):
     char = getattr(key, "char", None)
     if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
         return NUMPAD_DIGITS[key.vk]
-    if char and len(char) == 1 and 1 <= ord(char) <= 26:
-        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07)
+    if sys.platform == "win32" and char and len(char) == 1 and 1 <= ord(char) <= 26:
+        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07). On macOS
+        # numpad Enter is \x03, which is not Ctrl+C.
         char = chr(ord(char) + 64)
     return normalize_key_name(char or str(key))
 

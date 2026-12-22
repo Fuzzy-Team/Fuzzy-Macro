@@ -983,8 +983,9 @@ def resetGatherEntry(index, field, settings):
     loadCurrentProfile()
     _getMacroProfileStore().save_gather_entry(profileName, index, field, normalizeFieldSettings(field, settings))
 
-def setGatherEntryField(index, field):
-    """Point a gather-list entry at another field. It starts from that field's settings."""
+def setGatherEntryField(index, field, current=None):
+    """Point a gather-list entry at another field. It starts from that field's settings.
+    Refused if current is given and the entry is no longer in that field."""
     loadCurrentProfile()
     profile = _getMacroProfileStore().load(profileName)
     if field not in profile["fields"]:
@@ -992,6 +993,8 @@ def setGatherEntryField(index, field):
 
     def changes(settings):
         fields = list(settings["fields"])
+        if current is not None and (index >= len(fields) or fields[index] != current):
+            raise MacroProfileError(f"Gather field {index + 1} is no longer {current}")
         entries = list(settings.get("fields_settings") or [])
         entries.extend({} for _ in range(len(fields) - len(entries)))
         fields[index] = field

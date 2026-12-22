@@ -45,14 +45,21 @@ def test_a_cooldown_read_in_game_ends_when_the_game_says(remaining):
 
 
 @pytest.mark.parametrize("key, name", [
-    (keyboard.KeyCode(vk=0x47, char="\x07"), "G"),
     (keyboard.KeyCode(vk=5, char="g"), "G"),
     (keyboard.KeyCode(vk=18, char="1"), "1"),
     (keyboard.Key.f1, "F1"),
 ])
 def test_listener_keys_match_the_saved_keybind(key, name):
-    """Ctrl+letter keybinds never fired on Windows, which reports the letter as a control character."""
     assert hotkeys.listener_key_name(key) == name
+
+
+def test_control_characters_are_letters_only_on_windows(monkeypatch):
+    """Ctrl+letter keybinds never fired on Windows, which reports the letter as a control character.
+    On macOS numpad Enter is one too, and it read as C."""
+    monkeypatch.setattr(hotkeys.sys, "platform", "win32")
+    assert hotkeys.listener_key_name(keyboard.KeyCode(vk=0x47, char="\x07")) == "G"
+    monkeypatch.setattr(hotkeys.sys, "platform", "darwin")
+    assert hotkeys.listener_key_name(keyboard.KeyCode(vk=76, char="\x03")) != "C"
 
 
 def test_numpad_digits_match_the_saved_keybind():
