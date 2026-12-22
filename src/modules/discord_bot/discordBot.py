@@ -22,7 +22,7 @@ import math
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, interrupt_slot_lock
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import settingsManager
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -768,15 +768,11 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, skipLock=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
     app_commands = legacyCommands.app_commands if prefixMode else slashCommands
-    def request_interrupt(action):
-        """The macro clears a finished Skip under this lock, so a Reset or Skip written here can't be erased by it."""
-        with interrupt_slot_lock(skipLock):
-            skipTask.value = action
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
     intents = discord.Intents.default()
@@ -2743,7 +2739,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        request_interrupt(INTERRUPT_RESET)
+        skipTask.value = INTERRUPT_RESET
         await interaction.response.send_message("Interrupting the current task. The macro will reset, convert, and retry it.")
 
     @bot.tree.command(name = "reroll", description = "Interrupt the current task and reroll Auto Field Boost")
@@ -2756,7 +2752,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settings.get("Auto_Field_Boost", settings.get("auto_field_boost", False)):
             await interaction.response.send_message("Auto Field Boost is not enabled.")
             return
-        request_interrupt(INTERRUPT_AFB_REROLL)
+        skipTask.value = INTERRUPT_AFB_REROLL
         await interaction.response.send_message("Rerolling Auto Field Boost. The macro will reset, convert, and roll dice again.")
 
     @bot.tree.command(name = "skip", description = "Skip the current task and move to the next one")
@@ -2765,7 +2761,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        request_interrupt(INTERRUPT_SKIP)
+        skipTask.value = INTERRUPT_SKIP
         await interaction.response.send_message("Skip requested. If a task is running, the macro will reset, convert, and move to the next task.")
     
     @bot.tree.command(name = "logs", description = "Show recent macro actions (optionally specify count)")
@@ -3870,7 +3866,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "planter": target["planter"],
                 "field": target["field"],
             })
-            request_interrupt(INTERRUPT_COLLECT_PLANTER)
+            skipTask.value = INTERRUPT_COLLECT_PLANTER
             await interaction.response.send_message(
                 f"Collecting {_format_planter_name(target['planter'])} from {str(target['field']).replace('_', ' ').title()}. The macro will interrupt its current task."
             )
@@ -3903,7 +3899,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
         if run.value == 2:
             _planter_command_queue.put({"action": "finditem", "item": name})
-            request_interrupt(INTERRUPT_FIND_ITEM)
+            skipTask.value = INTERRUPT_FIND_ITEM
             await interaction.response.send_message(f"Searching the inventory for {name}. The macro will interrupt its current task.")
             return
         # Not running: this process focuses Roblox (joining the game first if it isn't open) and clicks through the inventory itself

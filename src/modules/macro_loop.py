@@ -19,8 +19,8 @@ from modules.controls.sleep import (
     INTERRUPT_AFB_REROLL,
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_STICKER_SPROUT,
-    interrupt_slot_lock,
     INTERRUPT_FIND_ITEM,
+    take_interrupt,
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
@@ -197,10 +197,10 @@ def idle_wait(seconds, run_state=None, sleep_fn=time.sleep):
         sleep_fn(min(0.05, remaining))
     
 #controller for the macro
-def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, skipLock=None):
+def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
     from modules.screen.virtual_display import DisplayError
     try:
-        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, skipLock)
+        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
     except DisplayError as error:
         run.value = 0
         from modules.controls.keyboard import keyboard
@@ -223,23 +223,12 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
 
 
-def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, skipLock=None):
+def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
-    if skipTask is not None:
-        skipTask.value = INTERRUPT_NONE
+    take_interrupt(skipTask)
 
-    def clear_skip_if_pending():
-        """Clear a Skip only while it is still the pending action, under the lock the Discord interrupt
-        writers hold, so a Reset written in between stays for the next task. Returns whether it cleared one."""
-        if skipTask is None:
-            return False
-        with interrupt_slot_lock(skipLock):
-            if int(skipTask.value) == INTERRUPT_SKIP:
-                skipTask.value = INTERRUPT_NONE
-                return True
-        return False
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
     import modules.macro as macroModule
@@ -441,7 +430,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         def handle_interrupt(action):
             nonlocal taskCompleted
-            skipTask.value = INTERRUPT_NONE
             macro.stickerSproutInterruptRequested = False
             macro.keyboard.releaseMovement()
             mouse.mouseUp()
@@ -505,10 +493,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures)
             return None
 
-        pending_action = int(skipTask.value)
+        pending_action = take_interrupt(skipTask)
         if pending_action == INTERRUPT_SKIP:
             # A Skip that arrived while no task was armed does not belong to this task.
-            clear_skip_if_pending()
             macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
         elif pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
@@ -615,7 +602,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         except InterruptRequested as interrupt:
             disarm_interrupts()
             armed = False
-            skipTask.value = INTERRUPT_NONE
+            interrupt.consume(skipTask)
             if questWatchContext:
                 macro.finishQuestTaskWatch(questWatchContext, checkCompletion=False)
                 questWatchContext = None
@@ -625,7 +612,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if armed:
                 disarm_interrupts()
                 # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
-                late_skip = clear_skip_if_pending()
+                late_skip = take_interrupt(skipTask, INTERRUPT_SKIP) == INTERRUPT_SKIP
             if questWatchContext:
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)

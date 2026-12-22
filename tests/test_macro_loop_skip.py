@@ -1,4 +1,3 @@
-from threading import Event, Lock, Thread
 from types import SimpleNamespace
 from unittest import mock
 
@@ -169,7 +168,7 @@ def _booster_settings(stinger_hunt=False):
     }
 
 
-def _run_one_boost_pass(monkeypatch, settings, hooks, skip_task=None, skip_lock=None):
+def _run_one_boost_pass(monkeypatch, settings, hooks, skip_task=None):
     passes = [0]
 
     def on_pass():
@@ -180,7 +179,7 @@ def _run_one_boost_pass(monkeypatch, settings, hooks, skip_task=None, skip_lock=
     hooks = {**hooks, "on_pass": on_pass}
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(monkeypatch, settings, hooks, skip_task)
     try:
-        macro_loop._run_macro(status, None, update_gui, run, skip_task, skipLock=skip_lock)
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
     except _StopAfterPasses:
         pass  # the stub raised it to stop the loop once the passes under test have run
     return calls, skip_task, webhooks
@@ -304,133 +303,74 @@ def test_late_non_skip_interrupt_in_priority_tail_is_preserved(monkeypatch):
     assert ("gather", "pine tree") in calls
 
 
-class _WriterWaitsForRelease:
-    """Stands in for the shared lock while the cleanup holds it: a writer that arrives then runs when
-    it is released, as the Discord writer's blocking acquire does with the real lock."""
+def test_reset_after_late_skip_take_reaches_next_task_once(monkeypatch):
+    from modules.controls.interrupt_slot import InterruptSlot
 
-    def __init__(self):
-        self.pending = []
+    class ResetAfterTake(InterruptSlot):
+        def take(self, expected=None):
+            action = super().take(expected)
+            if action == INTERRUPT_SKIP:
+                self.set(INTERRUPT_RESET)
+            return action
 
-    def acquire(self, blocking=True):
+    def gather(_self, _field, slot, clock, calls):
+        clock[0] += 500
+        if calls.count(("gather", "pine tree")) == 1:
+            slot.set(INTERRUPT_SKIP)
         return True
 
-    def release(self):
-        writes, self.pending = self.pending, []
-        for write in writes:
-            write()
-
-
-class _ResetLandsAfterTheSkipRead:
-    """A skipTask whose Discord writer sends a Reset right after the cleanup reads a finished Skip.
-    With the shared lock the write waits for its release; without one it lands between the read and the clear."""
-
-    def __init__(self, lock):
-        self._value = INTERRUPT_NONE
-        self._lock = lock
-        self._armed = False
-
-    @property
-    def value(self):
-        read = self._value
-        if self._armed:
-            self._armed = False
-            if self._lock is None:
-                self._value = INTERRUPT_RESET
-            else:
-                self._lock.pending.append(lambda: setattr(self, "_value", INTERRUPT_RESET))
-        return read
-
-    @value.setter
-    def value(self, action):
-        self._armed = action == INTERRUPT_SKIP
-        self._value = action
-
-
-def _late_skip_in_gather(self, _field, skip_task, clock, _calls):
-    clock[0] += 500.0
-    self.night = False
-    skip_task.value = INTERRUPT_SKIP  # /skip arrives after the task's last checkpoint
-    return True
-
-
-def test_late_skip_clear_under_the_shared_lock_keeps_a_reset_written_in_between(monkeypatch):
-    skip_task = _ResetLandsAfterTheSkipRead(_WriterWaitsForRelease())
-    _calls, skip_task, webhooks = _run_one_boost_pass(
-        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": _late_skip_in_gather},
-        skip_task=skip_task, skip_lock=skip_task._lock,
+    calls, slot, webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": gather},
+        skip_task=ResetAfterTake(),
     )
-    assert any(title == "Task Skipped" and "Ignored late skip" in desc for title, desc in webhooks)
-    # The Reset that arrived during the cleanup was handled instead of being erased by it.
-    assert any(title == "Task Reset" for title, _desc in webhooks)
+    assert any("Ignored late skip" in desc for _, desc in webhooks)
+    assert [title for title, _ in webhooks].count("Task Reset") == 1
+    assert calls.count(("gather", "pine tree")) == 2
+    assert slot.get() == INTERRUPT_NONE
 
 
-def test_without_the_shared_lock_the_reset_written_in_between_is_lost(monkeypatch):
-    """The race the lock closes: the cleanup's clear erases a Reset written right after its read."""
-    skip_task = _ResetLandsAfterTheSkipRead(None)
-    _calls, skip_task, webhooks = _run_one_boost_pass(
-        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": _late_skip_in_gather},
-        skip_task=skip_task,
+def test_caught_reset_is_consumed_before_the_retry(monkeypatch):
+    def collect(_self, name, slot, _clock, calls):
+        if calls.count(("collect", name)) == 1:
+            slot.value = INTERRUPT_RESET
+            raise InterruptRequested(INTERRUPT_RESET)
+        assert slot.value == INTERRUPT_NONE
+
+    calls, _, webhooks = _run_one_boost_pass(monkeypatch, _booster_settings(), {"collect": collect})
+    assert calls.count(("collect", "blue_booster")) == 2
+    assert [title for title, _ in webhooks].count("Task Reset") == 1
+
+
+def test_caught_skip_preserves_a_replacement_reset(monkeypatch):
+    def gather(_self, _field, slot, clock, _calls):
+        clock[0] += 950
+        slot.value = INTERRUPT_RESET
+        raise InterruptRequested(INTERRUPT_SKIP)
+
+    _, slot, webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": gather},
     )
-    assert any(title == "Task Skipped" and "Ignored late skip" in desc for title, desc in webhooks)
-    assert not any(title == "Task Reset" for title, _desc in webhooks)
+    assert any(title == "Task Skipped" for title, _ in webhooks)
+    assert slot.value == INTERRUPT_RESET
 
 
-def test_interrupt_slot_lock_works_with_real_locks_and_never_waits_forever(monkeypatch):
-    """The cleanup's lock must hold back a writer with a plain lock and with a multiprocessing manager
-    lock (what app.py passes), run as before without one, and not hang on a lock held elsewhere."""
-    import time as real_time
-    from multiprocessing import Manager
+def test_gather_handoff_does_not_consume_a_second_skip(monkeypatch):
+    from modules.controls.sleep import interrupt_cleanup
 
-    from modules.controls.sleep import interrupt_slot_lock
+    def gather(_self, _field, slot, clock, _calls):
+        clock[0] += 950
+        slot.value = INTERRUPT_SKIP
+        interrupt = InterruptRequested(INTERRUPT_SKIP)
+        with interrupt_cleanup(interrupt, slot):
+            assert slot.value == INTERRUPT_NONE
+            slot.value = INTERRUPT_SKIP
+        raise interrupt
 
-    with interrupt_slot_lock(None):
-        pass  # no lock: the body simply runs
-
-    # The manager's socket is created by its own process under TMPDIR, which can be too long for a socket path.
-    monkeypatch.setenv("TMPDIR", "/tmp")
-    manager = Manager()
-    for lock in (Lock(), manager.Lock()):
-        with interrupt_slot_lock(lock):
-            assert lock.acquire(False) is False  # held for the body
-        assert lock.acquire(False) is True       # and released afterwards
-        lock.release()
-        # A writer that holds the lock is waited for until it releases, not skipped.
-        acquired = Event()
-        release = Event()
-        entered = Event()
-
-        def hold():
-            with lock:
-                acquired.set()
-                release.wait(5)
-
-        def waiter():
-            with interrupt_slot_lock(lock, wait=5):
-                entered.set()
-
-        holder = Thread(target=hold)
-        wait_thread = Thread(target=waiter)
-        holder.start()
-        try:
-            assert acquired.wait(5)
-            wait_thread.start()
-            # With the holder pinned, the waiter must stay blocked until release.
-            assert not entered.wait(0.05)
-            release.set()
-            assert entered.wait(5)
-        finally:
-            release.set()
-            holder.join(5)
-            wait_thread.join(5)
-    # A lock whose holder never releases (its process died inside the cleanup) is not waited on forever.
-    stuck = Lock()
-    stuck.acquire()
-    started = real_time.monotonic()
-    with interrupt_slot_lock(stuck, wait=0.05):
-        pass
-    assert real_time.monotonic() - started < 2
-    stuck.release()
-    manager.shutdown()
+    _, slot, webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": gather},
+    )
+    assert any(title == "Task Skipped" for title, _ in webhooks)
+    assert slot.value == INTERRUPT_SKIP
 
 
 def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypatch):

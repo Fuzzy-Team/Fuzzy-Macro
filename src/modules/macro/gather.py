@@ -4,7 +4,7 @@ import traceback
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
-from modules.controls.sleep import INTERRUPT_NONE, InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
@@ -597,12 +597,12 @@ class GatherMixin:
                         self.questGatherOutcome = "complete"
                         keepGathering = False
                     self.moveMouseToDefault()
-            except InterruptRequested:
-                self.skipTask.value = INTERRUPT_NONE
-                try:
-                    self.closeQuestMenu()
-                finally:
-                    gatherSession.finish(gatherNameSpace)
+            except InterruptRequested as interrupt:
+                with interrupt_cleanup(interrupt, self.skipTask):
+                    try:
+                        self.closeQuestMenu()
+                    finally:
+                        gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
                 print(traceback.format_exc())
@@ -625,12 +625,12 @@ class GatherMixin:
                     self.moveMouseToDefault()
                 else:
                     self.closeQuestMenu()
-            except InterruptRequested:
-                self.skipTask.value = INTERRUPT_NONE
-                try:
-                    self.closeQuestMenu()
-                finally:
-                    gatherSession.finish(gatherNameSpace)
+            except InterruptRequested as interrupt:
+                with interrupt_cleanup(interrupt, self.skipTask):
+                    try:
+                        self.closeQuestMenu()
+                    finally:
+                        gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
                 print(traceback.format_exc())
@@ -752,9 +752,9 @@ class GatherMixin:
 
         try:
             synced = self.waitForPatternSync(normalized_field)
-        except InterruptRequested:
-            self.skipTask.value = INTERRUPT_NONE
-            stopGather()
+        except InterruptRequested as interrupt:
+            with interrupt_cleanup(interrupt, self.skipTask):
+                stopGather()
             raise
         if not synced:
             stopGather()
@@ -786,12 +786,7 @@ class GatherMixin:
                     stopGather()
                     return
             
-                try:
-                    self.raiseIfInterrupted()
-                except InterruptRequested:
-                    self.skipTask.value = INTERRUPT_NONE
-                    stopGather()
-                    raise
+                self.raiseIfInterrupted()
 
                 # Tap a Stump star in place before the cooldown check, so the star can't end a gather in Stump
                 if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
@@ -1084,10 +1079,9 @@ class GatherMixin:
                             keepGathering = False
         except BaseException as error:
             # whatever raised, stop the gather's threads and reports before leaving
-            if isinstance(error, InterruptRequested):
-                self.skipTask.value = INTERRUPT_NONE
-            mouse.mouseUp()
-            stopGather()
+            with interrupt_cleanup(error, self.skipTask):
+                mouse.mouseUp()
+                stopGather()
             raise
 
         #gathering was interrupted
