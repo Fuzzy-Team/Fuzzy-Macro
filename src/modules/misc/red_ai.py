@@ -86,9 +86,19 @@ def find_target_rings(frame, rect):
     """Targets by their exact colours, as (class id, box) in frame pixels. rect is the (left, top, width,
     height) to search. Every fog level's colours are tried together. This sees the violet target, which
     the model rarely does, and works on frames where the model loses the others."""
+    if frame is None or frame.size == 0:
+        return []
+    frame_h, frame_w = frame.shape[:2]
     left, top, width, height = rect
-    crop = np.ascontiguousarray(frame[top:top + height, left:left + width, :3])
-    view = frame.shape[0]
+    x1_c = max(0, min(frame_w, int(left)))
+    y1_c = max(0, min(frame_h, int(top)))
+    x2_c = max(x1_c, min(frame_w, int(left + width)))
+    y2_c = max(y1_c, min(frame_h, int(top + height)))
+    if x2_c <= x1_c or y2_c <= y1_c:
+        return []
+    left, top = x1_c, y1_c
+    crop = np.ascontiguousarray(frame[y1_c:y2_c, x1_c:x2_c, :3])
+    view = frame_h
     run = max(2, int(view * 0.003)) + 1
     join = max(3, int(view * 0.02)) | 1
     rings = []
@@ -255,7 +265,7 @@ class RedBrain:
         target.update(x=x, y=y, seen=now)
         if kind == "hit":
             target["kind"] = "hit"
-            target["walked"] = target["walked"] or now
+            target["walked"] = now if target["walked"] is None else target["walked"]
         elif target["walked"] is not None and now - target["walked"] > HIT_CONFIRM:
             # still not hit: walk over it again
             target.update(kind=kind, walked=None, counted=False)
@@ -387,7 +397,7 @@ class RedBrain:
         best, best_cost = None, math.inf
         for token in self.tokens:
             spot = token["x"], token["y"]
-            if not self._in_leash(token) or any(distance(spot, d) < TARGET_RADIUS for d in dangers):
+            if not self._in_leash(token) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)

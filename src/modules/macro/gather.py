@@ -327,6 +327,8 @@ class GatherMixin:
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
+                elif isSproutGather and pattern == "red_ai_gather":
+                    self._red_ai_gather_state = {}
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace)
             except InterruptRequested:

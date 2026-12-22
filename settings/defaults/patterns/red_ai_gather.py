@@ -12,10 +12,10 @@ import math
 import time
 from collections import deque
 
-from modules.controls.sleep import InterruptRequested
+from modules.controls.sleep import InterruptRequested, is_stopped
 from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
-from modules.screen.imageSearch import locateImageOnScreen
+from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen
 
 CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
 SCAN_INTERVAL = 0.05
@@ -134,12 +134,14 @@ def _scan_once(runtime):
 
 def _read_buffs(runtime):
     window = self.robloxWindow
+    screen = captureRegionBGR(window.mx, window.my, window.mw, 100)
     precision = any(
-        locateImageOnScreen(path, window.mx, window.my, window.mw, 100, PRECISION_ICON_THRESHOLD, scales=[1.0]) is not None
+        locateImageInScreen(path, screen, PRECISION_ICON_THRESHOLD, scales=[1.0]) is not None
         for path in PRECISION_ICONS
     )
     star = self.buffDetector.buffConditionsMet(["scorching_star"])
-    bag_full = self.getBackpack() >= BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
+    convert_at = BACKPACK_LIMIT if BACKPACK_LIMIT <= CONVERT_BEFORE_LIMIT else BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
+    bag_full = self.getBackpack() >= convert_at
     with agc.scan_lock_for(runtime):
         runtime["red_brain"].read_buffs(time.monotonic(), precision, star, bag_full)
 
@@ -147,28 +149,39 @@ def _read_buffs(runtime):
 def _walk(runtime, end, should_stop):
     """Walk to a position, tracking where the player is on the way. Returns whether it got there."""
     path = runtime["red_path"]
+    lock = agc.scan_lock_for(runtime)
     runtime["movement_active"] = True
-    path.append((time.time(), *_position(runtime)))
+    moved = False
+    with lock:
+        start_pos = _position(runtime)
+        path.append((time.time(), *start_pos))
     try:
-        tx, ty = end[0] - runtime["current_x"], end[1] - runtime["current_y"]
+        tx, ty = end[0] - start_pos[0], end[1] - start_pos[1]
         for kind, keys, tiles in agc.movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-            start_x, start_y = _position(runtime)
+            if is_stopped() or self.keyboard.currentSpeed() <= 0:
+                return False
+            moved = True
+            with lock:
+                start_x, start_y = _position(runtime)
             step_x = math.copysign(math.sqrt(0.5), tx) if kind == "diagonal" else (math.copysign(1, tx) if abs(tx) > abs(ty) else 0.0)
             step_y = math.copysign(math.sqrt(0.5), ty) if kind == "diagonal" else (0.0 if abs(tx) > abs(ty) else math.copysign(1, ty))
             walked, last = 0.0, time.perf_counter()
 
             def place(distance):
-                runtime["current_x"] = start_x + step_x * distance
-                runtime["current_y"] = start_y + step_y * distance
-                path.append((time.time(), *_position(runtime)))
+                with lock:
+                    runtime["current_x"] = start_x + step_x * distance
+                    runtime["current_y"] = start_y + step_y * distance
+                    path.append((time.time(), runtime["current_x"], runtime["current_y"]))
 
             def tick():
                 nonlocal walked, last
                 now = time.perf_counter()
-                # a pause leaves a gap in the ticks, and nothing is walked during it
-                walked = min(tiles, walked + self.keyboard.currentSpeed() * min(now - last, 0.05) / 4)
+                dt = now - last
                 last = now
-                place(walked)
+                # a pause leaves a gap in the ticks, and nothing is walked during it
+                if dt <= 0.05:
+                    walked = min(tiles, walked + max(0.0, self.keyboard.currentSpeed()) * dt / 4)
+                    place(walked)
                 return should_stop()
 
             try:
@@ -177,18 +190,24 @@ def _walk(runtime, end, should_stop):
                 finished = self.keyboard.tileWait(tiles, until=tick)
             finally:
                 for key in reversed(keys):
-                    self.keyboard.keyUp(key, False)
-            if not finished:
+                    try:
+                        self.keyboard.keyUp(key, False)
+                    except Exception:
+                        pass
+            if not finished or is_stopped() or self.keyboard.currentSpeed() <= 0:
                 return False
             place(tiles)
         return True
     finally:
-        runtime["movement_count"] += 1
+        if moved:
+            runtime["movement_count"] += 1
         runtime["movement_active"] = False
 
 
 def _recalibrate(runtime):
     """Correct the tracked position from the sprinkler, without walking to it."""
+    if not agc.sprinkler_anchor_enabled(FIELD_DRIFT_COMPENSATION, USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION):
+        return
     now = time.time()
     if (runtime["movement_count"] < MOVES_BEFORE_RECALIBRATION
             or now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL):
@@ -198,21 +217,24 @@ def _recalibrate(runtime):
     result = agc.find_sprinkler(runtime, **_sprinkler_kwargs())
     if agc.apply_sprinkler_anchor_result(
             runtime, result, max_passive_distance=MAX_SPRINKLER_DISTANCE, debug_log_fn=_debug_log):
-        runtime["movement_count"] = 0
+        with agc.scan_lock_for(runtime):
+            runtime["red_path"].append((time.time(), *_position(runtime)))
+            runtime["movement_count"] = 0
 
 
 def _step(runtime):
     """Take one decision and walk it. A walk ends early when a newer frame changes the plan."""
     brain, lock = runtime["red_brain"], agc.scan_lock_for(runtime)
     with lock:
+        pos = _position(runtime)
         now = time.monotonic()
-        goal = brain.choose(_position(runtime), now, runtime.get("red_goal"))
-        waypoint = goal and red_ai.steer(_position(runtime), (goal.x, goal.y), brain.obstacles(now, goal))
+        goal = brain.choose(pos, now, runtime.get("red_goal"))
+        waypoint = goal and red_ai.steer(pos, (goal.x, goal.y), brain.obstacles(now, goal))
         version = brain.version
         mode = brain.mode(now)
     runtime["red_goal"] = goal
-    if goal is None or (goal.kind == "shot" and red_ai.distance(_position(runtime), waypoint) < red_ai.REACHED):
-        _debug_log(f"mode={mode} staying at ({runtime['current_x']:.2f},{runtime['current_y']:.2f})", 0.5, "stay")
+    if goal is None or (goal.kind == "shot" and red_ai.distance(pos, waypoint) < red_ai.REACHED):
+        _debug_log(f"mode={mode} staying at ({pos[0]:.2f},{pos[1]:.2f})", 0.5, "stay")
         time.sleep(0.05)
         return
     _debug_log(f"mode={mode} goal={goal} via=({waypoint[0]:.2f},{waypoint[1]:.2f})", 0.25, "goal")
@@ -223,7 +245,16 @@ def _step(runtime):
             return False
         with lock:
             version = brain.version
-            return not red_ai.same_goal(goal, brain.choose(_position(runtime), time.monotonic(), goal))
+            cur = _position(runtime)
+            now_inner = time.monotonic()
+            if not red_ai.same_goal(goal, brain.choose(cur, now_inner, goal)):
+                return True
+            obstacles = [
+                o for o in brain.obstacles(now_inner, goal)
+                if red_ai.distance(o, cur) >= red_ai.CLEAR_DISTANCE
+                and red_ai.distance(o, waypoint) >= red_ai.CLEAR_DISTANCE
+            ]
+            return bool(obstacles) and not red_ai.path_clear(cur, waypoint, obstacles)
 
     finished = _walk(runtime, waypoint, plan_changed)
     if finished and waypoint == (goal.x, goal.y):

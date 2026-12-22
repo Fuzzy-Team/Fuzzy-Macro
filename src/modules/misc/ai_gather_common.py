@@ -1434,9 +1434,9 @@ def apply_sprinkler_anchor_result(
     if not result:
         return False
 
-    tx, ty, distance, label, confidence = result[:5]
-    if distance > max_passive_distance:
-        return False
+        tx, ty, distance, label, confidence = result[:5]
+        if distance > max_passive_distance:
+            return False
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)

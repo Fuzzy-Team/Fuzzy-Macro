@@ -185,3 +185,23 @@ def test_colour_replaces_the_models_guess():
     detections = [((0, 0, 50, 30), 128, 0.9), ((200, 0, 240, 40), 79, 0.4), ((200, 0, 240, 40), 114, 0.8)]
     ring = ((2, 1, 48, 30), 105, 1.0)
     assert red_ai.merge_rings(detections, [ring], labels) == [detections[2], ring]
+
+
+def test_find_target_rings_handles_empty_or_out_of_bounds_crop():
+    frame = np.full((100, 120, 4), 90, np.uint8)
+    assert red_ai.find_target_rings(frame, (200, 0, 50, 50)) == []
+    assert red_ai.find_target_rings(frame, (0, 0, 0, 50)) == []
+    assert red_ai.find_target_rings(np.empty((0, 0, 4), np.uint8), (0, 0, 10, 10)) == []
+
+
+def test_token_within_clear_distance_of_near_target_is_skipped():
+    b = brain()
+    b.observe([(NEAR, 2, 0), ("Token Link", 2.95, 0)], 1)
+    assert b.choose((0, 0), 1) is None
+
+
+def test_hit_target_preserves_zero_walked_timestamp():
+    b = brain(precision=False)
+    b.observe([(HIT, 1, 0)], 0.0)
+    b.observe([(HIT, 1, 0)], 0.4)
+    assert b.targets[0]["walked"] == 0.0
