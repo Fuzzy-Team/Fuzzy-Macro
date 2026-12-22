@@ -1114,7 +1114,7 @@ class cloudflaredStream:
         if not self.serverThread or not self.serverThread.is_alive():
             self._startServerThread()
         if self.serverThread:
-            print(f"Stream started on http://localhost:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
+            print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:

@@ -253,9 +253,14 @@ const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[lo
 let DATA = null, kind = kindFromHash();
 let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "", dataVersion = 0;
 const viewId = { hourly: "live", session: "live" };
+// A cookie, because the report's port can change between runs and localStorage is separate for each port.
 let hidden = new Set();
-try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
-const saveHidden = () => { try { localStorage.setItem("fuzzyReportHidden", JSON.stringify([...hidden])); } catch (e) {} };
+const saveHidden = () => { document.cookie = "fuzzyReportHidden=" + encodeURIComponent(JSON.stringify([...hidden])) + "; Path=/report; Max-Age=31536000; SameSite=Lax"; };
+try {
+  const saved = document.cookie.match(/(?:^|; )fuzzyReportHidden=([^;]*)/);
+  hidden = new Set(JSON.parse(saved ? decodeURIComponent(saved[1]) : localStorage.getItem("fuzzyReportHidden") || "[]"));
+  if (hidden.size) saveHidden();  // keeps it from expiring
+} catch (e) {}
 
 function rep() {
   if (!DATA || kind === "compare") return null;
