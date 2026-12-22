@@ -3,7 +3,7 @@ Pattern: Red AI
 Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
 Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
-Width and size: How far from the start it may go.
+Width and size: How far from the start it goes for tokens. Targets and marks are followed across the whole field.
 
 Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are in modules/misc/red_ai.py.
 """
@@ -11,6 +11,9 @@ Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are i
 import math
 import time
 from collections import deque
+
+import cv2
+import numpy as np
 
 from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds
 from modules.misc import ai_gather_common as agc
@@ -20,6 +23,9 @@ from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen
 CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
 SCAN_INTERVAL = 0.05
 LEASH_HARD_MARGIN = 2.5
+# Tiles past the field's start positions that targets are followed. The flowers go on for a tile more, which
+# leaves room for position error.
+FIELD_EDGE_MARGIN = 2.0
 MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
 # Start emptying the bag this many percent before the gather's backpack limit ends the gather.
@@ -49,6 +55,9 @@ _DEBUG_LOG_TIMES = {}
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
 LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
+FIELD = red_ai.field_bounds(
+    FIELD_DIMENSIONS, globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
+) if globals().get("pattern_field_axis_aligned") else None
 
 
 def _debug_log(message, min_interval=0.0, key=None):
@@ -108,6 +117,20 @@ def _ground_offset(runtime, name, box):
     return agc.relative_distance(x, y, runtime["homography"])
 
 
+def _view(runtime, x, y):
+    """Whether a spot on the ground was inside the scanned part of the frame, for a player at (x, y)."""
+    left, top, crop_w, crop_h = runtime["token_crop"]
+    to_screen = np.linalg.inv(runtime["homography"])
+    edge = crop_h * 0.05    # a target cut off by the edge may not be detected
+
+    def in_view(tx, ty):
+        point = np.array([[[tx - x, y - ty]]], dtype=np.float32)
+        px, py = cv2.perspectiveTransform(point, to_screen)[0][0]
+        return left + edge <= px <= left + crop_w - edge and top + edge <= py <= top + crop_h - edge
+
+    return in_view
+
+
 def _scan_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     started = time.time()
@@ -128,7 +151,7 @@ def _scan_once(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.
         if agc.scan_stopped(stop_event):
             return
-        runtime["red_brain"].observe(seen, time.monotonic())
+        runtime["red_brain"].observe(seen, time.monotonic(), _view(runtime, x, y))
         runtime["latest_scan_time"] = time.time()
     agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
@@ -288,7 +311,8 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD)
+            _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=200)
             runtime["red_goal"] = None
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))

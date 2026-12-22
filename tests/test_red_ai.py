@@ -136,6 +136,52 @@ def test_nothing_past_the_leash():
     assert b.choose((0, 0), 1) is None
 
 
+def test_targets_are_followed_across_the_field_but_tokens_are_not():
+    b = RedBrain(RED_ORDER, leash=5, field=(-8, -13, 8, 13))
+    b.observe([(NEAR, 0, 12), (NEAR, 9, 0), ("Token Link", 0, 9)], 0)
+    assert b.choose((0, 0), 0) == Goal("target", "near", 0, 12)
+    b.arrived(Goal("target", "near", 0, 12), 0)
+    assert b.choose((0, 9), 0).kind == "stay"       # past the edge, and a token past the leash
+
+
+def test_a_star_is_not_left_for_the_far_side_of_the_field():
+    b = RedBrain(RED_ORDER, leash=5, field=(-8, -13, 8, 13))
+    b.read_buffs(0, False, True, False)
+    b.observe([(NEAR, 0, 9), ("Precise Mark Station", 0, 10)], 0)
+    assert b.choose((0, 0), 0) is None
+
+
+def test_a_target_off_camera_is_remembered():
+    b = brain(precision=False)
+    b.observe([SET[0], SET[1]], 0)
+    for now in (1, 2, 3):
+        b.observe([], now, lambda x, y: x == 0)     # only the second one's spot is on camera
+    assert [(t["x"], t["y"]) for t in b.open_targets()] == [(2, 0)]
+    b.observe([], red_ai.TARGET_LIFE + 1, lambda x, y: False)
+    b.observe([], red_ai.TARGET_LIFE + 3, lambda x, y: False)
+    assert not b.targets
+
+
+def test_a_set_with_a_target_left_is_not_precision():
+    b = brain(precision=False)
+    b.observe(SET, 0)
+    for _, x, y in SET[:2]:
+        b.arrived(Goal("target", "", x, y), 0)
+    b.observe([(HIT, *SET[0][1:]), (HIT, *SET[1][1:]), SET[2]], 1)
+    b.observe([], 3)
+    b.observe([(HIT, 5, 5)], 4)     # one of the next set
+    b.observe([(HIT, 5, 5)], 5)
+    assert b.stacks == 0
+
+
+def test_field_bounds():
+    # Rose: 11.25 tiles up and 6.75 right of the middle, started at the top
+    assert red_ai.field_bounds([2500, 1500], [0, -11.25], 2) == (-8.75, -24.5, 8.75, 2.0)
+    assert red_ai.field_bounds([0, 0], [0, 0], 2) is None
+    assert red_ai.field_bounds(None, [0, 0], 2) is None
+    assert red_ai.field_bounds([2500, 1500], None, 2) is None
+
+
 def test_steering_never_touches_an_avoidable_target():
     rng = random.Random(4)
     spot = lambda: (rng.uniform(-6, 6), rng.uniform(-6, 6))

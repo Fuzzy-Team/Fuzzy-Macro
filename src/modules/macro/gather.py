@@ -252,6 +252,11 @@ class GatherMixin:
                 if getattr(self, "gatherStartTiles", None) is not None
                 else None
             ),
+            #the dimensions only match the pattern's directions with the camera unturned, and the stump is round
+            "pattern_field_axis_aligned": (
+                field.replace("_", " ") != "stump"
+                and (fieldSetting.get("turn") not in ("left", "right") or not int(fieldSetting.get("turn_times", 0) or 0) % 8)
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),

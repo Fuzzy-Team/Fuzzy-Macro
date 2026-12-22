@@ -48,6 +48,7 @@ CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middl
 SAME_TARGET = 1.0           # detections this close together are one target
 SAME_TOKEN = 0.7
 TARGET_MEMORY = 1.5         # the model loses targets for a few frames at a time under flames and bees
+TARGET_LIFE = 6.0           # a target the camera has moved off is kept this long, so the walk can come back for it
 MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
@@ -195,6 +196,20 @@ def steer(start, end, obstacles):
     return best
 
 
+def field_bounds(dimensions, center, margin):
+    """The (left, bottom, right, top) of the field in tiles, or None when its size or middle is unknown.
+    dimensions: walking time in ms at 18 studs a second from the middle to the furthest (upper, right) start
+    position. center: the field's middle, as tiles from where the gather started."""
+    try:
+        half_h, half_w = (float(value) * 18 / 4000 for value in dimensions)
+        x, y = (float(value) for value in center)
+    except (TypeError, ValueError):
+        return None
+    if half_w <= 0 or half_h <= 0:
+        return None
+    return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
+
+
 # --- deciding ---
 
 
@@ -202,12 +217,15 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None):
+        """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
+        may be in, because a set is spread over the whole field. Without it they keep to the leash too."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
         self.leash = leash
+        self.field = field
         self.version = 0
-        self.targets = []   # {kind, x, y, seen, walked, counted}
+        self.targets = []   # {kind, x, y, seen, spotted, walked, counted}
         self.marks = []     # {name, x, y, seen}
         self.tokens = []    # {name, x, y, seen}
         self.taken = []     # tokens just walked over: (name, x, y, time)
@@ -221,8 +239,9 @@ class RedBrain:
 
     # --- what is on the field ---
 
-    def observe(self, seen, now):
-        """seen: (token label, x, y) for every detection in one frame."""
+    def observe(self, seen, now, in_view=None):
+        """seen: (token label, x, y) for every detection in one frame. in_view(x, y): whether the frame showed
+        that spot. A target there that wasn't detected is gone, one outside it may still be waiting."""
         self.version += 1
         for name, x, y in seen:
             if name in TARGET_KINDS:
@@ -232,8 +251,14 @@ class RedBrain:
             elif name not in self.ignored and not any(
                     name == taken and distance((x, y), (tx, ty)) < SAME_TARGET for taken, tx, ty, _ in self.taken):
                 self._remember(self.tokens, name, x, y, now, SAME_TOKEN)
+        for target in self.targets:
+            if in_view and now - target["spotted"] <= TARGET_LIFE and not in_view(target["x"], target["y"]):
+                target["seen"] = now
         self._count_full_set(now)
-        self.targets = [t for t in self.targets if now - t["seen"] <= TARGET_MEMORY]
+        gone = [t for t in self.targets if now - t["seen"] > TARGET_MEMORY]
+        if any(t["walked"] is None for t in gone):
+            self.hits.clear()   # one was left, so that set gives no Precision
+        self.targets = [t for t in self.targets if t not in gone]
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
         self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
         self.taken = [t for t in self.taken if now - t[3] <= 1.0]
@@ -249,11 +274,11 @@ class RedBrain:
     def _see_target(self, kind, x, y, now):
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
         if not near:
-            self.targets.append({"kind": kind, "x": x, "y": y, "seen": now,
+            self.targets.append({"kind": kind, "x": x, "y": y, "seen": now, "spotted": now,
                                  "walked": now if kind == "hit" else None, "counted": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
-        target.update(x=x, y=y, seen=now)
+        target.update(x=x, y=y, seen=now, spotted=now)
         if kind == "hit":
             target["kind"] = "hit"
             target["walked"] = now if target["walked"] is None else target["walked"]
@@ -264,11 +289,11 @@ class RedBrain:
             target["kind"] = "far"
 
     def _count_full_set(self, now):
-        """Count hits that weren't shown as missed, and treat three with none left over as a full set. Hits made
+        """Count the targets seen turning green, and treat three with none left over as a full set. Hits made
         while only the far targets are wanted come from different sets, so they don't count."""
         marks_only = self.mode(now) == "marks"
         for target in self.targets:
-            if target["walked"] is not None and not target["counted"] and now - target["walked"] > HIT_CONFIRM:
+            if target["kind"] == "hit" and not target["counted"] and now - target["walked"] > HIT_CONFIRM:
                 target["counted"] = True
                 if not marks_only:
                     self.hits.append(target["walked"])
@@ -282,10 +307,20 @@ class RedBrain:
             self.precision_at = now
 
     def open_targets(self):
-        return [t for t in self.targets if t["walked"] is None and self._in_leash(t)]
+        return [t for t in self.targets if t["walked"] is None and self._in_field(t)]
 
     def _in_leash(self, item):
         return math.hypot(item["x"], item["y"]) <= self.leash
+
+    def _in_field(self, item):
+        if self.field is None:
+            return self._in_leash(item)
+        left, bottom, right, top = self.field
+        return left <= item["x"] <= right and bottom <= item["y"] <= top
+
+    def _in_reach(self, item, now):
+        """A star grows in the flames around the player, so it isn't left for the far side of the field."""
+        return self._in_leash(item) if self.star_active(now) else self._in_field(item)
 
     def arrived(self, goal, now):
         """The player reached a goal."""
@@ -353,16 +388,16 @@ class RedBrain:
             or self._stay_goal(position, now)
 
     def _shot_goal(self, position):
-        hit = [t for t in self.targets if t["walked"] is not None and self._in_leash(t)]
+        hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t)]
         nearest = min(hit, key=lambda t: distance((t["x"], t["y"]), position), default=None)
         return Goal("shot", "", nearest["x"], nearest["y"]) if nearest else None
 
     def _target_goal(self, position, now, mode, current):
-        targets = self.open_targets()
+        targets = [t for t in self.open_targets() if self._in_reach(t, now)]
         if mode == "marks":
             targets = [t for t in targets if t["kind"] == "far"]
         elif mode == "star" and self.precision_safe(now):
-            centre = self._mark(position) or {"x": 0.0, "y": 0.0}
+            centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
             targets = [t for t in targets if distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
         if not targets:
             return None
@@ -383,7 +418,7 @@ class RedBrain:
 
     def _token_goal(self, position, now, mode, current):
         dangers = self.obstacles(now)
-        mark = self._mark(position)
+        mark = self._mark(position, now)
         inside = mark and distance((mark["x"], mark["y"]), position) <= MARK_REACH[mark["name"]]
         best, best_cost = None, math.inf
         for token in self.tokens:
@@ -407,15 +442,15 @@ class RedBrain:
                 best, best_cost = token, cost
         return Goal("token", best["name"], best["x"], best["y"]) if best else None
 
-    def _mark(self, position):
+    def _mark(self, position, now):
         """The mark worth standing in: a Precise Mark before any other, then the closest."""
-        marks = [m for m in self.marks if self._in_leash(m)]
+        marks = [m for m in self.marks if self._in_reach(m, now)]
         return min(marks, key=lambda m: (m["name"] != "Precise Mark Station", distance((m["x"], m["y"]), position)),
                    default=None)
 
     def _stay_goal(self, position, now):
         """Stand in a mark, or near the middle without one, and off every target that would be hit or shot."""
-        mark = self._mark(position)
+        mark = self._mark(position, now)
         if mark:
             centre, reach = (mark["x"], mark["y"]), MARK_REACH[mark["name"]]
             spot = position
