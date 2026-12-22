@@ -276,15 +276,45 @@ function getFuzzyAITokenState(ranking) {
 // each hive colour has its own order; edits are kept here until Save or Cancel
 let fuzzyAITokenDrafts = {};
 let fuzzyAITokenRenderSeq = 0;
+let fuzzyAITokenPending = null;
+
+function setFuzzyAITokenPending(pending) {
+  fuzzyAITokenPending = pending;
+  const list = document.getElementById("fuzzy-ai-token-list");
+  const dialog = list?.closest(".token-dialog");
+  if (dialog) dialog.inert = pending === "saving";
+  if (list) list.inert = Boolean(pending);
+  for (const action of ["save", "select-all", "select-none"]) {
+    const button = document.getElementById(`${action}-fuzzy-ai-tokens-button`);
+    if (button) button.disabled = Boolean(pending);
+  }
+}
 
 async function showFuzzyAITokenColor(color) {
+  if (fuzzyAITokenPending === "saving") return;
+  const seq = ++fuzzyAITokenRenderSeq;
+  setFuzzyAITokenPending("loading");
+  try {
+    if (color === undefined) {
+      const settings = await loadAllSettings();
+      if (seq !== fuzzyAITokenRenderSeq) return;
+      color = settings.ai_token_hive_color;
+    }
+    return await renderFuzzyAITokenColor(color, seq);
+  } catch (error) {
+    if (seq === fuzzyAITokenRenderSeq) console.error("Failed to load token settings:", error);
+  } finally {
+    if (seq === fuzzyAITokenRenderSeq) setFuzzyAITokenPending(null);
+  }
+}
+
+async function renderFuzzyAITokenColor(color, seq) {
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
   const hive = HIVE_NAMES[color] ? color : "all";
   const shown = fuzzyAITokenDrafts[list.dataset.hive];
   if (shown) shown.tokens = readTokenRows(list);
 
-  const seq = ++fuzzyAITokenRenderSeq;
   const draft = fuzzyAITokenDrafts[hive];
   const fieldName = getSelectedGatherField();
   const ranking = !draft && fieldName
@@ -304,6 +334,7 @@ async function showFuzzyAITokenColor(color) {
     const tokens = readTokenRows(list);
     fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
   }
+  return seq;
 }
 
 function getFuzzyAITokenDragAfterElement(container, y) {
@@ -329,6 +360,7 @@ function renderFuzzyAITokenListFromRows() {
 }
 
 async function saveFuzzyAITokenPopup() {
+  if (fuzzyAITokenPending) return;
   const list = document.getElementById("fuzzy-ai-token-list");
   const fieldName = getSelectedGatherField();
   const currentHive = list?.dataset.hive;
@@ -337,35 +369,51 @@ async function saveFuzzyAITokenPopup() {
     fuzzyAITokenDrafts[currentHive].tokens = readTokenRows(list);
   }
 
+  setFuzzyAITokenPending("saving");
+  try {
+    await saveFuzzyAITokenDrafts(fieldName, currentHive);
+  } catch (error) {
+    console.error("Failed to save token settings:", error);
+    return;
+  } finally {
+    setFuzzyAITokenPending(null);
+  }
+  closeFuzzyAITokenPopup();
+}
+
+async function saveFuzzyAITokenDrafts(fieldName, currentHive) {
   // only changed orders are saved, so an untouched colour stays on its preset
   for (const [hive, { tokens, saved }] of Object.entries(fuzzyAITokenDrafts)) {
-    if (JSON.stringify(tokens) === saved) continue;
+    const snapshot = JSON.stringify(tokens);
+    if (snapshot === saved) continue;
     const names = (enabled) => tokens.filter((token) => token.enabled === enabled).map((token) => token.name).join(",");
     await eel.saveFuzzyAITokenRanking(fieldName, {
       preferred_tokens: names(true),
       ignored_tokens: names(false),
     }, hive)();
+    // A later write can fail and leave the popup open for another edit.
+    fuzzyAITokenDrafts[hive].saved = snapshot;
   }
   await eel.saveProfileSetting("ai_token_hive_color", currentHive)();
 }
 
 async function openFuzzyAITokenPopup() {
+  if (fuzzyAITokenPending === "saving") return;
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
-  const openSeq = ++fuzzyAITokenRenderSeq;
   fuzzyAITokenDrafts = {};
   delete list.dataset.hive;
   list.switchHive = showFuzzyAITokenColor;
-  const settings = await loadAllSettings();
-  if (openSeq !== fuzzyAITokenRenderSeq) return;
-  await showFuzzyAITokenColor(settings.ai_token_hive_color);
+  const openSeq = await showFuzzyAITokenColor();
   if (openSeq !== fuzzyAITokenRenderSeq) return;
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "flex";
 }
 
 function closeFuzzyAITokenPopup() {
+  if (fuzzyAITokenPending === "saving") return;
   fuzzyAITokenRenderSeq++;
+  setFuzzyAITokenPending(null);
   hideTokenGroup();
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "none";
@@ -881,7 +929,6 @@ $("#gather-placeholder")
   .on("click", "#save-fuzzy-ai-tokens-button", async (event) => {
     event.preventDefault();
     await saveFuzzyAITokenPopup();
-    closeFuzzyAITokenPopup();
   })
   .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
     event.preventDefault();
