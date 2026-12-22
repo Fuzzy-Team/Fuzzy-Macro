@@ -12,7 +12,7 @@ import math
 import time
 from collections import deque
 
-from modules.controls.sleep import InterruptRequested, is_stopped
+from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds
 from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen
@@ -165,7 +165,7 @@ def _walk(runtime, end, should_stop):
                 start_x, start_y = _position(runtime)
             step_x = math.copysign(math.sqrt(0.5), tx) if kind == "diagonal" else (math.copysign(1, tx) if abs(tx) > abs(ty) else 0.0)
             step_y = math.copysign(math.sqrt(0.5), ty) if kind == "diagonal" else (0.0 if abs(tx) > abs(ty) else math.copysign(1, ty))
-            walked, last = 0.0, time.perf_counter()
+            walked, last, paused = 0.0, time.perf_counter(), paused_seconds()
 
             def place(distance):
                 with lock:
@@ -174,12 +174,12 @@ def _walk(runtime, end, should_stop):
                     path.append((time.time(), runtime["current_x"], runtime["current_y"]))
 
             def tick():
-                nonlocal walked, last
-                now = time.perf_counter()
+                nonlocal walked, last, paused
+                now, was_paused = time.perf_counter(), paused
                 dt = now - last
-                last = now
-                # a pause leaves a gap in the ticks, and nothing is walked during it
-                if dt <= 0.05:
+                last, paused = now, paused_seconds()
+                # nothing is walked during a pause; a slow tick without one still held the keys
+                if paused == was_paused:
                     walked = min(tiles, walked + max(0.0, self.keyboard.currentSpeed()) * dt / 4)
                     place(walked)
                 return should_stop()
@@ -206,9 +206,8 @@ def _walk(runtime, end, should_stop):
 
 
 def _recalibrate(runtime):
-    """Correct the tracked position from the sprinkler, without walking to it."""
-    if not agc.sprinkler_anchor_enabled(FIELD_DRIFT_COMPENSATION, USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION):
-        return
+    """Correct the tracked position from the sprinkler, without walking to it. Like AI Gathering, this runs
+    whatever the drift settings are, because the gather skips its own drift correction for AI patterns."""
     now = time.time()
     if (runtime["movement_count"] < MOVES_BEFORE_RECALIBRATION
             or now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL):
