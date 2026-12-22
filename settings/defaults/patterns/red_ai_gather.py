@@ -42,7 +42,9 @@ PRECISION_ICON_THRESHOLD = 0.8
 LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), 0.3)
 BACKPACK_LIMIT = agc.coerce_float(globals().get("pattern_backpack_limit"), 100.0)
-IGNORED_TOKENS = set(agc.LABELS_TOKENS.values()) - set(red_ai.TOKEN_ORDER) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
+TOKEN_ORDER = tuple(agc.preferred_token_weights(globals().get("pattern_preferred_tokens"), {}))
+# the token lists never turn targets or marks off here
+IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), set()) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
 _DEBUG_LOG_TIMES = {}
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
@@ -286,7 +288,7 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(red_ai.TOKEN_ORDER, IGNORED_TOKENS, LEASH)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH)
             runtime["red_path"] = deque(maxlen=200)
             runtime["red_goal"] = None
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))

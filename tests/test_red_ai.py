@@ -6,8 +6,9 @@ import pytest
 
 from modules.misc import ai_gather_common as agc, red_ai
 from modules.misc.red_ai import Goal, RedBrain
+from modules.misc.settings_defaults import DEFAULT_RED_AI_TOKEN_RANKING
 
-RED_ORDER = red_ai.TOKEN_ORDER
+RED_ORDER = DEFAULT_RED_AI_TOKEN_RANKING["preferred_tokens"].split(",")
 NEAR, FAR, HIT = "Unactivated Target", "Precise Mark Target", "Activated Target"
 SET = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, -3, 1)]
 
@@ -108,7 +109,10 @@ def test_stands_in_a_precise_mark_and_stays_still_there():
 
 
 def test_names_match_the_token_model():
-    assert {*red_ai.TOKEN_ORDER, *red_ai.TARGET_KINDS, *red_ai.MARK_REACH} <= set(agc.LABELS_TOKENS.values())
+    ignored = DEFAULT_RED_AI_TOKEN_RANKING["ignored_tokens"].split(",")
+    names = [*RED_ORDER, *ignored, *red_ai.TARGET_KINDS, *red_ai.MARK_REACH]
+    assert len(names) == len(set(names))
+    assert set(names) == set(agc.LABELS_TOKENS.values())
 
 
 def test_tokens():

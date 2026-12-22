@@ -453,11 +453,11 @@ function updateGatherPatternUI() {
   const field = getSelectedGatherField();
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
-  const isFuzzyAI = pattern === "fuzzy_ai_gather";
+  const picksTokens = pattern === "fuzzy_ai_gather" || pattern === "red_ai_gather";
   const isHiveHubGather = pattern === "hive_hub" || field === "hive hub";
 
   if (fuzzySection) {
-    fuzzySection.style.display = isFuzzyAI ? "block" : "none";
+    fuzzySection.style.display = picksTokens ? "block" : "none";
   }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {

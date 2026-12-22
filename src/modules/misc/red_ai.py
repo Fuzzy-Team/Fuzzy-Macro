@@ -42,15 +42,6 @@ MARK_REACH = {
     "Festive Mark Station": 2.5,
 }
 
-# Tokens worth picking up between targets, most wanted first. Anything else is left alone.
-TOKEN_ORDER = (
-    "Token Link", "Target Practice Token", "Baby Love", "Melody",
-    "Black Bear Morph", "Brown Bear Morph", "Mother Bear Morph", "Panda Bear Morph", "Polar Bear Morph",
-    "Science Bear Morph", "Inspire Token", "Haste", "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel",
-    "Triangulate Token", "Mark Surge Token", "Rage Token", "Bomb", "Festive Gift Token",
-    "Honey Mark Token", "Pollen Mark Token", "Festive Mark Token", "Red Boost",
-)
-
 TARGET_RADIUS = 0.75
 REACHED = 0.3
 CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
