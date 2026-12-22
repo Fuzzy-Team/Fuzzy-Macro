@@ -41,6 +41,13 @@ _cache_timestamp = 0
 _cache_duration = 5  # seconds
 
 
+def field_shapes(patterns, field, current):
+    """The patterns to offer for a field, and the one it uses. A saved pattern that doesn't fit stays listed, except a
+    color's AI pattern, which the macro swaps for General AI."""
+    current = ai_pattern_for_field(current, field)
+    return [pattern for pattern in patterns if pattern == current or pattern_supports_field(pattern, field)], current
+
+
 def parse_standby_duration(value: Optional[str]):
     """Return a standby duration in seconds, or a human-readable error.
 
@@ -1606,7 +1613,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Shift Lock", value="Yes" if field_data.get("shift_lock", False) else "No", inline=True)
             embed.add_field(name="Drift Compensation", value="Yes" if field_data.get("field_drift_compensation", False) else "No", inline=True)
         elif section_key == "pattern":
-            embed.add_field(name="Shape", value=str(field_data.get("shape", "e_lol")), inline=True)
+            embed.add_field(name="Shape", value=ai_pattern_for_field(str(field_data.get("shape", "e_lol")), field_name), inline=True)
             embed.add_field(name="Size", value=str(field_data.get("size", "m")).upper(), inline=True)
             embed.add_field(name="Width", value=str(field_data.get("width", 3)), inline=True)
             embed.add_field(name="Invert L/R", value="Yes" if field_data.get("invert_lr", False) else "No", inline=True)
@@ -2190,10 +2197,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownSettingSelect(discord.ui.Select):
-        def __init__(self, current_key: str):
+        def __init__(self, current_key: str, more_shapes: bool):
             options = [
                 discord.SelectOption(label="Shape", value="shape", default=(current_key == "shape")),
-                discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more")),
+                *([discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more"))] if more_shapes else []),
                 discord.SelectOption(label="Size", value="size", default=(current_key == "size")),
                 discord.SelectOption(label="Width", value="width", default=(current_key == "width")),
                 discord.SelectOption(label="Turn", value="turn", default=(current_key == "turn")),
@@ -2211,13 +2218,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownValueSelect(discord.ui.Select):
-        def __init__(self, setting_key: str, field_data: Dict):
+        def __init__(self, setting_key: str, field_data: Dict, shapes: List[str], current_shape: str):
             current_value = str(field_data.get(setting_key, ""))
             if setting_key in {"shape", "shape_more"}:
                 # Discord selects hold 25 options, so shapes beyond 25 live under "Shape (more)".
-                current_value = str(field_data.get("shape", ""))
-                patterns = settingsManager.getAvailablePatterns()
-                values = (patterns[25:50] if setting_key == "shape_more" else patterns[:25]) or ["e_lol"]
+                current_value = current_shape
+                values = (shapes[25:50] if setting_key == "shape_more" else shapes[:25]) or ["e_lol"]
                 options = [discord.SelectOption(label=v, value=v, default=(v == current_value)) for v in values]
             elif setting_key == "size":
                 options = [
@@ -2327,6 +2333,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 self.add_item(FieldNameSelect(current_field=field_name, slot_exists=slot_index < len(settings.get("fields") or [])))
                 self.add_item(EditBasicFormButton(slot_index=slot_index, section_key=section_key))
             elif section_key == "pattern":
+                shapes, current_shape = field_shapes(
+                    settingsManager.getAvailablePatterns(), field_name, str(field_data.get("shape", "")))
+                more_shapes = len(shapes) > 25
                 current_pattern_key = dropdown_key or "shape"
                 self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
                 self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
