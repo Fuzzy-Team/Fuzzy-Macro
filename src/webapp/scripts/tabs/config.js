@@ -449,6 +449,7 @@ function saveDragOrder(container) {
 
   const data = { task_priority_order: order };
   eel.saveDictProfileSettings(data);
+  updatePriorityMeta();
 }
 
 function initializePrioritySearch() {
@@ -480,6 +481,10 @@ function initializePrioritySearch() {
           item.style.display = "none";
       }
     });
+    const emptyNote = document.getElementById("priority-empty-filter");
+    if (emptyNote) {
+      emptyNote.hidden = [...items].some((item) => item.style.display !== "none");
+    }
   });
 }
 

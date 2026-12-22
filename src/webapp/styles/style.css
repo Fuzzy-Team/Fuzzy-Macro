@@ -2282,7 +2282,8 @@ select:focus {
   transform: scale(0.98);
 }
 
-/* Profile Management Styles */
+/* Profile Management Styles (Task Priorities shares the layout) */
+.page > #priorities.sub-tab-panel,
 .page > #profiles.sub-tab-panel {
   background: none;
   border: none;
@@ -2830,35 +2831,141 @@ select:focus {
   cursor: pointer;
 }
 
-.sprout-ai-token-row {
+/* AI token priority popups: same rows as Task Priorities */
+.token-dialog {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.45rem 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-direction: column;
+  width: 92%;
+  max-width: 42rem;
+  max-height: 85vh;
+  overflow: hidden;
+  border-radius: 12px;
 }
 
-.sprout-ai-token-row label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex: 1;
+.modal-dialog.token-dialog h3 {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.75rem;
+  font-size: 1.1rem;
 }
 
-.sprout-ai-token-row>div {
+.token-presets,
+.token-moves {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
 }
 
-.sprout-ai-token-drag-handle {
-  cursor: grab;
-  user-select: none;
-  opacity: 0.75;
+.token-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.25rem;
 }
 
-.sprout-ai-token-row.dragging {
+.token-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--drag-item-bg);
+  cursor: grab;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.token-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--primary);
+}
+
+.token-row.off {
+  background: transparent;
+}
+
+.token-row.off .token-name {
+  color: var(--text-dim);
+}
+
+.token-row.dragging {
+  border-style: dashed;
+  border-color: var(--primary);
   opacity: 0.45;
+}
+
+.token-row label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  cursor: inherit;
+}
+
+.token-row input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+
+.token-handle {
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.token-rank {
+  min-width: 1.6rem;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.token-name {
+  color: var(--text-main);
+  font-size: 0.92rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.token-move {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
+}
+
+.token-move:hover:not(:disabled) {
+  background: var(--textbox-bg);
+  border-color: var(--text-dim);
+  color: var(--text-main);
+}
+
+.token-move:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.token-move:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.token-move:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 
@@ -3175,4 +3282,160 @@ select:focus {
     text-transform: uppercase;
     color: var(--text-dim);
   }
+}
+
+/* Task Priorities rows */
+#priorities .drag-list {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  margin-top: 0;
+  overflow: visible;
+}
+
+#priorities .drag-list-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+#priorities .drag-item {
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.5rem 0.85rem;
+  border-radius: 8px;
+  cursor: grab;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+#priorities .drag-item:hover {
+  background: var(--surface-hover);
+  border-color: var(--primary);
+}
+
+#priorities .drag-item.disabled {
+  background: transparent;
+}
+
+#priorities .drag-item.dragging {
+  border-style: dashed;
+  border-color: var(--primary);
+}
+
+#priorities .drag-item::before {
+  content: attr(data-rank);
+  min-width: 1.6rem;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* the handle sits before the number */
+#priorities .drag-handle {
+  order: -1;
+  margin-right: 0;
+}
+
+#priorities .category-badge {
+  --hue: 150, 150, 160;
+  min-width: 4.75rem;
+  margin: 0;
+  padding: 0.15rem 0.42rem;
+  border: 1px solid rgba(var(--hue), 0.5);
+  border-radius: 4px;
+  background: rgba(var(--hue), 0.16);
+  color: var(--text-main);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+#priorities .drag-item[data-category="planters"] .category-badge { --hue: 155, 89, 182; }
+#priorities .drag-item[data-category="gather"] .category-badge { --hue: 88, 101, 242; }
+#priorities .drag-item[data-category="collect"] .category-badge { --hue: 87, 242, 135; }
+#priorities .drag-item[data-category="kill"] .category-badge { --hue: 237, 66, 69; }
+#priorities .drag-item[data-category="quest"] .category-badge { --hue: 0, 188, 212; }
+#priorities .drag-item[data-category="badge"] .category-badge { --hue: 240, 178, 50; }
+#priorities .drag-item[data-category="special"] .category-badge { --hue: 235, 69, 158; }
+#priorities .drag-item[data-category="boost"] .category-badge { --hue: 163, 230, 53; }
+
+#priorities .drag-text {
+  flex: 1 1 6rem;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+#priorities .drag-actions {
+  gap: 0.35rem;
+}
+
+#priorities .drag-action-btn {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
+}
+
+#priorities .drag-action-btn:hover {
+  background: var(--textbox-bg);
+  border-color: var(--text-dim);
+  color: var(--text-main);
+}
+
+#priorities .drag-action-btn:active {
+  scale: 0.97;
+  transform: none;
+}
+
+#priorities .drag-action-btn:focus-visible,
+#reset-task-priorities-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Icons on task and token rows */
+.item-icon {
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  object-fit: contain;
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: 6px;
+  /* dark art (ladybug, black bear) needs a light backing on dark themes */
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* beats the .standard-container img alignment rules */
+.standard-container img.item-icon,
+.token-row img.item-icon {
+  margin: 0;
+}
+
+.drag-item.disabled img.item-icon,
+.token-row.off img.item-icon {
+  filter: grayscale(1);
+}
+
+.item-icon-letter {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(var(--primary-rgb), 0.14);
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
