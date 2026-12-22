@@ -417,8 +417,8 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
                            'Token,Melody,Mind Hack,Mother Bear Morph,Panda Bear Morph,Pollen Haze,Pollen Mark '
                            'Station,Pollen Mark Token,Precise Mark Station,Precise Mark Target,Pulse,Puppy Love,Rage '
                            'Token,Rain Cloud,Red Bomb Sync,Red Boost,Science Bear Morph,Scratch,Smiley,Snowglobe '
-                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,Token '
-                           'Link,Tornado,Triangulate Token,Unactivated Target,White Boost',
+                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,'
+                           'Polar Bear Morph,Tornado,Triangulate Token,Unactivated Target,White Boost',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,

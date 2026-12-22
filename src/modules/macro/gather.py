@@ -272,7 +272,8 @@ class GatherMixin:
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(
                 fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
-                self.setdat.get("ai_token_hive_color"),
+                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
             ),
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
@@ -344,7 +345,7 @@ class GatherMixin:
         preloadedAIGatherNameSpace = None
         if pattern == "fuzzy_ai_gather":
             try:
-                aiPatternVariables = self.aiGatherPatternVariables(field, fieldSetting, isSproutGather)
+                aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}

@@ -193,8 +193,11 @@ def other_hive_tokens(color):
     return names
 
 
-def ignored_for_hive(ignored_tokens, color):
-    """Add non-tokens and other colours' tokens to a comma separated ignore list."""
-    hidden = list(NOT_TOKENS) + other_hive_tokens(color)
-    names = [name.strip() for name in str(ignored_tokens or "").split(",") if name.strip()]
+def ignored_for_hive(ignored_tokens, color, keep_tokens=()):
+    """Add non-tokens and other colours' tokens to a comma separated ignore list.
+    Tokens in keep_tokens bypass the hive-colour filter (for explicit overrides like Honey Storm),
+    while NOT_TOKENS always remain ignored."""
+    keep = {name.strip() for name in keep_tokens if str(name).strip()}
+    hidden = list(NOT_TOKENS) + [name for name in other_hive_tokens(color) if name not in keep]
+    names = [name.strip() for name in str(ignored_tokens or "").split(",") if name.strip() and name.strip() not in keep]
     return ",".join(names + [name for name in hidden if name not in names])

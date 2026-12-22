@@ -606,6 +606,7 @@ class CollectiblesMixin:
                     "mins": 1,
                     "fuzzy_ai_preferred_tokens": ",".join(honeyTokens + [ranking["preferred_tokens"]]),
                     "fuzzy_ai_ignored_tokens": ",".join(ignored),
+                    "fuzzy_ai_allow_tokens": honeyTokens,
                 })
                 return
             # Tolerate a missing path file and continue to per-objective handling.

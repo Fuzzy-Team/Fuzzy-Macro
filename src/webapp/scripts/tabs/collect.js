@@ -167,10 +167,18 @@ function getSproutAITokenState() {
     }))
 }
 
-async function renderSproutAITokenList(color) {
+let sproutAITokenSeq = 0
+let sproutAITokenPresetPending = false
+
+function setSproutAITokenSaveDisabled(disabled) {
+    const button = document.getElementById("save-sprout-ai-tokens-button")
+    if (button) button.disabled = Boolean(disabled)
+}
+
+async function renderSproutAITokenList(color, isStale) {
     const container = document.getElementById("sprout-ai-token-list")
-    if (!container) return
-    await renderTokenRows(container, "sprout", getSproutAITokenState(), TOKEN_GROUPS, color)
+    if (!container) return false
+    return await renderTokenRows(container, "sprout", getSproutAITokenState(), TOKEN_GROUPS, color, isStale)
 }
 
 function refreshSproutAITokenRows() {
@@ -195,32 +203,52 @@ function getSelectedSproutField() {
 }
 
 async function applySproutAITokenPreset(presetName) {
-    const allTokenNames = getAllSproutAITokenNames()
-    const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
-    const color = document.getElementById("sprout-ai-token-list").dataset.hive
-    let preferred = []
-    // duped tokens stay listed but start off
-    const singles = tokenNames.filter((token) => !token.startsWith("Duped "))
-    if (presetName === "loot" || presetName === "all") {
-        // the field's own drop leads, since its sprouts spawn the most of it
-        const field = getSelectedSproutField()
-        preferred = [...(sproutAIFieldTokens[field] || []), ...sproutLootTokens]
-        if (presetName === "all") {
-            // abilities follow the loot, in the picked hive colour's order
-            const ranking = await eel.loadFuzzyAITokenRanking(field, color)()
-            preferred.push("Token Link", ...parseSproutAITokenList(ranking?.preferred_tokens), ...singles)
+    const list = document.getElementById("sprout-ai-token-list")
+    if (!list) return
+    const seq = ++sproutAITokenSeq
+    sproutAITokenPresetPending = true
+    setSproutAITokenSaveDisabled(true)
+    try {
+        const allTokenNames = getAllSproutAITokenNames()
+        const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
+        const color = list.dataset.hive || "all"
+        let preferred = []
+        // duped tokens stay listed but start off
+        let singles = tokenNames.filter((token) => !token.startsWith("Duped "))
+        if (presetName === "loot" || presetName === "all") {
+            // the field's own drop leads, since its sprouts spawn the most of it
+            const field = getSelectedSproutField()
+            preferred = [...(sproutAIFieldTokens[field] || []), ...sproutLootTokens]
+            if (presetName === "all") {
+                const [ranking, tokenHives] = await Promise.all([
+                    eel.loadFuzzyAITokenRanking(field, color)(),
+                    HIVE_NAMES[color] ? eel.getTokenHiveColors()() : Promise.resolve(null),
+                ])
+                if (seq !== sproutAITokenSeq) return
+                if (tokenHives) {
+                    singles = singles.filter((token) => tokenHiveList(token, tokenHives).includes(color))
+                }
+                // abilities follow the loot, in the picked hive colour's order
+                preferred.push("Token Link", ...parseSproutAITokenList(ranking?.preferred_tokens), ...singles)
+            }
+            preferred = preferred.filter((token) => singles.includes(token))
         }
-        preferred = preferred.filter((token) => singles.includes(token))
+        preferred = preferred.filter((token, index, arr) => arr.indexOf(token) === index)
+        const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))
+        document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
+        document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
+        await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
+    } finally {
+        if (seq === sproutAITokenSeq) {
+            sproutAITokenPresetPending = false
+            setSproutAITokenSaveDisabled(false)
+        }
     }
-    preferred = preferred.filter((token, index, arr) => arr.indexOf(token) === index)
-    const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))
-    document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
-    document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
-    renderSproutAITokenList(color)
 }
 
 async function saveSproutAITokenPopup() {
     const list = document.getElementById("sprout-ai-token-list")
+    if (!list || sproutAITokenPresetPending) return
     const preferred = []
     const ignored = getAllSproutAITokenNames().filter(isHiddenSproutAIToken)
     readTokenRows(list).forEach((token) => {
@@ -233,16 +261,20 @@ async function saveSproutAITokenPopup() {
     ignoredInput.value = ignored.join(",")
     await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
     await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
-    await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive)()
+    await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive || "all")()
     closeSproutAITokenPopup()
 }
 
 async function openSproutAITokenPopup() {
     // Preset buttons write into the hidden token inputs, so load the saved lists
     // again: after Cancel the next open must not show the discarded preset.
+    const seq = ++sproutAITokenSeq
+    sproutAITokenPresetPending = false
+    setSproutAITokenSaveDisabled(false)
     let color
     try {
         const settings = await loadAllSettings()
+        if (seq !== sproutAITokenSeq) return
         color = settings.ai_token_hive_color
         const preferredInput = document.getElementById("sprouts_preferred_tokens")
         const ignoredInput = document.getElementById("sprouts_ignored_tokens")
@@ -255,12 +287,17 @@ async function openSproutAITokenPopup() {
     } catch (error) {
         console.error("Failed to load sprout token settings:", error)
     }
-    await renderSproutAITokenList(color)
+    const rendered = await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
+    if (!rendered || seq !== sproutAITokenSeq) return
     const modal = document.getElementById("sprout-ai-token-modal")
     if (modal) modal.style.display = "flex"
 }
 
 function closeSproutAITokenPopup() {
+    sproutAITokenSeq++
+    sproutAITokenPresetPending = false
+    setSproutAITokenSaveDisabled(false)
+    hideTokenGroup()
     const modal = document.getElementById("sprout-ai-token-modal")
     if (modal) modal.style.display = "none"
 }
@@ -328,7 +365,7 @@ $("#collect-placeholder")
     event.preventDefault()
     const dragging = document.querySelector(".sprout-ai-token-row.dragging")
     if (!dragging) return
-    const afterElement = getDragAfterRowElement(event.currentTarget, event.originalEvent.clientY, ".sprout-ai-token-row:not(.dragging)")
+    const afterElement = getDragAfterRowElement(event.currentTarget, event.originalEvent.clientY, ".sprout-ai-token-row:not(.dragging):not([hidden])")
     if (afterElement == null) event.currentTarget.appendChild(dragging)
     else event.currentTarget.insertBefore(dragging, afterElement)
  })

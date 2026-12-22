@@ -45,9 +45,12 @@ function buildTokenEntries(state, groups) {
   return Array.from(entries.values()).sort((a, b) => (a.firstOn ?? a.first) - (b.firstOn ?? b.first));
 }
 
-async function renderTokenRows(list, kind, state, groups, color) {
+async function renderTokenRows(list, kind, state, groups, color, isStale) {
+  hideTokenGroup();
   const tokenHives = await eel.getTokenHiveColors()();
-  list.innerHTML = buildTokenEntries(state, groups).map((entry) => {
+  if (isStale?.()) return false;
+  const entries = buildTokenEntries(state, groups);
+  list.innerHTML = entries.map((entry) => {
     const hives = Object.keys(HIVE_NAMES).filter((hive) =>
       entry.members.some((token) => tokenHiveList(token.name, tokenHives).includes(hive)));
     return `
@@ -69,12 +72,12 @@ async function renderTokenRows(list, kind, state, groups, color) {
         </div>
       </div>`;
   }).join("");
-  const members = buildTokenEntries(state, groups).map((entry) => entry.members);
   list.querySelectorAll(".token-row").forEach((row, index) => {
-    row.tokenMembers = members[index].map((token) => ({ ...token }));
+    row.tokenMembers = entries[index].members.map((token) => ({ ...token }));
     showTokenRowState(row);
   });
   showTokenHive(list, color);
+  return true;
 }
 
 function showTokenRowState(row) {
@@ -147,18 +150,21 @@ function showTokenGroup(icon) {
   document.body.append(popover);
   const anchor = icon.getBoundingClientRect();
   const below = anchor.bottom + 6;
-  const fits = below + popover.offsetHeight <= window.innerHeight;
-  popover.style.left = `${anchor.left}px`;
-  popover.style.top = `${fits ? below : anchor.top - popover.offsetHeight - 6}px`;
+  const fits = below + popover.offsetHeight <= window.innerHeight - 8;
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - popover.offsetWidth - 8));
+  const top = fits ? below : Math.max(8, anchor.top - popover.offsetHeight - 6);
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
 }
 
 for (const [show, hide] of [["mouseover", "mouseout"], ["focusin", "focusout"]]) {
   document.addEventListener(show, (event) => {
     const icon = event.target.closest?.(".token-group-icon");
-    if (icon) showTokenGroup(icon);
+    if (icon && !icon.contains(event.relatedTarget)) showTokenGroup(icon);
   });
   document.addEventListener(hide, (event) => {
-    if (event.target.closest?.(".token-group-icon")) hideTokenGroup();
+    const icon = event.target.closest?.(".token-group-icon");
+    if (icon && !icon.contains(event.relatedTarget)) hideTokenGroup();
   });
 }
 document.addEventListener("scroll", hideTokenGroup, true);
@@ -166,8 +172,9 @@ document.addEventListener("click", hideTokenGroup);
 
 document.addEventListener("change", (event) => {
   const list = event.target.closest?.(".token-list");
-  if (!list) return;
-  setTokenRow(event.target.closest(".token-row"), event.target.checked);
+  const row = event.target.closest?.(".token-row");
+  if (!list || !row || !event.target.matches?.("input[type='checkbox']")) return;
+  setTokenRow(row, event.target.checked);
   updateTokenList(list);
 });
 

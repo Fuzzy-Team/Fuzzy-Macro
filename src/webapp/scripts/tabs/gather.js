@@ -275,6 +275,7 @@ function getFuzzyAITokenState(ranking) {
 
 // each hive colour has its own order; edits are kept here until Save or Cancel
 let fuzzyAITokenDrafts = {};
+let fuzzyAITokenRenderSeq = 0;
 
 async function showFuzzyAITokenColor(color) {
   const list = document.getElementById("fuzzy-ai-token-list");
@@ -283,12 +284,22 @@ async function showFuzzyAITokenColor(color) {
   const shown = fuzzyAITokenDrafts[list.dataset.hive];
   if (shown) shown.tokens = readTokenRows(list);
 
+  const seq = ++fuzzyAITokenRenderSeq;
   const draft = fuzzyAITokenDrafts[hive];
   const fieldName = getSelectedGatherField();
   const ranking = !draft && fieldName
     ? await eel.loadFuzzyAITokenRanking(fieldName, hive)()
     : null;
-  await renderTokenRows(list, "fuzzy", draft ? draft.tokens : getFuzzyAITokenState(ranking), { ...TOKEN_GROUPS, ...LOOT_GROUP }, hive);
+  if (seq !== fuzzyAITokenRenderSeq) return;
+  const rendered = await renderTokenRows(
+    list,
+    "fuzzy",
+    draft ? draft.tokens : getFuzzyAITokenState(ranking),
+    { ...TOKEN_GROUPS, ...LOOT_GROUP },
+    hive,
+    () => seq !== fuzzyAITokenRenderSeq
+  );
+  if (!rendered || seq !== fuzzyAITokenRenderSeq) return;
   if (!draft) {
     const tokens = readTokenRows(list);
     fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
@@ -297,7 +308,7 @@ async function showFuzzyAITokenColor(color) {
 
 function getFuzzyAITokenDragAfterElement(container, y) {
   const rows = Array.from(
-    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging)")
+    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging):not([hidden])")
   );
 
   return rows.reduce(
@@ -320,8 +331,11 @@ function renderFuzzyAITokenListFromRows() {
 async function saveFuzzyAITokenPopup() {
   const list = document.getElementById("fuzzy-ai-token-list");
   const fieldName = getSelectedGatherField();
-  if (!fieldName) return;
-  fuzzyAITokenDrafts[list.dataset.hive].tokens = readTokenRows(list);
+  const currentHive = list?.dataset.hive;
+  if (!list || !fieldName || !currentHive) return;
+  if (fuzzyAITokenDrafts[currentHive]) {
+    fuzzyAITokenDrafts[currentHive].tokens = readTokenRows(list);
+  }
 
   // only changed orders are saved, so an untouched colour stays on its preset
   for (const [hive, { tokens, saved }] of Object.entries(fuzzyAITokenDrafts)) {
@@ -332,21 +346,27 @@ async function saveFuzzyAITokenPopup() {
       ignored_tokens: names(false),
     }, hive)();
   }
-  await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive)();
+  await eel.saveProfileSetting("ai_token_hive_color", currentHive)();
 }
 
 async function openFuzzyAITokenPopup() {
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
+  const openSeq = ++fuzzyAITokenRenderSeq;
   fuzzyAITokenDrafts = {};
   delete list.dataset.hive;
   list.switchHive = showFuzzyAITokenColor;
-  await showFuzzyAITokenColor((await loadAllSettings()).ai_token_hive_color);
+  const settings = await loadAllSettings();
+  if (openSeq !== fuzzyAITokenRenderSeq) return;
+  await showFuzzyAITokenColor(settings.ai_token_hive_color);
+  if (openSeq !== fuzzyAITokenRenderSeq) return;
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "flex";
 }
 
 function closeFuzzyAITokenPopup() {
+  fuzzyAITokenRenderSeq++;
+  hideTokenGroup();
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "none";
 }
@@ -881,7 +901,7 @@ $("#gather-placeholder")
     event.currentTarget.classList.add("dragging");
     if (event.originalEvent?.dataTransfer) {
       event.originalEvent.dataTransfer.effectAllowed = "move";
-      event.originalEvent.dataTransfer.setData("text/plain", event.currentTarget.dataset.token || "");
+      event.originalEvent.dataTransfer.setData("text/plain", "");
     }
   })
   .on("dragend", ".fuzzy-ai-token-row", function(event) {
