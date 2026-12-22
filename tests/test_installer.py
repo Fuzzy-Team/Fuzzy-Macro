@@ -143,3 +143,12 @@ def test_missing_dependency_right_after_install_does_not_start_the_installer_aga
         runpy.run_path(main_py, run_name="__main__")
     assert installing.value.code == 0
     assert len(launches) == 1
+
+
+def test_bot_process_reports_a_discord_library_it_cannot_import(monkeypatch, capsys):
+    from modules.discord_bot.startBot import startDiscordBot
+
+    monkeypatch.delitem(sys.modules, "modules.discord_bot.discordBot", raising=False)
+    monkeypatch.setitem(sys.modules, "discord", None)  # importing it raises ModuleNotFoundError
+    startDiscordBot()
+    assert "Discord bot could not start" in capsys.readouterr().out

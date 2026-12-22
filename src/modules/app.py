@@ -690,8 +690,8 @@ def runApp(macroTarget):
         retryDeadDiscordBot = discordBotDead and current_time - discordBotStartedAt >= 60
         currentDiscordCommandStyle = "prefix" if str(setdat.get("discord_command_style") or "").strip().lower() == "prefix" else "slash"
         if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or currentDiscordCommandStyle != prevDiscordCommandStyle or retryDeadDiscordBot):
-            # Keep discord.py out of the GUI process until a bot token actually enables it.
-            from modules.discord_bot.discordBot import discordBot
+            # Keep discord.py out of the GUI process; only the bot process imports it.
+            from modules.discord_bot.startBot import startDiscordBot
             if discordBotProc is not None and discordBotProc.is_alive():
                 print("Detected change in discord bot token or command style, killing previous bot process")
                 discordBotProc.terminate()
@@ -699,7 +699,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time

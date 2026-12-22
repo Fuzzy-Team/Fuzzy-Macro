@@ -12,6 +12,7 @@ if not exist "%PYTHON_EXE%" (
     echo Virtual environment not found. Installing dependencies first...
     call "%PROJECT_ROOT%install_dependencies.bat" --no-launch
     if errorlevel 1 exit /b 1
+    set "FUZZY_AFTER_INSTALL=1"
 )
 
 :: Screen reading and game input need administrator rights, so relaunch elevated. The path goes through an
