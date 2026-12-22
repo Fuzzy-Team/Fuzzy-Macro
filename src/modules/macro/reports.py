@@ -2,6 +2,7 @@ import cv2
 import traceback
 from datetime import datetime
 from functools import lru_cache
+from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
@@ -257,13 +258,12 @@ class ReportMixin:
                         x = res[0]
                         if "melody" in monitoredBuffs and self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["melody"][0], uptimeBuffsColors["melody"][1], x+2*self.multi, 30*self.multi, x+34*self.multi, 40*self.multi, max(12, uptimeBuffsColorVariations.get("melody", 0))):
                             sampleValues["melody"] = 1
-                        elif "haste" in monitoredBuffs and not sampleValues.get("haste", 0):
-                            x1 = max(0, int(x+6*self.multi))
-                            x2 = min(width, int(x+44*self.multi))
-                            buffImg = screen[15*self.multi:50*self.multi , x1:x2]
-                            sampleValues["haste"] = parseOcrBuffValue(
-                                self.buffDetector.getBuffQuantityFromImgTight(buffImg)
+                        elif "haste" in monitoredBuffs:
+                            # Coconut Haste has the same bar and no number, so keep the highest count
+                            count = self.hasteCompensation.readHasteCount(
+                                Image.fromarray(cv2.cvtColor(rawScreen, cv2.COLOR_BGRA2RGBA)), x
                             )
+                            sampleValues["haste"] = max(count, sampleValues.get("haste", 0))
                         x += 44*self.multi
 
                 if any(buff in monitoredBuffs for buff in ("blue_boost", "red_boost", "white_boost")):
