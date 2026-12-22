@@ -11,7 +11,7 @@ import time
 from threading import Thread
 import modules.controls.mouse as mouse
 from modules.controls.hotkeys import watch_for_hotkeys
-from modules.controls.sleep import HANG_FILE, INTERRUPT_NONE, summarize_hang
+from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.misc import messageBox
@@ -80,6 +80,9 @@ def runApp(macroTarget):
     displaySession = virtual_display.DisplaySession()
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
+    from modules.controls.interrupt_slot import register_interrupt_slot
+    register_interrupt_slot()
+    manager = multiprocessing.Manager()
     #value to control if macro main loop is running
     #0: stop (terminate process)
     #1: start (start process)
@@ -87,14 +90,13 @@ def runApp(macroTarget):
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
     #6: paused (resume with F2 or /resume)
-    manager = multiprocessing.Manager()
     run = manager.Value('i', 3)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
     refreshTasks = multiprocessing.Event()
-    skipTask = manager.Value('i', INTERRUPT_NONE)  # interrupt action for the running task
+    skipTask = manager.InterruptSlot()
     skipServer = manager.Value('i', 0)  # one-shot request to abandon the active private-server join
     status = manager.Value(ctypes.c_wchar_p, "none")
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
@@ -688,8 +690,8 @@ def runApp(macroTarget):
         retryDeadDiscordBot = discordBotDead and current_time - discordBotStartedAt >= 60
         currentDiscordCommandStyle = "prefix" if str(setdat.get("discord_command_style") or "").strip().lower() == "prefix" else "slash"
         if shouldRunDiscordBot and (currentDiscordBotToken != prevDiscordBotToken or currentDiscordCommandStyle != prevDiscordCommandStyle or retryDeadDiscordBot):
-            # Keep discord.py out of the GUI process until a bot token actually enables it.
-            from modules.discord_bot.discordBot import discordBot
+            # Keep discord.py out of the GUI process; only the bot process imports it.
+            from modules.discord_bot.startBot import startDiscordBot
             if discordBotProc is not None and discordBotProc.is_alive():
                 print("Detected change in discord bot token or command style, killing previous bot process")
                 discordBotProc.terminate()
@@ -697,7 +699,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=discordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time

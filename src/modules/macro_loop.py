@@ -20,6 +20,7 @@ from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_STICKER_SPROUT,
     INTERRUPT_FIND_ITEM,
+    take_interrupt,
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
@@ -226,8 +227,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
-    if skipTask is not None:
-        skipTask.value = INTERRUPT_NONE
+    take_interrupt(skipTask)
+
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
     import modules.macro as macroModule
@@ -429,7 +430,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         def handle_interrupt(action):
             nonlocal taskCompleted
-            skipTask.value = INTERRUPT_NONE
             macro.stickerSproutInterruptRequested = False
             macro.keyboard.releaseMovement()
             mouse.mouseUp()
@@ -493,8 +493,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures)
             return None
 
-        pending_action = int(skipTask.value)
-        if pending_action != INTERRUPT_NONE:
+        pending_action = take_interrupt(skipTask)
+        if pending_action == INTERRUPT_SKIP:
+            # A Skip that arrived while no task was armed does not belong to this task.
+            macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
+        elif pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
         
         questWatchContext = None
@@ -599,17 +602,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         except InterruptRequested as interrupt:
             disarm_interrupts()
             armed = False
-            skipTask.value = INTERRUPT_NONE
+            interrupt.consume(skipTask)
             if questWatchContext:
                 macro.finishQuestTaskWatch(questWatchContext, checkCompletion=False)
                 questWatchContext = None
             return handle_interrupt(interrupt.action)
         finally:
+            late_skip = False
             if armed:
                 disarm_interrupts()
+                # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
+                late_skip = take_interrupt(skipTask, INTERRUPT_SKIP) == INTERRUPT_SKIP
             if questWatchContext:
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)
+            if late_skip:
+                macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
         macro.clear_task_status()
         return returnVal

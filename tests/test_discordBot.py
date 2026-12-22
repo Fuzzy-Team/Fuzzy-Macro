@@ -140,6 +140,318 @@ def test_changing_a_slots_field_keeps_another_slots_edit(profile, monkeypatch):
     assert settingsManager.loadGatherEntry(1)["mins"] == 77
 
 
+def test_ensure_gather_entry_holds_lock_for_read_and_write(profile):
+    """Extending gather slots reads and writes under one store lock so concurrent edits survive."""
+    import threading
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    store = settingsManager._getMacroProfileStore()
+    entered_read = threading.Event()
+    release_read = threading.Event()
+    gui_done = threading.Event()
+    orig_read = store._read_settings
+
+    def blocking_read(name):
+        if threading.current_thread().name == "discord":
+            entered_read.set()
+            release_read.wait(timeout=5)
+        return orig_read(name)
+
+    def gui_edit():
+        entry = settingsManager.loadGatherEntry(0)
+        settingsManager.saveGatherEntry(0, "rose", {**entry, "mins": 42})
+        gui_done.set()
+
+    store._read_settings = blocking_read
+    try:
+        t_discord = threading.Thread(target=settingsManager.ensureGatherEntry, args=(2,), name="discord")
+        t_discord.start()
+        assert entered_read.wait(timeout=5)
+        t_gui = threading.Thread(target=gui_edit, name="gui")
+        t_gui.start()
+        assert not gui_done.wait(timeout=0.1)
+        release_read.set()
+        t_discord.join(timeout=5)
+        t_gui.join(timeout=5)
+    finally:
+        store._read_settings = orig_read
+
+    saved = settingsManager.loadSettings()
+    assert len(saved["fields"]) == 3
+    assert saved["fields_settings"][0]["mins"] == 42
+
+
+def test_set_gather_slot_field_holds_lock_and_preserves_other_slot(profile):
+    """Swapping one slot's field runs in one locked store operation and keeps other slots intact."""
+    import threading
+
+    settingsManager.saveProfileSetting("fields", ["rose", "pine tree"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, True])
+    store = settingsManager._getMacroProfileStore()
+    entered = threading.Event()
+    release = threading.Event()
+    gui_done = threading.Event()
+    orig_read = store._read_settings
+
+    def blocking_read(name):
+        if threading.current_thread().name == "discord" and not entered.is_set():
+            entered.set()
+            release.wait(timeout=5)
+        return orig_read(name)
+
+    def gui_edit():
+        entry = settingsManager.loadGatherEntry(1)
+        settingsManager.saveGatherEntry(1, "pine tree", {**entry, "mins": 88})
+        gui_done.set()
+
+    store._read_settings = blocking_read
+    try:
+        t_discord = threading.Thread(target=settingsManager.setGatherEntryField, args=(0, "clover"), name="discord")
+        t_discord.start()
+        assert entered.wait(timeout=5)
+        t_gui = threading.Thread(target=gui_edit, name="gui")
+        t_gui.start()
+        assert not gui_done.wait(timeout=0.1)
+        release.set()
+        t_discord.join(timeout=5)
+        t_gui.join(timeout=5)
+    finally:
+        store._read_settings = orig_read
+
+    saved = settingsManager.loadSettings()
+    assert saved["fields"][0] == "clover"
+    assert saved["fields_settings"][1]["mins"] == 88
+
+
+def test_update_gather_entry_setting_keeps_concurrent_edit_on_same_slot(profile):
+    """Updating a single key on a slot holds the store lock and keeps other keys on that slot."""
+    import threading
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 55, "backpack": 80})
+    store = settingsManager._getMacroProfileStore()
+    entered = threading.Event()
+    release = threading.Event()
+    gui_done = threading.Event()
+    orig_read = store._read_settings
+
+    def blocking_read(name):
+        if threading.current_thread().name == "discord" and not entered.is_set():
+            entered.set()
+            release.wait(timeout=5)
+        return orig_read(name)
+
+    def gui_edit():
+        entry = settingsManager.loadGatherEntry(0)
+        settingsManager.saveGatherEntry(0, "rose", {**entry, "mins": 77})
+        gui_done.set()
+
+    store._read_settings = blocking_read
+    try:
+        t_discord = threading.Thread(
+            target=settingsManager.updateGatherEntrySetting,
+            args=(0, "rose", "backpack", 95),
+            name="discord",
+        )
+        t_discord.start()
+        assert entered.wait(timeout=5)
+        t_gui = threading.Thread(target=gui_edit, name="gui")
+        t_gui.start()
+        assert not gui_done.wait(timeout=0.1)
+        release.set()
+        t_discord.join(timeout=5)
+        t_gui.join(timeout=5)
+    finally:
+        store._read_settings = orig_read
+
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["backpack"] == 95
+    assert entry["mins"] == 77
+
+    # After a concurrent commit on another key, updating a different key keeps it.
+    settingsManager.saveGatherEntry(0, "rose", {**entry, "mins": 88})
+    settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["mins"] == 88
+    assert entry["backpack"] == 90
+
+    settingsManager.setGatherEntryField(0, "clover")
+    with pytest.raises(MacroProfileError):
+        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 60)
+
+
+def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(profile):
+    """The Discord field picker must not erase a successor slot's override after a removal,
+    while still creating an untouched placeholder slot when the list is shorter."""
+    from modules.discord_bot.discordBot import _set_gather_slot_field
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 42})
+
+    # Desktop removed an earlier slot, so slot 0 is now rose instead of clover.
+    success, message = _set_gather_slot_field(0, "bamboo", current="clover", allow_extend=False)
+    assert not success and "no longer clover" in message
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+    assert settingsManager.loadGatherEntry(0)["mins"] == 42
+
+    # Untouched placeholder slot 2 can be extended safely.
+    success, message = _set_gather_slot_field(2, "bamboo", current="sunflower", allow_extend=True)
+    assert success
+    saved = settingsManager.loadSettings()
+    assert saved["fields"] == ["rose", "sunflower", "bamboo"]
+    assert saved["fields_enabled"] == [True, False, False]
+
+    # A stale placeholder picker refuses if a different field already occupies that slot.
+    success, message = _set_gather_slot_field(2, "clover", current="sunflower", allow_extend=True)
+    assert not success and "no longer sunflower" in message
+    assert settingsManager.loadSettings()["fields"][2] == "bamboo"
+
+    # A placeholder picker with a non-sunflower expected field refuses when the slot is absent.
+    success, message = _set_gather_slot_field(4, "clover", current="rose", allow_extend=True)
+    assert not success and "no longer rose" in message
+
+    # Direct setGatherEntryField refuses invalid or out-of-range slots unless allow_extend=True.
+    from modules.misc.macro_profile import MacroProfileError, MacroProfileValidationError
+
+    with pytest.raises(MacroProfileValidationError):
+        settingsManager.setGatherEntryField(-1, "clover")
+    with pytest.raises(MacroProfileValidationError):
+        settingsManager.setGatherEntryField(True, "clover")
+    with pytest.raises(MacroProfileError):
+        settingsManager.setGatherEntryField(4, "clover")
+    assert len(settingsManager.loadSettings()["fields"]) == 3
+
+    settingsManager.setGatherEntryField(4, "clover", allow_extend=True)
+    saved = settingsManager.loadSettings()
+    assert len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"]) == 5
+
+
+def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
+    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
+    import ast
+    import os
+    from pathlib import Path
+    from typing import Optional, Tuple
+
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, True])
+    cached = {"fields": ["rose", "clover", "pine tree"], "fields_enabled": [True, True, True]}
+
+    bot_path = os.path.join(os.path.dirname(__file__), "..", "src", "modules", "discord_bot", "discordBot.py")
+    tree = ast.parse(Path(bot_path).read_text(encoding="utf-8"))
+    fn_node = next(
+        (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting"),
+        None,
+    )
+    assert fn_node is not None
+    ns = {
+        "Optional": Optional,
+        "Tuple": Tuple,
+        "settingsManager": settingsManager,
+        "get_cached_settings": lambda: dict(cached),
+        "_get_field_slots": lambda s: (
+            list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
+            list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"])),
+        ),
+        "clear_settings_cache": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), bot_path, "exec"), ns)
+
+    ok, msg = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    assert not ok and "no longer pine tree" in msg
+    assert settingsManager.loadSettings()["fields"] == ["rose", "clover"]
+
+    # An untouched placeholder slot beyond cached fields still extends cleanly.
+    cached["fields"] = ["rose", "clover"]
+    cached["fields_enabled"] = [True, True]
+    ok, _ = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    assert ok
+    assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
+    assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+
+def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
+    """The sunflower placeholder was saved before the setting update was refused for an unreadable
+    fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
+    import ast
+    import os
+    from pathlib import Path
+    from typing import Optional, Tuple
+
+    from modules.discord_bot import discordBot
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+
+    # extend=True never turns an existing slot into a placeholder.
+    with pytest.raises(MacroProfileError, match="no longer sunflower"):
+        settingsManager.updateGatherEntrySetting(0, "sunflower", "shift_lock", True, extend=True)
+
+    store = settingsManager._getMacroProfileStore()
+    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
+    with open(fields_path, "w", encoding="utf-8") as fh:
+        fh.write("{not valid json")
+
+    with pytest.raises(MacroProfileError, match="Cannot save"):
+        settingsManager.updateGatherEntrySetting(2, "sunflower", "shift_lock", True, extend=True)
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+    # The Discord helper reports the refusal and leaves the list untouched as well.
+    bot_path = Path(discordBot.__file__)
+    fn_node = next(n for n in ast.walk(ast.parse(bot_path.read_text(encoding="utf-8")))
+                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
+    ns = {
+        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
+        "get_cached_settings": lambda: {"fields": ["rose"], "fields_enabled": [True]},
+        "_get_field_slots": lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]),
+        "clear_settings_cache": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(bot_path), "exec"), ns)
+    ok, message = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    assert not ok and "Cannot save" in message
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+
+def test_field_picker_noop_checks_the_slot_as_saved_now(profile):
+    """A picker that opened on Rose reported "already Rose" after desktop had changed the slot to Clover."""
+    from modules.discord_bot.discordBot import _field_picker_is_noop
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    assert _field_picker_is_noop(0, True, "rose", "rose")         # a genuinely unchanged slot
+    assert not _field_picker_is_noop(0, True, "clover", "rose")   # another field is a change
+    # An unsaved slot is shown as its placeholder; choosing that again saves nothing.
+    assert _field_picker_is_noop(2, False, "sunflower", "sunflower")
+
+    settingsManager.setGatherEntryField(0, "clover")
+    assert not _field_picker_is_noop(0, True, "rose", "rose")     # stale picker: the slot is no longer Rose
+    assert _field_picker_is_noop(0, True, "clover", "clover")
+
+    settingsManager.setGatherEntryField(2, "clover", allow_extend=True)
+    assert not _field_picker_is_noop(2, False, "sunflower", "sunflower")
+
+    settingsManager.saveProfileSetting("fields", ["clover"])
+    assert not _field_picker_is_noop(2, True, "sunflower", "sunflower")  # the slot was removed
+
+
+def test_update_gather_entry_refuses_corrupt_fields_file(profile):
+    """Updating a slot entry must refuse overwrite when fields.txt cannot be parsed."""
+    import os
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    store = settingsManager._getMacroProfileStore()
+    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
+    with open(fields_path, "w", encoding="utf-8") as fh:
+        fh.write("{not valid json")
+    with pytest.raises(MacroProfileError):
+        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
+
+
 @given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))
 @example([("Title", "x" * 5000)] * 50)
 def test_logs_fit_a_discord_embed(entries):
@@ -157,3 +469,65 @@ def test_logs_keep_the_newest_lines():
 
     text = "\n".join(_recent_log_chunks([{"time": "", "title": f"entry {i};", "desc": "x" * 300} for i in range(50)]))
     assert "entry 49;" in text and "entry 0;" not in text
+
+
+def test_save_basic_gather_slot_refuses_corrupt_fields_without_creating_slots(profile):
+    """A corrupt fields.txt must refuse the Basic form before any placeholder slots are persisted."""
+    import os
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    store = settingsManager._getMacroProfileStore()
+    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
+    with open(fields_path, "w", encoding="utf-8") as fh:
+        fh.write("{not valid json")
+
+    with pytest.raises(MacroProfileError):
+        settingsManager.saveBasicGatherSlot(
+            2,
+            "sunflower",
+            "sunflower",
+            True,
+            shift_lock=True,
+            field_drift_compensation=False,
+            allow_extend=True,
+        )
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+
+def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags(profile):
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+
+    # Unsaved placeholder slot: extends, enables, and saves changed flags together.
+    settingsManager.saveBasicGatherSlot(
+        2,
+        "sunflower",
+        "sunflower",
+        True,
+        shift_lock=True,
+        allow_extend=True,
+    )
+    settings = settingsManager.loadSettings()
+    assert settings["fields"] == ["rose", "sunflower", "sunflower"]
+    assert settings["fields_enabled"] == [True, False, True]
+    assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+    # Switching field with None flags preserves the target field's existing flags.
+    settingsManager.updateGatherEntrySetting(0, "rose", "shift_lock", True)
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    store = settingsManager._getMacroProfileStore()
+    profile_data = store.load(settingsManager.profileName)["fields"]
+    clover_shift = profile_data["clover"]["shift_lock"]
+    settingsManager.saveBasicGatherSlot(0, "rose", "clover", False)
+    assert settingsManager.loadSettings()["fields"][0] == "clover"
+    assert settingsManager.loadSettings()["fields_enabled"][0] is False
+    assert settingsManager.loadGatherEntry(0)["shift_lock"] is clover_shift
+
+    # Stale expected_field is refused.
+    with pytest.raises(MacroProfileError):
+        settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
+    assert settingsManager.loadSettings()["fields"][0] == "clover"

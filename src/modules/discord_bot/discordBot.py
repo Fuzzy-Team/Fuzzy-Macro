@@ -627,16 +627,33 @@ def _recent_log_chunks(entries, limit=5500):
             chunks.append(line)
     return chunks
 
-def _set_gather_slot_field(slot_index, field, current=None):
+def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
     """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
     try:
         if current is None:
             settingsManager.ensureGatherEntry(slot_index)
-        settingsManager.setGatherEntryField(slot_index, field, current)
+        settingsManager.setGatherEntryField(slot_index, field, current, allow_extend=allow_extend)
         clear_settings_cache()
         return True, f"✅ Gather {slot_index + 1} is now {field.title()}"
     except Exception as e:
+        clear_settings_cache()
         return False, f"❌ Error updating field: {str(e)}"
+
+def _field_picker_is_noop(slot_index, slot_exists, picked, current_field):
+    """Whether choosing picked in a field picker that opened on current_field changes nothing.
+    The picker can be stale: desktop may have changed or removed the slot since it opened, so the
+    slot as it is saved right now decides, not what the picker showed."""
+    if picked != current_field:
+        return False
+    try:
+        stored = list(settingsManager.loadSettings().get("fields") or [])
+    except (OSError, ValueError, settingsManager.MacroProfileError):
+        return False
+    if slot_index < len(stored):
+        return stored[slot_index] == picked
+    # An unsaved slot was shown as its placeholder field. Choosing it again is still nothing to save,
+    # unless the picker was opened for a slot that has since been removed.
+    return not slot_exists
 
 def _detect_shift_lock_state_with_retries():
     from modules.screen.robloxWindow import RobloxWindowBounds
@@ -1597,20 +1614,22 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         valid_values = {option_value for option_value, _ in START_LOCATION_OPTIONS}
         return normalized if normalized in valid_values else "center"
 
-    def _save_slot_field_setting(slot_index: int, setting_key: str, setting_value) -> Tuple[bool, str]:
+    def _save_slot_field_setting(slot_index: int, setting_key: str, setting_value, expected_field: Optional[str] = None, allow_extend: Optional[bool] = None) -> Tuple[bool, str]:
         settings = get_cached_settings()
+        raw_fields = list(settings.get("fields") or [])
         fields, _ = _get_field_slots(settings)
         if slot_index < 0 or slot_index >= len(fields):
             return False, "Invalid gather slot."
-        field_name = fields[slot_index]
+        field_name = expected_field or fields[slot_index]
+        can_extend = (slot_index >= len(raw_fields)) if allow_extend is None else bool(allow_extend)
         try:
-            settingsManager.ensureGatherEntry(slot_index)
-            field_data = _load_slot_field_data(slot_index, field_name)
-            field_data[setting_key] = setting_value
-            settingsManager.saveGatherEntry(slot_index, field_name, field_data)
+            # The placeholder slots and the setting land in one locked save that is refused as a whole
+            # when a settings file can't be read, so no placeholder is left behind by a failed update.
+            settingsManager.updateGatherEntrySetting(slot_index, field_name, setting_key, setting_value, extend=can_extend)
             clear_settings_cache()
             return True, f"Updated {setting_key} for Gather {slot_index + 1}."
         except Exception as e:
+            clear_settings_cache()
             return False, f"Failed to update field setting: {str(e)}"
 
     def _parse_required_bool(value: str, field_label: str) -> Tuple[Optional[bool], Optional[str]]:
@@ -1962,7 +1981,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await _update_fields_message(interaction, slot_index=slot_index, section_key=section_key, dropdown_key=dropdown_key)
 
     class FieldNameSelect(discord.ui.Select):
-        def __init__(self, current_field: str):
+        def __init__(self, current_field: str, slot_exists: bool = True):
+            self.current_field = current_field
+            self.slot_exists = slot_exists
             field_map = _load_field_map()
             field_names = sorted(field_map.keys()) or [current_field]
             if current_field not in field_names:
@@ -1975,14 +1996,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             slot_index = self.view.slot_index
-            settings = get_cached_settings()
-            fields, _ = _get_field_slots(settings)
-            if fields[slot_index] == self.values[0]:
+            if _field_picker_is_noop(slot_index, self.slot_exists, self.values[0], self.current_field):
                 success, message = True, f"Gather {slot_index + 1} is already {self.values[0].title()}."
             else:
-                success, message = _set_gather_slot_field(slot_index, self.values[0])
-            status_message = message if success else "Failed to update slot field."
-            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=status_message, dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+                # A stale picker is refused by the expected-field check and the message refreshes from live settings.
+                success, message = _set_gather_slot_field(
+                    slot_index,
+                    self.values[0],
+                    current=self.current_field,
+                    allow_extend=not self.slot_exists,
+                )
+            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
 
     class FieldReturnSelect(discord.ui.Select):
         def __init__(self, current_return: str):
@@ -2033,12 +2057,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await _update_fields_message(interaction, self.slot_index, self.section_key, status_message="Refreshed fields settings.")
 
     class BasicFieldModal(discord.ui.Modal, title="Edit Basic Field Settings"):
-        def __init__(self, slot_index: int, section_key: str, field_name: str, task_enabled: bool, shift_lock: bool, drift: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_name: str, task_enabled: bool, shift_lock: bool, drift: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None, slot_exists: bool = True):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
+            self.slot_exists = slot_exists
             self.field_name = str(field_name).strip().lower()
             self.field_name_input = discord.ui.TextInput(label="Field Name", default=field_name, required=True, max_length=32)
             self.task_enabled_input = discord.ui.TextInput(label="Enable Task (true/false)", default=str(task_enabled), required=True, max_length=8)
@@ -2050,8 +2075,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(self.drift_input)
 
         async def on_submit(self, interaction: discord.Interaction):
-            settings = get_cached_settings()
-            fields, fields_enabled = _get_field_slots(settings)
             field_map = _load_field_map()
             requested_field = str(self.field_name_input.value).strip().lower()
 
@@ -2068,61 +2091,46 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            current_field = fields[self.slot_index]
+            try:
+                live_settings = settingsManager.loadSettings()
+            except (OSError, ValueError, settingsManager.MacroProfileError):
+                await interaction.response.send_message("Failed to load current field settings.", ephemeral=True)
+                return
+            raw_fields = list(live_settings.get("fields") or [])
+            if (self.slot_exists and self.slot_index >= len(raw_fields)) or (
+                self.slot_index < len(raw_fields) and raw_fields[self.slot_index] != self.field_name
+            ):
+                await interaction.response.send_message(
+                    f"Gather {self.slot_index + 1} is no longer {self.field_name.title()}. Please reopen the form.",
+                    ephemeral=True,
+                )
+                return
+
             field_changed = requested_field != self.field_name
             initial_shift_lock, _ = _parse_required_bool(self.shift_lock_input.default, "Shift Lock")
             initial_drift, _ = _parse_required_bool(self.drift_input.default, "Drift Compensation")
             shift_lock_changed = shift_lock_value != initial_shift_lock
             drift_changed = drift_value != initial_drift
 
-            fields_enabled[self.slot_index] = bool(task_enabled_value)
-            success_fields = True
-            if requested_field != current_field:
-                success_fields, _ = _set_gather_slot_field(self.slot_index, requested_field)
-            else:
-                try:
-                    settingsManager.ensureGatherEntry(self.slot_index)
-                    clear_settings_cache()
-                except (OSError, ValueError, settingsManager.MacroProfileError):
-                    success_fields = False
-            if success_fields:
-                try:
-                    stored_fields = settingsManager.loadSettings().get("fields") or []
-                except (OSError, ValueError, settingsManager.MacroProfileError):
-                    success_fields = False
-                    success_enabled = False
-                else:
-                    if self.slot_index < len(stored_fields):
-                        trimmed_enabled = fields_enabled[:len(stored_fields)]
-                        success_enabled, _ = update_setting("fields_enabled", trimmed_enabled)
-                    else:
-                        success_fields = False
-                        success_enabled = False
-            else:
-                success_enabled = False
-
-            def save_basic_flag(value, changed, setting_key):
-                # When the slot moves to a new field, an untouched input still
-                # contains the old field's value; do not overwrite the new field.
-                if field_changed and not changed:
-                    return True
-                if not success_fields:
-                    return False
-                success, _ = _save_slot_field_setting(self.slot_index, setting_key, bool(value))
-                return success
-
-            success_shift = save_basic_flag(shift_lock_value, shift_lock_changed, "shift_lock")
-            success_drift = save_basic_flag(drift_value, drift_changed, "field_drift_compensation")
-
-            failures = []
-            if not success_fields:
-                failures.append("fields")
-            if not success_enabled:
-                failures.append("fields_enabled")
-            if not success_shift:
-                failures.append("shift_lock")
-            if not success_drift:
-                failures.append("field_drift_compensation")
+            # When the slot moves to a new field, an untouched input still
+            # contains the old field's value; do not overwrite the new field.
+            shift_lock_arg = None if (field_changed and not shift_lock_changed) else bool(shift_lock_value)
+            drift_arg = None if (field_changed and not drift_changed) else bool(drift_value)
+            save_failed = False
+            try:
+                settingsManager.saveBasicGatherSlot(
+                    self.slot_index,
+                    self.field_name,
+                    requested_field,
+                    bool(task_enabled_value),
+                    shift_lock=shift_lock_arg,
+                    field_drift_compensation=drift_arg,
+                    allow_extend=not self.slot_exists,
+                )
+                clear_settings_cache()
+            except (OSError, ValueError, settingsManager.MacroProfileError):
+                clear_settings_cache()
+                save_failed = True
 
             preserved_flags = []
             if field_changed:
@@ -2130,7 +2138,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     preserved_flags.append("Shift Lock")
                 if not drift_changed:
                     preserved_flags.append("Drift Compensation")
-            if failures:
+            if save_failed:
                 status_message = "Some basic settings failed to update."
             elif preserved_flags:
                 status_message = (
@@ -2355,6 +2363,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             fields, fields_enabled = _get_field_slots(settings)
             field_name = fields[self.slot_index]
             field_data = _load_slot_field_data(self.slot_index, field_name)
+            slot_exists = self.slot_index < len(settings.get("fields") or [])
             await interaction.response.send_modal(
                 BasicFieldModal(
                     slot_index=self.slot_index,
@@ -2365,6 +2374,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     drift=bool(field_data.get("field_drift_compensation", False)),
                     source_channel_id=interaction.channel_id,
                     source_message_id=(interaction.message.id if interaction.message else None),
+                    slot_exists=slot_exists,
                 )
             )
 
@@ -2448,7 +2458,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(FieldsSectionSelect(current_section=section_key))
 
             if section_key == "basic":
-                self.add_item(FieldNameSelect(current_field=field_name))
+                self.add_item(FieldNameSelect(current_field=field_name, slot_exists=slot_index < len(settings.get("fields") or [])))
                 self.add_item(EditBasicFormButton(slot_index=slot_index, section_key=section_key))
             elif section_key == "pattern":
                 current_pattern_key = dropdown_key or "shape"
@@ -2752,7 +2762,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message("Macro is not running")
             return
         skipTask.value = INTERRUPT_SKIP
-        await interaction.response.send_message("Interrupting the current task. The macro will reset, convert, and move to the next task.")
+        await interaction.response.send_message("Skip requested. If a task is running, the macro will reset, convert, and move to the next task.")
     
     @bot.tree.command(name = "logs", description = "Show recent macro actions (optionally specify count)")
     @requires_discord_permission("observation")

@@ -119,21 +119,56 @@ close_macro_window() {
 trap close_macro_window EXIT
 trap 'exit 1' INT TERM HUP
 
-cd src || exit 1
-if [ -d "$VENV_PATH" ]; then
+run_with_venv() (
+    if [ ! -f "$VENV_PATH/pyvenv.cfg" ] || [ ! -x "$VENV_PATH/bin/python" ] || [ ! -s "$VENV_PATH/bin/activate" ] || [ ! -r "$VENV_PATH/bin/activate" ]; then
+        echo "Virtual environment at $VENV_PATH is incomplete." >&2
+        return 78
+    fi
     source "$VENV_PATH/bin/activate"
     printf "activating virtual environment\n"
     "$VENV_PATH/bin/python" --version
-    "$VENV_PATH/bin/python" main.py
-else
-    # Use the first version that has the libraries. The app runs once, so closing it or a crash
-    # does not start it again on the next version.
-    for py in python3.7 python3.8 python3.9; do
-        if "$py" -c 'import AppKit, ColorSync, PIL, cv2, discord_webhook, eel, fuzzywuzzy, mss, pyautogui, pynput, requests' >/dev/null 2>&1; then
-            runPython "$py"
-            exit $?
-        fi
-    done
-    echo "No Python with the macro's libraries was found. Starting the installer..."
-    /bin/bash ../install_dependencies.command
+    FUZZY_DEFER_INSTALL=1 "$VENV_PATH/bin/python" main.py
+    rc=$?
+    if [ "$rc" -eq 78 ]; then
+        echo "Virtual environment at $VENV_PATH is missing required dependencies." >&2
+    fi
+    return "$rc"
+)
+
+offer_installer() {
+    echo "No Python with the macro's libraries was found." >&2
+    if [ -t 0 ]; then
+        printf "Run install_dependencies.command now? [y/N] "
+        read -r answer
+        case "$answer" in
+            [yY]|[yY][eE][sS])
+                /bin/bash ../install_dependencies.command
+                exit $?
+                ;;
+        esac
+    fi
+    echo "Run install_dependencies.command to set up the macro." >&2
+    exit 1
+}
+
+cd src || exit 1
+if [ -d "$VENV_PATH" ]; then
+    run_with_venv
+    rc=$?
+    if [ "$rc" -ne 78 ]; then
+        exit "$rc"
+    fi
 fi
+# Use the first version that has all startup dependencies. If main.py still exits 78
+# (missing startup dependencies), try the next version; any normal exit or crash stops here.
+for py in python3.7 python3.8 python3.9; do
+    command -v "$py" >/dev/null 2>&1 || continue
+    if "$py" -c 'import AppKit, ColorSync, CoreFoundation, PIL, Quartz, bottle, cv2, discord_webhook, eel, fuzzywuzzy, gevent, geventwebsocket, mss, numpy, pyautogui, pynput, requests' >/dev/null 2>&1; then
+        FUZZY_DEFER_INSTALL=1 runPython "$py"
+        rc=$?
+        if [ "$rc" -ne 78 ]; then
+            exit "$rc"
+        fi
+    fi
+done
+offer_installer

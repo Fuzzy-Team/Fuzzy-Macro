@@ -3,13 +3,23 @@
 VENV_NAME="fuzzy-macro-env"
 VENV_PATH="$HOME/$VENV_NAME"
 
+# The files run_macro.command requires of the environment. One missing any of them (for example after an
+# interrupted install) is refused by the launcher, so the installer repairs it instead of skipping it.
+venv_complete() {
+    [ -f "$VENV_PATH/pyvenv.cfg" ] && [ -x "$VENV_PATH/bin/python" ] && [ -s "$VENV_PATH/bin/activate" ] && [ -r "$VENV_PATH/bin/activate" ]
+}
+
 create_virtual_env() {
     if [ ! -d "$VENV_PATH" ]; then
         printf "\033[1;35mCreating virtual environment at $VENV_PATH\033[0m\n"
-        "$PYTHON_CMD" -m venv "$VENV_PATH"
-    else
+    elif venv_complete; then
         printf "\033[1;32mVirtual environment already exists at $VENV_PATH\033[0m\n"
+        return
+    else
+        # Running venv on the existing folder restores the missing files and keeps the installed libraries.
+        printf "\033[1;33mRepairing incomplete virtual environment at $VENV_PATH\033[0m\n"
     fi
+    "$PYTHON_CMD" -m venv "$VENV_PATH"
 }
 
 activate_virtual_env() {
@@ -98,7 +108,7 @@ printf "\033[32;1mYour mac is compatible \033[0m\n\n\n"
 # Tools and the venv are left as they are. Fuzzy Macro Launcher installs one that has no system
 # Python behind it.
 venv_ver=$("$VENV_PATH/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
-if [ -n "$venv_ver" ] && [ -x "$VENV_PATH/bin/pip" ]; then
+if [ -n "$venv_ver" ] && [ -x "$VENV_PATH/bin/pip" ] && venv_complete; then
 	venv_ready=1
 fi
 
@@ -235,8 +245,8 @@ if [ -z "$venv_ready" ]; then
 		create_virtual_env
 		activate_virtual_env
 	
-		# Validate Python and pip paths inside the venv
-		if [ -x "$VENV_PATH/bin/python" ] && [ -x "$VENV_PATH/bin/pip" ]; then
+		# Validate Python, pip and the files the launcher requires inside the venv
+		if venv_complete && [ -x "$VENV_PATH/bin/pip" ]; then
 			echo -e "\033[1;32mVirtual environment is valid\033[0m"
 			break
 		else
