@@ -1,4 +1,5 @@
 import math
+import sys
 import types
 from unittest import mock
 
@@ -66,3 +67,38 @@ def test_numpad_digits_match_the_saved_keybind():
     """The settings page saves Numpad1, but the listener only saw 1."""
     for vk, name in hotkeys.NUMPAD_DIGITS.items():
         assert hotkeys.listener_key_name(keyboard.KeyCode(vk=vk, char=name[-1])) == name
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the notch warning is macOS only")
+@pytest.mark.parametrize("ticked, warns", [(True, False), (False, True)])
+@pytest.mark.parametrize("is_running", [True, False])
+def test_no_scaling_warning_once_the_get_info_box_is_ticked(is_running, ticked, warns):
+    """The notch and black strip checks can still pass with the box ticked, which repeated the popup."""
+    import AppKit
+    import Quartz
+
+    app = mock.Mock()
+    app.getResourceValue_forKey_error_.return_value = (True, ticked, None)
+    # While Roblox runs, another installed copy with the opposite setting must not be read.
+    other = mock.Mock()
+    other.getResourceValue_forKey_error_.return_value = (True, not ticked, None)
+    running = mock.Mock()
+    running.runningApplicationsWithBundleIdentifier_.return_value = (
+        [mock.Mock(**{"bundleURL.return_value": app})] if is_running else []
+    )
+    workspace = mock.Mock()
+    workspace.sharedWorkspace.return_value.URLForApplicationWithBundleIdentifier_.return_value = other if is_running else app
+    screen = mock.Mock()
+    screen.mainScreen.return_value.safeAreaInsets.return_value.top = 32.0
+    strip = mock.Mock()
+    strip.convert.return_value.getextrema.return_value = (0, 0)
+    host = types.SimpleNamespace(robloxWindow=types.SimpleNamespace(mw=2048), setRobloxWindowInfo=lambda **_: None)
+    with mock.patch.object(AppKit, "NSWorkspace", workspace), mock.patch.object(AppKit, "NSScreen", screen), \
+            mock.patch.object(AppKit, "NSRunningApplication", running), \
+            mock.patch.object(Quartz, "CGMainDisplayID", return_value=1), \
+            mock.patch.object(core.ctypes, "CDLL", side_effect=OSError), \
+            mock.patch.object(core.virtual_display, "active", return_value=False), \
+            mock.patch.object(core, "mssScreenshot", return_value=strip), \
+            mock.patch.object(core, "is_stopped", return_value=False), \
+            mock.patch.object(core, "time", types.SimpleNamespace(sleep=lambda _: None)):
+        assert core.macro._hasUnscaledMacNotch(host) is warns
