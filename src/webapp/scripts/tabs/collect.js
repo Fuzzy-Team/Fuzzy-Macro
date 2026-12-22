@@ -167,26 +167,10 @@ function getSproutAITokenState() {
     }))
 }
 
-function renderSproutAITokenList() {
+async function renderSproutAITokenList(color) {
     const container = document.getElementById("sprout-ai-token-list")
     if (!container) return
-    const tokenState = getSproutAITokenState()
-    container.innerHTML = tokenState.map((token) => `
-        <div class="sprout-ai-token-row token-row" data-token="${token.name}" draggable="true">
-            <label>
-                <span class="token-handle" title="Drag to reorder">⋮⋮</span>
-                <span class="token-rank"></span>
-                <input type="checkbox" class="sprout-ai-token-enabled" ${token.enabled ? "checked" : ""}>
-                ${tokenIcon(token.name)}
-                <span class="token-name">${token.name}</span>
-            </label>
-            <div class="token-moves">
-                <button type="button" class="sprout-ai-token-up token-up token-move">Up</button>
-                <button type="button" class="sprout-ai-token-down token-down token-move">Down</button>
-            </div>
-        </div>
-    `).join("")
-    updateTokenList(container)
+    await renderTokenRows(container, "sprout", getSproutAITokenState(), TOKEN_GROUPS, color)
 }
 
 function refreshSproutAITokenRows() {
@@ -224,18 +208,16 @@ function applySproutAITokenPreset(presetName) {
     const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))
     document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
     document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
-    renderSproutAITokenList()
+    renderSproutAITokenList(document.getElementById("sprout-ai-token-list").dataset.hive)
 }
 
 async function saveSproutAITokenPopup() {
-    const rows = Array.from(document.querySelectorAll(".sprout-ai-token-row"))
+    const list = document.getElementById("sprout-ai-token-list")
     const preferred = []
     const ignored = getAllSproutAITokenNames().filter(isHiddenSproutAIToken)
-    rows.forEach((row) => {
-        const token = row.dataset.token
-        const enabled = row.querySelector(".sprout-ai-token-enabled")?.checked
-        if (enabled) preferred.push(token)
-        else if (!ignored.includes(token)) ignored.push(token)
+    readTokenRows(list).forEach((token) => {
+        if (token.enabled) preferred.push(token.name)
+        else if (!ignored.includes(token.name)) ignored.push(token.name)
     })
     const preferredInput = document.getElementById("sprouts_preferred_tokens")
     const ignoredInput = document.getElementById("sprouts_ignored_tokens")
@@ -243,14 +225,17 @@ async function saveSproutAITokenPopup() {
     ignoredInput.value = ignored.join(",")
     await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
     await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
+    await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive)()
     closeSproutAITokenPopup()
 }
 
 async function openSproutAITokenPopup() {
     // Preset buttons write into the hidden token inputs, so load the saved lists
     // again: after Cancel the next open must not show the discarded preset.
+    let color
     try {
         const settings = await loadAllSettings()
+        color = settings.ai_token_hive_color
         const preferredInput = document.getElementById("sprouts_preferred_tokens")
         const ignoredInput = document.getElementById("sprouts_ignored_tokens")
         if (preferredInput && typeof settings.sprouts_preferred_tokens === "string") {
@@ -262,7 +247,7 @@ async function openSproutAITokenPopup() {
     } catch (error) {
         console.error("Failed to load sprout token settings:", error)
     }
-    renderSproutAITokenList()
+    await renderSproutAITokenList(color)
     const modal = document.getElementById("sprout-ai-token-modal")
     if (modal) modal.style.display = "flex"
 }
@@ -288,20 +273,8 @@ $("#collect-placeholder")
     event.preventDefault()
     applySproutAITokenPreset(event.currentTarget.dataset.preset)
  })
- .on("click", ".sprout-ai-token-up", (event) => {
-    const row = event.currentTarget.closest(".sprout-ai-token-row")
-    if (row?.previousElementSibling) {
-        row.parentElement.insertBefore(row, row.previousElementSibling)
-        refreshSproutAITokenRows()
-    }
- })
- .on("click", ".sprout-ai-token-down", (event) => {
-    const row = event.currentTarget.closest(".sprout-ai-token-row")
-    if (row?.nextElementSibling) {
-        row.parentElement.insertBefore(row.nextElementSibling, row)
-        refreshSproutAITokenRows()
-    }
- })
+ .on("click", ".sprout-ai-token-up", (event) => moveTokenRow(event.currentTarget.closest(".sprout-ai-token-row"), -1))
+ .on("click", ".sprout-ai-token-down", (event) => moveTokenRow(event.currentTarget.closest(".sprout-ai-token-row"), 1))
  .on("dragstart", ".blender-slot-num", (event) => {
     const slot = event.currentTarget.closest(".blender-slot")
     const box = slot.getBoundingClientRect()

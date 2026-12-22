@@ -6,6 +6,7 @@ from gevent.exceptions import ConcurrentObjectUseError
 from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
+from modules.misc import hive_colors
 import modules.macro.planter_bonus_loot as planterBonusLoot
 from modules.macro.game_data import stickerNames
 import os
@@ -1281,6 +1282,10 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
     except Exception as e:
         print(f"Error importing field settings: {e}")
         return False
+
+@eel.expose
+def getTokenHiveColors():
+    return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
 
 @eel.expose
 def loadFuzzyAITokenRanking(field_name):

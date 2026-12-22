@@ -2846,6 +2846,81 @@ select:focus {
   font-size: 1.1rem;
 }
 
+.token-colors {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--textbox-bg);
+}
+
+.token-colors button {
+  padding: 0.3rem 0.85rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.token-colors button:hover {
+  color: var(--text-main);
+}
+
+.token-colors button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--text-main);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.token-colors button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.token-colors [data-hive="red"]::before,
+.token-colors [data-hive="blue"]::before,
+.token-colors [data-hive="white"]::before,
+.token-hive::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: var(--hive-dot);
+}
+
+.token-hive[data-hive="red"],
+.token-colors [data-hive="red"] { --hive-dot: #e5484d; }
+.token-hive[data-hive="blue"],
+.token-colors [data-hive="blue"] { --hive-dot: #4c8dff; }
+.token-hive[data-hive="white"],
+.token-colors [data-hive="white"] { --hive-dot: #e8e8e8; }
+
+.token-color-note {
+  flex: 1 1 14rem;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+}
+
+.token-hive,
+.token-kinds {
+  color: var(--text-dim);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.token-row[hidden],
+.token-color-note[hidden] {
+  display: none;
+}
+
 .token-presets,
 .token-moves {
   display: flex;
@@ -3435,4 +3510,30 @@ select:focus {
   color: var(--text-dim);
   font-size: 0.75rem;
   font-weight: 700;
+}
+
+.token-group-icon {
+  display: inline-flex;
+  cursor: help;
+}
+
+/* above .modal-overlay */
+.token-popover {
+  position: fixed;
+  z-index: 10001;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-main);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+
+.token-popover span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
