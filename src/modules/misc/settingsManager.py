@@ -992,6 +992,28 @@ def updateGatherEntrySetting(index, field, setting_key, setting_value, extend=Fa
         return _applyFieldPatternPresets(existing, normalizeFieldSettings(field, updated))
     _getMacroProfileStore().update_gather_entry(profileName, index, field, apply_setting, extend=extend)
 
+def saveBasicGatherSlot(
+    index,
+    expected_field,
+    requested_field,
+    task_enabled,
+    shift_lock=None,
+    field_drift_compensation=None,
+    allow_extend=False,
+):
+    """Save the Basic gather form atomically so failed validation leaves no placeholder slots."""
+    loadCurrentProfile()
+    _getMacroProfileStore().save_basic_gather_slot(
+        profileName,
+        index,
+        expected_field,
+        requested_field,
+        task_enabled,
+        shift_lock=shift_lock,
+        field_drift_compensation=field_drift_compensation,
+        allow_extend=allow_extend,
+    )
+
 def setGatherEntryField(index, field, current=None, allow_extend=False):
     """Point a gather-list entry at another field. It starts from that field's settings.
     Refused if current is given and the entry is no longer in that field."""

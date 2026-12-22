@@ -555,6 +555,72 @@ class MacroProfileStore:
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
                              changed=tuple(changed))
 
+    def save_basic_gather_slot(
+        self,
+        profile,
+        index,
+        expected_field,
+        requested_field,
+        task_enabled,
+        shift_lock=None,
+        field_drift_compensation=None,
+        allow_extend=False,
+    ):
+        """Save the Basic gather form in one locked write after validating both profile and fields files."""
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise MacroProfileValidationError("fields", "invalid gather slot index")
+        with self._lock, self._file_lock(profile):
+            profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
+            self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
+            fields = list(profile_data.get("fields") or [])
+            if (not allow_extend and index >= len(fields)) or (
+                index < len(fields) and fields[index] != expected_field
+            ):
+                raise MacroProfileError(f"Gather {index + 1} is no longer {expected_field}")
+            if requested_field not in fields_data:
+                raise MacroProfileValidationError("fields", f"unknown field '{requested_field}'")
+
+            enabled = list(profile_data.get("fields_enabled") or [])
+            entries = list(profile_data.get("fields_settings") or [])
+            changed = ["fields_enabled"]
+            current_field = fields[index] if index < len(fields) else "sunflower"
+            size = max(len(fields), index + 1)
+            if len(fields) < size:
+                fields.extend(["sunflower"] * (size - len(fields)))
+                changed.append("fields")
+            if len(enabled) < size:
+                enabled.extend([False] * (size - len(enabled)))
+            if len(entries) < size:
+                entries.extend({} for _ in range(size - len(entries)))
+
+            enabled[index] = bool(task_enabled)
+            if requested_field != current_field:
+                fields[index] = requested_field
+                entries[index] = copy.deepcopy(fields_data[requested_field])
+                if "fields" not in changed:
+                    changed.append("fields")
+                changed.append("fields_settings")
+
+            if shift_lock is not None or field_drift_compensation is not None:
+                own = entries[index] if isinstance(entries[index], dict) else {}
+                updated = {**copy.deepcopy(fields_data[requested_field]), **copy.deepcopy(own)}
+                if shift_lock is not None:
+                    updated["shift_lock"] = bool(shift_lock)
+                if field_drift_compensation is not None:
+                    updated["field_drift_compensation"] = bool(field_drift_compensation)
+                entries[index] = self._normalize_field(requested_field, updated)
+                if "fields_settings" not in changed:
+                    changed.append("fields_settings")
+
+            profile_data["fields"] = fields
+            profile_data["fields_enabled"] = enabled[:len(fields)]
+            profile_data["fields_settings"] = entries[:len(fields)]
+            self._write_file(
+                os.path.join(self._profile_dir(profile), self.PROFILE_FILE),
+                profile_data,
+                changed=tuple(changed),
+            )
+
     @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):
         """Goo quests now use goo_slot (the gumdrop slot) instead of a separate quest_gumdrop_slot.

@@ -469,3 +469,65 @@ def test_logs_keep_the_newest_lines():
 
     text = "\n".join(_recent_log_chunks([{"time": "", "title": f"entry {i};", "desc": "x" * 300} for i in range(50)]))
     assert "entry 49;" in text and "entry 0;" not in text
+
+
+def test_save_basic_gather_slot_refuses_corrupt_fields_without_creating_slots(profile):
+    """A corrupt fields.txt must refuse the Basic form before any placeholder slots are persisted."""
+    import os
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    store = settingsManager._getMacroProfileStore()
+    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
+    with open(fields_path, "w", encoding="utf-8") as fh:
+        fh.write("{not valid json")
+
+    with pytest.raises(MacroProfileError):
+        settingsManager.saveBasicGatherSlot(
+            2,
+            "sunflower",
+            "sunflower",
+            True,
+            shift_lock=True,
+            field_drift_compensation=False,
+            allow_extend=True,
+        )
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+
+def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags(profile):
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+
+    # Unsaved placeholder slot: extends, enables, and saves changed flags together.
+    settingsManager.saveBasicGatherSlot(
+        2,
+        "sunflower",
+        "sunflower",
+        True,
+        shift_lock=True,
+        allow_extend=True,
+    )
+    settings = settingsManager.loadSettings()
+    assert settings["fields"] == ["rose", "sunflower", "sunflower"]
+    assert settings["fields_enabled"] == [True, False, True]
+    assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+    # Switching field with None flags preserves the target field's existing flags.
+    settingsManager.updateGatherEntrySetting(0, "rose", "shift_lock", True)
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    store = settingsManager._getMacroProfileStore()
+    profile_data = store.load(settingsManager.profileName)["fields"]
+    clover_shift = profile_data["clover"]["shift_lock"]
+    settingsManager.saveBasicGatherSlot(0, "rose", "clover", False)
+    assert settingsManager.loadSettings()["fields"][0] == "clover"
+    assert settingsManager.loadSettings()["fields_enabled"][0] is False
+    assert settingsManager.loadGatherEntry(0)["shift_lock"] is clover_shift
+
+    # Stale expected_field is refused.
+    with pytest.raises(MacroProfileError):
+        settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
+    assert settingsManager.loadSettings()["fields"][0] == "clover"

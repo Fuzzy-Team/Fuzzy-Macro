@@ -104,3 +104,17 @@ def test_running_venv_on_a_broken_environment_restores_activate_and_keeps_librar
     )
     assert "macro started" in launched.stdout and launched.stdout.strip().endswith("rc=0")
     assert "incomplete" not in launched.stderr
+
+
+def test_main_distinguishes_bundled_modules_from_dependencies():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fuzzy_main_check", ROOT / "src" / "main.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.is_bundled_module_name("gui")
+    assert mod.is_bundled_module_name("modules.app")
+    assert mod.is_bundled_module_name("paths.foo")
+    assert not mod.is_bundled_module_name("cv2")
+    assert not mod.is_bundled_module_name("requests")
+    assert not mod.is_bundled_module_name(None)

@@ -27,6 +27,13 @@ def exitForMissingDependencies(message):
 
 
 EXIT_MISSING_DEPENDENCIES = 78
+BUNDLED_TOP_LEVEL_MODULES = frozenset({"gui", "modules", "paths"})
+
+
+def is_bundled_module_name(module_name):
+    """True for missing local app modules that pip/dependency repair cannot restore."""
+    top = str(module_name or "").split(".", 1)[0]
+    return top in BUNDLED_TOP_LEVEL_MODULES
 
 
 # Child processes are started with "spawn", which re-runs this file's top level
@@ -44,6 +51,12 @@ if __name__ == "__main__":
         import gui  # noqa: F401
     except ModuleNotFoundError as exc:
         print(f"Missing dependency: {exc}", file=sys.stderr)
+        if is_bundled_module_name(exc.name):
+            messageBox.msgBox(
+                title="Macro files missing",
+                text=f"A bundled macro module ({exc.name}) could not be found. Please re-download or update Fuzzy Macro.",
+            )
+            sys.exit(1)
         if defer_install:
             sys.exit(EXIT_MISSING_DEPENDENCIES)
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")

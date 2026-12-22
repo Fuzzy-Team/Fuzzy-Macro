@@ -1,4 +1,4 @@
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 from unittest import mock
 
@@ -394,20 +394,34 @@ def test_interrupt_slot_lock_works_with_real_locks_and_never_waits_forever(monke
             assert lock.acquire(False) is False  # held for the body
         assert lock.acquire(False) is True       # and released afterwards
         lock.release()
-        # A writer that holds the lock for a moment is waited for, not skipped.
+        # A writer that holds the lock is waited for until it releases, not skipped.
+        acquired = Event()
+        release = Event()
+        entered = Event()
+
         def hold():
             with lock:
-                real_time.sleep(0.15)
+                acquired.set()
+                release.wait(5)
+
+        def waiter():
+            with interrupt_slot_lock(lock, wait=5):
+                entered.set()
+
         holder = Thread(target=hold)
+        wait_thread = Thread(target=waiter)
         holder.start()
         try:
-            real_time.sleep(0.05)
-            started = real_time.monotonic()
-            with interrupt_slot_lock(lock, wait=5):
-                pass
-            assert real_time.monotonic() - started >= 0.08
+            assert acquired.wait(5)
+            wait_thread.start()
+            # With the holder pinned, the waiter must stay blocked until release.
+            assert not entered.wait(0.05)
+            release.set()
+            assert entered.wait(5)
         finally:
+            release.set()
             holder.join(5)
+            wait_thread.join(5)
     # A lock whose holder never releases (its process died inside the cleanup) is not waited on forever.
     stuck = Lock()
     stuck.acquire()

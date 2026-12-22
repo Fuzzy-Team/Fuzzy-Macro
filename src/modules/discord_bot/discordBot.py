@@ -2110,73 +2110,31 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
-            fields, fields_enabled = _get_field_slots(live_settings)
-            current_field = fields[self.slot_index]
             field_changed = requested_field != self.field_name
             initial_shift_lock, _ = _parse_required_bool(self.shift_lock_input.default, "Shift Lock")
             initial_drift, _ = _parse_required_bool(self.drift_input.default, "Drift Compensation")
             shift_lock_changed = shift_lock_value != initial_shift_lock
             drift_changed = drift_value != initial_drift
 
-            fields_enabled[self.slot_index] = bool(task_enabled_value)
-            success_fields = True
-            if requested_field != current_field:
-                success_fields, _ = _set_gather_slot_field(
+            # When the slot moves to a new field, an untouched input still
+            # contains the old field's value; do not overwrite the new field.
+            shift_lock_arg = None if (field_changed and not shift_lock_changed) else bool(shift_lock_value)
+            drift_arg = None if (field_changed and not drift_changed) else bool(drift_value)
+            save_failed = False
+            try:
+                settingsManager.saveBasicGatherSlot(
                     self.slot_index,
+                    self.field_name,
                     requested_field,
-                    current=self.field_name,
+                    bool(task_enabled_value),
+                    shift_lock=shift_lock_arg,
+                    field_drift_compensation=drift_arg,
                     allow_extend=not self.slot_exists,
                 )
-            elif not self.slot_exists:
-                try:
-                    settingsManager.ensureGatherEntry(self.slot_index)
-                    clear_settings_cache()
-                except (OSError, ValueError, settingsManager.MacroProfileError):
-                    success_fields = False
-            if success_fields:
-                try:
-                    stored_fields = settingsManager.loadSettings().get("fields") or []
-                except (OSError, ValueError, settingsManager.MacroProfileError):
-                    success_fields = False
-                    success_enabled = False
-                else:
-                    if self.slot_index < len(stored_fields):
-                        trimmed_enabled = fields_enabled[:len(stored_fields)]
-                        success_enabled, _ = update_setting("fields_enabled", trimmed_enabled)
-                    else:
-                        success_fields = False
-                        success_enabled = False
-            else:
-                success_enabled = False
-
-            def save_basic_flag(value, changed, setting_key):
-                # When the slot moves to a new field, an untouched input still
-                # contains the old field's value; do not overwrite the new field.
-                if field_changed and not changed:
-                    return True
-                if not success_fields:
-                    return False
-                success, _ = _save_slot_field_setting(
-                    self.slot_index,
-                    setting_key,
-                    bool(value),
-                    expected_field=requested_field,
-                    allow_extend=False,
-                )
-                return success
-
-            success_shift = save_basic_flag(shift_lock_value, shift_lock_changed, "shift_lock")
-            success_drift = save_basic_flag(drift_value, drift_changed, "field_drift_compensation")
-
-            failures = []
-            if not success_fields:
-                failures.append("fields")
-            if not success_enabled:
-                failures.append("fields_enabled")
-            if not success_shift:
-                failures.append("shift_lock")
-            if not success_drift:
-                failures.append("field_drift_compensation")
+                clear_settings_cache()
+            except (OSError, ValueError, settingsManager.MacroProfileError):
+                clear_settings_cache()
+                save_failed = True
 
             preserved_flags = []
             if field_changed:
@@ -2184,7 +2142,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     preserved_flags.append("Shift Lock")
                 if not drift_changed:
                     preserved_flags.append("Drift Compensation")
-            if failures:
+            if save_failed:
                 status_message = "Some basic settings failed to update."
             elif preserved_flags:
                 status_message = (
@@ -2808,7 +2766,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message("Macro is not running")
             return
         request_interrupt(INTERRUPT_SKIP)
-        await interaction.response.send_message("Interrupting the current task. The macro will reset, convert, and move to the next task.")
+        await interaction.response.send_message("Skip requested. If a task is running, the macro will reset, convert, and move to the next task.")
     
     @bot.tree.command(name = "logs", description = "Show recent macro actions (optionally specify count)")
     @requires_discord_permission("observation")
