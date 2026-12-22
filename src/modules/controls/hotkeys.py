@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -72,6 +73,28 @@ def normalize_key_name(key_name):
     if len(key_name) == 1:
         return key_name.upper()
     return key_name
+
+
+# Key codes of the numpad digits, which otherwise read the same as the number row
+if sys.platform == "win32":
+    NUMPAD_DIGITS = {0x60 + digit: f"Numpad{digit}" for digit in range(10)}
+elif sys.platform == "darwin":
+    NUMPAD_DIGITS = {82 + digit: f"Numpad{digit}" for digit in range(8)}
+    NUMPAD_DIGITS.update({91: "Numpad8", 92: "Numpad9"})
+else:
+    NUMPAD_DIGITS = {}
+
+
+def listener_key_name(key):
+    """The canonical name of a key from the pynput listener."""
+    char = getattr(key, "char", None)
+    if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
+        return NUMPAD_DIGITS[key.vk]
+    if sys.platform == "win32" and char and len(char) == 1 and 1 <= ord(char) <= 26:
+        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07). On macOS
+        # numpad Enter is \x03, which is not Ctrl+C.
+        char = chr(ord(char) + 64)
+    return normalize_key_name(char or str(key))
 
 
 def parse_keybind(keybind):
@@ -156,7 +179,7 @@ def watch_for_hotkeys(run):
                     last_stuck_key_reset = time.time()
 
                 settings = get_settings()
-                pressed_keys.add(normalize_key_name(getattr(key, "char", None) or str(key)))
+                pressed_keys.add(listener_key_name(key))
 
                 if gui_call("isKeybindRecording"):
                     return
@@ -216,7 +239,7 @@ def watch_for_hotkeys(run):
 
     def on_release(key):
         with key_lock:
-            pressed_keys.discard(normalize_key_name(getattr(key, "char", None) or str(key)))
+            pressed_keys.discard(listener_key_name(key))
 
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS

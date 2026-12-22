@@ -11,7 +11,7 @@ from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
-from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.macro.game_data import (
     blenderItems,
     fieldBoosterData,
@@ -313,6 +313,8 @@ class CollectiblesMixin:
             try:
                 self.reset(convert=False)
                 self.collect("ant_pass_dispenser")
+            except InterruptRequested:
+                raise
             except Exception:
                 self.logger.webhook("", "Failed to collect ant pass","red", "screen", ping_category="ping_critical_errors")
             else:
@@ -535,8 +537,7 @@ class CollectiblesMixin:
                     if cd:
                         cooldownFormat = timedelta(seconds=cd)
                         self.logger.webhook("", f"Honey Storm is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
-                        self.saveTiming(objective)
-                        self.collectCooldowns[objective] = cd
+                        self.saveTiming(objective, remaining=cd)
                         return
                 # Execute honey storm actions
                 if is_stopped():
@@ -636,17 +637,17 @@ class CollectiblesMixin:
                 if cd:
                     cooldownFormat = timedelta(seconds=cd)
                     self.logger.webhook("", f"{displayName} is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
-                    self.saveTiming(objective)
-                    self.collectCooldowns[objective] = cd
+                    self.saveTiming(objective, remaining=cd)
                     updateHourlyTime()
                     return
         #player has reached, get cooldown info
         #check if on cooldown
         cooldownSeconds = objectiveData[2]
+        remaining = None
         returnVal = None
         if "(" in reached and ":" in reached:
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
-            if cd: cooldownSeconds = cd
+            if cd: cooldownSeconds = remaining = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)
             self.logger.webhook("", f"{displayName} is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
         else: #not on cooldown
@@ -735,11 +736,9 @@ class CollectiblesMixin:
                     updateHourlyTime()
                     return
             elif objective == "wind_shrine":
-                detectedCooldown = self.collectWindShrine(reached)
-                if detectedCooldown is None:
+                if self.collectWindShrine(reached) is None:
                     updateHourlyTime()
                     return
-                cooldownSeconds = detectedCooldown
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
@@ -747,8 +746,7 @@ class CollectiblesMixin:
         if is_stopped():
             updateHourlyTime()
             return
-        self.saveTiming(objective)
-        self.collectCooldowns[objective] = cooldownSeconds
+        self.saveTiming(objective, remaining=remaining)
         updateHourlyTime()
         return returnVal
 
@@ -1083,7 +1081,9 @@ class CollectiblesMixin:
                     times.append(15*60 + 10*int(stickerDigits))
                 ocrRes.pop(0)
             if ocrRes and ":" in ocrRes[0]: #direct
-                times.append(self.cdTextToSecs(ocrRes[0], True, 0))
+                shownTime = self.cdTextToSecs(ocrRes[0], True, 0)
+                if shownTime: #0 means it could not be read
+                    times.append(shownTime)
             if times:
                 finalTime = max(times)
             else:

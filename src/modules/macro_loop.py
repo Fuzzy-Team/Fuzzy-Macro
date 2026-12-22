@@ -392,6 +392,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Consecutive failures per task (keyed by function and its first two args), cleared when a gather finishes
     MAX_TASK_FAILURES = 3
     taskFailures = {}
+    skippedCalls = [] #(function name, args) of each task the user skipped this pass
 
     #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
@@ -399,6 +400,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
         nonlocal taskCompleted
+        funcStarted = False
+        funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
@@ -435,19 +438,24 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             taskCompleted = True
             freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
-                if func == macro.gather and len(args) > 4 and args[4]:
-                    macro.badgeGatherSkipped = True
-                elif func == macro.gather and len(args) > 2 and args[2]:
-                    macro.questGatherOutcome = "skipped"
-                    macro.deferredQuestObjectives.add(args[2]["id"])
-                else:
-                    for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
-                        objective = next((row for row in (macro.questObservations.get(giver) or [])
-                                          if row["action"] == watchedAction and row["status"] != "complete"
-                                          and row["id"] not in macro.deferredQuestObjectives), None)
-                        if objective:
-                            macro.deferredQuestObjectives.add(objective["id"])
-                            break
+                # a Skip after func finished was for the reset or a priority task that followed it
+                if not funcFinished:
+                    # one from before func started was for the task before it
+                    if funcStarted:
+                        skippedCalls.append((getattr(func, "__name__", ""), args))
+                    if func == macro.gather and len(args) > 4 and args[4]:
+                        macro.badgeGatherSkipped = True
+                    elif func == macro.gather and len(args) > 2 and args[2]:
+                        macro.questGatherOutcome = "skipped"
+                        macro.deferredQuestObjectives.add(args[2]["id"])
+                    else:
+                        for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
+                            objective = next((row for row in (macro.questObservations.get(giver) or [])
+                                              if row["action"] == watchedAction and row["status"] != "complete"
+                                              and row["id"] not in macro.deferredQuestObjectives), None)
+                            if objective:
+                                macro.deferredQuestObjectives.add(objective["id"])
+                                break
                 macro.logger.webhook("Task Skipped", f"Skipped: {interrupted_status}", "orange")
             elif action == INTERRUPT_RESET:
                 macro.logger.webhook("Task Reset", f"Resetting and retrying: {interrupted_status}", "orange")
@@ -504,6 +512,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # outside here with no handler, so they must not be handed an interrupt.
         arm_interrupts()
         armed = True
+        funcStarted = True
         try:
             if taskWatchKey:
                 questWatchContext = macro.startQuestTaskWatch(taskWatchKey)
@@ -520,6 +529,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             freshQuestReads.clear()
             if func:
                 returnVal = func(*args)
+                funcFinished = True
                 taskCompleted = True
                 # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
                 # tasks add delay. Gate on the function so a later runTask (for example
@@ -827,7 +837,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskName in regularMobData:
                 killedInAnyField = False
                 for field in regularMobData[taskName]:
-                    if macro.hasMobRespawned(taskName, field):
+                    if ("killMob", (taskName, field)) not in skippedCalls and macro.hasMobRespawned(taskName, field):
                         runTask(macro.killMob, args=(taskName, field,), convertAfter=False)
                         killedInAnyField = True
                 if killedInAnyField:
@@ -1160,6 +1170,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if run.value == 0:
             break
 
+        skippedCalls.clear()
+
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
@@ -1369,7 +1381,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if mob in regularMobData and macro.setdat.get(mob, False):
                     killedInAnyField = False
                     for field in regularMobData[mob]:
-                        if macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
+                        if ("killMob", (mob, field)) not in skippedCalls and macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
                             runTask(macro.killMob, args=(mob, field,), convertAfter=False)
                             killedInAnyField = True
                     if killedInAnyField:
@@ -1530,7 +1542,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 # Gather in boosted field for 15 minutes
                                 st = time.time()
                                 pausedAtStart = paused_seconds()
-                                while run.value != 0 and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
+                                boostedGather = ("gather", (boostedField,))
+                                skipsAtStart = skippedCalls.count(boostedGather)
+                                while run.value != 0 and skippedCalls.count(boostedGather) == skipsAtStart and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
                                     runTask(macro.gather, args=(boostedField,), resetAfter=False)
                             executedTasks.add(taskId)
                             return True
@@ -1589,7 +1603,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
-                            if macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
+                            # a skipped mob is still alive, so leave it for the next pass
+                            if ("killMob", (mob, f)) not in skippedCalls and macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
                                 runTask(macro.killMob, args=(mob, f,), convertAfter=False)
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields

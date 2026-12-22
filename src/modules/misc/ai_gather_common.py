@@ -755,6 +755,9 @@ def ensure_video_writer(runtime, frame, *, filename_prefix, record_video, record
             "-i",
             "-",
             "-an",
+            # libx264 with yuv420p refuses odd frame sizes
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-c:v",
             "libx264",
             "-preset",

@@ -493,7 +493,18 @@ def normalizeFieldSettings(field_name, settings, default_fields=None):
     if merged_presets:
         normalized[FIELD_PATTERN_PRESETS_KEY] = merged_presets
 
-    return _coerceNestedValues(_ensureDefaultAIPatternPresets(normalized))
+    ensured = _ensureDefaultAIPatternPresets(normalized)
+    coerced = _coerceNestedValues(ensured)
+    if isinstance(ensured.get("shape"), str):
+        coerced["shape"] = ensured["shape"]
+    coerced_presets = coerced.get(FIELD_PATTERN_PRESETS_KEY)
+    ensured_presets = ensured.get(FIELD_PATTERN_PRESETS_KEY)
+    if isinstance(coerced_presets, dict) and isinstance(ensured_presets, dict):
+        for preset_name, preset in coerced_presets.items():
+            orig_preset = ensured_presets.get(preset_name)
+            if isinstance(preset, dict) and isinstance(orig_preset, dict) and isinstance(orig_preset.get("shape"), str):
+                preset["shape"] = orig_preset["shape"]
+    return coerced
 
 def _getFieldPatternPresets(settings):
     if not isinstance(settings, dict):
@@ -972,30 +983,57 @@ def resetGatherEntry(index, field, settings):
     loadCurrentProfile()
     _getMacroProfileStore().save_gather_entry(profileName, index, field, normalizeFieldSettings(field, settings))
 
-def setGatherEntryField(index, field):
-    """Point a gather-list entry at another field. It starts from that field's settings."""
+def setGatherEntryField(index, field, current=None):
+    """Point a gather-list entry at another field. It starts from that field's settings.
+    Refused if current is given and the entry is no longer in that field."""
     loadCurrentProfile()
     profile = _getMacroProfileStore().load(profileName)
     if field not in profile["fields"]:
         raise MacroProfileValidationError("fields", f"unknown field {field}")
-    settings = profile["profile_settings"]
-    fields = list(settings["fields"])
-    entries = list(settings.get("fields_settings") or [])
-    entries.extend({} for _ in range(len(fields) - len(entries)))
-    fields[index] = field
-    entries[index] = profile["fields"][field]
-    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields": fields, "fields_settings": entries[:len(fields)]})
+
+    def changes(settings):
+        fields = list(settings["fields"])
+        if current is not None and (index >= len(fields) or fields[index] != current):
+            raise MacroProfileError(f"Gather field {index + 1} is no longer {current}")
+        entries = list(settings.get("fields_settings") or [])
+        entries.extend({} for _ in range(len(fields) - len(entries)))
+        fields[index] = field
+        entries[index] = profile["fields"][field]
+        return {"fields": fields, "fields_settings": entries[:len(fields)]}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+
+def ensureGatherEntry(index):
+    """Add gather-list entries, turned off, up to this one."""
+    def changes(settings):
+        fields = list(settings.get("fields") or [])
+        if index < len(fields):
+            return {}
+        size = index + 1
+        enabled = list(settings.get("fields_enabled") or [])
+        entries = list(settings.get("fields_settings") or [])
+        return {
+            "fields": fields + ["sunflower"] * (size - len(fields)),
+            "fields_enabled": enabled + [False] * (size - len(enabled)),
+            "fields_settings": entries + [{} for _ in range(size - len(entries))],
+        }
+
+    loadCurrentProfile()
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
     loadCurrentProfile()
     profile = _getMacroProfileStore().load(profileName)
-    settings = profile["profile_settings"]
-    entries = list(settings.get("fields_settings") or [])
-    for index, name in enumerate(settings["fields"]):
-        if name == field and index < len(entries) and entries[index]:
-            entries[index] = {**entries[index], **changes}
-    _getMacroProfileStore().apply_changes(profileName, "profile", {"fields_settings": entries})
+
+    def entryChanges(settings):
+        entries = list(settings.get("fields_settings") or [])
+        for index, name in enumerate(settings["fields"]):
+            if name == field and index < len(entries) and entries[index]:
+                entries[index] = {**entries[index], **changes}
+        return {"fields_settings": entries}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})
 
 def exportFieldSettings(field_name, entry_index=None):
@@ -1244,12 +1282,19 @@ def getAvailablePatterns():
     """Get list of available pattern names"""
     patterns_dir = getPatternsDir()
     if os.path.exists(patterns_dir):
-        out = []
-        for filename in os.listdir(patterns_dir):
+        files = sorted(os.listdir(patterns_dir))
+        python_patterns = {os.path.splitext(filename)[0].lower() for filename in files if filename.lower().endswith(".py")}
+        out = {}
+        for filename in files:
             root, ext = os.path.splitext(filename)
-            if ext.lower() in (".py", ".ahk"):
-                out.append(root)
-        return sorted(out)
+            ext_lower = ext.lower()
+            if ext_lower not in (".py", ".ahk"):
+                continue
+            # an imported .ahk pattern sits beside the .py it was converted to
+            if ext_lower == ".ahk" and root.lower() in python_patterns:
+                continue
+            out.setdefault(root.lower(), root)
+        return sorted(out.values(), key=str.lower)
     return []
 
 def saveProfileSetting(setting, value):

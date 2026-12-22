@@ -126,7 +126,14 @@ if [ -d "$VENV_PATH" ]; then
     "$VENV_PATH/bin/python" --version
     "$VENV_PATH/bin/python" main.py
 else
-    runPython python3.7
-    runPython python3.8
-    runPython python3.9
+    # Use the first version that has the libraries. The app runs once, so closing it or a crash
+    # does not start it again on the next version.
+    for py in python3.7 python3.8 python3.9; do
+        if "$py" -c 'import AppKit, ColorSync, PIL, cv2, discord_webhook, eel, fuzzywuzzy, mss, pyautogui, pynput, requests' >/dev/null 2>&1; then
+            runPython "$py"
+            exit $?
+        fi
+    done
+    echo "No Python with the macro's libraries was found. Starting the installer..."
+    /bin/bash ../install_dependencies.command
 fi

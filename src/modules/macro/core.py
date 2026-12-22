@@ -411,8 +411,13 @@ class macro(
             return data[name]
         return data
 
-    def saveTiming(self, name):
+    def saveTiming(self, name, remaining=None):
+        """Save now as when `name` was last used. `remaining` is the seconds the game still shows on a
+        cooldown that already started, saved as the time it began so it still ends on time after a restart."""
         now = time.time()
+        cooldown = self.collectCooldowns.get(name) if remaining else None
+        if cooldown:
+            now -= cooldown - remaining
         result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
         local = getattr(self, "_timingSnapshotLocal", None)
         if local is not None and getattr(local, "data", None) is not None:

@@ -1,6 +1,8 @@
+import pytest
 from hypothesis import given, example, strategies as st
 
 from modules.discord_bot.discordBot import parse_standby_duration, parse_tad_alt_sync_command
+from modules.misc import settingsManager
 
 MAX = 7 * 86400
 
@@ -69,3 +71,89 @@ def test_help_alt_sync_field_fits_a_discord_embed_field():
     from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
 
     assert 0 < len(TAD_ALT_SYNC_HELP_SUMMARY) <= 1024
+
+
+@pytest.fixture
+def profile(tmp_path, monkeypatch):
+    """An empty profile in a temporary folder, so no test touches the real one."""
+    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    monkeypatch.setattr(settingsManager, "profileName", "test")
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
+    settingsManager.initializeMacroProfile("test")
+
+
+def test_changing_a_gather_slots_field_takes_the_new_fields_settings(profile):
+    """The slot kept the old field's pattern and size, so the macro gathered the new field with them."""
+    from modules.discord_bot.discordBot import _set_gather_slot_field
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
+    success, message = _set_gather_slot_field(0, "clover")
+    assert success, message
+    assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["clover"]
+
+
+def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
+    """The panel always shows three slots, but a profile can have fewer."""
+    from modules.discord_bot.discordBot import _set_gather_slot_field
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    success, message = _set_gather_slot_field(2, "clover")
+    assert success, message
+    saved = settingsManager.loadSettings()
+    assert saved["fields"] == ["rose", "sunflower", "clover"]
+    assert saved["fields_enabled"] == [True, False, False]
+    assert len(saved["fields_settings"]) == 3
+
+
+def test_swapfield_refuses_a_slot_that_moved(profile):
+    """Removing an earlier slot during /swapfield made it replace the slot that moved up."""
+    from modules.discord_bot.discordBot import _set_gather_slot_field
+
+    settingsManager.saveProfileSetting("fields", ["clover"])
+    for slot in (0, 1):
+        success, message = _set_gather_slot_field(slot, "bamboo", "rose")
+        assert not success and "no longer rose" in message
+    assert settingsManager.loadSettings()["fields"] == ["clover"]
+    assert _set_gather_slot_field(0, "bamboo", "clover")[0]
+
+
+def test_changing_a_slots_field_keeps_another_slots_edit(profile, monkeypatch):
+    """An edit saved to another slot while the field changed was put back to its old value."""
+    settingsManager.saveProfileSetting("fields", ["rose", "clover"])
+    edited = {**settingsManager.loadGatherEntry(1), "mins": 77}
+    store = settingsManager._getMacroProfileStore()
+    load = store.load
+
+    def load_then_other_edit(name):
+        result = load(name)
+        store.save_gather_entry(name, 1, "clover", edited)
+        return result
+
+    monkeypatch.setattr(store, "load", load_then_other_edit)
+    settingsManager.setGatherEntryField(0, "bamboo")
+    monkeypatch.setattr(store, "load", load)
+    assert settingsManager.loadSettings()["fields"] == ["bamboo", "clover"]
+    assert settingsManager.loadGatherEntry(1)["mins"] == 77
+
+
+@given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))
+@example([("Title", "x" * 5000)] * 50)
+def test_logs_fit_a_discord_embed(entries):
+    """/logs failed when the lines added up to over 6000 characters or one was over 1024."""
+    from modules.discord_bot.discordBot import _recent_log_chunks
+
+    chunks = _recent_log_chunks([{"time": "10:00", "title": title, "desc": desc} for title, desc in entries])
+    assert chunks and len(chunks) <= 25
+    assert all(0 < len(chunk) <= 1024 for chunk in chunks)
+    assert sum(len(chunk) for chunk in chunks) <= 5500
+
+
+def test_logs_keep_the_newest_lines():
+    from modules.discord_bot.discordBot import _recent_log_chunks
+
+    text = "\n".join(_recent_log_chunks([{"time": "", "title": f"entry {i};", "desc": "x" * 300} for i in range(50)]))
+    assert "entry 49;" in text and "entry 0;" not in text
