@@ -720,6 +720,12 @@ function setupProfileControls() {
       newInput.classList.remove("is-invalid");
       updateProfileNameHint(newInput, newHint);
     });
+    // script.js cancels Enter in settings textboxes, so the form never submits by itself
+    newInput.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing || e.repeat) return;
+      e.preventDefault();
+      createNewProfile();
+    });
   }
 
   const filterInput = document.getElementById("profile-filter-input");
