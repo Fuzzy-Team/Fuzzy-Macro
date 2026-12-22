@@ -152,7 +152,7 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -487,6 +487,19 @@ class MacroProfileStore:
             del entries[len(fields):]
         profile_data["fields_settings"] = entries
         return entries != original, False
+
+    @staticmethod
+    def _migrate_hive_skin_toggle(profile_data, general_data, fields_data):
+        """The Use Hive Skins toggle became part of the Sticker Stack keep list, which keeps every
+        hive skin by default. Profiles that had it on stop keeping them."""
+        if "hive_skin" not in profile_data:
+            return False, False
+        if profile_data.pop("hive_skin") is True:
+            kept = profile_data.get("sticker_stack_keep") or []
+            if isinstance(kept, str):
+                kept = [name.strip() for name in kept.split(",") if name.strip()]
+            profile_data["sticker_stack_keep"] = [name for name in kept if not name.lower().endswith(" hive skin")]
+        return True, False
 
     def save_gather_entry(self, profile, index, field, settings):
         """Save one gather-list entry's settings. Refused if the entry is no longer in that field,

@@ -370,20 +370,11 @@
         {
           id: "sticker_stack_keep",
           title: "Keep These Stickers",
-          desc: "Selected stickers are never stacked: the macro answers No and tries the next one. Deselect them all to stack any sticker. If the question can't be read, the macro answers No and tries again in 15 minutes.",
+          desc: "Selected stickers are never stacked: the macro answers No and tries the next one. Hive skins are selected by default, so deselect any you want stacked. Deselect them all to stack any sticker. If the question can't be read, the macro answers No and tries again in 15 minutes.",
           type: {
             name: "multicheck",
             data: [],
             variant: "chips stickers",
-          },
-        },
-        {
-          id: "hive_skin",
-          title: "Use Hive Skins",
-          desc: "Use Hive Skins in the sticker stack. Hive skins selected under Keep These Stickers are still skipped, and they all are by default.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
           },
         },
         {

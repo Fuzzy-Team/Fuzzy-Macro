@@ -283,8 +283,6 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
                         'x2 bee gather voucher', 'x2 convert speed voucher', 'cyan decorative border',
                         'sideways spirit bear'],
  'sticker_stack_interrupt_gathering': False,
- 'hive_skin': False,
- 'cub_skin': False,
  'hotbar1_use_when': 'never',
  'hotbar1_use_every_value': 30,
  'hotbar1_use_every_format': 'secs',

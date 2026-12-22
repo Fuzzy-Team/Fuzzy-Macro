@@ -1159,7 +1159,12 @@ class CollectiblesMixin:
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
             batches = [(regularSticker, False)]
-            if self.setdat["hive_skin"]:
+            keptNames = self.setdat.get("sticker_stack_keep") or []
+            if isinstance(keptNames, str):
+                keptNames = keptNames.split(",")
+            keptNames = {name.strip().lower() for name in keptNames}
+            #only look for hive skins when at least one of them may be stacked
+            if any(name.lower() not in keptNames for name in stickerNames["Hive Skins"]):
                 batches.append((self.adjustImage("images/sticker_stack", "hivesticker"), True))
             keptReason = ""
             tried = []
@@ -1237,14 +1242,7 @@ class CollectiblesMixin:
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
-        else: #4 yes/no popups, either cub/hive skin
-            if not self.setdat["hive_skin"] and not self.setdat["cub_skin"]: #do not use cub and hive stickers
-                if is_stopped():
-                    return False
-                self.logger.webhook("", "A hive/cub sticker has been wrongly selected, aborting", "red", "screen", ping_category="ping_critical_errors")
-                self.keyboard.press("e")
-                return False
-        
+
         if "ticket" in self.setdat["sticker_stack_item"] and not yesPopup: #if no popup appears, ran out of tickets
             if is_stopped():
                 return False
