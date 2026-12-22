@@ -1,4 +1,9 @@
-"""Shared helpers for the AI gather patterns."""
+"""Shared code for the AI gather patterns.
+
+AiPattern at the end of this file is what they are built on. It holds the settings, runtime, start-up, sprinkler
+position and error handling, so a pattern file only has how it reads the screen and where it goes.
+
+Pattern files installed by an older version can still run against this file, so keep the names they use."""
 
 from __future__ import annotations
 
@@ -18,7 +23,6 @@ from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
-# Pattern files installed by older releases read agc.ct, so keep the name.
 ct = import_coreml()
 
 # Optional: the ONNX tests on Windows run without either.
@@ -640,27 +644,22 @@ def capture_loop(runtime, interval, debug_log_fn=None):
                 pass
 
 
-def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
-    init_frame_mailbox(runtime)
-    thread = runtime.get("capture_thread")
+def _ensure_thread(runtime, prefix, target, args, kwargs, started_message, debug_log_fn):
+    """Start a daemon thread kept under runtime["<prefix>_thread"], unless it is running. runtime["<prefix>_stop_event"]
+    stops it."""
+    thread = runtime.get(f"{prefix}_thread")
     if thread is not None and thread.is_alive():
         return
 
-    stop_event = runtime.get("capture_stop_event")
+    stop_event = runtime.get(f"{prefix}_stop_event")
     if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["capture_stop_event"] = stop_event
+        runtime[f"{prefix}_stop_event"] = threading.Event()
 
-    thread = threading.Thread(
-        target=capture_loop,
-        args=(runtime, max(float(interval), 0.008)),
-        kwargs={"debug_log_fn": debug_log_fn},
-        daemon=True,
-    )
-    runtime["capture_thread"] = thread
+    thread = threading.Thread(target=target, args=args, kwargs={"debug_log_fn": debug_log_fn, **kwargs}, daemon=True)
+    runtime[f"{prefix}_thread"] = thread
     thread.start()
     if debug_log_fn:
-        debug_log_fn("continuous capture thread started", min_interval=1.0, key="capture_started")
+        debug_log_fn(started_message, min_interval=1.0, key=f"{prefix}_started")
 
 
 def _stop_runtime_thread(runtime, thread_key, stop_key):
@@ -722,6 +721,13 @@ def capture_box_to_model(runtime, box):
         (x2 - left) * INPUT_WIDTH / crop_w,
         (y2 - top) * INPUT_HEIGHT / crop_h,
     )
+
+
+def box_offset(runtime, box):
+    """Tiles from the player to the middle of a detection."""
+    x1, y1, x2, y2 = box
+    x, y = model_point_to_capture(runtime, (x1 + x2) / 2.0, (y1 + y2) / 2.0)
+    return relative_distance(x, y, runtime["homography"])
 
 
 def bgr_frame(frame):
@@ -1525,6 +1531,7 @@ def maybe_apply_sprinkler_anchor(
     # the shared anchor dict also carries these detection settings, which
     # refresh_sprinkler_anchor uses; a result that is already found does not.
     confidence_threshold=None,
+    soft_confidence_threshold=None,
     max_distance=None,
     target_label=None,
 ):
@@ -1714,12 +1721,8 @@ def same_token_candidate(a, b, switch_distance):
 
 
 def latest_target(runtime):
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
+    with scan_lock_for(runtime):
         target = runtime.get("latest_target")
-    else:
-        with scan_lock:
-            target = runtime.get("latest_target")
     return dict(target) if isinstance(target, dict) else target
 
 
@@ -1731,16 +1734,55 @@ def locked_target(runtime):
 def set_locked_target(runtime, target):
     if isinstance(target, dict):
         target = dict(target)
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
+    with scan_lock_for(runtime):
         runtime["locked_target"] = target
-    else:
-        with scan_lock:
-            runtime["locked_target"] = target
 
 
 def clear_locked_target(runtime):
     set_locked_target(runtime, None)
+
+
+def lock_target(runtime, target):
+    """Keep walking to a target from now on. Returns it, or None without one."""
+    if not target:
+        return None
+    target["locked_at"] = target["last_seen"] = time.time()
+    set_locked_target(runtime, target)
+    return target
+
+
+def distance_left(runtime, target):
+    """How far the player still is from a target, as (tx, ty)."""
+    return float(target["future_x"]) - runtime["current_x"], float(target["future_y"]) - runtime["current_y"]
+
+
+def follow_target(runtime, latest, reached_distance, next_target, outranks=None):
+    """The target to walk to: the locked one until it is reached, gone or clearly beaten by the latest one.
+
+    next_target(locked, reached) picks what comes after the locked target. outranks(latest, locked) can switch early."""
+    locked = locked_target(runtime)
+    if not locked:
+        return lock_target(runtime, latest)
+
+    if math.hypot(*distance_left(runtime, locked)) <= reached_distance:
+        clear_locked_target(runtime)
+        return lock_target(runtime, next_target(locked, True))
+
+    now = time.time()
+    last_seen = float(locked.get("last_seen", locked.get("locked_at", now)))
+    if latest and same_token_candidate(locked, latest, TARGET_LOCK_SWITCH_DISTANCE):
+        locked.update(latest)
+        locked["last_seen"] = now
+        set_locked_target(runtime, locked)
+        return locked
+    if latest and outranks and outranks(latest, locked):
+        return lock_target(runtime, latest)
+    if now - last_seen <= TARGET_LOCK_LOST_TIMEOUT:
+        return locked
+    if latest and latest.get("score", 0.0) >= locked.get("score", 0.0) * TARGET_LOCK_SWITCH_SCORE_MULTIPLIER:
+        return lock_target(runtime, latest)
+    clear_locked_target(runtime)
+    return lock_target(runtime, next_target(locked, False))
 
 
 def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
@@ -1764,25 +1806,8 @@ def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
 
 
 def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
-    thread = runtime.get("scanner_thread")
-    if thread is not None and thread.is_alive():
-        return
-
-    stop_event = runtime.get("scanner_stop_event")
-    if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["scanner_stop_event"] = stop_event
-
-    thread = threading.Thread(
-        target=scanner_loop,
-        args=(runtime, scan_fn, interval),
-        kwargs={"debug_log_fn": debug_log_fn, "on_error": on_error},
-        daemon=True,
-    )
-    runtime["scanner_thread"] = thread
-    thread.start()
-    if debug_log_fn:
-        debug_log_fn("continuous token scanner started", min_interval=1.0, key="scanner_started")
+    _ensure_thread(runtime, "scanner", scanner_loop, (runtime, scan_fn, interval), {"on_error": on_error},
+                   "continuous token scanner started", debug_log_fn)
 
 
 def stop_scanner_thread(runtime=None):
@@ -1854,27 +1879,10 @@ def ensure_sprinkler_scanner_thread(
     debug_log_fn=None,
     apply_fn=None,
 ):
-    thread = runtime.get("sprinkler_scanner_thread")
-    if thread is not None and thread.is_alive():
-        return
     if runtime.get("sprinkler_session") is None:
         return
-
-    stop_event = runtime.get("sprinkler_scanner_stop_event")
-    if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["sprinkler_scanner_stop_event"] = stop_event
-
-    thread = threading.Thread(
-        target=sprinkler_scanner_loop,
-        args=(runtime, interval, find_kwargs, anchor_kwargs),
-        kwargs={"debug_log_fn": debug_log_fn, "apply_fn": apply_fn},
-        daemon=True,
-    )
-    runtime["sprinkler_scanner_thread"] = thread
-    thread.start()
-    if debug_log_fn:
-        debug_log_fn("continuous sprinkler scanner started", min_interval=1.0, key="sprinkler_scanner_started")
+    _ensure_thread(runtime, "sprinkler_scanner", sprinkler_scanner_loop, (runtime, interval, find_kwargs, anchor_kwargs),
+                   {"apply_fn": apply_fn}, "continuous sprinkler scanner started", debug_log_fn)
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
@@ -2137,6 +2145,65 @@ def scan_token_frame(runtime, scan_interval, confidence_threshold):
     return full_frame, detections, (captured - started, preprocessed - captured, inferred - preprocessed, decoded - inferred)
 
 
+def existing_models(tag, candidates, download_names):
+    """The candidates, tuples that start with a path, that are on disk. Downloads them when none is. Also returns why a
+    download failed, to end an error message with."""
+    found = [candidate for candidate in candidates if candidate[0].exists()]
+    if found:
+        return found, ""
+    failures = check_missing_models(tag, download_names).get("failures", {})
+    detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
+    return [candidate for candidate in candidates if candidate[0].exists()], detail
+
+
+def base_runtime(capture, token_crop, sprinkler_model, debug_log_fn, annotate_recording_frame=None):
+    """The part of a starting runtime that every pattern has. sprinkler_model is what resolve_sprinkler_model returned."""
+    homography = compute_homography(capture["width"], capture["height"])
+    if homography is None:
+        raise RuntimeError("Could not compute AI gather homography.")
+    sprinkler_session, sprinkler_input, sprinkler_output = load_sprinkler_session(*sprinkler_model, debug_log_fn)
+    now = time.time()
+    return {
+        "capture": capture,
+        "token_crop": token_crop,
+        "sprinkler_session": sprinkler_session,
+        "sprinkler_input": sprinkler_input,
+        "sprinkler_output": sprinkler_output,
+        "sprinkler_model_kind": sprinkler_model[1],
+        "homography": homography,
+        "current_x": 0.0,
+        "current_y": 0.0,
+        "movement_count": 0,
+        "movement_active": False,
+        "last_move_end": 0.0,
+        "last_token_time": now,
+        "last_idle_return_time": now,
+        "last_no_target_sweep_time": now,
+        "sweep_index": 0,
+        "idle_square_index": 0,
+        "initialised_at": now,
+        "video_writer": None,
+        "video_path": "",
+        "detection_fps": None,
+        "last_detection_ms": None,
+        "last_timing_ms": {},
+        "latest_detections": [],
+        "latest_target": None,
+        "latest_targets": [],
+        "locked_target": None,
+        "latest_scan_time": 0.0,
+        "last_anchor_time": 0.0,
+        "last_anchor": {},
+        "last_sprinkler_detection": {},
+        "last_sprinkler_status": "",
+        "scan_lock": threading.Lock(),
+        "sprinkler_infer_lock": threading.Lock(),
+        "scanner_stop_event": None,
+        "scanner_thread": None,
+        "annotate_recording_frame": annotate_recording_frame,
+    }
+
+
 def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annotate_recording_frame=None):
     """Load the token and sprinkler models and the capture: the starting runtime of a pattern that reads tokens."""
     require_vision_deps()
@@ -2148,17 +2215,9 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
     ]
     if not coreml_ok:
         standard_candidates.reverse()
-    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    download_result = {}
+    download_names = ["token_detection_standard.onnx"] + (["token_detection_standard.mlmodelc"] if coreml_ok else [])
+    token_candidates, detail = existing_models(tag, standard_candidates, download_names)
     if not token_candidates:
-        missing_model_names = ["token_detection_standard.onnx"]
-        if coreml_ok:
-            missing_model_names.append("token_detection_standard.mlmodelc")
-        download_result = check_missing_models(tag, missing_model_names)
-        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    if not token_candidates:
-        failures = download_result.get("failures", {})
-        detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
         raise FileNotFoundError(
             f"No usable token AI model was found after attempting to download it. "
             f"Checked Standard models in {MODEL_DIR}.{detail}"
@@ -2194,10 +2253,6 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
         f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_monitor or token_bbox or token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
     )
 
-    homography = compute_homography(capture["width"], capture["height"])
-    if homography is None:
-        raise RuntimeError("Could not compute AI gather homography.")
-
     token_load_errors = []
     token_session = token_input = token_output = None
     for candidate_path, candidate_kind, candidate_labels, candidate_label, candidate_width, candidate_height in token_candidates:
@@ -2225,15 +2280,8 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
     elif token_path.name == "token_detection_standard.mlmodelc":
         delete_model_path(MODEL_DIR / "token_detection_standard.onnx", debug_log_fn)
 
-    sprinkler_session, sprinkler_input, sprinkler_output = load_sprinkler_session(
-        sprinkler_path,
-        sprinkler_model_kind,
-        debug_log_fn,
-    )
-
     return {
-        "capture": capture,
-        "token_crop": token_crop_info["rect"],
+        **base_runtime(capture, token_crop_info["rect"], (sprinkler_path, sprinkler_model_kind), debug_log_fn, annotate_recording_frame),
         "token_frame_is_crop": token_monitor is not None or token_bbox is not None,
         "token_session": token_session,
         "token_input": token_input,
@@ -2244,40 +2292,6 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
         "token_labels": dict(token_labels),
         "token_input_width": token_input_width,
         "token_input_height": token_input_height,
-        "sprinkler_session": sprinkler_session,
-        "sprinkler_input": sprinkler_input,
-        "sprinkler_output": sprinkler_output,
-        "sprinkler_model_kind": sprinkler_model_kind,
-        "homography": homography,
-        "current_x": 0.0,
-        "current_y": 0.0,
-        "movement_count": 0,
-        "last_token_time": time.time(),
-        "last_idle_return_time": time.time(),
-        "last_no_target_sweep_time": time.time(),
-        "sweep_index": 0,
-        "idle_square_index": 0,
-        "initialised_at": time.time(),
-        "video_writer": None,
-        "video_path": "",
-        "detection_fps": None,
-        "last_detection_ms": None,
-        "last_timing_ms": {},
-        "latest_detections": [],
-        "latest_target": None,
-        "latest_targets": [],
-        "locked_target": None,
-        "latest_scan_time": 0.0,
-        "last_anchor_time": 0.0,
-        "last_anchor": {},
-        "last_sprinkler_detection": {},
-        "last_sprinkler_status": "",
-        "movement_active": False,
-        "scan_lock": threading.Lock(),
-        "sprinkler_infer_lock": threading.Lock(),
-        "scanner_stop_event": None,
-        "scanner_thread": None,
-        "annotate_recording_frame": annotate_recording_frame,
     }
 
 
@@ -2636,3 +2650,182 @@ def draw_status_and_timing(annotated, status_lines, overlay):
         )
         (timing_w, _timing_h), _timing_baseline = cv2.getTextSize(timing_text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         draw_label(annotated, timing_text, max(10, frame_w - timing_w - 18), 48, (255, 255, 255))
+
+
+class AiPattern:
+    """What the AI gather patterns share. A pattern file runs again every cycle, so it makes one of these from its own
+    globals each time, adds how it reads the screen and moves, and ends with run().
+
+    name: how messages and recordings call the pattern. state_name: the pattern file's name, which the gather looks for
+    the runtime under. The patterns of two hive colors can share one."""
+
+    def __init__(self, name, state_name, pattern_globals, *, anchor_refresh_interval=0.75, soft_sprinkler_confidence=None):
+        self.name = name
+        self.macro = pattern_globals["self"]
+        self.keys = tuple(pattern_globals[key] for key in ("tcfbkey", "afcfbkey", "tclrkey", "afclrkey"))
+        self._globals = pattern_globals
+        self._state_name = f"_{state_name}_state"
+        self._log_times = {}
+        self._anchor_refresh_interval = anchor_refresh_interval
+        self._soft_sprinkler_confidence = soft_sprinkler_confidence
+        (
+            self.sprinkler_confidence,
+            self.max_sprinkler_distance,
+            self.sprinkler_label,
+            self.drift_compensation,
+            self.field_dimensions,
+            self.sprinkler_drift_compensation,
+            self.capture_backend,
+            self.debug,
+            self.record_video,
+            self.record_video_fps,
+        ) = common_pattern_settings(pattern_globals, 0.6, 10.0, False, False, 12.0)
+        self.live_overlay = self.flag("live_overlay")
+        self.warmup_only = self.flag("ai_warmup_only")
+        self.confidence = self.number("confidence_threshold", 0.3)
+        self.preferred_tokens = preferred_token_weights(self.setting("preferred_tokens"), {})
+        self.ignored_tokens = ignored_token_names(self.setting("ignored_tokens"), set())
+
+    # --- settings and state ---
+
+    def setting(self, name):
+        """The gather's pattern_<name> setting, or None."""
+        return self._globals.get(f"pattern_{name}")
+
+    def number(self, name, default):
+        return coerce_float(self.setting(name), default)
+
+    def whole_number(self, name, default):
+        return coerce_int(self.setting(name), default)
+
+    def flag(self, name):
+        return coerce_bool(self.setting(name), False)
+
+    @property
+    def runtime(self):
+        """The state kept between cycles and gathers."""
+        return get_runtime_state(self.macro, self._state_name, self._state_name.upper(), self._globals)
+
+    def log(self, message, min_interval=0.0, key=None):
+        debug_log(self.name, message, self.debug, min_interval=min_interval, key=key, log_times=self._log_times)
+
+    def leash_metrics(self, width, size):
+        return leash_metrics(width, size, self.drift_compensation, self.field_dimensions, LEASH_HARD_MARGIN)
+
+    # --- sprinkler and position ---
+
+    def sprinkler_kwargs(self):
+        return {
+            "confidence_threshold": self.sprinkler_confidence,
+            "soft_confidence_threshold": self._soft_sprinkler_confidence,
+            "max_distance": self.max_sprinkler_distance,
+            "target_label": self.sprinkler_label,
+        }
+
+    def anchor_rules(self):
+        return {
+            "field_drift_compensation": self.drift_compensation,
+            "use_sprinkler_model": self.sprinkler_drift_compensation,
+            "anchor_refresh_interval": self._anchor_refresh_interval,
+        }
+
+    def anchor_kwargs(self):
+        return {**self.anchor_rules(), **self.sprinkler_kwargs(), "max_passive_distance": 8.0, "debug_log_fn": self.log}
+
+    def find_sprinkler(self, runtime):
+        return find_sprinkler(runtime, **self.sprinkler_kwargs())
+
+    def refresh_anchor(self, runtime, force=False):
+        return refresh_sprinkler_anchor(runtime, force=force, **self.anchor_kwargs())
+
+    # --- walking ---
+
+    def walk(self, runtime, tx, ty):
+        """Walk an offset in tiles and track the position. Returns whether any key was walked."""
+        return walk_tracked(runtime, self.macro.keyboard, tx, ty, *self.keys)
+
+    def fallback_sweep(self, size, repeats=1):
+        """A small sweep in place, for a cycle in which the pattern can't run."""
+        self.log("running fallback sweep pattern", min_interval=1.0, key="fallback")
+        forward, back, left, right = self.keys
+        for _ in range(repeats):
+            for keys in ([forward, left], [back, right], [forward, right], [back, left]):
+                self.macro.keyboard.multiWalk(keys, 0.12 * max(size, 0.75))
+
+    # --- scanning ---
+
+    def best_target(self, runtime, detections, find_best_fn):
+        return best_target_with_anchor_retry(runtime, detections, find_best_fn, self.anchor_kwargs())
+
+    def show_scan(self, runtime, detections, target, labels):
+        publish_live_overlay(runtime, self.live_overlay, detections, target, labels, self.ignored_tokens)
+
+    def record_scan(self, runtime, frame, detections, target, details_fn):
+        """Give the debug recording what this scan saw. details_fn() returns the pattern's own overlay values."""
+        if not prepare_recording(runtime, frame, self.name, self.record_video, self.record_video_fps, self.log):
+            return
+        runtime["latest_recording_overlay"] = {
+            **recording_overlay_base(
+                runtime, target, self.sprinkler_label, self.drift_compensation, self.sprinkler_drift_compensation),
+            "detections": list(detections),
+            **details_fn(),
+            "updated_at": time.time(),
+        }
+
+    def annotate_recording(self, runtime, frame, labels, status_lines_fn):
+        """Draw the last recorded scan on a frame, with the lines status_lines_fn(overlay) returns."""
+        annotated = bgr_frame(frame)
+        overlay = runtime.get("latest_recording_overlay", {})
+        draw_detection_boxes(
+            annotated, runtime, overlay.get("detections", []), overlay.get("target"), labels, self.ignored_tokens)
+        draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})
+        draw_status_and_timing(annotated, status_lines_fn(overlay), overlay)
+        return annotated
+
+    # --- running ---
+
+    def initialise_token_runtime(self, annotate_recording_frame=None):
+        return initialise_token_runtime(
+            getattr(self.macro, "robloxWindow", None), self.capture_backend, self.name, self.log,
+            annotate_recording_frame=annotate_recording_frame)
+
+    def finish(self):
+        """Stop scanning at the end of a gather."""
+        shutdown_runtime(self.runtime, self.log)
+
+    def run(self, initialise_fn, ready_message_fn, scan_fn, scan_interval, cycle_fn,
+            prepare_fn=None, fallback_fn=None, sprinkler_apply_fn=None):
+        """Run one cycle. Loads the models first when needed, and only does that for a warm-up.
+
+        scan_fn(runtime) runs on the scanner thread and cycle_fn(runtime) does the walking. prepare_fn(runtime) runs
+        before scanning starts, and fallback_fn() when the pattern can't run."""
+        runtime = self.runtime
+        if not runtime.get("ready"):
+            start_runtime(runtime, initialise_fn, self.log, ready_message_fn)
+        if not runtime.get("ready"):
+            print(f"[{self.name}] {runtime.get('error', 'initialisation failed')}")
+            if fallback_fn and not self.warmup_only:
+                fallback_fn()
+            return
+        if self.warmup_only:
+            self.log("warmup complete; movement skipped", min_interval=0.5, key="warmup")
+            return
+        try:
+            if prepare_fn:
+                prepare_fn(runtime)
+            runtime["sprinkler_spots"] = sprinkler_spots(self.setting("sprinkler_spots"))
+            runtime["field_dimensions"] = self.field_dimensions if self.drift_compensation else None
+            runtime["field_center"] = self.setting("field_center") if self.drift_compensation else None
+            start_scanners(
+                runtime, scan_fn, scan_interval, self.sprinkler_kwargs(), self.anchor_kwargs(), self.log,
+                sprinkler_apply_fn=sprinkler_apply_fn)
+            cycle_fn(runtime)
+        except InterruptRequested:
+            raise   # the macro was told to do something else, so the pattern didn't fail
+        except Exception as exc:
+            runtime["ready"] = False
+            runtime["error"] = str(exc)
+            release_video_writer(runtime, debug_log_fn=self.log)
+            print(f"[{self.name}] runtime error: {exc}")
+            if fallback_fn:
+                fallback_fn()

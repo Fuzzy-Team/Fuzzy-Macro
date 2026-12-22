@@ -1,8 +1,13 @@
+import math
 import os
+import threading
+from types import SimpleNamespace
 
 import pytest
 
-from modules.gather_session import PATTERN_FIELDS, GatherPatternRunner, pattern_supports_field
+from modules.controls.sleep import InterruptRequested
+from modules.gather_session import PATTERN_FIELDS, GatherPatternRunner, pattern_controls, pattern_supports_field
+from modules.misc import ai_gather_common as agc
 from modules.misc import settingsManager
 from modules.misc.settings_defaults import AI_TOKEN_ORDERS, DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
 from modules.quest_planning import FIELDS, ai_pattern_for_field, make_quest_objectives, quest_gather_settings
@@ -53,3 +58,46 @@ def test_a_shared_pattern_runs_the_other_file_and_reports_its_errors(tmp_path, n
     assert runner.run_cycle({"ran": ran}) == name and not alerts
     assert runner.run_cycle({"ran": ran}) == "e_lol"
     assert alerts == [(name, "no model")] and ran == [1, 1, "e_lol"]
+
+
+@pytest.mark.parametrize("script", ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"])
+def test_an_interrupt_is_not_a_failed_ai_pattern(monkeypatch, script):
+    path = os.path.join(ROOT, "settings", "defaults", "patterns", f"{script}.py")
+    assert {"size", "width"} <= set(pattern_controls(path))     # found by reading the file, so each one has to name them
+
+    def stop_with(error):
+        def start_scanners(*_args, **_kwargs):
+            raise error
+        return start_scanners
+
+    macro = SimpleNamespace(keyboard=SimpleNamespace(multiWalk=lambda *_args: None))
+    monkeypatch.setattr(agc, "start_runtime", lambda runtime, *_args: runtime.update(ready=True))
+    with open(path, encoding="utf-8") as pattern_file:
+        code = compile(pattern_file.read(), path, "exec")
+
+    def run_cycle():
+        exec(code, {"self": macro, "math": math, "size": 1, "sizeword": "m", "width": 3,
+                    "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d"})
+
+    monkeypatch.setattr(agc, "start_scanners", stop_with(InterruptRequested(1)))
+    with pytest.raises(InterruptRequested):
+        run_cycle()
+    runtime = getattr(macro, f"_{script}_state")
+    assert runtime["ready"]
+
+    monkeypatch.setattr(agc, "start_scanners", stop_with(RuntimeError("no screen")))
+    run_cycle()
+    assert (runtime["ready"], runtime["error"]) == (False, "no screen")
+
+
+def test_a_scanner_thread_starts_once_and_can_start_again():
+    scanned = threading.Event()
+    runtime = {"ready": True}
+    for _ in range(2):
+        scanned.clear()
+        agc.ensure_scanner_thread(runtime, lambda _runtime: scanned.set(), 0.01)
+        thread = runtime["scanner_thread"]
+        agc.ensure_scanner_thread(runtime, lambda _runtime: None, 0.01)
+        assert runtime["scanner_thread"] is thread and scanned.wait(5)
+        agc.stop_scanner_thread(runtime)
+        assert runtime["scanner_thread"] is None and not thread.is_alive()

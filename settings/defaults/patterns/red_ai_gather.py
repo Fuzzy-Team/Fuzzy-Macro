@@ -16,7 +16,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds
+from modules.controls.sleep import is_stopped, paused_seconds
 from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
 
@@ -59,11 +59,13 @@ TOKEN_ORDER = tuple(agc.preferred_token_weights(globals().get("pattern_preferred
 # the token lists never turn targets or marks off here
 IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), set()) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
 WHITE = globals().get("pattern_hive_color") == "white"
-NAME = "white_ai_gather" if WHITE else "red_ai_gather"
-_DEBUG_LOG_TIMES = {}
+ai = agc.AiPattern("white_ai_gather" if WHITE else "red_ai_gather", "red_ai_gather", globals())
+# the token lists never turn targets or marks off here
+ai.ignored_tokens -= {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH}
+BACKPACK_LIMIT = ai.number("backpack_limit", 100.0)
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
-LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
+LEASH = ai.leash_metrics(width, size)["hard_leash"]
 FIELD = red_ai.field_bounds(
     globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
 ) if globals().get("pattern_field_axis_aligned") else None
@@ -86,16 +88,9 @@ def _sprinkler_kwargs():
 
 
 def onGatherEnd():
-    state = _runtime_state()
-    agc.shutdown_runtime(state, _debug_log)
+    ai.finish()
     # the next gather starts with nothing remembered
-    state["red_brain"] = None
-
-
-def _initialise_runtime():
-    return agc.initialise_token_runtime(
-        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, NAME, _debug_log
-    )
+    ai.runtime["red_brain"] = None
 
 
 def _position(runtime):
@@ -141,9 +136,9 @@ def _scan_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     started = time.time()
     frame, detections, timings = agc.scan_token_frame(
-        runtime, SCAN_INTERVAL, min(CONFIDENCE_THRESHOLD, *red_ai.TARGET_CONFIDENCE.values()))
+        runtime, SCAN_INTERVAL, min(ai.confidence, *red_ai.TARGET_CONFIDENCE.values()))
     labels = runtime["token_labels"]
-    detections = red_ai.sure_detections(detections, labels, CONFIDENCE_THRESHOLD)
+    detections = red_ai.sure_detections(detections, labels, ai.confidence)
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
              for class_id, box in red_ai.find_target_rings(frame, _target_area(runtime, frame), runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
@@ -170,8 +165,8 @@ def _scan_once(runtime):
         runtime["red_brain"].observe(seen, runtime["token_frame_time"], _view(runtime, x, y), was_near,
                                      _view(runtime, x, y, _target_area(runtime, frame)))
         runtime["latest_scan_time"] = time.time()
-    agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
-    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
+    agc.record_scan_timing(runtime, ai.log, *timings, time.time() - scored, time.time() - started)
+    ai.show_scan(runtime, detections, None, labels)
 
 
 def _target_waiting(runtime):
@@ -221,7 +216,7 @@ def _walk(runtime, end, should_stop):
         path.append((time.monotonic(), *start_pos))
     try:
         tx, ty = end[0] - start_pos[0], end[1] - start_pos[1]
-        for kind, keys, tiles in agc.movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
+        for kind, keys, tiles in agc.movement_segments(tx, ty, *ai.keys):
             if is_stopped() or self.keyboard.currentSpeed() <= 0:
                 return False
             moved = True
@@ -369,10 +364,10 @@ def _step(runtime):
         mode = brain.mode(now)
     runtime["red_goal"] = goal
     if goal is None or (goal.kind == "shot" and red_ai.distance(pos, waypoint) < red_ai.REACHED):
-        _debug_log(f"mode={mode} staying at ({pos[0]:.2f},{pos[1]:.2f})", 0.5, "stay")
+        ai.log(f"mode={mode} staying at ({pos[0]:.2f},{pos[1]:.2f})", 0.5, "stay")
         time.sleep(0.05)
         return
-    _debug_log(f"mode={mode} goal={goal} via=({waypoint[0]:.2f},{waypoint[1]:.2f})", 0.25, "goal")
+    ai.log(f"mode={mode} goal={goal} via=({waypoint[0]:.2f},{waypoint[1]:.2f})", 0.25, "goal")
 
     def plan_changed():
         nonlocal version
@@ -397,22 +392,23 @@ def _step(runtime):
             brain.arrived(goal, time.monotonic())
 
 
-def _fallback_pattern():
-    travel = 0.12 * max(size, 0.75)
-    for keys in ((tcfbkey, tclrkey), (afcfbkey, afclrkey), (tcfbkey, afclrkey), (afcfbkey, tclrkey)):
-        self.keyboard.multiWalk(list(keys), travel)
+def _prepare(runtime):
+    if runtime.get("red_brain") is None:
+        runtime["red_brain"] = red_ai.RedBrain(ai.preferred_tokens, ai.ignored_tokens, LEASH, FIELD, triangles=WHITE)
+        ai.log(f"leash={LEASH:.1f} field={FIELD}")
+        runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
+        runtime["red_goal"] = None
 
 
-runtime = _runtime_state()
-if not runtime.get("ready"):
-    agc.start_runtime(
-        runtime,
-        _initialise_runtime,
-        _debug_log,
-        lambda: f"runtime ready kind={runtime['token_model_kind']} leash={LEASH:.1f} ignored={sorted(IGNORED_TOKENS)}",
-    )
+def _gather_cycle(runtime):
+    _read_buffs(runtime)
+    _recalibrate(runtime)
+    cycle_end = time.monotonic() + CYCLE_SECONDS
+    while time.monotonic() < cycle_end and runtime.get("ready"):
+        if self.checkPauseAndWait():
+            break
+        _step(runtime)
 
-warmup_only = agc.coerce_bool(globals().get("pattern_ai_warmup_only"), False)
 
 if not runtime.get("ready"):
     print(f"[{NAME}] {runtime.get('error', 'initialisation failed')}")
