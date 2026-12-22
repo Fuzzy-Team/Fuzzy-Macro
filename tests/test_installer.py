@@ -118,3 +118,28 @@ def test_main_distinguishes_bundled_modules_from_dependencies():
     assert not mod.is_bundled_module_name("cv2")
     assert not mod.is_bundled_module_name("requests")
     assert not mod.is_bundled_module_name(None)
+
+
+def test_missing_dependency_right_after_install_does_not_start_the_installer_again(monkeypatch):
+    import runpy
+
+    from modules.misc import messageBox
+
+    boxes, launches = [], []
+    monkeypatch.setattr(messageBox, "msgBox", lambda title, text: boxes.append(text))
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: launches.append(args))
+    monkeypatch.setitem(sys.modules, "requests", None)  # importing it raises ModuleNotFoundError
+    monkeypatch.delenv("FUZZY_DEFER_INSTALL", raising=False)
+    main_py = str(ROOT / "src" / "main.py")
+
+    monkeypatch.setenv("FUZZY_AFTER_INSTALL", "1")
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(main_py, run_name="__main__")
+    assert stopped.value.code == 1
+    assert "requests" in boxes[0] and not launches
+
+    # A normal start still runs the installer.
+    with pytest.raises(SystemExit) as installing:
+        runpy.run_path(main_py, run_name="__main__")
+    assert installing.value.code == 0
+    assert len(launches) == 1

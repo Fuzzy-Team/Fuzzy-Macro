@@ -5,6 +5,8 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
+set "FUZZY_AFTER_INSTALL="
+if /i "%~1"=="--after-install" set "FUZZY_AFTER_INSTALL=1"
 
 if not exist "%PYTHON_EXE%" (
     echo Virtual environment not found. Installing dependencies first...
@@ -17,7 +19,7 @@ if not exist "%PYTHON_EXE%" (
 fltmc >nul 2>&1
 if not errorlevel 1 goto :elevated
 set "FUZZY_LAUNCHER=%~f0"
-powershell -NoProfile -Command "Start-Process -FilePath $env:FUZZY_LAUNCHER -WorkingDirectory $env:PROJECT_ROOT -Verb RunAs" >nul 2>&1
+powershell -NoProfile -Command "$p = @{ FilePath = $env:FUZZY_LAUNCHER; WorkingDirectory = $env:PROJECT_ROOT; Verb = 'RunAs' }; if ($env:FUZZY_AFTER_INSTALL) { $p.ArgumentList = '--after-install' }; Start-Process @p" >nul 2>&1
 if errorlevel 1 (
     echo Fuzzy Macro needs administrator access. Run this again and choose Yes at the prompt.
     pause

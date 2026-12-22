@@ -42,6 +42,7 @@ def is_bundled_module_name(module_name):
 # their own target needs.
 if __name__ == "__main__":
     defer_install = os.environ.pop("FUZZY_DEFER_INSTALL", None) == "1"
+    after_install = os.environ.pop("FUZZY_AFTER_INSTALL", None) == "1"
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
@@ -59,6 +60,13 @@ if __name__ == "__main__":
             sys.exit(1)
         if defer_install:
             sys.exit(EXIT_MISSING_DEPENDENCIES)
+        if after_install:
+            # pip skips a damaged package it still lists as installed, so installing again would loop.
+            messageBox.msgBox(
+                title="Dependencies still missing",
+                text=f"{exc.name} still could not be loaded after installing dependencies. Delete the fuzzy-macro-env folder in your user folder, then run install_dependencies.bat again.",
+            )
+            sys.exit(1)
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")
 
     try:
