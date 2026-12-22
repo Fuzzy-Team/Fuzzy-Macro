@@ -493,7 +493,18 @@ def normalizeFieldSettings(field_name, settings, default_fields=None):
     if merged_presets:
         normalized[FIELD_PATTERN_PRESETS_KEY] = merged_presets
 
-    return _coerceNestedValues(_ensureDefaultAIPatternPresets(normalized))
+    ensured = _ensureDefaultAIPatternPresets(normalized)
+    coerced = _coerceNestedValues(ensured)
+    if isinstance(ensured.get("shape"), str):
+        coerced["shape"] = ensured["shape"]
+    coerced_presets = coerced.get(FIELD_PATTERN_PRESETS_KEY)
+    ensured_presets = ensured.get(FIELD_PATTERN_PRESETS_KEY)
+    if isinstance(coerced_presets, dict) and isinstance(ensured_presets, dict):
+        for preset_name, preset in coerced_presets.items():
+            orig_preset = ensured_presets.get(preset_name)
+            if isinstance(preset, dict) and isinstance(orig_preset, dict) and isinstance(orig_preset.get("shape"), str):
+                preset["shape"] = orig_preset["shape"]
+    return coerced
 
 def _getFieldPatternPresets(settings):
     if not isinstance(settings, dict):
@@ -1244,12 +1255,19 @@ def getAvailablePatterns():
     """Get list of available pattern names"""
     patterns_dir = getPatternsDir()
     if os.path.exists(patterns_dir):
-        out = []
-        for filename in os.listdir(patterns_dir):
+        files = sorted(os.listdir(patterns_dir))
+        python_patterns = {os.path.splitext(filename)[0].lower() for filename in files if filename.lower().endswith(".py")}
+        out = {}
+        for filename in files:
             root, ext = os.path.splitext(filename)
-            if ext.lower() in (".py", ".ahk"):
-                out.append(root)
-        return sorted(set(out)) # an imported .ahk pattern sits beside the .py it was converted to
+            ext_lower = ext.lower()
+            if ext_lower not in (".py", ".ahk"):
+                continue
+            # an imported .ahk pattern sits beside the .py it was converted to
+            if ext_lower == ".ahk" and root.lower() in python_patterns:
+                continue
+            out.setdefault(root.lower(), root)
+        return sorted(out.values(), key=str.lower)
     return []
 
 def saveProfileSetting(setting, value):

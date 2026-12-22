@@ -440,19 +440,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # a Skip after func finished was for the reset or a priority task that followed it
                 if not funcFinished:
                     skippedCalls.append((getattr(func, "__name__", ""), args))
-                if func == macro.gather and len(args) > 4 and args[4]:
-                    macro.badgeGatherSkipped = True
-                elif func == macro.gather and len(args) > 2 and args[2]:
-                    macro.questGatherOutcome = "skipped"
-                    macro.deferredQuestObjectives.add(args[2]["id"])
-                else:
-                    for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
-                        objective = next((row for row in (macro.questObservations.get(giver) or [])
-                                          if row["action"] == watchedAction and row["status"] != "complete"
-                                          and row["id"] not in macro.deferredQuestObjectives), None)
-                        if objective:
-                            macro.deferredQuestObjectives.add(objective["id"])
-                            break
+                    if func == macro.gather and len(args) > 4 and args[4]:
+                        macro.badgeGatherSkipped = True
+                    elif func == macro.gather and len(args) > 2 and args[2]:
+                        macro.questGatherOutcome = "skipped"
+                        macro.deferredQuestObjectives.add(args[2]["id"])
+                    else:
+                        for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
+                            objective = next((row for row in (macro.questObservations.get(giver) or [])
+                                              if row["action"] == watchedAction and row["status"] != "complete"
+                                              and row["id"] not in macro.deferredQuestObjectives), None)
+                            if objective:
+                                macro.deferredQuestObjectives.add(objective["id"])
+                                break
                 macro.logger.webhook("Task Skipped", f"Skipped: {interrupted_status}", "orange")
             elif action == INTERRUPT_RESET:
                 macro.logger.webhook("Task Reset", f"Resetting and retrying: {interrupted_status}", "orange")
@@ -833,7 +833,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskName in regularMobData:
                 killedInAnyField = False
                 for field in regularMobData[taskName]:
-                    if macro.hasMobRespawned(taskName, field):
+                    if ("killMob", (taskName, field)) not in skippedCalls and macro.hasMobRespawned(taskName, field):
                         runTask(macro.killMob, args=(taskName, field,), convertAfter=False)
                         killedInAnyField = True
                 if killedInAnyField:
@@ -1377,7 +1377,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if mob in regularMobData and macro.setdat.get(mob, False):
                     killedInAnyField = False
                     for field in regularMobData[mob]:
-                        if macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
+                        if ("killMob", (mob, field)) not in skippedCalls and macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
                             runTask(macro.killMob, args=(mob, field,), convertAfter=False)
                             killedInAnyField = True
                     if killedInAnyField:

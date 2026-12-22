@@ -23,8 +23,7 @@ def exitForMissingDependencies(message):
             messageBox.msgBox(title="Dependencies not installed", text=message)
     except Exception:
         pass
-    # On macOS a failure lets run_macro.command try the next Python version
-    sys.exit(0 if windows else 1)
+    sys.exit(0)
 
 
 # Child processes are started with "spawn", which re-runs this file's top level

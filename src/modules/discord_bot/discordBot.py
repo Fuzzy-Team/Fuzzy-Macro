@@ -629,9 +629,18 @@ def _recent_log_chunks(entries, limit=5500):
 
 def _ensure_gather_slot(slot_index):
     """Add gather-list entries up to a slot the panels show before it exists."""
-    fields = list(settingsManager.loadSettings().get("fields", []))
+    settings = settingsManager.loadSettings()
+    fields = list(settings.get("fields") or [])
     if slot_index >= len(fields):
-        settingsManager.saveProfileSetting("fields", fields + ["sunflower"] * (slot_index + 1 - len(fields)))
+        new_len = slot_index + 1
+        fields_enabled = list(settings.get("fields_enabled") or [])
+        fields_settings = list(settings.get("fields_settings") or [])
+        changes = {"fields": fields + ["sunflower"] * (new_len - len(fields))}
+        if len(fields_enabled) < new_len:
+            changes["fields_enabled"] = fields_enabled + [False] * (new_len - len(fields_enabled))
+        if len(fields_settings) < new_len:
+            changes["fields_settings"] = fields_settings + [{} for _ in range(new_len - len(fields_settings))]
+        settingsManager.saveDictProfileSettings(changes)
 
 def _set_gather_slot_field(slot_index, field):
     """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
@@ -2084,14 +2093,34 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             success_fields = True
             if requested_field != current_field:
                 success_fields, _ = _set_gather_slot_field(self.slot_index, requested_field)
-            success_enabled, _ = update_setting("fields_enabled", fields_enabled)
+            else:
+                try:
+                    _ensure_gather_slot(self.slot_index)
+                    clear_settings_cache()
+                except (OSError, ValueError, settingsManager.MacroProfileError):
+                    success_fields = False
+            if success_fields:
+                try:
+                    stored_fields = settingsManager.loadSettings().get("fields") or []
+                except (OSError, ValueError, settingsManager.MacroProfileError):
+                    success_fields = False
+                    success_enabled = False
+                else:
+                    if self.slot_index < len(stored_fields):
+                        trimmed_enabled = fields_enabled[:len(stored_fields)]
+                        success_enabled, _ = update_setting("fields_enabled", trimmed_enabled)
+                    else:
+                        success_fields = False
+                        success_enabled = False
+            else:
+                success_enabled = False
 
             def save_basic_flag(value, changed, setting_key):
                 # When the slot moves to a new field, an untouched input still
                 # contains the old field's value; do not overwrite the new field.
                 if field_changed and not changed:
                     return True
-                if requested_field != current_field and not success_fields:
+                if not success_fields:
                     return False
                 success, _ = _save_slot_field_setting(self.slot_index, setting_key, bool(value))
                 return success
@@ -3211,17 +3240,27 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             enabledFields = []
             disabledFields = []
 
-            # a field in the gather list uses its entries' own settings
+            def parse_goo_bool(value):
+                if isinstance(value, str):
+                    return value.strip().lower() in {"1", "true", "yes", "y", "on", "enabled"}
+                return bool(value)
+
+            # an enabled gather-list entry uses its own settings
             profileSettings = settingsManager.loadSettings()
+            fieldsEnabled = profileSettings.get("fields_enabled") or []
             entries = profileSettings.get("fields_settings") or []
             gatherGoo = {}
-            for index, fieldName in enumerate(profileSettings.get("fields", [])):
+            for index, fieldName in enumerate(profileSettings.get("fields") or []):
+                if index >= len(fieldsEnabled) or not fieldsEnabled[index]:
+                    continue
                 own = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
-                goo = own.get("goo", fieldSettings.get(fieldName, {}).get("goo", False))
-                gatherGoo[fieldName] = gatherGoo.get(fieldName, False) or bool(goo)
+                goo = own.get("goo")
+                if goo is None:
+                    goo = fieldSettings.get(fieldName, {}).get("goo", False)
+                gatherGoo[fieldName] = gatherGoo.get(fieldName, False) or parse_goo_bool(goo)
 
             for fieldName, settings in fieldSettings.items():
-                if gatherGoo.get(fieldName, settings.get("goo", False)):
+                if gatherGoo.get(fieldName, parse_goo_bool(settings.get("goo", False))):
                     enabledFields.append(fieldName.title())
                 else:
                     disabledFields.append(fieldName.title())

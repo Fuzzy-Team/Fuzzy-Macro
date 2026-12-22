@@ -80,7 +80,7 @@ function setDropdownData(id, data) {
         value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, "");
       } catch (e) {
         // If the unicode regex isn't supported, fall back to a simpler remove-emojis step
-        value = value.replace(/[^\w\s\-\.,]/g, "");
+        value = value.replace(/[^\w\s\-\.,+=~|]/g, "");
       }
       value = value.trim().toLowerCase();
     }

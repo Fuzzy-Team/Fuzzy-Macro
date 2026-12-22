@@ -343,107 +343,106 @@ window.refreshCurrentTabContent = async function () {
       ? activeSidebarTab.id.split("-")[0]
       : "home";
 
-    // These tabs only load once, so opening one later would show the old profile
-    // and the next edit would save its values into the new one.
-    // One failing must not stop the visible tab from refreshing.
-    const hiddenTabs = {
-      gather: async () => {
-        const gatherTab =
-          document.querySelector(".gather-tab-item.active") ||
-          document.getElementById("field-1");
-        if (gatherTab) await switchGatherTab(gatherTab);
-      },
-      collect: () => loadCollect(),
-      quests: () => loadQuests(),
-      planters: () => loadPlanters(),
-    };
-    for (const [tab, load] of Object.entries(hiddenTabs)) {
-      if (tab === activeMainTab) continue;
-      try {
-        await load();
-      } catch (error) {
-        console.error(`Error refreshing the ${tab} tab:`, error);
-      }
-    }
-
-    if (activeMainTab === "home" && typeof loadTasks === "function") {
-      await loadTasks();
-      return true;
-    }
-
-    if (activeMainTab === "gather" && typeof switchGatherTab === "function") {
-      const activeGatherTab = document.querySelector(".gather-tab-item.active");
-      if (activeGatherTab) {
-        await switchGatherTab(activeGatherTab);
-      } else {
-        const defaultGatherTab = document.getElementById("field-1");
-        if (defaultGatherTab) await switchGatherTab(defaultGatherTab);
-      }
-      return true;
-    }
-
-    if (activeMainTab === "collect" && typeof loadCollect === "function") {
-      await loadCollect();
-      return true;
-    }
-
-    if (activeMainTab === "boost" && typeof loadBoost === "function") {
-      await loadBoost();
-      return true;
-    }
-
-    if (activeMainTab === "kill" && typeof loadKill === "function") {
-      await loadKill();
-      return true;
-    }
-
-    if (activeMainTab === "quests" && typeof switchQuestsTab === "function") {
-      const activeQuestsTab = document.querySelector(".quests-tab-item.active");
-      if (activeQuestsTab) {
-        switchQuestsTab(activeQuestsTab);
-      } else {
-        const defaultQuestsTab = document.getElementById("quests-settings");
-        if (defaultQuestsTab) switchQuestsTab(defaultQuestsTab);
-      }
-      return true;
-    }
-
-    if (activeMainTab === "planters" && typeof loadPlanters === "function") {
-      await loadPlanters();
-      return true;
-    }
-
-    if (activeMainTab === "config") {
-      if (typeof switchConfigTab === "function") {
-        const activeConfigTab = document.querySelector(".config-tab-item.active");
-        if (activeConfigTab) {
-          await switchConfigTab(activeConfigTab);
-          return true;
+    // Refresh the visible tab first so the UI responds immediately; then refresh
+    // hidden once-loaded tabs so opening one later does not show stale profile data.
+    const refreshHiddenTabs = async () => {
+      const hiddenTabs = {
+        gather: async () => {
+          if (typeof switchGatherTab !== "function") return;
+          const gatherTab =
+            document.querySelector("#gather-placeholder .gather-tab-item.active") ||
+            document.getElementById("field-1");
+          if (gatherTab) await switchGatherTab(gatherTab);
+        },
+        collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
+        quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
+        planters: () =>
+          typeof loadPlanters === "function"
+            ? loadPlanters({ saveDefaults: false })
+            : undefined,
+      };
+      for (const [tab, load] of Object.entries(hiddenTabs)) {
+        if (tab === activeMainTab) continue;
+        try {
+          await load();
+        } catch (error) {
+          console.error(`Error refreshing the ${tab} tab:`, error);
         }
       }
-      if (typeof loadConfig === "function") {
-        await loadConfig();
-        return true;
+    };
+
+    let refreshed = false;
+    try {
+      if (activeMainTab === "home" && typeof loadTasks === "function") {
+        await loadTasks();
+        refreshed = true;
+      } else if (activeMainTab === "gather" && typeof switchGatherTab === "function") {
+        const activeGatherTab = document.querySelector("#gather-placeholder .gather-tab-item.active");
+        if (activeGatherTab) {
+          await switchGatherTab(activeGatherTab);
+        } else {
+          const defaultGatherTab = document.getElementById("field-1");
+          if (defaultGatherTab) await switchGatherTab(defaultGatherTab);
+        }
+        refreshed = true;
+      } else if (activeMainTab === "collect" && typeof loadCollect === "function") {
+        await loadCollect();
+        refreshed = true;
+      } else if (activeMainTab === "boost" && typeof loadBoost === "function") {
+        await loadBoost();
+        refreshed = true;
+      } else if (activeMainTab === "kill" && typeof loadKill === "function") {
+        await loadKill();
+        refreshed = true;
+      } else if (activeMainTab === "quests") {
+        if (typeof loadQuests === "function") {
+          await loadQuests();
+          refreshed = true;
+        } else if (typeof switchQuestsTab === "function") {
+          const activeQuestsTab = document.querySelector("#quests-placeholder .quests-tab-item.active");
+          if (activeQuestsTab) {
+            switchQuestsTab(activeQuestsTab);
+          } else {
+            const defaultQuestsTab = document.getElementById("quests-settings");
+            if (defaultQuestsTab) switchQuestsTab(defaultQuestsTab);
+          }
+          refreshed = true;
+        }
+      } else if (activeMainTab === "planters" && typeof loadPlanters === "function") {
+        await loadPlanters();
+        refreshed = true;
+      } else if (activeMainTab === "config") {
+        if (typeof switchConfigTab === "function") {
+          const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
+          if (activeConfigTab) {
+            await switchConfigTab(activeConfigTab);
+            refreshed = true;
+          }
+        }
+        if (!refreshed && typeof loadConfig === "function") {
+          await loadConfig();
+          refreshed = true;
+        }
+      } else if (activeMainTab === "tools" && typeof switchToolsTab === "function") {
+        const activeToolsTab = document.querySelector("#tools-placeholder .tools-tab-item.active");
+        if (activeToolsTab) {
+          switchToolsTab(activeToolsTab);
+        } else {
+          const defaultToolsTab = document.getElementById("tools-autoclicker");
+          if (defaultToolsTab) switchToolsTab(defaultToolsTab);
+        }
+        refreshed = true;
       }
-    }
 
-    if (activeMainTab === "tools" && typeof switchToolsTab === "function") {
-      const activeToolsTab = document.querySelector(".tools-tab-item.active");
-      if (activeToolsTab) {
-        switchToolsTab(activeToolsTab);
-      } else {
-        const defaultToolsTab = document.getElementById("tools-autoclicker");
-        if (defaultToolsTab) switchToolsTab(defaultToolsTab);
+      if (!refreshed && typeof loadTasks === "function") {
+        await loadTasks();
+        refreshed = true;
       }
-      return true;
+    } finally {
+      // Even if the visible tab fails, hidden tabs must not keep the old profile's values.
+      await refreshHiddenTabs();
     }
-
-    if (typeof loadTasks === "function") {
-      await loadTasks();
-      return true;
-    }
-
-    return false;
+    return refreshed;
   } catch (error) {
     console.error("Error refreshing active tab content:", error);
     return false;

@@ -100,9 +100,13 @@ def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
     from modules.discord_bot.discordBot import _set_gather_slot_field
 
     settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
     success, message = _set_gather_slot_field(2, "clover")
     assert success, message
-    assert settingsManager.loadSettings()["fields"] == ["rose", "sunflower", "clover"]
+    saved = settingsManager.loadSettings()
+    assert saved["fields"] == ["rose", "sunflower", "clover"]
+    assert saved["fields_enabled"] == [True, False, False]
+    assert len(saved["fields_settings"]) == 3
 
 
 @given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))

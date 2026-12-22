@@ -34,9 +34,10 @@ def test_boost_field_extraction_never_crashes(text):
 def test_missing_glitter_goes_back_to_dice(monkeypatch):
     """Glitter that ran out was reported as used, or kept interrupting every gather."""
     monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True)
     host.findItemInInventory.return_value = None
     host.useItemInInventory.return_value = False
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
     assert host.AFBglitter is False
+    assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
