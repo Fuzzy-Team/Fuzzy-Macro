@@ -307,7 +307,7 @@ class RedBrain:
     # --- what is on the field ---
 
     def observe(self, seen, now, in_view=None):
-        """seen: (token label, x, y) for every detection in one frame. in_view(x, y): whether the frame showed
+        """seen: (token label, x, y) for every detection in one frame, taken at now. in_view(x, y): whether the frame showed
         that spot. A target there that wasn't detected is gone, one outside it may still be waiting."""
         self.version += 1
         for name, x, y in seen:

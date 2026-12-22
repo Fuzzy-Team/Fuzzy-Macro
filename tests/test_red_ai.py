@@ -211,6 +211,18 @@ def test_a_star_is_left_for_the_far_side_of_the_field_only_to_build_precision():
     assert b.choose((0, 0), 0) == Goal("target", "near", 0, 9)
 
 
+def test_a_frame_from_before_a_hit_or_pickup_does_not_undo_it():
+    b = brain(precision=False)
+    b.observe([SET[0], ("Token Link", 3, 3)], 0)
+    b.arrived(Goal("target", "near", 2, 0), 2)
+    b.arrived(Goal("token", "Token Link", 3, 3), 3)
+    b.observe([SET[0], ("Token Link", 3, 3)], 1)    # read late, on a slow computer
+    assert not b.open_targets() and not b.tokens
+    b.observe([SET[0], ("Token Link", 3, 3)], 4.5)  # still there well after, so both were missed
+    b.observe([SET[0], ("Token Link", 3, 3)], 4.6)
+    assert b.open_targets() and b.tokens
+
+
 def test_a_target_off_camera_is_remembered():
     b = brain(precision=False)
     b.observe([SET[0], SET[1]], 0)

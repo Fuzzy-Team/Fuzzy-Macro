@@ -151,7 +151,10 @@ def _scan_once(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.
         if agc.scan_stopped(stop_event):
             return
-        runtime["red_brain"].observe(seen, time.monotonic(), _view(runtime, x, y))
+        # When the frame was taken, not now: a slow computer reads it seconds later, and it may still show what the
+        # player has picked up or hit since.
+        seen_at = time.monotonic() - (time.time() - runtime["token_frame_time"])
+        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y))
         runtime["latest_scan_time"] = time.time()
     agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
@@ -327,7 +330,7 @@ elif not warmup_only:
         if runtime.get("red_brain") is None:
             runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
-            runtime["red_path"] = deque(maxlen=200)
+            runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
             runtime["red_goal"] = None
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
