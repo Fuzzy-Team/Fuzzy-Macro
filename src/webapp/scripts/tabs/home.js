@@ -758,10 +758,30 @@ async function renderTasksOnce(setdat) {
         }
       }
     }
+    const placed = (planterTimersOut.match(/class="planter"/g) || []).length;
+    planterTimersOut += planterPlaceholderHTML().repeat(Math.max(0, PLANTER_SLOTS - placed));
     if (!loadTasksPending) planterContainer.innerHTML = planterTimersOut;
   } else {
     planterTimerContainer?.classList.remove("show");
   }
+}
+
+const PLANTER_SLOTS = 3;
+
+// An empty slot keeps the rows of a placed planter, so the card never changes size.
+function planterPlaceholderHTML() {
+  return `
+            <div class="planter planter-empty" aria-hidden="true">
+                <div class="planter-img-wrap">
+                    <img class="planter-img" src="./assets/icons/plastic_planter.png" alt="">
+                </div>
+                <div class="field-row">
+                    <span>&nbsp;</span>
+                </div>
+                <span class="time">&nbsp;</span>
+                <button class="purple-button" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;" disabled>Reset</button>
+            </div>
+        `;
 }
 
 eel.expose(closeWindow);
@@ -868,7 +888,7 @@ $("#home-placeholder")
     }
     document
       .getElementById("planter-timers-container")
-      .querySelector(".planter-timers").innerHTML = "";
+      .querySelector(".planter-timers").innerHTML = planterPlaceholderHTML().repeat(PLANTER_SLOTS);
     setTimeout(() => {
       btn.classList.remove("active");
     }, 700);
@@ -889,6 +909,7 @@ $("#home-placeholder")
     
     const planterElement = btn.closest(".planter");
     if (planterElement) {
+      planterElement.parentElement.insertAdjacentHTML("beforeend", planterPlaceholderHTML());
       planterElement.remove();
     }
     
@@ -897,7 +918,7 @@ $("#home-placeholder")
     }, 700);
   })
   .on("click", ".open-report-btn", async (event) => {
-    const opened = await eel.openInteractiveReport(event.currentTarget.dataset.kind)();
+    const opened = await eel.openInteractiveReport()();
     if (!opened) {
       alert("The report could not be opened. Other programs may be using ports 8081 to 8090.");
     }

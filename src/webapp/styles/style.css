@@ -2008,6 +2008,15 @@ select:focus {
   color: #adb5bd;
 }
 
+.planter-timers .planter-empty .planter-img {
+  filter: brightness(0);
+  opacity: 0.6;
+}
+
+.planter-timers .planter-empty button {
+  visibility: hidden;
+}
+
 .planter-timers .planter span.ready {
   color: #4caf50;
 }
