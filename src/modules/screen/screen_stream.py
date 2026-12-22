@@ -7,8 +7,8 @@ The macro process calls start() once it is running. Until then, and whenever the
 serve a region (older macOS, ScreenCaptureKit not installed, a region that isn't on one display,
 the stream stopping), grab() returns None and the caller takes an mss screenshot instead.
 
-The stream leaves out notification banners, so captures (and the screenshots sent to webhooks)
-show the game behind them.
+The stream leaves out notification banners, so captures show the game behind them. Images that are
+sent off the Mac use grab_without_notifications(), which doesn't need ScreenCaptureKit.
 """
 import atexit
 import sys
@@ -67,6 +67,77 @@ def grab(x, y, w, h):
     x, y, w, h = int(x), int(y), int(w), int(h)
     stream = _streamFor(x, y, w, h)
     return stream.crop(x, y, w, h) if stream else None
+
+
+def grab_without_notifications(x, y, w, h):
+    """BGRA array of a global-coordinate region with notification banners left out, or None.
+
+    Composites every other on-screen window with Quartz, so it works in any process and on installs
+    without ScreenCaptureKit. None off macOS or on failure, and the caller takes an mss screenshot.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        import numpy as np
+        import objc
+        import Quartz
+        from AppKit import NSRunningApplication
+        with objc.autorelease_pool():
+            hidden = {app.processIdentifier() for bundleId in HIDDEN_BUNDLE_IDS
+                      for app in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundleId)}
+            windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+            ids = [window[Quartz.kCGWindowNumber] for window in windows
+                   if window[Quartz.kCGWindowOwnerPID] not in hidden]
+        pixels, width, height, rowBytes = _compositeWindows(ids, int(x), int(y), int(w), int(h))
+        return np.frombuffer(pixels, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
+    except Exception as error:
+        print(f"[screen stream] Could not leave notifications out of a capture: {error}")
+        return None
+
+
+def _compositeWindows(ids, x, y, w, h):
+    """(bytes, width, height, bytes per row) of the listed windows. pyobjc can't pass the
+    CFArray of raw window ids that CGWindowListCreateImageFromArray takes, so this uses ctypes."""
+    import ctypes
+
+    class CGRect(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_double) for name in ("x", "y", "width", "height")]
+
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    ref, size = ctypes.c_void_p, ctypes.c_size_t
+
+    def function(library, name, result, *arguments):
+        found = getattr(library, name)
+        found.restype, found.argtypes = result, arguments
+        return found
+
+    release = function(cf, "CFRelease", None, ref)
+    createArray = function(cf, "CFArrayCreate", ref, ref, ctypes.POINTER(ref), ctypes.c_long, ref)
+    createImage = function(cg, "CGWindowListCreateImageFromArray", ref, CGRect, ref, ctypes.c_uint32)
+    copyData = function(cg, "CGDataProviderCopyData", ref, ref)
+
+    array = createArray(None, (ref * len(ids))(*ids), len(ids), None)
+    try:
+        image = createImage(CGRect(x, y, w, h), array, 0)  # kCGWindowImageDefault, as mss captures
+    finally:
+        release(array)
+    if not image:
+        raise RuntimeError("Quartz returned no image")
+    try:
+        data = copyData(function(cg, "CGImageGetDataProvider", ref, ref)(image))
+        if not data:
+            raise RuntimeError("Quartz returned no pixels")
+        try:
+            pixels = ctypes.string_at(function(cf, "CFDataGetBytePtr", ref, ref)(data),
+                                      function(cf, "CFDataGetLength", ctypes.c_long, ref)(data))
+        finally:
+            release(data)
+        width, height, rowBytes = (function(cg, name, size, ref)(image) for name in
+                                   ("CGImageGetWidth", "CGImageGetHeight", "CGImageGetBytesPerRow"))
+        return pixels[:rowBytes * height], width, height, rowBytes
+    finally:
+        release(image)
 
 
 def _streamFor(x, y, w, h):
