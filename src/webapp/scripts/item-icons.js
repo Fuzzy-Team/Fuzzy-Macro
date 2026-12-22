@@ -126,6 +126,7 @@ const TOKEN_ICONS = {
   "Festive Mark Token": "festive_mark_token",
   "Festive Mark Station": "festive_mark_token",
   "Fetch": "fetch_token",
+  "TennisBall": "fetch_token",
   "Focus": "focus_token",
   "Fuzz Bombs Token": "fuzz_bombs_token",
   "Glitch Token": "glitch_token",
