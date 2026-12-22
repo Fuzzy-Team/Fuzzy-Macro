@@ -108,3 +108,99 @@ def test_stream_quality_changes_slowly_and_stays_in_range(monkeypatch, stream_mo
         tunnel._adjust_quality()
         assert 0.5 <= tunnel.resolution <= 0.75
     assert tunnel.resolution == 0.75
+
+
+def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_module):
+    """A second account on the same computer must not open the first account's stream or report."""
+    import socket
+
+    first, second = _bare_tunnel(stream_module), _bare_tunnel(stream_module)
+    for tunnel in (first, second):
+        tunnel.serverThread = tunnel._launch = None
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        ports = (a.getsockname()[1], b.getsockname()[1])
+    monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", ports)
+    assert first.ensureServer() and second.ensureServer()
+    assert (first.port, second.port) == ports
+
+    # creating a stream clears the real URL file, which a running macro may be using
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    third = stream_module.cloudflaredStream()
+    third.streaming, third.cfToken = True, "launch-token"
+    assert not third.ensureServer()  # every port answers, but none is its own
+    assert not third.streaming and third.cfToken is None
+    # start() also marks the launch done and failed immediately without spawning cloudflared when no port can be bound
+    spawned = []
+    monkeypatch.setattr(third, "_run_cloudflared", lambda *args: spawned.append(args))
+    third.cloudflaredPath = "cloudflared"
+    launch = third.start()
+    assert launch.done.is_set() and launch.failed and not third.streaming and third.serverThread is None and spawned == []
+    third.cloudflaredPath = None
+    launch = third.start()
+    assert launch.done.is_set() and launch.failed and not third.streaming and third.serverThread is None
+
+
+def test_screen_key_stays_in_the_link(monkeypatch, stream_module):
+    """A cookie would reach every port on this computer, including another account's."""
+    import re
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", (0,))
+    stream = stream_module.cloudflaredStream()
+    page = stream.index("some-key")
+    stream.streaming = True
+    page += stream.index("some-key")
+    links = re.findall(r"""["'](/(?:video_feed|fps|cooldowns)[^"']*)""", page)
+    assert len(links) > 4 and all("?k=some-key" in link for link in links)
+    assert "%%" not in page
+
+    servers = []
+    real_server = stream_module._StreamServer
+    monkeypatch.setattr(stream_module, "_StreamServer", lambda *a: servers.append(real_server(*a)) or servers[-1])
+    stream._startServerThread()
+    try:
+        base = f"http://127.0.0.1:{servers[0].server_address[1]}"
+        with urllib.request.urlopen(f"{base}/?k={stream.videoKey}", timeout=5) as response:
+            assert response.headers["Set-Cookie"] is None
+        assert urllib.request.urlopen(f"{base}/fps?k={stream.videoKey}", timeout=5).status == 200
+        assert urllib.request.urlopen(f"{base}/report", timeout=5).status == 200
+        for path in ("/", "/fps", "/cooldowns", "/video_feed", "/fps?k=wrong"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(base + path, timeout=5)
+            assert error.value.code == 403
+    finally:
+        servers[0].shutdown()
+        servers[0].server_close()
+
+
+def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
+    """The GUI opening a report while the app starts sharing must not leave a second server running."""
+    import time
+
+    servers = []
+    real_server = stream_module._StreamServer
+
+    def slow_server(*args):
+        time.sleep(0.1)  # long enough for the other caller to get here too
+        servers.append(real_server(*args))
+        return servers[-1]
+
+    monkeypatch.setattr(stream_module, "_StreamServer", slow_server)
+    monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", (0,))
+    tunnel = _bare_tunnel(stream_module)
+    tunnel.serverThread = tunnel._launch = None
+    callers = [threading.Thread(target=tunnel._startServerThread) for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(5)
+    try:
+        assert len(servers) == 1 and tunnel.serverThread.is_alive()
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
