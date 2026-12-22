@@ -771,14 +771,14 @@ const PLANTER_SLOTS = 3;
 // An empty slot keeps the rows of a placed planter, so the card never changes size.
 function planterPlaceholderHTML() {
   return `
-            <div class="planter planter-empty" aria-hidden="true">
+            <div class="planter planter-empty">
                 <div class="planter-img-wrap">
                     <img class="planter-img" src="./assets/icons/plastic_planter.png" alt="">
                 </div>
                 <div class="field-row">
-                    <span>&nbsp;</span>
+                    <span>Empty</span>
                 </div>
-                <span class="time">&nbsp;</span>
+                <span class="time">--h --m</span>
                 <button class="purple-button" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;" disabled>Reset</button>
             </div>
         `;

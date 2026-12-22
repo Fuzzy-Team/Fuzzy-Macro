@@ -2013,8 +2013,14 @@ select:focus {
   opacity: 0.6;
 }
 
+.planter-timers .planter-empty span {
+  color: #adb5bd;
+}
+
 .planter-timers .planter-empty button {
-  visibility: hidden;
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
 }
 
 .planter-timers .planter span.ready {
