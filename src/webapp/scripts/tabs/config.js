@@ -483,7 +483,7 @@ function initializePrioritySearch() {
     });
     const emptyNote = document.getElementById("priority-empty-filter");
     if (emptyNote) {
-      emptyNote.hidden = [...items].some((item) => item.style.display !== "none");
+      emptyNote.hidden = items.length === 0 || searchTerm === "" || [...items].some((item) => item.style.display !== "none");
     }
   });
 }
@@ -564,6 +564,7 @@ let profileStatusTimer = null;
 let pendingDuplicateSource = "";
 let pendingDeleteProfile = "";
 let profileLastFocus = null;
+let profileModalSubmitting = false;
 let loadedProfilesCache = [];
 let loadedCurrentProfile = "";
 
@@ -740,9 +741,6 @@ function setupProfileControls() {
       if (e.key === "Enter") {
         e.preventDefault();
         confirmDuplicateProfile();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        hideDuplicateModal();
       }
     });
   }
@@ -760,9 +758,6 @@ function setupProfileControls() {
       if (e.key === "Enter") {
         e.preventDefault();
         confirmImportProfile();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        hideImportModal();
       }
     });
   }
@@ -773,6 +768,12 @@ function setupProfileControls() {
     dupModal.addEventListener("click", (e) => {
       if (e.target === dupModal) hideDuplicateModal();
     });
+    dupModal.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        hideDuplicateModal();
+      }
+    });
   }
 
   const importModal = document.getElementById("import-profile-modal");
@@ -780,6 +781,12 @@ function setupProfileControls() {
     importModal.dataset.bound = "true";
     importModal.addEventListener("click", (e) => {
       if (e.target === importModal) hideImportModal();
+    });
+    importModal.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        hideImportModal();
+      }
     });
   }
 
@@ -1012,30 +1019,37 @@ function openDeleteModal(profileName) {
   requestAnimationFrame(() => cancelBtn?.focus());
 }
 
-function hideDeleteModal() {
+function hideDeleteModal(restoreFocus = true) {
   const modal = document.getElementById("delete-profile-modal");
   if (modal) modal.style.display = "none";
   pendingDeleteProfile = "";
-  profileLastFocus?.focus?.();
+  if (restoreFocus && profileLastFocus?.isConnected) {
+    profileLastFocus.focus?.();
+  }
   profileLastFocus = null;
 }
 
 async function confirmDeleteProfile() {
   const profileName = pendingDeleteProfile;
-  if (!profileName) return;
+  if (!profileName || profileModalSubmitting) return;
+  profileModalSubmitting = true;
 
   try {
     const [success, message] = await eel.deleteProfile(profileName)();
-    hideDeleteModal();
+    hideDeleteModal(false);
     if (success) {
       showProfileStatus("profile-status-banner", message, "success");
       await loadProfileList();
     } else {
       showProfileStatus("profile-status-banner", message, "error");
     }
+    document.getElementById("new-profile-name")?.focus?.();
   } catch (error) {
-    hideDeleteModal();
+    hideDeleteModal(false);
     showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
+    document.getElementById("new-profile-name")?.focus?.();
+  } finally {
+    profileModalSubmitting = false;
   }
 }
 
@@ -1060,7 +1074,7 @@ function openDuplicateModal(sourceName) {
   });
 }
 
-function hideDuplicateModal() {
+function hideDuplicateModal(restoreFocus = true) {
   const modal = document.getElementById("duplicate-profile-modal");
   const input = document.getElementById("duplicate-new-name");
   const hint = document.getElementById("duplicate-name-hint");
@@ -1072,7 +1086,9 @@ function hideDuplicateModal() {
   if (hint) hint.textContent = "";
   clearProfileModalError("duplicate-modal-error");
   pendingDuplicateSource = "";
-  profileLastFocus?.focus?.();
+  if (restoreFocus && profileLastFocus?.isConnected) {
+    profileLastFocus.focus?.();
+  }
   profileLastFocus = null;
 }
 
@@ -1081,22 +1097,27 @@ async function confirmDuplicateProfile() {
   const newNameInput = document.getElementById("duplicate-new-name");
   const newName = (newNameInput?.value || "").trim();
 
+  if (!sourceName || profileModalSubmitting) return;
   if (!newName) {
     showProfileModalError("duplicate-modal-error", "Enter a name for the duplicated profile.", newNameInput);
     return;
   }
 
+  profileModalSubmitting = true;
   try {
     const [success, message] = await eel.duplicateProfile(sourceName, newName)();
     if (success) {
-      hideDuplicateModal();
+      hideDuplicateModal(false);
       showProfileStatus("profile-status-banner", message, "success");
       await loadProfileList();
+      document.getElementById("new-profile-name")?.focus?.();
     } else {
       showProfileModalError("duplicate-modal-error", message, newNameInput);
     }
   } catch (error) {
     showProfileModalError("duplicate-modal-error", `Error: ${error}`, newNameInput);
+  } finally {
+    profileModalSubmitting = false;
   }
 }
 
@@ -1155,7 +1176,7 @@ function showImportModal(fileName) {
   });
 }
 
-function hideImportModal() {
+function hideImportModal(restoreFocus = true) {
   const modal = document.getElementById("import-profile-modal");
   const profileNameInput = document.getElementById("modal-profile-name");
   const fileInput = document.getElementById("import-profile-file");
@@ -1173,7 +1194,9 @@ function hideImportModal() {
     delete fileInput.dataset.selectedFile;
   }
 
-  profileLastFocus?.focus?.();
+  if (restoreFocus && profileLastFocus?.isConnected) {
+    profileLastFocus.focus?.();
+  }
   profileLastFocus = null;
 }
 
@@ -1181,6 +1204,7 @@ async function confirmImportProfile() {
   const fileInput = document.getElementById("import-profile-file");
   const profileNameInput = document.getElementById("modal-profile-name");
 
+  if (profileModalSubmitting) return;
   if (!fileInput?.files || fileInput.files.length === 0) {
     hideImportModal();
     showProfileStatus("profile-status-banner", "No file selected for import.", "error");
@@ -1194,20 +1218,24 @@ async function confirmImportProfile() {
   }
 
   const file = fileInput.files[0];
+  profileModalSubmitting = true;
 
   try {
     const fileContent = await file.text();
     const [success, message] = await eel.importProfileContent(fileContent, profileName)();
 
     if (success) {
-      hideImportModal();
+      hideImportModal(false);
       showProfileStatus("profile-status-banner", message, "success");
       await loadProfileList();
+      document.getElementById("new-profile-name")?.focus?.();
     } else {
       showProfileModalError("import-modal-error", message, profileNameInput);
     }
   } catch (error) {
     showProfileModalError("import-modal-error", `Error: ${error}`, profileNameInput);
+  } finally {
+    profileModalSubmitting = false;
   }
 }
 

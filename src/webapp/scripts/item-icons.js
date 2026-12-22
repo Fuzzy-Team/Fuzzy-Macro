@@ -177,9 +177,13 @@ const TOKEN_ICONS = {
 
 function itemIcon(icons, key, label) {
   const file = icons[key];
+  const ch = String(label || "").charAt(0);
+  const safeCh = typeof escapeHtml === "function"
+    ? escapeHtml(ch)
+    : ch.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   return file
     ? `<img class="item-icon" src="assets/items/${file}.png" alt="" draggable="false">`
-    : `<span class="item-icon item-icon-letter" aria-hidden="true">${label.charAt(0)}</span>`;
+    : `<span class="item-icon item-icon-letter" aria-hidden="true">${safeCh}</span>`;
 }
 
 function taskIcon(taskId, label) {
