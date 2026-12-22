@@ -96,9 +96,9 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
     monkeypatch.setitem(sys.modules, 'pynput.keyboard', pynput_keyboard)
     system_post = quartz.CGEventPost
 
-    def install():
+    def install(**darwin):
         quartz.CGEventPost = system_post
-        pynput_keyboard._darwin = SimpleNamespace(CGEventPost=system_post)
+        pynput_keyboard._darwin = SimpleNamespace(**darwin)
         _app_manager_function('useSessionEventTap')()
         _app_manager_function('useSessionEventTap')()  # mouse.py and keyboard.py both install it
 
@@ -108,7 +108,7 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
         pynput_keyboard._darwin.CGEventPost(0, 'event')
         return posted
 
-    install()
+    install(CGEventPost=system_post)
     assert taps() == [0, 0]
     session['kCGSSessionOnConsoleKey'] = False  # another account takes the screen mid-run
     assert taps() == [1, 1]
@@ -117,11 +117,13 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
     session = None
     assert taps() == [0, 0]
     allowed = False
-    install()
+    install(CGEventPost=system_post)
+    assert taps() == [1, 1]
+    install()  # pynput 1.7.6 has no CGEventPost of its own
     assert taps() == [1, 1]
 
 
-def test_macos_link_retries_stop_at_the_deadline():
+def test_macos_link_retries_stop_at_the_deadline_or_when_cancelled():
     from types import SimpleNamespace
 
     clock, timeouts = [0], []
@@ -131,11 +133,15 @@ def test_macos_link_retries_stop_at_the_deadline():
         clock[0] += 9.5
         return False
 
-    _app_manager_function(
+    open_deeplink = _app_manager_function(
         'openDeeplink', startRobloxBesideOtherAccount=lambda: True, openWith=open_with,
         time=SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
-    )('roblox://')
-    assert timeouts == [20, 9.5]
+    )
+    open_deeplink('roblox://')
+    assert timeouts == [20, 9.5] and clock[0] == 20
+    timeouts.clear()
+    open_deeplink('roblox://', cancelled=lambda: bool(timeouts))
+    assert timeouts == [20]
 
 
 def test_macos_starts_roblox_directly_only_beside_another_account():
@@ -144,13 +150,18 @@ def test_macos_starts_roblox_directly_only_beside_another_account():
 
     player = '/Applications/Roblox.app/Contents/MacOS/RobloxPlayer'
 
-    def launched(listing):
+    def launched(listing, error=None):
         started = []
+
+        def popen(args, **kwargs):
+            if error:
+                raise error
+            started.append(args)
         start = _app_manager_function(
             'startRobloxBesideOtherAccount',
             os=SimpleNamespace(getuid=lambda: 502, path=os.path),
             subprocess=SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=listing),
-                                       Popen=lambda args, **k: started.append(args),
+                                       Popen=popen,
                                        DEVNULL=-3, SubprocessError=subprocess.SubprocessError),
             NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: SimpleNamespace(
                 URLForApplicationWithBundleIdentifier_=lambda _: SimpleNamespace(path=lambda: '/Applications/Roblox.app'))))
@@ -159,4 +170,5 @@ def test_macos_starts_roblox_directly_only_beside_another_account():
 
     assert launched(f'  501 {player}\n') == [[player]]
     assert launched(f'  501 {player}\n  502 {player}\n') == []
+    assert launched(f'  501 {player}\n', OSError()) == []  # openDeeplink falls back to open
     assert launched('  501 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio\n') == []

@@ -670,7 +670,7 @@ def openInteractiveReport(kind="hourly"):
     if _report_stream is None or not _report_stream.ensureServer():
         return False
     kind = "session" if kind == "session" else "hourly"
-    webbrowser.open(f"http://localhost:{_report_stream.port}/report#{kind}", new=2)
+    webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report#{kind}", new=2)
     return True
 
 

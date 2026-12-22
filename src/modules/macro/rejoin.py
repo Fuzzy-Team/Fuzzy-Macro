@@ -435,7 +435,8 @@ class RejoinMixin:
             if is_stopped():
                 return self._finish_rejoin(False)
             clientAlreadyOpen = appManager.isAppOpen("roblox")
-            appManager.openDeeplink(deeplink)
+            appManager.openDeeplink(deeplink, cancelled=lambda: is_stopped() or (
+                joinPS and self.skipServer is not None and self.skipServer.value == 1))
             sprinklerImg = self.adjustImage("./images/menu", "sprinkler")
             loadStartTime = time.time()
             # A deeplink is asynchronous, so ignore the old join-error dialog

@@ -59,8 +59,8 @@ def useSessionEventTap():
     pyautogui, pynput and the macro's own events all post through CGEventPost, so pick the tap there. The
     account is checked for every event because it can move to the background while the macro runs."""
     import Quartz
-    from pynput.keyboard import _darwin  # binds the function when imported, so it needs its own switch
-    if _darwin.CGEventPost is Quartz.CGEventPost and hasattr(Quartz.CGEventPost, "hidAllowed"):
+    from pynput.keyboard import _darwin  # newer versions bind the function when imported, so it needs its own switch
+    if getattr(_darwin, "CGEventPost", Quartz.CGEventPost) is Quartz.CGEventPost and hasattr(Quartz.CGEventPost, "hidAllowed"):
         return  # mouse.py and keyboard.py both call this
     preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
     systemPost = Quartz.CGEventPost
@@ -132,8 +132,11 @@ def startRobloxBesideOtherAccount():
     if app is None:
         return False
     #its own session, so closing Terminal doesn't close Roblox
-    subprocess.Popen([os.path.join(app.path(), "Contents/MacOS/RobloxPlayer")], start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.Popen([os.path.join(app.path(), "Contents/MacOS/RobloxPlayer")], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
     return True
 
 def openAppMac(app="Roblox"):
@@ -161,16 +164,17 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
-def openDeeplink(link):
+def openDeeplink(link, cancelled=lambda: False):
+    """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
     if not startRobloxBesideOtherAccount():
         openWith(link)
         return
     #open keeps failing until the new Roblox has registered with macOS
     deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and not cancelled():
         if openWith(link, timeout=deadline - time.monotonic()):
             return
-        time.sleep(1)
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
 
 def closeApp(app):
     runningApps = [
@@ -382,7 +386,7 @@ def openAppWin(app="Roblox"):
         return False
     return user32.GetForegroundWindow() == hwnd
 
-def openDeeplinkWin(link):
+def openDeeplinkWin(link, cancelled=None):
     os.startfile(link)
 
 def closeAppWin(app):

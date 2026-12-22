@@ -105,8 +105,9 @@ def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_mo
     assert first.ensureServer() and second.ensureServer()
     assert (first.port, second.port) == ports
 
+    # creating a stream clears the real URL file, which a running macro may be using
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
     third = stream_module.cloudflaredStream()
     third.streaming, third.cfToken = True, "launch-token"
-    monkeypatch.setattr(third, "_clearStreamURLFile", lambda: None)
     assert not third.ensureServer()  # every port answers, but none is its own
     assert not third.streaming and third.cfToken is None
