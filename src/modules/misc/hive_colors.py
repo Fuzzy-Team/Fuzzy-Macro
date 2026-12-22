@@ -148,7 +148,7 @@ HIVE_PRESETS = {
     "red": (
         "Token Link", "Unactivated Target", "Target Practice Token",
         "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste",
-        "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel", "Triangulate Token", "Mark Surge Token", "Rage Token",
+        "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel", "Focus", "Triangulate Token", "Mark Surge Token", "Rage Token",
         "Bomb", "Festive Gift Token", *_MARKS, "Red Boost",
     ),
     "blue": (
