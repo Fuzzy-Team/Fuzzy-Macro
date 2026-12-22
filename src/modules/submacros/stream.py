@@ -15,13 +15,9 @@ import sys
 import hmac
 import secrets
 from collections import deque
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
-
-
-VIDEO_COOKIE = "fzk"
 
 
 class _TunnelLaunch:
@@ -49,6 +45,11 @@ class _TunnelLaunch:
         self.superseded = False
 
 
+class _StreamServer(ThreadingHTTPServer):
+    # Lets a restart take its port back at once. On Windows it would also let two servers share a port.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class cloudflaredStream:
     def __init__(self):
         # The server and tunnel are up. videoEnabled says whether the screen is also
@@ -61,8 +62,9 @@ class cloudflaredStream:
         self.publicURL = None
         # Set when the last stream_url.txt write failed, so a later enable retries it.
         self.url_file_dirty = False
-        # The screen stream needs this key (in its link, then a cookie); the report
-        # does not, so a report link cannot open the video. It changes whenever the
+        # The screen stream needs this key in every link; the report does not, so
+        # a report link cannot open the video. It is not a cookie, because browsers send
+        # those to every port on this computer. It changes whenever the
         # tunnel is retired or the video is stopped.
         self.videoKey = secrets.token_urlsafe(16)
         self.cfProc = None
@@ -208,7 +210,7 @@ class cloudflaredStream:
                             if (errorCount > 3) {
                                 console.log("Stream error detected, reconnecting...");
                                 setTimeout(() => {
-                                    img.src = "/video_feed?t=" + new Date().getTime();
+                                    img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                                     errorCount = 0;
                                 }, 1000);
                             }
@@ -216,7 +218,7 @@ class cloudflaredStream:
                         
                         // Check stream health periodically
                         setInterval(() => {
-                            fetch('/fps')
+                            fetch('/fps?k=%%KEY%%')
                                 .then(response => response.json())
                                 .then(data => {
                                     fpsCounter.textContent = data.fps.toFixed(1);
@@ -256,7 +258,7 @@ class cloudflaredStream:
                     }
 
                     function loadCooldowns() {
-                        fetch('/cooldowns')
+                        fetch('/cooldowns?k=%%KEY%%')
                             .then(response => response.json())
                             .then(data => {
                                 const now = Date.now();
@@ -274,7 +276,7 @@ class cloudflaredStream:
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
                             if (img) {
-                                img.src = "/video_feed?t=" + new Date().getTime();
+                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                             }
                         });
                     }
@@ -291,7 +293,7 @@ class cloudflaredStream:
         </body>
         </html>
         """
-        self.HTML_STREAMING = """<img src="/video_feed" alt="Live Stream">
+        self.HTML_STREAMING = """<img src="/video_feed?k=%%KEY%%" alt="Live Stream">
                     <div class="stats">FPS: <span id="fps-counter">0.0</span></div>"""
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
@@ -325,10 +327,11 @@ class cloudflaredStream:
     def videoActive(self):
         return self.streaming and self.videoEnabled
 
-    def index(self):
+    def index(self, videoKey):
         return (self.HTML_PAGE
                 .replace("%%VIDEO%%", self.HTML_STREAMING if self.videoActive else self.HTML_STOPPED)
-                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else ""))
+                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else "")
+                .replace("%%KEY%%", videoKey))
 
     def cooldowns(self):
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
@@ -566,46 +569,58 @@ class cloudflaredStream:
                 print(f"Frame processing error: {e}")
                 time.sleep(0.1)
 
-    def _run_server(self):
+    # Another macOS account or instance can already be serving its own stream, so take the first free port.
+    PORTS = range(8081, 8091)
+    port = PORTS[0]
+
+    # The GUI and the app can both start the server; without this each could take a port.
+    _serverLock = threading.Lock()
+
+    def _startServerThread(self):
+        """Take a port and serve on it unless already serving; serverThread is None afterwards if every port is in use."""
+        with self._serverLock:
+            if self.serverThread and self.serverThread.is_alive():
+                return
+            server = None
+            for port in self.PORTS:
+                try:
+                    server = _StreamServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+                except OSError:
+                    continue
+                self.port = port
+                break
+            thread = self.serverThread = threading.Thread(target=self._run_server, args=(server,), daemon=True)
+            thread.start()
+            if server is None:
+                thread.join()  # let it cancel this start before a tunnel can open to another instance's port
+
+    def _run_server(self, server):
         stream = self
 
         class Handler(BaseHTTPRequestHandler):
-            def _send(self, status, contentType, body=b"", cookie=False):
+            def _send(self, status, contentType, body=b""):
                 self.send_response(status)
                 self.send_header("Content-Type", contentType)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
-                if cookie:
-                    self.send_header("Set-Cookie", f"{VIDEO_COOKIE}={self.videoKey}; Path=/; HttpOnly; SameSite=Lax")
                 self.end_headers()
                 self.wfile.write(body)
 
             def _holdsKey(self):
-                """Returns (holds the screen-stream key, it came in the link)."""
+                """Whether the link has the screen-stream key."""
                 self.videoKey = stream.videoKey
-                key = self.videoKey.encode()
                 inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
-                if hmac.compare_digest(inLink.encode(), key):
-                    return True, True
-                cookies = SimpleCookie()
-                try:
-                    cookies.load(self.headers.get("Cookie", ""))
-                except CookieError:
-                    return False, False
-                morsel = cookies.get(VIDEO_COOKIE)
-                return bool(morsel) and hmac.compare_digest(morsel.value.encode(), key), False
+                return hmac.compare_digest(inLink.encode(), self.videoKey.encode())
 
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                setCookie = False
                 if path != "/report" and not path.startswith("/report/"):
                     # Everything outside the report is the screen stream.
-                    allowed, setCookie = self._holdsKey()
-                    if not allowed:
+                    if not self._holdsKey():
                         self._send(403, "text/plain", b"Forbidden")
                         return
                 if path == "/":
-                    self._send(200, "text/html; charset=utf-8", stream.index().encode("utf-8"), cookie=setCookie)
+                    self._send(200, "text/html; charset=utf-8", stream.index(self.videoKey).encode("utf-8"))
                 elif path == "/fps":
                     self._send(200, "application/json", json.dumps({"fps": stream.current_fps}).encode())
                 elif path == "/cooldowns":
@@ -661,9 +676,12 @@ class cloudflaredStream:
                 pass
 
         try:
-            ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+            if server is None:
+                raise OSError(f"ports {self.PORTS[0]} to {self.PORTS[-1]} are in use")
+            server.RequestHandlerClass = Handler
+            server.serve_forever()
         except OSError as error:
-            # A server that cannot bind (another instance or app already owns 8081)
+            # A server that cannot bind (another instance or app already owns the port)
             # must not leave the stream advertised as running. The tunnel would
             # publish a URL with nothing behind it, and every later start would
             # short-circuit on the stale streaming flag instead of retrying.
@@ -849,7 +867,7 @@ class cloudflaredStream:
         print("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
             [self.cloudflaredPath, "tunnel", "--config", configPath,
-             "--url", "http://127.0.0.1:8081"],
+             "--url", f"http://127.0.0.1:{self.port}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1084,10 +1102,12 @@ class cloudflaredStream:
             self._launch = launch
         self._terminateProc(oldProc)
 
-        if not self.serverThread or not self.serverThread.is_alive():
-            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-            self.serverThread.start()
-            print(f"Stream started on http://localhost:8081/?k={self.videoKey} (Target: {self.target_fps} FPS)")
+        self._startServerThread()
+        if not self.serverThread:
+            launch.failed = True
+            launch.done.set()
+            return launch
+        print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:
@@ -1115,13 +1135,13 @@ class cloudflaredStream:
 
     def ensureServer(self):
         """Serve the report on this computer only; returns whether the server is answering."""
-        if not self.serverThread or not self.serverThread.is_alive():
-            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-            self.serverThread.start()
+        self._startServerThread()
+        if not self.serverThread:
+            return False  # anything answering on the port belongs to another instance
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             try:
-                with socket.create_connection(("127.0.0.1", 8081), timeout=0.5):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
                     return True
             except OSError:
                 time.sleep(0.1)

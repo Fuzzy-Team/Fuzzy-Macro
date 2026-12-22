@@ -899,7 +899,7 @@ $("#home-placeholder")
   .on("click", ".open-report-btn", async (event) => {
     const opened = await eel.openInteractiveReport(event.currentTarget.dataset.kind)();
     if (!opened) {
-      alert("The report could not be opened. Another program may be using port 8081.");
+      alert("The report could not be opened. Other programs may be using ports 8081 to 8090.");
     }
   })
   .on("click", "#clear-logs-btn", async (event) => {
