@@ -983,13 +983,14 @@ def resetGatherEntry(index, field, settings):
     loadCurrentProfile()
     _getMacroProfileStore().save_gather_entry(profileName, index, field, normalizeFieldSettings(field, settings))
 
-def updateGatherEntrySetting(index, field, setting_key, setting_value):
-    """Update one setting on a gather-list entry under lock, preserving concurrent edits."""
+def updateGatherEntrySetting(index, field, setting_key, setting_value, extend=False):
+    """Update one setting on a gather-list entry under lock, preserving concurrent edits.
+    extend=True creates the entry's turned-off sunflower placeholder slots in the same save."""
     loadCurrentProfile()
     def apply_setting(existing):
         updated = {**existing, setting_key: setting_value}
         return _applyFieldPatternPresets(existing, normalizeFieldSettings(field, updated))
-    _getMacroProfileStore().update_gather_entry(profileName, index, field, apply_setting)
+    _getMacroProfileStore().update_gather_entry(profileName, index, field, apply_setting, extend=extend)
 
 def setGatherEntryField(index, field, current=None, allow_extend=False):
     """Point a gather-list entry at another field. It starts from that field's settings.

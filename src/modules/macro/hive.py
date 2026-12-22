@@ -371,6 +371,10 @@ class HiveMixin:
             self.converting = False
             if not timedOut:
                 self.lastConvertTime = time.time()
+            # reset() clears this, and one can run during the conversion (Glitter ran out and sent the
+            # player back to the hive). The bag is converted now, so the next gather must not wait for
+            # the bees again.
+            self.alreadyConverted = True
             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
             return True
         finally:

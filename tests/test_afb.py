@@ -72,3 +72,42 @@ def test_missing_glitter_when_stopped_does_not_reset(monkeypatch):
     host.logger.webhook.side_effect = stop_on_webhook
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
     host.reset.assert_not_called()
+
+
+def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):
+    """Glitter running out during convert() sends the player back with reset(convert=False), which cleared
+    alreadyConverted; the next gather then waited for the bees again although the bag had just been converted."""
+    import time as real_time
+    from types import SimpleNamespace
+
+    from modules.macro.hive import HiveMixin
+
+    monkeypatch.setattr("modules.macro.hive.time", SimpleNamespace(time=real_time.time, sleep=lambda _seconds: None))
+
+    class Host(HiveMixin):
+        pass
+
+    host = Host()
+    host.setdat = {"convert_balloon": "never", "convert_wait": 0, "Auto_Field_Boost": False, "inactive_honey_reset": False}
+    host.keyboard = mock.Mock()
+    host.logger = mock.Mock()
+    host.hourlyReport = mock.Mock()
+    host.enableNightDetection = False
+    host.isBesideEImage = lambda name, screen=None: True
+    host.isBesideE = lambda *args, **kwargs: True
+    host.set_task_status = lambda *args, **kwargs: None
+    host.clear_task_status = lambda: None
+    host.liveGatherReportEnabled = lambda: False
+    host.useQuestItems = lambda *args: None
+    host.convertSecsToMinsAndSecs = lambda seconds: "0:00"
+    host.checkPauseAndWait = lambda: False
+    host.getTextBesideE = lambda: "pollen"  # the first check after starting sees the conversion finished
+
+    def get_honey():
+        host.alreadyConverted = False  # what reset(convert=False) did to the conversion AFB interrupted
+        return 0
+
+    host.getHoney = get_honey
+
+    assert host.convert() is True
+    assert host.alreadyConverted is True

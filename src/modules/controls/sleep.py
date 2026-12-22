@@ -1,4 +1,5 @@
 #custom sleep function with pause support
+import contextlib
 import faulthandler
 import os
 import re
@@ -31,6 +32,27 @@ class InterruptRequested(Exception):
     def __init__(self, action):
         self.action = action
         super().__init__(f"Interrupt requested: {action}")
+
+
+@contextlib.contextmanager
+def interrupt_slot_lock(lock, wait=0.5):
+    """Hold the lock shared by whoever writes the interrupt action (the Discord bot) and the task
+    runner when it clears a finished Skip, so a Reset written between that read and clear is kept.
+    Without a lock the body runs as before. A lock whose holder died inside those few lines (its
+    process crashed) is not waited on forever: after `wait` seconds the body runs unlocked."""
+    if lock is None:
+        yield
+        return
+    deadline = time.monotonic() + wait
+    while not lock.acquire(False):
+        if time.monotonic() >= deadline:
+            yield
+            return
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        lock.release()
 
 def set_run_state(run):
     """Set the shared run state for pause checking"""

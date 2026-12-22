@@ -1,3 +1,4 @@
+from threading import Lock, Thread
 from types import SimpleNamespace
 from unittest import mock
 
@@ -5,6 +6,7 @@ import modules.macro_loop as macro_loop
 from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_NONE,
+    INTERRUPT_RESET,
     INTERRUPT_SKIP,
     InterruptRequested,
 )
@@ -14,12 +16,12 @@ class _StopAfterPasses(Exception):
     pass
 
 
-def _make_stub_macro(monkeypatch, settings, task_hooks):
+def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
     """Run _run_macro's real task dispatcher against stubbed macro methods."""
     clock = [1000.0]
     calls = []
     webhooks = []
-    skip_task = SimpleNamespace(value=INTERRUPT_NONE)
+    skip_task = skip_task or SimpleNamespace(value=INTERRUPT_NONE)
     run = SimpleNamespace(value=2)
     status = SimpleNamespace(value="idle")
     update_gui = SimpleNamespace(value=0)
@@ -69,6 +71,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks):
             calls.append(("reset", convert))
             if "reset" in task_hooks:
                 return task_hooks["reset"](self, skip_task, clock, calls)
+            return None
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -87,6 +90,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks):
             calls.append(("stingerHunt",))
             if "stingerHunt" in task_hooks:
                 return task_hooks["stingerHunt"](self, skip_task, clock, calls)
+            return None
 
         def killMob(self, mob, field):
             calls.append(("killMob", mob, field))
@@ -165,7 +169,7 @@ def _booster_settings(stinger_hunt=False):
     }
 
 
-def _run_one_boost_pass(monkeypatch, settings, hooks):
+def _run_one_boost_pass(monkeypatch, settings, hooks, skip_task=None, skip_lock=None):
     passes = [0]
 
     def on_pass():
@@ -174,11 +178,11 @@ def _run_one_boost_pass(monkeypatch, settings, hooks):
             raise _StopAfterPasses()
 
     hooks = {**hooks, "on_pass": on_pass}
-    run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(monkeypatch, settings, hooks)
+    run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(monkeypatch, settings, hooks, skip_task)
     try:
-        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, skipLock=skip_lock)
     except _StopAfterPasses:
-        pass
+        pass  # the stub raised it to stop the loop once the passes under test have run
     return calls, skip_task, webhooks
 
 
@@ -276,7 +280,7 @@ def test_skip_arriving_between_tasks_does_not_end_boosted_gather(monkeypatch):
     try:
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
     except _StopAfterPasses:
-        pass
+        pass  # the stub raised it to stop the loop once the passes under test have run
     assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
     assert skip_task.value == INTERRUPT_NONE
 
@@ -298,6 +302,121 @@ def test_late_non_skip_interrupt_in_priority_tail_is_preserved(monkeypatch):
     )
     assert skip_task.value == INTERRUPT_COLLECT_PLANTER
     assert ("gather", "pine tree") in calls
+
+
+class _WriterWaitsForRelease:
+    """Stands in for the shared lock while the cleanup holds it: a writer that arrives then runs when
+    it is released, as the Discord writer's blocking acquire does with the real lock."""
+
+    def __init__(self):
+        self.pending = []
+
+    def acquire(self, blocking=True):
+        return True
+
+    def release(self):
+        writes, self.pending = self.pending, []
+        for write in writes:
+            write()
+
+
+class _ResetLandsAfterTheSkipRead:
+    """A skipTask whose Discord writer sends a Reset right after the cleanup reads a finished Skip.
+    With the shared lock the write waits for its release; without one it lands between the read and the clear."""
+
+    def __init__(self, lock):
+        self._value = INTERRUPT_NONE
+        self._lock = lock
+        self._armed = False
+
+    @property
+    def value(self):
+        read = self._value
+        if self._armed:
+            self._armed = False
+            if self._lock is None:
+                self._value = INTERRUPT_RESET
+            else:
+                self._lock.pending.append(lambda: setattr(self, "_value", INTERRUPT_RESET))
+        return read
+
+    @value.setter
+    def value(self, action):
+        self._armed = action == INTERRUPT_SKIP
+        self._value = action
+
+
+def _late_skip_in_gather(self, _field, skip_task, clock, _calls):
+    clock[0] += 500.0
+    self.night = False
+    skip_task.value = INTERRUPT_SKIP  # /skip arrives after the task's last checkpoint
+    return True
+
+
+def test_late_skip_clear_under_the_shared_lock_keeps_a_reset_written_in_between(monkeypatch):
+    skip_task = _ResetLandsAfterTheSkipRead(_WriterWaitsForRelease())
+    _calls, skip_task, webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": _late_skip_in_gather},
+        skip_task=skip_task, skip_lock=skip_task._lock,
+    )
+    assert any(title == "Task Skipped" and "Ignored late skip" in desc for title, desc in webhooks)
+    # The Reset that arrived during the cleanup was handled instead of being erased by it.
+    assert any(title == "Task Reset" for title, _desc in webhooks)
+
+
+def test_without_the_shared_lock_the_reset_written_in_between_is_lost(monkeypatch):
+    """The race the lock closes: the cleanup's clear erases a Reset written right after its read."""
+    skip_task = _ResetLandsAfterTheSkipRead(None)
+    _calls, skip_task, webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_a: "pine tree", "gather": _late_skip_in_gather},
+        skip_task=skip_task,
+    )
+    assert any(title == "Task Skipped" and "Ignored late skip" in desc for title, desc in webhooks)
+    assert not any(title == "Task Reset" for title, _desc in webhooks)
+
+
+def test_interrupt_slot_lock_works_with_real_locks_and_never_waits_forever(monkeypatch):
+    """The cleanup's lock must hold back a writer with a plain lock and with a multiprocessing manager
+    lock (what app.py passes), run as before without one, and not hang on a lock held elsewhere."""
+    import time as real_time
+    from multiprocessing import Manager
+
+    from modules.controls.sleep import interrupt_slot_lock
+
+    with interrupt_slot_lock(None):
+        pass  # no lock: the body simply runs
+
+    # The manager's socket is created by its own process under TMPDIR, which can be too long for a socket path.
+    monkeypatch.setenv("TMPDIR", "/tmp")
+    manager = Manager()
+    for lock in (Lock(), manager.Lock()):
+        with interrupt_slot_lock(lock):
+            assert lock.acquire(False) is False  # held for the body
+        assert lock.acquire(False) is True       # and released afterwards
+        lock.release()
+        # A writer that holds the lock for a moment is waited for, not skipped.
+        def hold():
+            with lock:
+                real_time.sleep(0.15)
+        holder = Thread(target=hold)
+        holder.start()
+        try:
+            real_time.sleep(0.05)
+            started = real_time.monotonic()
+            with interrupt_slot_lock(lock, wait=5):
+                pass
+            assert real_time.monotonic() - started >= 0.08
+        finally:
+            holder.join(5)
+    # A lock whose holder never releases (its process died inside the cleanup) is not waited on forever.
+    stuck = Lock()
+    stuck.acquire()
+    started = real_time.monotonic()
+    with interrupt_slot_lock(stuck, wait=0.05):
+        pass
+    assert real_time.monotonic() - started < 2
+    stuck.release()
+    manager.shutdown()
 
 
 def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypatch):
@@ -332,7 +451,7 @@ def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypat
     try:
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
     except _StopAfterPasses:
-        pass
+        pass  # the stub raised it to stop the loop once the passes under test have run
     # Pass 1 listed kill_rhino_beetle twice, but skipping the first call prevents a second attempt in pass 1.
     assert [a for a in mob_attempts if a[0] == 1] == [(1, "rhino_beetle", "clover")]
     # Pass 2 clears skippedCalls, so the mob is retried.

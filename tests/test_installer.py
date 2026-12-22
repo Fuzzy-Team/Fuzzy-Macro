@@ -1,0 +1,106 @@
+"""The launcher refuses a virtual environment that is missing files; the installer must repair it."""
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+INSTALLER = ROOT / "install_dependencies.command"
+LAUNCHER = ROOT / "run_macro.command"
+bash_only = pytest.mark.skipif(sys.platform != "darwin", reason="the launcher and installer are macOS shell scripts")
+
+
+def _bash(script, cwd, check=True):
+    return subprocess.run(["/bin/bash", "-c", script], cwd=cwd, text=True, capture_output=True, check=check)
+
+
+def _between(text, start, end):
+    return text[text.index(start):text.index(end, text.index(start))]
+
+
+@bash_only
+def test_shell_scripts_parse():
+    for script in (INSTALLER, LAUNCHER):
+        _bash(f'/bin/bash -n "{script}"', cwd=ROOT)
+
+
+@bash_only
+def test_installer_repairs_an_environment_the_launcher_refuses(tmp_path):
+    """"Virtual environment already exists" skipped a folder with an empty activate, which the launcher
+    rejects (exit 78), so every launch offered the installer again and it never fixed anything."""
+    env = tmp_path / "fuzzy-macro-env"
+    fake_python = tmp_path / "fake-python"
+    log = tmp_path / "calls.log"
+    fake_python.write_text(f'#!/bin/bash\necho "$@" >> "{log}"\nif [ "$1" = "-c" ]; then echo 3.9; fi\n')
+    fake_python.chmod(0o755)
+    (env / "bin").mkdir(parents=True)
+    (env / "pyvenv.cfg").write_text("home = /fake\n")
+    (env / "bin" / "activate").write_text("")
+    for name in ("python", "pip"):
+        (env / "bin" / name).symlink_to(fake_python)
+
+    installer = _between(INSTALLER.read_text(encoding="utf-8"), "venv_complete() {", "activate_virtual_env() {") + _between(
+        INSTALLER.read_text(encoding="utf-8"), "venv_ver=$(", "#Check if python ver is installed"
+    )
+    launcher = _between(LAUNCHER.read_text(encoding="utf-8"), "run_with_venv() (", "\noffer_installer() {")
+    prelude = f'VENV_PATH="{env}"\nPYTHON_CMD="{fake_python}"\n'
+
+    # The launcher refuses the incomplete environment...
+    refused = _bash(prelude + launcher + '\nrun_with_venv; echo "rc=$?"', cwd=tmp_path, check=False)
+    assert "incomplete" in refused.stderr and refused.stdout.strip().endswith("rc=78")
+
+    # ...and the installer no longer treats it as ready: it runs venv on the folder in place.
+    ready = _bash(prelude + installer + '\n[ -n "$venv_ready" ] && echo ready || echo "not ready"', cwd=tmp_path)
+    assert "not ready" in ready.stdout
+    assert log.read_text().startswith("-c ") and "-m venv" not in log.read_text()  # only the version probe so far
+    created = _bash(prelude + installer + "\ncreate_virtual_env", cwd=tmp_path)
+    assert "Repairing incomplete virtual environment" in created.stdout
+    assert f"-m venv {env}" in log.read_text()
+
+    # A complete environment is left alone, a missing one is created.
+    (env / "bin" / "activate").write_text("# activate\n")
+    ready = _bash(prelude + installer + '\n[ -n "$venv_ready" ] && echo ready || echo "not ready"', cwd=tmp_path)
+    assert "ready" in ready.stdout and "not ready" not in ready.stdout
+    log.write_text("")
+    kept = _bash(prelude + installer + "\ncreate_virtual_env", cwd=tmp_path)
+    assert "already exists" in kept.stdout and "-m venv" not in log.read_text()
+    made = _bash(prelude + installer + f'\nVENV_PATH="{tmp_path / "fresh-env"}"\n' + "create_virtual_env", cwd=tmp_path)
+    assert "Creating virtual environment" in made.stdout and "-m venv" in log.read_text()
+
+
+@bash_only
+def test_running_venv_on_a_broken_environment_restores_activate_and_keeps_libraries(tmp_path):
+    """The repair itself: `python -m venv` on the existing folder rewrites activate and keeps site-packages."""
+    env = tmp_path / "env"
+    created = subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], capture_output=True, text=True)
+    assert created.returncode == 0, created.stderr
+    marker = env / "lib"
+    site_packages = next(marker.glob("python*/site-packages"))
+    (site_packages / "kept_library.py").write_text("")
+    activate = env / "bin" / "activate"
+    activate.write_text("")
+    (env / "bin" / "pip").write_text("#!/bin/bash\n")
+    (env / "bin" / "pip").chmod(0o755)
+
+    installer = _between(INSTALLER.read_text(encoding="utf-8"), "venv_complete() {", "activate_virtual_env() {")
+    # The real venv module, without the pip bootstrap, so the test stays quick and offline.
+    venv_python = tmp_path / "venv-python"
+    venv_python.write_text(f'#!/bin/bash\nexec "{sys.executable}" -m venv --without-pip "${{@: -1}}"\n')
+    venv_python.chmod(0o755)
+    repaired = _bash(
+        f'VENV_PATH="{env}"\nPYTHON_CMD="{venv_python}"\n' + installer + "\ncreate_virtual_env && venv_complete",
+        cwd=tmp_path,
+    )
+    assert "Repairing incomplete virtual environment" in repaired.stdout
+    assert activate.stat().st_size > 0
+    assert (site_packages / "kept_library.py").exists()
+
+    # The launcher accepts the repaired environment.
+    (tmp_path / "main.py").write_text("print('macro started')\n")
+    launcher = _between(LAUNCHER.read_text(encoding="utf-8"), "run_with_venv() (", "\noffer_installer() {")
+    launched = _bash(
+        f'VENV_PATH="{env}"\n' + launcher + '\nrun_with_venv; echo "rc=$?"', cwd=tmp_path, check=False
+    )
+    assert "macro started" in launched.stdout and launched.stdout.strip().endswith("rc=0")
+    assert "incomplete" not in launched.stderr

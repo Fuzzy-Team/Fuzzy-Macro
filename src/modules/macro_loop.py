@@ -19,6 +19,7 @@ from modules.controls.sleep import (
     INTERRUPT_AFB_REROLL,
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_STICKER_SPROUT,
+    interrupt_slot_lock,
     INTERRUPT_FIND_ITEM,
     HANG_FILE,
     arm_interrupts,
@@ -196,10 +197,10 @@ def idle_wait(seconds, run_state=None, sleep_fn=time.sleep):
         sleep_fn(min(0.05, remaining))
     
 #controller for the macro
-def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, skipLock=None):
     from modules.screen.virtual_display import DisplayError
     try:
-        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
+        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, skipLock)
     except DisplayError as error:
         run.value = 0
         from modules.controls.keyboard import keyboard
@@ -222,12 +223,23 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
 
 
-def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, skipLock=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     if skipTask is not None:
         skipTask.value = INTERRUPT_NONE
+
+    def clear_skip_if_pending():
+        """Clear a Skip only while it is still the pending action, under the lock the Discord interrupt
+        writers hold, so a Reset written in between stays for the next task. Returns whether it cleared one."""
+        if skipTask is None:
+            return False
+        with interrupt_slot_lock(skipLock):
+            if int(skipTask.value) == INTERRUPT_SKIP:
+                skipTask.value = INTERRUPT_NONE
+                return True
+        return False
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
     import modules.macro as macroModule
@@ -496,7 +508,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         pending_action = int(skipTask.value)
         if pending_action == INTERRUPT_SKIP:
             # A Skip that arrived while no task was armed does not belong to this task.
-            skipTask.value = INTERRUPT_NONE
+            clear_skip_if_pending()
             macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
         elif pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
@@ -612,10 +624,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             late_skip = False
             if armed:
                 disarm_interrupts()
-                if int(skipTask.value) == INTERRUPT_SKIP:
-                    # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
-                    skipTask.value = INTERRUPT_NONE
-                    late_skip = True
+                # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
+                late_skip = clear_skip_if_pending()
             if questWatchContext:
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)

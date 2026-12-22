@@ -333,6 +333,7 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
     import ast
     import os
+    from pathlib import Path
     from typing import Optional, Tuple
 
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])
@@ -340,7 +341,7 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     cached = {"fields": ["rose", "clover", "pine tree"], "fields_enabled": [True, True, True]}
 
     bot_path = os.path.join(os.path.dirname(__file__), "..", "src", "modules", "discord_bot", "discordBot.py")
-    tree = ast.parse(open(bot_path, encoding="utf-8").read())
+    tree = ast.parse(Path(bot_path).read_text(encoding="utf-8"))
     fn_node = next(
         (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting"),
         None,
@@ -370,6 +371,71 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+
+def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
+    """The sunflower placeholder was saved before the setting update was refused for an unreadable
+    fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
+    import ast
+    import os
+    from pathlib import Path
+    from typing import Optional, Tuple
+
+    from modules.discord_bot import discordBot
+    from modules.misc.macro_profile import MacroProfileError
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+
+    # extend=True never turns an existing slot into a placeholder.
+    with pytest.raises(MacroProfileError, match="no longer sunflower"):
+        settingsManager.updateGatherEntrySetting(0, "sunflower", "shift_lock", True, extend=True)
+
+    store = settingsManager._getMacroProfileStore()
+    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
+    with open(fields_path, "w", encoding="utf-8") as fh:
+        fh.write("{not valid json")
+
+    with pytest.raises(MacroProfileError, match="Cannot save"):
+        settingsManager.updateGatherEntrySetting(2, "sunflower", "shift_lock", True, extend=True)
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+    # The Discord helper reports the refusal and leaves the list untouched as well.
+    bot_path = Path(discordBot.__file__)
+    fn_node = next(n for n in ast.walk(ast.parse(bot_path.read_text(encoding="utf-8")))
+                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
+    ns = {
+        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
+        "get_cached_settings": lambda: {"fields": ["rose"], "fields_enabled": [True]},
+        "_get_field_slots": lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]),
+        "clear_settings_cache": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(bot_path), "exec"), ns)
+    ok, message = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    assert not ok and "Cannot save" in message
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+
+def test_field_picker_noop_checks_the_slot_as_saved_now(profile):
+    """A picker that opened on Rose reported "already Rose" after desktop had changed the slot to Clover."""
+    from modules.discord_bot.discordBot import _field_picker_is_noop
+
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    assert _field_picker_is_noop(0, True, "rose", "rose")         # a genuinely unchanged slot
+    assert not _field_picker_is_noop(0, True, "clover", "rose")   # another field is a change
+    # An unsaved slot is shown as its placeholder; choosing that again saves nothing.
+    assert _field_picker_is_noop(2, False, "sunflower", "sunflower")
+
+    settingsManager.setGatherEntryField(0, "clover")
+    assert not _field_picker_is_noop(0, True, "rose", "rose")     # stale picker: the slot is no longer Rose
+    assert _field_picker_is_noop(0, True, "clover", "clover")
+
+    settingsManager.setGatherEntryField(2, "clover", allow_extend=True)
+    assert not _field_picker_is_noop(2, False, "sunflower", "sunflower")
+
+    settingsManager.saveProfileSetting("fields", ["clover"])
+    assert not _field_picker_is_noop(2, True, "sunflower", "sunflower")  # the slot was removed
 
 
 def test_update_gather_entry_refuses_corrupt_fields_file(profile):

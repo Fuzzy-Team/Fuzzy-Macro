@@ -522,15 +522,26 @@ class MacroProfileStore:
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
                              changed=("fields_settings",))
 
-    def update_gather_entry(self, profile, index, field, updater):
-        """Read, transform, and save one gather-list entry under lock so concurrent edits are kept."""
+    def update_gather_entry(self, profile, index, field, updater, extend=False):
+        """Read, transform, and save one gather-list entry under lock so concurrent edits are kept.
+        extend=True adds the turned-off sunflower placeholder slots up to index in the same save, so a
+        failure refuses both and leaves nothing half-written."""
         if not isinstance(index, int) or isinstance(index, bool) or index < 0:
             raise MacroProfileValidationError("fields", "invalid gather slot index")
         with self._lock, self._file_lock(profile):
             profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
             fields = profile_data.get("fields", [])
-            if not 0 <= index < len(fields) or fields[index] != field:
+            changed = ["fields_settings"]
+            if extend and index >= len(fields) and field == "sunflower":
+                size = index + 1
+                enabled = list(profile_data.get("fields_enabled") or [])
+                profile_data["fields"] = fields = list(fields) + ["sunflower"] * (size - len(fields))
+                if len(enabled) < size:
+                    profile_data["fields_enabled"] = enabled + [False] * (size - len(enabled))
+                    changed.append("fields_enabled")
+                changed.insert(0, "fields")
+            if index >= len(fields) or fields[index] != field:
                 raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
             entries = list(profile_data.get("fields_settings") or [])
             entries.extend({} for _ in range(len(fields) - len(entries)))
@@ -542,7 +553,7 @@ class MacroProfileStore:
             entries[index] = self._normalize_field(field, updated)
             profile_data["fields_settings"] = entries[:len(fields)]
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
-                             changed=("fields_settings",))
+                             changed=tuple(changed))
 
     @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):

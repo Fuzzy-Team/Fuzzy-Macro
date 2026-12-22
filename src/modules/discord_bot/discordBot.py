@@ -22,7 +22,7 @@ import math
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, interrupt_slot_lock
 
 from modules.misc import settingsManager
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -639,6 +639,22 @@ def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
         clear_settings_cache()
         return False, f"❌ Error updating field: {str(e)}"
 
+def _field_picker_is_noop(slot_index, slot_exists, picked, current_field):
+    """Whether choosing picked in a field picker that opened on current_field changes nothing.
+    The picker can be stale: desktop may have changed or removed the slot since it opened, so the
+    slot as it is saved right now decides, not what the picker showed."""
+    if picked != current_field:
+        return False
+    try:
+        stored = list(settingsManager.loadSettings().get("fields") or [])
+    except (OSError, ValueError, settingsManager.MacroProfileError):
+        return False
+    if slot_index < len(stored):
+        return stored[slot_index] == picked
+    # An unsaved slot was shown as its placeholder field. Choosing it again is still nothing to save,
+    # unless the picker was opened for a slot that has since been removed.
+    return not slot_exists
+
 def _detect_shift_lock_state_with_retries():
     from modules.screen.robloxWindow import RobloxWindowBounds
     from modules.screen.shiftLock import detect_shift_lock, detect_shift_lock_with_retries
@@ -752,11 +768,15 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, skipLock=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
     app_commands = legacyCommands.app_commands if prefixMode else slashCommands
+    def request_interrupt(action):
+        """The macro clears a finished Skip under this lock, so a Reset or Skip written here can't be erased by it."""
+        with interrupt_slot_lock(skipLock):
+            skipTask.value = action
     # message_content is the only privileged intent the bot needs; asking for all of
     # them stops the bot from starting unless every one is enabled in the developer portal
     intents = discord.Intents.default()
@@ -1607,9 +1627,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         field_name = expected_field or fields[slot_index]
         can_extend = (slot_index >= len(raw_fields)) if allow_extend is None else bool(allow_extend)
         try:
-            if can_extend and field_name == "sunflower":
-                settingsManager.ensureGatherEntry(slot_index)
-            settingsManager.updateGatherEntrySetting(slot_index, field_name, setting_key, setting_value)
+            # The placeholder slots and the setting land in one locked save that is refused as a whole
+            # when a settings file can't be read, so no placeholder is left behind by a failed update.
+            settingsManager.updateGatherEntrySetting(slot_index, field_name, setting_key, setting_value, extend=can_extend)
             clear_settings_cache()
             return True, f"Updated {setting_key} for Gather {slot_index + 1}."
         except Exception as e:
@@ -1980,9 +2000,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             slot_index = self.view.slot_index
-            if self.values[0] == self.current_field:
+            if _field_picker_is_noop(slot_index, self.slot_exists, self.values[0], self.current_field):
                 success, message = True, f"Gather {slot_index + 1} is already {self.values[0].title()}."
             else:
+                # A stale picker is refused by the expected-field check and the message refreshes from live settings.
                 success, message = _set_gather_slot_field(
                     slot_index,
                     self.values[0],
@@ -2764,7 +2785,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        skipTask.value = INTERRUPT_RESET
+        request_interrupt(INTERRUPT_RESET)
         await interaction.response.send_message("Interrupting the current task. The macro will reset, convert, and retry it.")
 
     @bot.tree.command(name = "reroll", description = "Interrupt the current task and reroll Auto Field Boost")
@@ -2777,7 +2798,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settings.get("Auto_Field_Boost", settings.get("auto_field_boost", False)):
             await interaction.response.send_message("Auto Field Boost is not enabled.")
             return
-        skipTask.value = INTERRUPT_AFB_REROLL
+        request_interrupt(INTERRUPT_AFB_REROLL)
         await interaction.response.send_message("Rerolling Auto Field Boost. The macro will reset, convert, and roll dice again.")
 
     @bot.tree.command(name = "skip", description = "Skip the current task and move to the next one")
@@ -2786,7 +2807,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        skipTask.value = INTERRUPT_SKIP
+        request_interrupt(INTERRUPT_SKIP)
         await interaction.response.send_message("Interrupting the current task. The macro will reset, convert, and move to the next task.")
     
     @bot.tree.command(name = "logs", description = "Show recent macro actions (optionally specify count)")
@@ -3891,7 +3912,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "planter": target["planter"],
                 "field": target["field"],
             })
-            skipTask.value = INTERRUPT_COLLECT_PLANTER
+            request_interrupt(INTERRUPT_COLLECT_PLANTER)
             await interaction.response.send_message(
                 f"Collecting {_format_planter_name(target['planter'])} from {str(target['field']).replace('_', ' ').title()}. The macro will interrupt its current task."
             )
@@ -3924,7 +3945,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
         if run.value == 2:
             _planter_command_queue.put({"action": "finditem", "item": name})
-            skipTask.value = INTERRUPT_FIND_ITEM
+            request_interrupt(INTERRUPT_FIND_ITEM)
             await interaction.response.send_message(f"Searching the inventory for {name}. The macro will interrupt its current task.")
             return
         # Not running: this process focuses Roblox (joining the game first if it isn't open) and clicks through the inventory itself
