@@ -18,7 +18,6 @@ import numpy as np
 from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds
 from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
-from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen
 
 CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
 SCAN_INTERVAL = 0.05
@@ -30,8 +29,7 @@ MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
 # Start emptying the bag this many percent before the gather's backpack limit ends the gather.
 CONVERT_BEFORE_LIMIT = 10
-PRECISION_ICONS = ("./images/buffs/precision_8x", "./images/buffs/precision_9x", "./images/buffs/precision_10x")
-PRECISION_ICON_THRESHOLD = 0.8
+STACK_READ_INTERVAL = 4.0   # reading the number of Precision stacks takes about a tenth of a second
 
 (
     SPRINKLER_CONFIDENCE_THRESHOLD,
@@ -134,8 +132,10 @@ def _view(runtime, x, y):
 def _scan_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     started = time.time()
-    frame, detections, timings = agc.scan_token_frame(runtime, SCAN_INTERVAL, CONFIDENCE_THRESHOLD)
+    frame, detections, timings = agc.scan_token_frame(
+        runtime, SCAN_INTERVAL, min(CONFIDENCE_THRESHOLD, *red_ai.TARGET_CONFIDENCE.values()))
     labels = runtime["token_labels"]
+    detections = red_ai.sure_detections(detections, labels, CONFIDENCE_THRESHOLD)
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
              for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"])]
     detections = red_ai.merge_rings(detections, rings, labels)
@@ -157,14 +157,28 @@ def _scan_once(runtime):
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
 
 
+def _read_precision(runtime, strip):
+    """The (stacks, seconds left) of Precision on the buff bar, or None."""
+    found = red_ai.find_precision(strip, self.robloxWindow.multi)
+    if found is None:
+        return None
+    left, share = found
+    stacks = runtime["red_brain"].icon_stacks or 0
+    # stacks only go away together with the icon, so a full count needs no second look
+    if stacks < red_ai.PRECISION_FULL and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL:
+        runtime["stacks_read_at"] = time.monotonic()
+        try:
+            stacks = float(self.buffDetector.getBuffQuantityFromDetectedRect(strip, (left, 0), xOffset=0))
+        except ValueError:
+            stacks = 0
+        stacks = int(stacks) if stacks <= 10 else 0     # a misread, so keep filling
+    return stacks, share * red_ai.PRECISION_SECONDS
+
+
 def _read_buffs(runtime):
-    window = self.robloxWindow
-    screen = captureRegionBGR(window.mx, window.my, window.mw, 100)
-    precision = any(
-        locateImageInScreen(path, screen, PRECISION_ICON_THRESHOLD, scales=[1.0]) is not None
-        for path in PRECISION_ICONS
-    )
-    star = self.buffDetector.buffConditionsMet(["scorching_star"])
+    strip = cv2.cvtColor(self.buffDetector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
+    precision = _read_precision(runtime, strip)
+    star = red_ai.star_running(strip, self.robloxWindow.multi)
     convert_at = BACKPACK_LIMIT if BACKPACK_LIMIT <= CONVERT_BEFORE_LIMIT else BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
     bag_full = self.getBackpack() >= convert_at
     with agc.scan_lock_for(runtime):

@@ -32,6 +32,9 @@ TARGET_KINDS = {
 }
 # The token model's class for each target colour, in the order TARGET_COLOURS lists them.
 TARGET_CLASSES = {"orange": 128, "violet": 105, "green": 0, "purple": 79}
+# How sure the model must be of the targets that aren't hit yet. It rates real ones far lower than tokens, because
+# flames and bees cover them.
+TARGET_CONFIDENCE = {"Unactivated Target": 0.1, "Precise Mark Target": 0.12}
 
 # Tiles from a mark's sign that still count as inside it. Precise Marks reach 4.5 tiles and the others 3.5;
 # staying a tile further in allows for position error.
@@ -120,26 +123,90 @@ def find_target_rings(frame, rect):
     return rings
 
 
+def _overlaps(a, b):
+    x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+    pad = max(a[2] - a[0], b[2] - b[0]) * 0.25
+    return b[0] - pad <= x <= b[2] + pad and b[1] - pad <= y <= b[3] + pad
+
+
+def sure_detections(detections, labels, threshold):
+    """The model's detections it is sure enough of. It can report one target as two kinds, so of the targets on
+    one spot only the surest stays."""
+    kept, targets = [], []
+    for box, class_id, confidence in sorted(detections, key=lambda d: -d[2]):
+        name = labels.get(class_id)
+        if confidence < min(threshold, TARGET_CONFIDENCE.get(name, threshold)):
+            continue
+        if name in TARGET_KINDS:
+            if any(_overlaps(box, other) for other in targets):
+                continue
+            targets.append(box)
+        kept.append((box, class_id, confidence))
+    return kept
+
+
 def merge_rings(detections, rings, labels):
     """Model detections plus the colour rings (box, class id, confidence), both in model pixels. A ring
     replaces the model's own target on the same spot, because the colour is exact. The model also reads a
     glowing Smiley token as a finished target, so one that sits on a token is dropped."""
-    def overlaps(a, b):
-        x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
-        pad = max(a[2] - a[0], b[2] - b[0]) * 0.25
-        return b[0] - pad <= x <= b[2] + pad and b[1] - pad <= y <= b[3] + pad
-
     kept = []
     for box, class_id, confidence in detections:
         name = labels.get(class_id)
-        if name in TARGET_KINDS and any(overlaps(box, ring[0]) for ring in rings):
+        if name in TARGET_KINDS and any(_overlaps(box, ring[0]) for ring in rings):
             continue
         if name == "Fully Collected Target" and any(
-                other_id != class_id and labels.get(other_id) not in TARGET_KINDS and overlaps(box, other)
+                other_id != class_id and labels.get(other_id) not in TARGET_KINDS and _overlaps(box, other)
                 for other, other_id, _ in detections):
             continue
         kept.append((box, class_id, confidence))
     return kept + list(rings)
+
+
+# --- reading the buff bar ---
+
+BUFF_TILE = 38                      # pixels between buff icons, which start at the window's left edge
+PRECISION_COLOUR = 0x8F4EB4
+STAR_REDS = (0, 25, 185), (42, 80, 255)     # BGR around the star's 0xFF3400
+
+
+def _buff_tiles(strip, scale):
+    """The icons in BuffDetector's BGR capture of the buff bar. They stand 2 pixels above its bottom."""
+    size = BUFF_TILE * scale
+    bottom = strip.shape[0] - 2 * scale
+    for left in range(0, strip.shape[1] - size + 1, size):
+        yield left, strip[max(0, bottom - size):bottom, left:left + size]
+
+
+def _share(tile, box, low, high):
+    """How much of a box, in fractions of the icon, lies between two colours."""
+    height, width = tile.shape[:2]
+    left, top, right, bottom = box
+    part = tile[int(top * height):int(bottom * height), int(left * width):int(right * width)]
+    return cv2.inRange(part, low, high).mean() / 255
+
+
+def find_precision(strip, scale):
+    """The left edge of the Precision icon and the share of its minute that is left, or None. The purple drains
+    from the top as the time runs out, and nothing is found in the last few seconds. Dark Heat has the same
+    purple, but only Precision has the black pick handle."""
+    low, high = colour_bounds(PRECISION_COLOUR, 28)
+    for left, tile in _buff_tiles(strip, scale):
+        if (_share(tile, (0.08, 0.7, 0.27, 0.87), low, high) < 0.6
+                or _share(tile, (0.46, 0.35, 0.54, 0.62), (0, 0, 0), (75, 75, 75)) < 0.7):
+            continue
+        height, width = tile.shape[:2]
+        rows = cv2.inRange(tile[:, int(0.08 * width):int(0.27 * width)], low, high).mean(axis=1) > 127
+        return left, 1 - int(rows.argmax()) / height
+    return None
+
+
+def star_running(strip, scale):
+    """Whether the bar shows Scorching Star: a red star in the middle of an icon that isn't red at its sides.
+    Stinger and Flame Heat are red icons too, but their red is the background."""
+    return any(_share(tile, (0.42, 0.37, 0.58, 0.53), *STAR_REDS) > 0.6
+               and _share(tile, (0.0, 0.3, 0.11, 0.95), *STAR_REDS) < 0.2
+               and _share(tile, (0.9, 0.3, 1.0, 0.6), *STAR_REDS) < 0.2
+               for _, tile in _buff_tiles(strip, scale))
 
 
 # --- walking ---
@@ -232,8 +299,8 @@ class RedBrain:
         self.hits = deque()
         self.stacks = 0
         self.precision_at = -math.inf
-        self.icon = False
-        self.icon_gone_since = -math.inf
+        self.icon_stacks = None     # stacks last read from the buff bar, None while it shows no Precision
+        self.icon_known = False
         self.star_seen = -math.inf
         self.bag_full_since = None
 
@@ -319,7 +386,8 @@ class RedBrain:
         return left <= item["x"] <= right and bottom <= item["y"] <= top
 
     def _in_reach(self, item, now):
-        """A star grows in the flames around the player, so it isn't left for the far side of the field."""
+        """A star grows in the flames around the player, so it isn't left for a mark on the far side of the field.
+        Only the targets of a set that Precision needs are worth that."""
         return self._in_leash(item) if self.star_active(now) else self._in_field(item)
 
     def arrived(self, goal, now):
@@ -335,16 +403,17 @@ class RedBrain:
 
     # --- buffs ---
 
-    def read_buffs(self, now, precision_icon, star, bag_full):
-        """precision_icon: the buff bar shows 8 or more Precision. The icon only says when the stacks appeared,
-        not when they run out, so it restarts the timer only after it was seen to be gone for a while."""
-        if precision_icon:
-            if self.icon_gone_since is not None and now - self.icon_gone_since > 5:
-                self.precision_at = now
-            self.icon_gone_since = None
-        elif self.icon_gone_since is None:
-            self.icon_gone_since = now
-        self.icon = precision_icon
+    def read_buffs(self, now, precision, star, bag_full):
+        """precision: the (stacks, seconds left) on the buff bar, or None when it shows no Precision. The sets
+        counted here only stand in for it until the icon has been seen once."""
+        if precision:
+            self.icon_known = True
+            self.stacks = self.icon_stacks = precision[0]
+            self.precision_at = now - (PRECISION_SECONDS - precision[1])
+        else:
+            self.icon_stacks = None
+            if self.icon_known:
+                self.stacks = 0
         if star:
             self.star_seen = now
         if not bag_full:
@@ -353,8 +422,7 @@ class RedBrain:
             self.bag_full_since = now
 
     def precision_safe(self, now):
-        built = self.icon or self.stacks >= PRECISION_FULL
-        return built and now - self.precision_at < PRECISION_HOLD
+        return self.stacks >= PRECISION_FULL and now - self.precision_at < PRECISION_HOLD
 
     def star_active(self, now):
         return now - self.star_seen <= STAR_GRACE
@@ -393,12 +461,13 @@ class RedBrain:
         return Goal("shot", "", nearest["x"], nearest["y"]) if nearest else None
 
     def _target_goal(self, position, now, mode, current):
-        targets = [t for t in self.open_targets() if self._in_reach(t, now)]
+        targets = self.open_targets()
         if mode == "marks":
             targets = [t for t in targets if t["kind"] == "far"]
         elif mode == "star" and self.precision_safe(now):
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
-            targets = [t for t in targets if distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
+            targets = [t for t in targets if self._in_leash(t)
+                       and distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
         if not targets:
             return None
         if current and current.kind == "target":

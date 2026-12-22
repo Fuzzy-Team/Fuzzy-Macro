@@ -15,7 +15,7 @@ SET = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, -3, 1)]
 
 def brain(precision=True, now=0.0, **buffs):
     made = RedBrain(RED_ORDER, {"Focus"}, leash=8)
-    made.read_buffs(now, precision, buffs.get("star", False), buffs.get("bag_full", False))
+    made.read_buffs(now, (10, 60) if precision else None, buffs.get("star", False), buffs.get("bag_full", False))
     return made
 
 
@@ -44,8 +44,66 @@ def test_safe_precision_takes_only_the_far_target():
 def test_precision_is_refreshed_before_it_runs_out():
     b = brain(now=0)
     assert b.mode(1) == "marks"
-    b.read_buffs(red_ai.PRECISION_HOLD + 1, True, False, False)
+    b.read_buffs(red_ai.PRECISION_HOLD + 1, (10, 29), False, False)
     assert b.mode(red_ai.PRECISION_HOLD + 1) == "fill"
+
+
+def test_only_full_stacks_with_time_left_leave_the_near_targets():
+    b = RedBrain(RED_ORDER, leash=8)
+    for precision, mode in (((7, 60), "fill"), ((8, 60), "marks"), ((10, 31), "marks"), ((10, 29), "fill"), (None, "fill")):
+        b.read_buffs(100, precision, False, False)
+        assert b.mode(100) == mode, precision
+
+
+def buff_bar(*icons, scale=1):
+    """A buff bar strip with one icon a slot, drawn like the game's."""
+    strip = np.full((45 * scale, 38 * scale * (len(icons) + 1), 3), (90, 140, 80), np.uint8)
+    strip[:4 * scale] = 255     # the edge of the honey counter
+    for slot, icon in enumerate(icons):
+        tile = strip[5 * scale:43 * scale, 38 * scale * slot:38 * scale * (slot + 1)]
+
+        def fill(rgb, left=0, top=0, right=38, bottom=38):
+            tile[top * scale:bottom * scale, left * scale:right * scale] = rgb[::-1]
+        if icon.startswith("precision"):
+            fill((143, 78, 180), top=38 - round(38 * float(icon[9:])))
+            fill((25, 20, 30), 4, 0, 34, 5)
+            fill((25, 20, 30), 16, 0, 22, 33)
+        elif icon == "dark heat":
+            fill((143, 78, 180))
+            fill((200, 10, 45), 6, 6, 30, 30)
+        elif icon == "star":
+            fill((70, 65, 80))
+            fill((255, 52, 0), 9, 10, 29, 24)
+        elif icon == "stinger":
+            fill((255, 52, 0))
+            fill((190, 190, 190), 12, 0, 28, 36)
+        elif icon == "flame heat":
+            fill((255, 52, 0))
+            fill((250, 180, 30), 9, 5, 30, 36)
+        elif icon == "red":
+            fill((255, 52, 0))
+    return strip
+
+
+@pytest.mark.parametrize("scale", (1, 2))
+def test_buff_bar_icons(scale):
+    lookalikes = "stinger", "flame heat", "dark heat", "red", "empty"
+    strip = buff_bar(*lookalikes, scale=scale)
+    assert red_ai.find_precision(strip, scale) is None
+    assert not red_ai.star_running(strip, scale)
+    strip = buff_bar(*lookalikes, "star", "precision0.5", scale=scale)
+    left, share = red_ai.find_precision(strip, scale)
+    assert left == 6 * 38 * scale and share == pytest.approx(0.5, abs=0.03)
+    assert red_ai.star_running(strip, scale)
+
+
+def test_weak_targets_are_kept_but_weak_tokens_are_not():
+    labels = {1: NEAR, 2: FAR, 3: HIT, 4: "Focus"}
+    spot = [(x, 0, x + 40, 20) for x in range(0, 700, 100)]
+    detections = [(spot[0], 1, 0.11), (spot[1], 1, 0.05), (spot[2], 2, 0.13), (spot[3], 3, 0.2), (spot[4], 4, 0.2),
+                  (spot[5], 4, 0.4), (spot[6], 2, 0.48), (spot[6], 3, 0.58)]
+    kept = red_ai.sure_detections(detections, labels, 0.3)
+    assert sorted((box[0], class_id) for box, class_id, _ in kept) == [(0, 1), (200, 2), (500, 4), (600, 3)]
 
 
 def test_full_sets_count_as_precision_without_the_icon():
@@ -84,10 +142,10 @@ def test_full_bag_stands_on_a_hit_target_but_never_during_a_star():
     b = brain(bag_full=True)
     b.observe([(HIT, 2, 0)], 1)
     assert b.choose((2, 0), 1).kind == "shot"
-    b.read_buffs(1, True, True, True)
+    b.read_buffs(1, (10, 59), True, True)
     assert b.mode(1) == "star"
     assert b.choose((2, 0), 1).kind == "stay"
-    b.read_buffs(20, True, False, True)
+    b.read_buffs(20, (10, 40), False, True)
     assert b.mode(20) == "marks"     # nothing shot the bag empty, so carry on
 
 
@@ -144,11 +202,13 @@ def test_targets_are_followed_across_the_field_but_tokens_are_not():
     assert b.choose((0, 9), 0).kind == "stay"       # past the edge, and a token past the leash
 
 
-def test_a_star_is_not_left_for_the_far_side_of_the_field():
+def test_a_star_is_left_for_the_far_side_of_the_field_only_to_build_precision():
     b = RedBrain(RED_ORDER, leash=5, field=(-8, -13, 8, 13))
-    b.read_buffs(0, False, True, False)
+    b.read_buffs(0, (10, 60), True, False)
     b.observe([(NEAR, 0, 9), ("Precise Mark Station", 0, 10)], 0)
     assert b.choose((0, 0), 0) is None
+    b.read_buffs(0, (3, 60), True, False)
+    assert b.choose((0, 0), 0) == Goal("target", "near", 0, 9)
 
 
 def test_a_target_off_camera_is_remembered():
