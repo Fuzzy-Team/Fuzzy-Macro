@@ -155,8 +155,9 @@ class AFBMixin:
                 # go back to dice, or every gather would be interrupted to look for Glitter again
                 self.AFBglitter = False
                 self.cAFBglitter = False
-                # it already went to the field, and a conversion that called this has to be at the hive
-                self.reset()
+                # Return to the hive; only convert when not already inside convert().
+                if not is_stopped():
+                    self.reset(convert=not getattr(self, "converting", False))
                 return False
             self.clickYes()
             if is_stopped():

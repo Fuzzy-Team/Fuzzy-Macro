@@ -34,12 +34,41 @@ def test_boost_field_extraction_never_crashes(text):
 def test_missing_glitter_goes_back_to_dice(monkeypatch):
     """Glitter that ran out was reported as used, or kept interrupting every gather."""
     monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=False)
     host.findItemInInventory.return_value = None
     host.useItemInInventory.return_value = False
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
     assert host.AFBglitter is False
     assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
-    # a conversion that called this continues at the hive
-    host.reset.assert_called_once_with()
+    host.reset.assert_called_once_with(convert=True)
+
+
+def test_missing_glitter_during_convert_returns_to_hive_without_nested_convert(monkeypatch):
+    """When Glitter runs out during convert(), return to the hive so convert() resumes there."""
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=True)
+    host.findItemInInventory.return_value = None
+    host.useItemInInventory.return_value = False
+    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
+    assert host.AFBglitter is False
+    assert host.cAFBglitter is False
+    host.saveAFB.assert_not_called()
+    host.reset.assert_called_once_with(convert=False)
+
+
+def test_missing_glitter_when_stopped_does_not_reset(monkeypatch):
+    stopped = [False]
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: stopped[0])
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=True)
+    host.findItemInInventory.return_value = None
+    host.useItemInInventory.return_value = False
+
+    def stop_on_webhook(*_args, **_kwargs):
+        # Stop after the pre-existing post-join check so the guard before self.reset() is exercised.
+        if len(_args) > 1 and "Not found" in str(_args[1]):
+            stopped[0] = True
+
+    host.logger.webhook.side_effect = stop_on_webhook
+    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
+    host.reset.assert_not_called()

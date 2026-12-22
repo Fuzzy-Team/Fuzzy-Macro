@@ -124,19 +124,23 @@ def openWith(*args, timeout=30):
         print("open timed out")
         return False
 
-def startRobloxBesideOtherAccount():
+def startRobloxBesideOtherAccount(cancelled=lambda: False):
     """Start Roblox when only another macOS account has it open. Returns whether it was started.
     Roblox's Info.plist sets LSMultipleInstancesProhibited, so open refuses to launch it in a second
     account. Running its executable directly is allowed."""
+    if cancelled():
+        return False
     try:
         listing = subprocess.run(["ps", "-Axo", "uid=,comm="], capture_output=True, text=True, check=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
+        return False
+    if cancelled():
         return False
     owners = {int(line.split(None, 1)[0]) for line in listing.splitlines() if line.rstrip().endswith("/RobloxPlayer")}
     if not owners or os.getuid() in owners:
         return False
     app = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_("com.roblox.RobloxPlayer")
-    if app is None:
+    if app is None or cancelled():
         return False
     #its own session, so closing Terminal doesn't close Roblox
     try:
@@ -173,11 +177,15 @@ def isAppFocusedMac(app="Roblox"):
 
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
-    started = startRobloxBesideOtherAccount()
+    if cancelled():
+        return
+    started = startRobloxBesideOtherAccount(cancelled=cancelled)
     now = time.monotonic()
     if started:
         # Keep retrying for the rest of this window even if a cancel starts a second attempt before registration finishes.
         openDeeplink._retryUntil = now + 20
+    if cancelled():
+        return
     deadline = getattr(openDeeplink, "_retryUntil", 0.0)
     if now >= deadline:
         openWith(link)

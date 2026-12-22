@@ -494,7 +494,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return None
 
         pending_action = int(skipTask.value)
-        if pending_action != INTERRUPT_NONE:
+        if pending_action == INTERRUPT_SKIP:
+            # A Skip that arrived while no task was armed does not belong to this task.
+            skipTask.value = INTERRUPT_NONE
+            macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
+        elif pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
         
         questWatchContext = None
@@ -605,11 +609,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 questWatchContext = None
             return handle_interrupt(interrupt.action)
         finally:
+            late_skip = False
             if armed:
                 disarm_interrupts()
+                if int(skipTask.value) == INTERRUPT_SKIP:
+                    # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
+                    skipTask.value = INTERRUPT_NONE
+                    late_skip = True
             if questWatchContext:
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)
+            if late_skip:
+                macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
         macro.clear_task_status()
         return returnVal

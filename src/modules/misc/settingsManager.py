@@ -983,23 +983,48 @@ def resetGatherEntry(index, field, settings):
     loadCurrentProfile()
     _getMacroProfileStore().save_gather_entry(profileName, index, field, normalizeFieldSettings(field, settings))
 
-def setGatherEntryField(index, field, current=None):
+def updateGatherEntrySetting(index, field, setting_key, setting_value):
+    """Update one setting on a gather-list entry under lock, preserving concurrent edits."""
+    loadCurrentProfile()
+    def apply_setting(existing):
+        updated = {**existing, setting_key: setting_value}
+        return _applyFieldPatternPresets(existing, normalizeFieldSettings(field, updated))
+    _getMacroProfileStore().update_gather_entry(profileName, index, field, apply_setting)
+
+def setGatherEntryField(index, field, current=None, allow_extend=False):
     """Point a gather-list entry at another field. It starts from that field's settings.
     Refused if current is given and the entry is no longer in that field."""
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise MacroProfileValidationError("fields", "invalid gather slot index")
     loadCurrentProfile()
     profile = _getMacroProfileStore().load(profileName)
     if field not in profile["fields"]:
         raise MacroProfileValidationError("fields", f"unknown field {field}")
 
     def changes(settings):
-        fields = list(settings["fields"])
-        if current is not None and (index >= len(fields) or fields[index] != current):
-            raise MacroProfileError(f"Gather field {index + 1} is no longer {current}")
+        fields = list(settings.get("fields") or [])
+        enabled = list(settings.get("fields_enabled") or [])
         entries = list(settings.get("fields_settings") or [])
-        entries.extend({} for _ in range(len(fields) - len(entries)))
+        if index >= len(fields):
+            if not allow_extend or (current is not None and current != "sunflower"):
+                if current is not None:
+                    raise MacroProfileError(f"Gather field {index + 1} is no longer {current}")
+                raise MacroProfileError(f"Gather field {index + 1} no longer exists")
+        elif current is not None and fields[index] != current:
+            raise MacroProfileError(f"Gather field {index + 1} is no longer {current}")
+        size = max(len(fields), index + 1)
+        result = {}
+        if len(fields) < size:
+            fields.extend(["sunflower"] * (size - len(fields)))
+        if len(enabled) < size:
+            enabled.extend([False] * (size - len(enabled)))
+            result["fields_enabled"] = enabled[:size]
+        entries.extend({} for _ in range(size - len(entries)))
         fields[index] = field
         entries[index] = profile["fields"][field]
-        return {"fields": fields, "fields_settings": entries[:len(fields)]}
+        result["fields"] = fields
+        result["fields_settings"] = entries[:size]
+        return result
 
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 

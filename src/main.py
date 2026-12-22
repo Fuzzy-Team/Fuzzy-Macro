@@ -26,16 +26,26 @@ def exitForMissingDependencies(message):
     sys.exit(0)
 
 
+EXIT_MISSING_DEPENDENCIES = 78
+
+
 # Child processes are started with "spawn", which re-runs this file's top level
 # in every child (the multiprocessing Manager, the macro, and the Discord bot).
 # Keep everything below the __main__ guard so those children only load what
 # their own target needs.
 if __name__ == "__main__":
+    defer_install = os.environ.pop("FUZZY_DEFER_INSTALL", None) == "1"
     try:
-        # only checks that dependencies are installed
+        # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
         from modules.misc.ColorProfile import DisplayColorProfile  # noqa: F401
-    except ModuleNotFoundError:
+        from modules.app import runApp
+        from modules.macro_loop import macro
+        import gui  # noqa: F401
+    except ModuleNotFoundError as exc:
+        print(f"Missing dependency: {exc}", file=sys.stderr)
+        if defer_install:
+            sys.exit(EXIT_MISSING_DEPENDENCIES)
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")
 
     try:
@@ -58,8 +68,5 @@ if __name__ == "__main__":
         threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
     except Exception:
         pass
-
-    from modules.app import runApp
-    from modules.macro_loop import macro
 
     runApp(macro)

@@ -522,6 +522,28 @@ class MacroProfileStore:
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
                              changed=("fields_settings",))
 
+    def update_gather_entry(self, profile, index, field, updater):
+        """Read, transform, and save one gather-list entry under lock so concurrent edits are kept."""
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise MacroProfileValidationError("fields", "invalid gather slot index")
+        with self._lock, self._file_lock(profile):
+            profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
+            self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
+            fields = profile_data.get("fields", [])
+            if not 0 <= index < len(fields) or fields[index] != field:
+                raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
+            entries = list(profile_data.get("fields_settings") or [])
+            entries.extend({} for _ in range(len(fields) - len(entries)))
+            own = entries[index] if isinstance(entries[index], dict) else {}
+            existing = {**fields_data.get(field, {}), **own}
+            updated = updater(copy.deepcopy(existing))
+            if not isinstance(updated, dict):
+                raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
+            entries[index] = self._normalize_field(field, updated)
+            profile_data["fields_settings"] = entries[:len(fields)]
+            self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
+                             changed=("fields_settings",))
+
     @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):
         """Goo quests now use goo_slot (the gumdrop slot) instead of a separate quest_gumdrop_slot.

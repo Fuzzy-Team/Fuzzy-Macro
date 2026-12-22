@@ -140,13 +140,19 @@ def test_macos_link_retries_stop_at_the_deadline_or_when_cancelled():
         clock[0] += 9.5
         return results[0]
 
+    helper_calls = []
     open_deeplink = _app_manager_function(
-        'openDeeplink', startRobloxBesideOtherAccount=lambda: launched[0], openWith=open_with,
+        'openDeeplink',
+        startRobloxBesideOtherAccount=lambda cancelled=lambda: False: (helper_calls.append(1), launched[0])[1],
+        openWith=open_with,
         time=SimpleNamespace(monotonic=lambda: clock[0],
                              sleep=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s))),
     )
+    # Cancelling before launch never starts Roblox or submits the link.
+    open_deeplink('roblox://', cancelled=lambda: True)
+    assert helper_calls == [] and timeouts == [] and sleeps == []
     open_deeplink('roblox://')
-    assert timeouts == [20, 9.5] and clock[0] == 20
+    assert helper_calls == [1] and timeouts == [20, 9.5] and clock[0] == 20
     # Cancelling after a failed attempt exits immediately without sleeping, and a second attempt
     # during the same registration window keeps retrying until the original deadline.
     timeouts.clear()
@@ -172,14 +178,51 @@ def test_macos_link_retries_stop_at_the_deadline_or_when_cancelled():
     assert timeouts == [5]
 
 
+    # Cancelling during the fallback launch stops before submitting the link.
+    launched[0] = False
+    timeouts.clear()
+    cancel_after_helper = [False]
+
+    def helper_that_cancels(cancelled=lambda: False):
+        cancel_after_helper[0] = True
+        return False
+
+    open_deeplink_cancel = _app_manager_function(
+        'openDeeplink', startRobloxBesideOtherAccount=helper_that_cancels, openWith=open_with,
+        time=SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: sleeps.append(s)),
+    )
+    open_deeplink_cancel('roblox://', cancelled=lambda: cancel_after_helper[0])
+    assert timeouts == []
+    # Cancelling right after spawning Roblox still records the 20s registration retry window.
+    cancel_after_spawn = [False]
+
+    def helper_spawns_then_cancels(cancelled=lambda: False):
+        cancel_after_spawn[0] = True
+        return True
+
+    open_deeplink_spawn = _app_manager_function(
+        'openDeeplink', startRobloxBesideOtherAccount=helper_spawns_then_cancels, openWith=open_with,
+        time=SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: sleeps.append(s)),
+    )
+    open_deeplink_spawn('roblox://', cancelled=lambda: cancel_after_spawn[0])
+    assert timeouts == []
+    assert open_deeplink_spawn._retryUntil == clock[0] + 20
+
+
 def test_macos_starts_roblox_directly_only_beside_another_account():
     import os
     from types import SimpleNamespace
 
     player = '/Applications/Roblox.app/Contents/MacOS/RobloxPlayer'
 
-    def launched(listing, error=None):
+    def launched(listing, error=None, cancelled_after_scan=False):
         started = []
+        cancelled = [False]
+
+        def run(*a, **k):
+            if cancelled_after_scan:
+                cancelled[0] = True
+            return SimpleNamespace(stdout=listing)
 
         def popen(args, **kwargs):
             if error:
@@ -188,15 +231,16 @@ def test_macos_starts_roblox_directly_only_beside_another_account():
         start = _app_manager_function(
             'startRobloxBesideOtherAccount',
             os=SimpleNamespace(getuid=lambda: 502, path=os.path),
-            subprocess=SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=listing),
+            subprocess=SimpleNamespace(run=run,
                                        Popen=popen,
                                        DEVNULL=-3, SubprocessError=subprocess.SubprocessError),
             NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: SimpleNamespace(
                 URLForApplicationWithBundleIdentifier_=lambda _: SimpleNamespace(path=lambda: '/Applications/Roblox.app'))))
-        assert start() == bool(started)
+        assert start(cancelled=lambda: cancelled[0]) == bool(started)
         return started
 
     assert launched(f'  501 {player}\n') == [[player]]
+    assert launched(f'  501 {player}\n', cancelled_after_scan=True) == []
     assert launched(f'  501 {player}\n  502 {player}\n') == []
     assert launched(f'  501 {player}\n', OSError()) == []  # openDeeplink falls back to open
     assert launched('  501 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio\n') == []
