@@ -5,12 +5,17 @@ const BEAR_MORPHS = ["Black", "Brown", "Mother", "Panda", "Polar", "Science"].ma
 const TOKEN_GROUPS = {
   "Bear Morph": BEAR_MORPHS,
   "Mark": ["Honey Mark Token", "Pollen Mark Token", "Festive Mark Token"],
-  "Mark Sign": ["Honey Mark Station", "Pollen Mark Station", "Festive Mark Station"],
 };
 // field drops stay separate for sprouts, where their order matters per field
 const LOOT_GROUP = {
   "Loot": ["Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawberry", "Sunflower Seed", "Treat"],
 };
+
+// things the model detects that aren't ability or drop tokens; never listed or collected
+const NOT_TOKENS = [
+  "Bloom", "Precise Mark Station", "Honey Mark Station", "Pollen Mark Station", "Festive Mark Station",
+  "ComboCoconut", "Falling Star", "TennisBall",
+];
 
 const HIVE_NAMES = { red: "Red", blue: "Blue", white: "White" };
 

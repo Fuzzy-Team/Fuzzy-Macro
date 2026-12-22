@@ -10,6 +10,13 @@ HIVE_COLORS = ("red", "blue", "white")
 # duped tokens need Digital Bee
 DUPED_HIVES = ("red", "white")
 
+# things the model detects that aren't ability or drop tokens
+NOT_TOKENS = (
+    "Bloom",  # Blooms AI collects these
+    "Precise Mark Station", "Honey Mark Station", "Pollen Mark Station", "Festive Mark Station",
+    "ComboCoconut", "Falling Star", "TennisBall",
+)
+
 _RED = ("red",)
 _BLUE = ("blue",)
 _RED_BLUE = ("red", "blue")
@@ -96,7 +103,6 @@ TOKEN_HIVES = {
     "Activated Target": _RED_WHITE,
     "Unactivated Target": _RED_WHITE,
     "Fully Collected Target": _RED_WHITE,
-    "Precise Mark Station": _RED_WHITE,
     "Precise Mark Target": _RED_WHITE,
     # Vector, Photon and Digital Bee
     "Mark Surge Token": _RED_WHITE,
@@ -135,7 +141,6 @@ SINGLE_TOKENS = (
 
 _BEAR_MORPHS = tuple(f"{bear} Bear Morph" for bear in ("Black", "Brown", "Mother", "Panda", "Polar", "Science"))
 _MARKS = ("Honey Mark Token", "Pollen Mark Token", "Festive Mark Token")
-_MARK_SIGNS = ("Honey Mark Station", "Pollen Mark Station", "Festive Mark Station")
 _LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawberry", "Sunflower Seed", "Treat")
 
 # starting order for each hive colour, chased first to last; anything else starts off
@@ -158,7 +163,7 @@ HIVE_PRESETS = {
         "Unactivated Target", "Target Practice Token", *_BEAR_MORPHS,
         "Focus", "Melody", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
         "Triangulate Token", "Mark Surge Token", "Gumdrop Barrage", "Scratch", "Bomb",
-        *_MARKS, *_MARK_SIGNS, "Fuzz Bombs Token", "Festive Gift Token",
+        *_MARKS, "Fuzz Bombs Token", "Festive Gift Token",
     ),
 }
 
@@ -189,8 +194,7 @@ def other_hive_tokens(color):
 
 
 def ignored_for_hive(ignored_tokens, color):
-    """Add Bloom and other colours' tokens to a comma separated ignore list."""
-    # Blooms AI collects blooms, so AI Gathering never does
-    hidden = ["Bloom"] + other_hive_tokens(color)
+    """Add non-tokens and other colours' tokens to a comma separated ignore list."""
+    hidden = list(NOT_TOKENS) + other_hive_tokens(color)
     names = [name.strip() for name in str(ignored_tokens or "").split(",") if name.strip()]
     return ",".join(names + [name for name in hidden if name not in names])

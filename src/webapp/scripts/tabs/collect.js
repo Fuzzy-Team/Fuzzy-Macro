@@ -136,7 +136,7 @@ function parseSproutAITokenList(value) {
 }
 
 function isHiddenSproutAIToken(token) {
-    return token === "Bloom" || token.startsWith("Duped ")
+    return NOT_TOKENS.includes(token)
 }
 
 function getAllSproutAITokenNames() {
@@ -198,11 +198,13 @@ function applySproutAITokenPreset(presetName) {
     const allTokenNames = getAllSproutAITokenNames()
     const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
     let preferred = []
+    // duped tokens stay listed but start off
+    const singles = tokenNames.filter((token) => !token.startsWith("Duped "))
     if (presetName === "all") {
-        preferred = tokenNames
+        preferred = singles
     } else if (presetName === "field") {
         const fieldTokens = sproutAIFieldTokens[getSelectedSproutField()] || []
-        preferred = [...fieldTokens, ...tokenNames].filter((token, index, arr) => tokenNames.includes(token) && arr.indexOf(token) === index)
+        preferred = [...fieldTokens, ...singles].filter((token) => singles.includes(token))
     }
     preferred = preferred.filter((token, index, arr) => arr.indexOf(token) === index)
     const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))

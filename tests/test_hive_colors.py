@@ -6,10 +6,15 @@ from modules.misc import hive_colors, settingsManager
 GATHER_JS = Path(__file__).parents[1] / "src/webapp/scripts/tabs/gather.js"
 
 
-def test_bloom_is_always_ignored():
-    assert hive_colors.ignored_for_hive("Bloom", "all") == "Bloom"
-    assert hive_colors.ignored_for_hive("", None) == "Bloom"
-    assert "Bloom" in hive_colors.ignored_for_hive("Haste", "red").split(",")
+def test_non_tokens_are_always_ignored():
+    for color in ("all", "red", None):
+        assert set(hive_colors.NOT_TOKENS) <= set(hive_colors.ignored_for_hive("", color).split(","))
+
+
+def test_ui_hides_the_same_non_tokens():
+    script = (GATHER_JS.parents[1] / "ai-tokens.js").read_text(encoding="utf-8")
+    block = script.split("const NOT_TOKENS = [")[1].split("];")[0]
+    assert set(re.findall(r'"([^"]+)"', block)) == set(hive_colors.NOT_TOKENS)
 
 
 def test_red_hive_drops_blue_tokens():
@@ -43,6 +48,7 @@ def test_presets_cover_every_token_and_only_use_their_hives():
         preferred = ranking["preferred_tokens"].split(",")
         assert set(preferred) | set(ranking["ignored_tokens"].split(",")) == names
         assert all(color in hive_colors.hives_for_token(name) for name in preferred)
+        assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
 def test_custom_colour_ranking_is_kept_separately(tmp_path, monkeypatch):
