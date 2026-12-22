@@ -100,8 +100,42 @@ def test_clearing_a_due_slot_starts_the_drop_cooldown(monkeypatch):
     # A corrupt slot must not raise: the timer reset is how the user clears it.
     pbl.trackCollectedSlot({**due, "harvest_time": "soon", "placed_time": [1], "natural_grow_duration": "x"})
     assert "heat_treated_loaded" not in saved
+    # Negative, NaN, inf, and bool placement/duration values must not force a full-grown harvest.
+    assert pbl.fullyGrown("heat-treated", "mushroom", -100, grow_seconds) is None
+    assert pbl.fullyGrown("heat-treated", "mushroom", float("nan"), grow_seconds) is None
+    assert pbl.fullyGrown("heat-treated", "mushroom", True, grow_seconds) is None
+    assert pbl.fullyGrown("heat-treated", "mushroom", now - 60, -5) is False
+    pbl.trackCollectedSlot({**due, "placed_time": -100})
+    pbl.trackCollectedSlot({**due, "placed_time": float("nan")})
+    pbl.trackCollectedSlot({**due, "placed_time": True})
+    assert "heat_treated_loaded" not in saved
+    assert saved["heat_treated_red_extract_counter"] == 2
     # An unwritable state file must not stop the timer reset either.
     def unwritable(state):
         raise OSError("disk full")
     monkeypatch.setattr(pbl, "saveState", unwritable)
     pbl.trackCollectedSlot(due)
+
+
+def test_track_harvest_dedupes_same_placement_across_macro_and_reset(monkeypatch):
+    from modules.macro import planter_bonus_loot as pbl
+
+    now = 1_000_000.0
+    placed = now - 10 * 3600
+    saved = {}
+    monkeypatch.setattr(pbl.time, "time", lambda: now)
+    monkeypatch.setattr(pbl, "loadState", lambda: dict(saved))
+    monkeypatch.setattr(pbl, "saveState", lambda state: saved.update(state))
+
+    # First step of a chain sequence advances 0 -> 1; a racing reset of the same placement must not wipe it to 0.
+    pbl.trackHarvest("heat-treated", "mushroom", True, placedTime=placed)
+    assert saved["heat_treated_red_extract_counter"] == 1
+    pbl.trackHarvest("heat-treated", "mushroom", True, placedTime=placed)
+    assert saved["heat_treated_red_extract_counter"] == 1
+
+    # Same for repeat planters (must not double-increment on retry/race).
+    saved.clear()
+    pbl.trackHarvest("candy", "stump", True, placedTime=placed)
+    assert saved["candy_glue_counter"] == 1
+    pbl.trackHarvest("candy", "stump", True, placedTime=placed)
+    assert saved["candy_glue_counter"] == 1

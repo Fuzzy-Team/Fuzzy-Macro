@@ -7,6 +7,7 @@ The auto planters task asks choosePicks for placements before its normal picks,
 then calls trackHarvest after every successful harvest. Cooldowns and chain progress live in
 data/user/planter_bonus_loot.json as {key: next eligible epoch time, name_counter: next field index}.
 '''
+import math
 import time
 import modules.misc.settingsManager as settingsManager
 from modules.macro.game_data import nectarFields
@@ -124,16 +125,30 @@ def growHours(planter, field, degradationHours=0):
     return GROWTH[(planterKey(planter), fieldKey(field))][1] + degradationHours
 
 
+def _positiveFinite(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed <= 0:
+        return None
+    return parsed
+
+
 def fullyGrown(planter, field, placedTime, growSeconds=None):
     '''None when the placement time is unknown. One minute of slack.'''
     pair = (planterKey(planter), fieldKey(field))
     if pair not in GROWTH:
         return False
-    if not placedTime:
+    placed = _positiveFinite(placedTime)
+    if placed is None:
         return None
-    if growSeconds is None:
-        growSeconds = GROWTH[pair][1] * 3600
-    return time.time() - placedTime >= growSeconds - 60
+    grow = _positiveFinite(growSeconds)
+    if grow is None:
+        grow = GROWTH[pair][1] * 3600
+    return time.time() - placed >= grow - 60
 
 
 def loadState():
@@ -313,16 +328,22 @@ def orderPicks(setdat, others, nectarHours, degradationHours):
     return [(row["planter"], row["field"]) for row in ordered]
 
 
-def trackHarvest(planter, field, isFullyGrown):
+def trackHarvest(planter, field, isFullyGrown, placedTime=None):
     '''
     Call after a successful harvest. isFullyGrown is None when the placement time is unknown,
-    in which case nothing is recorded.
+    in which case nothing is recorded. Passing placedTime prevents double-tracking the same
+    placement if a timer reset races with a harvest.
     '''
     if isFullyGrown is None:
         return
     planter, field = planterKey(planter), fieldKey(field)
+    placed = _positiveFinite(placedTime)
+    harvestKey = f"{planter}:{field}"
     now = time.time()
     state = loadState()
+    lastPlaced = state.get("_last_harvest_placed")
+    if placed is not None and isinstance(lastPlaced, dict) and lastPlaced.get(harvestKey) == placed:
+        return
     changed = False
     for p, f, key, days in WAXES + SINGLES:
         if p == planter and f == field and isFullyGrown and offCooldown(state, key, now):
@@ -347,6 +368,11 @@ def trackHarvest(planter, field, isFullyGrown):
             state[name + "_counter"] = count + 1
             changed = True
     if changed:
+        if placed is not None:
+            if not isinstance(lastPlaced, dict):
+                lastPlaced = {}
+            lastPlaced[harvestKey] = placed
+            state["_last_harvest_placed"] = lastPlaced
         saveState(state)
 
 
@@ -362,8 +388,12 @@ def trackCollectedSlot(slot):
         harvestTime = float(slot.get("harvest_time", 0) or 0)
         if not (0 < harvestTime <= time.time()):
             return
+        placed = _positiveFinite(slot.get("placed_time", 0))
+        if placed is None:
+            return
+        grow = _positiveFinite(slot.get("natural_grow_duration"))
         trackHarvest(slot["planter"], slot["field"], fullyGrown(
-            slot["planter"], slot["field"], slot.get("placed_time", 0), slot.get("natural_grow_duration") or None))
-    except Exception:
+            slot["planter"], slot["field"], placed, grow), placedTime=placed)
+    except (TypeError, ValueError, OSError):
         # A corrupt slot or an unwritable state file must not stop the timer reset that clears it.
         return

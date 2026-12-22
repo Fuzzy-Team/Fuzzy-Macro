@@ -2080,8 +2080,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if not planter.get("planter") or not planter.get("field"):
                             continue
                         if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True, resetAfter=False):
-                            bonusLoot.trackHarvest(planter["planter"], planter["field"], bonusLoot.fullyGrown(
-                                planter["planter"], planter["field"], planter["placed_time"], planter["natural_grow_duration"] or None))
+                            bonusLoot.trackHarvest(
+                                planter["planter"],
+                                planter["field"],
+                                bonusLoot.fullyGrown(
+                                    planter["planter"],
+                                    planter["field"],
+                                    planter["placed_time"],
+                                    planter["natural_grow_duration"] or None,
+                                ),
+                                placedTime=planter["placed_time"],
+                            )
                             recordFieldDegradation(planter)
                             planterData[slot] = emptyAutoPlanterSlot()
                             currentNectarCache.clear()
