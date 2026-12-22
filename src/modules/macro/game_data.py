@@ -371,6 +371,10 @@ nectarFields = {
   "invigorating": ["pepper", "mountain top", "clover", "cactus"]
 }
 allPlanters = ["paper", "ticket", "festive", "sticker", "plastic", "candy", "red_clay", "blue_clay", "tacky", "pesticide", "heat-treated", "hydroponic", "petal", "planter_of_plenty"]
+#every sticker, hive skin, cub skin and voucher by group, for the Sticker Stack keep list
+with open("./data/bss/stickers.json", "r") as f:
+    stickerNames = json.load(f)
+
 with open("./data/bss/auto_planter_ranking.json", "r") as f:
     autoPlanterRankings = json.load(f)
 

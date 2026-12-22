@@ -7,6 +7,7 @@ from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
+from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
@@ -672,6 +673,11 @@ def openInteractiveReport(kind="hourly"):
     kind = "session" if kind == "session" else "hourly"
     webbrowser.open(f"http://localhost:8081/report#{kind}", new=2)
     return True
+
+
+@eel.expose
+def getStickerNames():
+    return stickerNames
 
 
 @eel.expose

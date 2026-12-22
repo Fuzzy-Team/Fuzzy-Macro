@@ -19,6 +19,7 @@ from modules.macro.game_data import (
     fieldTripFields,
     mergedCollectData,
     startLocationDimensions,
+    stickerNames,
     windShrineDonationItems,
 )
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen, locateTransparentImagesOnScreen
@@ -35,6 +36,27 @@ fieldBoosterCandidateFields = {
 
 #fields fireflies land in at night, leaving Moon Charms for whoever touches them
 FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
+
+
+def keptStickerIn(text, keptLetters):
+    """The kept sticker a question names, or empty. Every known name is compared and only the one explaining the most
+    of the text counts, so keeping Scooper doesn't keep Super-Scooper. A long name matches through a one-letter OCR slip.
+    text and keptLetters are lowercase letters only."""
+    best, bestNames = (0, 0), []
+    for name in (name for group in stickerNames.values() for name in group):
+        letters = re.sub(r"[^a-z]", "", name.lower())
+        matcher = SequenceMatcher(None, autojunk=False)
+        matcher.set_seq2(letters)
+        for i in range(max(1, len(text)-len(letters)+1)):
+            matcher.set_seq1(text[i:i+len(letters)])
+            if matcher.quick_ratio() < 0.9 or matcher.ratio() < 0.9:
+                continue
+            score = (sum(block.size for block in matcher.get_matching_blocks()), matcher.ratio())
+            if score > best:
+                best, bestNames = score, [(name, letters)]
+            elif score == best and (name, letters) not in bestNames:
+                bestNames.append((name, letters))
+    return next((name for name, letters in bestNames if letters in keptLetters), "")
 
 
 class CollectiblesMixin:
@@ -1068,14 +1090,12 @@ class CollectiblesMixin:
     def stickerOnKeepList(self, isHiveSkin=False):
         """After a sticker is clicked, read its "Add X Sticker?" question once the dialog's No button shows.
         Returns the kept name it names, or "unreadable question" when the dialog or its text isn't read, so anything
-        unclear is answered No. Empty means it may be stacked. An empty keep list skips the check.
-        A kept name matches through a one-letter OCR slip in a long name."""
-        keptEntries = []
-        for name in str(self.setdat.get("sticker_stack_keep", "")).split(","):
-            letters = re.sub(r"[^a-z]", "", name.lower())
-            if len(letters) >= 4:
-                keptEntries.append((name.strip(), letters))
-        if not keptEntries:
+        unclear is answered No. Empty means it may be stacked. An empty keep list skips the check."""
+        kept = self.setdat.get("sticker_stack_keep") or []
+        if isinstance(kept, str):
+            kept = kept.split(",")
+        keptLetters = {re.sub(r"[^a-z]", "", name.lower()) for name in kept} - {""}
+        if not keptLetters:
             return ""
         w = self.robloxWindow
         text = ""
@@ -1091,11 +1111,7 @@ class CollectiblesMixin:
                 break
         else:
             return "unreadable question"
-        for keptName, letters in keptEntries:
-            for i in range(max(1, len(text)-len(letters)+1)):
-                if SequenceMatcher(None, letters, text[i:i+len(letters)]).ratio() >= 0.9:
-                    return keptName
-        return ""
+        return keptStickerIn(text, keptLetters)
 
     def stickerNoButton(self):
         """Window position of the sticker question's No button, or None when it isn't showing."""

@@ -370,18 +370,17 @@
         {
           id: "sticker_stack_keep",
           title: "Keep These Stickers",
-          desc: "Stickers the macro answers No for instead of stacking. Separate names with commas, without the word Sticker (entries under 4 letters are ignored). The default is the Cyan Decorative Border and Sideways Spirit Bear stickers, the Mega and Extreme Memory Match prizes. Clear it to stack any sticker. If the question can't be read, the macro answers No and tries again in 15 minutes.",
+          desc: "Selected stickers are never stacked: the macro answers No and tries the next one. Deselect them all to stack any sticker. If the question can't be read, the macro answers No and tries again in 15 minutes.",
           type: {
-            name: "textbox",
-            inputType: "string",
-            length: 24,
-            triggerFunction: saveProfileTriggerFunction,
+            name: "multicheck",
+            data: [],
+            variant: "chips stickers",
           },
         },
         {
           id: "hive_skin",
           title: "Use Hive Skins",
-          desc: "Use Hive Skins in the sticker stack",
+          desc: "Use Hive Skins in the sticker stack. Hive skins selected under Keep These Stickers are still skipped, and they all are by default.",
           type: {
             name: "checkbox",
             triggerFunction: saveProfileTriggerFunction,
