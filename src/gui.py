@@ -1292,6 +1292,10 @@ def loadFuzzyAITokenRanking(field_name, color="all"):
     return settingsManager.loadFuzzyAITokenRanking(field_name, color)
 
 @eel.expose
+def getFuzzyAITokenPreset(color):
+    return hive_colors.preset_ranking(color)
+
+@eel.expose
 def saveFuzzyAITokenRanking(field_name, ranking, color="all"):
     return settingsManager.saveFuzzyAITokenRanking(field_name, ranking, color)
 

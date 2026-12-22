@@ -315,24 +315,29 @@ async function renderFuzzyAITokenColor(color, seq) {
   const shown = fuzzyAITokenDrafts[list.dataset.hive];
   if (shown) shown.tokens = readTokenRows(list);
 
+  // clicking the colour that is already picked goes back to its preset
+  const reset = hive !== "all" && hive === list.dataset.hive;
   const draft = fuzzyAITokenDrafts[hive];
+  const preset = reset ? await eel.getFuzzyAITokenPreset(hive)() : null;
   const fieldName = getSelectedGatherField();
-  const ranking = !draft && fieldName
+  const ranking = !reset && !draft && fieldName
     ? await eel.loadFuzzyAITokenRanking(fieldName, hive)()
     : null;
   if (seq !== fuzzyAITokenRenderSeq) return;
   const rendered = await renderTokenRows(
     list,
     "fuzzy",
-    draft ? draft.tokens : getFuzzyAITokenState(ranking),
+    reset ? getFuzzyAITokenState(preset) : draft ? draft.tokens : getFuzzyAITokenState(ranking),
     { ...TOKEN_GROUPS, ...LOOT_GROUP },
     hive,
     () => seq !== fuzzyAITokenRenderSeq
   );
   if (!rendered || seq !== fuzzyAITokenRenderSeq) return;
+  const tokens = readTokenRows(list);
   if (!draft) {
-    const tokens = readTokenRows(list);
     fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
+  } else if (reset) {
+    draft.tokens = tokens;
   }
   return seq;
 }
