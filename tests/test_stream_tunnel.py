@@ -146,3 +146,32 @@ def test_screen_key_stays_in_the_link(monkeypatch, stream_module):
     finally:
         servers[0].shutdown()
         servers[0].server_close()
+
+
+def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
+    """The GUI opening a report while the app starts sharing must not leave a second server running."""
+    import time
+
+    servers = []
+    real_server = stream_module._StreamServer
+
+    def slow_server(*args):
+        time.sleep(0.1)  # long enough for the other caller to get here too
+        servers.append(real_server(*args))
+        return servers[-1]
+
+    monkeypatch.setattr(stream_module, "_StreamServer", slow_server)
+    monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", (0,))
+    tunnel = _bare_tunnel(stream_module)
+    tunnel.serverThread = tunnel._launch = None
+    callers = [threading.Thread(target=tunnel._startServerThread) for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(5)
+    try:
+        assert len(servers) == 1 and tunnel.serverThread.is_alive()
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()

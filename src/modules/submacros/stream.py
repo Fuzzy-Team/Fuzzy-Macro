@@ -573,20 +573,26 @@ class cloudflaredStream:
     PORTS = range(8081, 8091)
     port = PORTS[0]
 
+    # The GUI and the app can both start the server; without this each could take a port.
+    _serverLock = threading.Lock()
+
     def _startServerThread(self):
-        """Take a port and serve on it; serverThread is None afterwards if every port is in use."""
-        server = None
-        for port in self.PORTS:
-            try:
-                server = _StreamServer(("127.0.0.1", port), BaseHTTPRequestHandler)
-            except OSError:
-                continue
-            self.port = port
-            break
-        thread = self.serverThread = threading.Thread(target=self._run_server, args=(server,), daemon=True)
-        thread.start()
-        if server is None:
-            thread.join()  # let it cancel this start before a tunnel can open to another instance's port
+        """Take a port and serve on it unless already serving; serverThread is None afterwards if every port is in use."""
+        with self._serverLock:
+            if self.serverThread and self.serverThread.is_alive():
+                return
+            server = None
+            for port in self.PORTS:
+                try:
+                    server = _StreamServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+                except OSError:
+                    continue
+                self.port = port
+                break
+            thread = self.serverThread = threading.Thread(target=self._run_server, args=(server,), daemon=True)
+            thread.start()
+            if server is None:
+                thread.join()  # let it cancel this start before a tunnel can open to another instance's port
 
     def _run_server(self, server):
         stream = self
@@ -1096,8 +1102,7 @@ class cloudflaredStream:
             self._launch = launch
         self._terminateProc(oldProc)
 
-        if not self.serverThread or not self.serverThread.is_alive():
-            self._startServerThread()
+        self._startServerThread()
         if self.serverThread:
             print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
@@ -1127,8 +1132,7 @@ class cloudflaredStream:
 
     def ensureServer(self):
         """Serve the report on this computer only; returns whether the server is answering."""
-        if not self.serverThread or not self.serverThread.is_alive():
-            self._startServerThread()
+        self._startServerThread()
         if not self.serverThread:
             return False  # anything answering on the port belongs to another instance
         deadline = time.monotonic() + 3
