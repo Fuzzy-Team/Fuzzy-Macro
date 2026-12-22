@@ -427,6 +427,26 @@ async function loadGatherPatterns() {
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
 }
 
+// The patterns to list for one or more fields, and the one to select. The macro runs General AI in place of a color's AI
+// pattern that doesn't fit the field, so that is selected instead. Other misfits stay listed with a note.
+function patternChoices(patterns, fields, current) {
+  const names = fields.map((field) => String(field).toLowerCase().replaceAll("_", " "));
+  const supported = (pattern) =>
+    pattern.supported_fields == null || pattern.supported_fields.some((field) => names.includes(field));
+  const isCurrent = (pattern) => pattern.value.toLowerCase() === String(current || "").toLowerCase();
+  const chosen = patterns.find(isCurrent);
+  if (chosen && !supported(chosen) && chosen.value in AI_TOKEN_ORDERS) current = "fuzzy_ai_gather";
+  return {
+    selected: current,
+    options: patterns
+      .filter((pattern) => supported(pattern) || isCurrent(pattern))
+      .map((pattern) => supported(pattern) ? pattern : {
+        ...pattern,
+        label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
+      }),
+  };
+}
+
 // Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
 // So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
 function showGatherPatternOptions(currentShape) {
@@ -496,8 +516,8 @@ async function loadGatherEntryInputs() {
   const data = normalizeGatherFieldData(await eel.loadGatherEntry(entry - 1)());
   //another entry was selected while this one loaded; its own load will fill the page
   if (entry !== fieldNo) return;
+  data.shape = showGatherPatternOptions(data.shape);
   setActiveGatherFieldData(data);
-  showGatherPatternOptions(data.shape);
   loadInputs(data);
   updateGatherPatternUI();
 }

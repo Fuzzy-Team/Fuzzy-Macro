@@ -1150,6 +1150,8 @@ function setDropdownValue(ele, value) {
     // never saved: show the default instead of the "None" placeholder
     option = (ele.dataset.default && findOption(ele.dataset.default)) || options[0];
   }
+  // pattern lists leave out a color's AI pattern where it doesn't fit the field, and the macro runs General AI there
+  if (!option && normalize(value) in AI_TOKEN_ORDERS) option = findOption("fuzzy_ai_gather");
   if (option) {
     updateDropDownDisplay(option);
     return;

@@ -11,7 +11,7 @@ from modules.gather_session import (
     ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
     HeldCondition,
 )
-from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.quest_planning import ai_pattern_for_field, quest_check_due, kill_objective_mob
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
 import modules.macro.pattern_environment as patternEnvironment
@@ -293,7 +293,7 @@ class GatherMixin:
         fieldSetting = {**self.fieldSettings[normalized_field], **settingsOverride}
         isSproutGather = not altMode and bool(fieldSetting.get("plant_sprout", False))
         skipTravel = bool(fieldSetting.get("skip_travel", False)) and self.location == normalized_field and not isHiveHubField
-        pattern = fieldSetting['shape']
+        pattern = fieldSetting['shape'] = ai_pattern_for_field(fieldSetting['shape'], normalized_field)
         patternRunner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
             pattern,

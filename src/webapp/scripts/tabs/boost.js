@@ -134,6 +134,26 @@ function switchBoostHotbarSlot(slot) {
     switchHotbarSlot("boost-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
 }
 
+let tadAltDefaultPatterns = [];
+
+// List the patterns that work in a field. extra: options that aren't patterns.
+function showTadAltPatterns(id, patterns, field, current, extra = []) {
+    const { selected, options } = patternChoices(patterns, [field], current);
+    setDropdownData(id, [...extra, ...options]);
+    const dropdown = document.getElementById(id);
+    if (dropdown) setDropdownValue(dropdown, selected);
+}
+
+function showTadAltDefaultPatterns(settings) {
+    showTadAltPatterns("tad_alt_gather_shape", tadAltDefaultPatterns,
+        settings.tad_alt_default_field || "pine tree", settings.tad_alt_gather_shape || "e_lol");
+}
+
+async function saveTadAltDefaultField(input) {
+    await saveSetting(input, "profile");
+    showTadAltDefaultPatterns(await loadAllSettings());
+}
+
 async function loadBoost(){
     switchSubtab("boost", document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
@@ -145,15 +165,15 @@ async function loadBoost(){
     loadInputs(settings);
     showKeptStickers();
     try {
-        const patterns = await eel.getDefaultPatterns()();
-        setDropdownData("tad_alt_gather_shape", patterns);
-        const patternDropdown = document.getElementById("tad_alt_gather_shape");
-        if (patternDropdown) setDropdownValue(patternDropdown, settings.tad_alt_gather_shape || "e_lol");
-        const boostPatterns = [{ label: "Alt's own", value: "default" }, ...(await eel.getPatterns()())];
-        for (const id of ["tad_alt_pine_pattern", "tad_alt_bamboo_pattern", "tad_alt_blue_flower_pattern"]) {
-            setDropdownData(id, boostPatterns);
-            const dropdown = document.getElementById(id);
-            if (dropdown) setDropdownValue(dropdown, settings[id] || "default");
+        tadAltDefaultPatterns = await eel.getDefaultPatterns()();
+        showTadAltDefaultPatterns(settings);
+        const patterns = await eel.getPatterns()();
+        for (const [id, field] of [
+            ["tad_alt_pine_pattern", "pine tree"],
+            ["tad_alt_bamboo_pattern", "bamboo"],
+            ["tad_alt_blue_flower_pattern", "blue flower"],
+        ]) {
+            showTadAltPatterns(id, patterns, field, settings[id] || "default", [{ label: "Alt's own", value: "default" }]);
         }
     } catch (error) {
         console.error("Could not load Alt Sync patterns", error);
@@ -268,6 +288,7 @@ async function copyHostFieldSettingsToTadAlt(button) {
 
         await eel.saveDictProfileSettings(copied)();
         loadInputs(copied);
+        showTadAltDefaultPatterns({ ...settings, ...copied });
         button.textContent = "Copied";
     } catch (error) {
         console.error("Could not copy host field settings to Alt Sync", error);
