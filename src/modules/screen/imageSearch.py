@@ -408,6 +408,20 @@ def locateMaskedImage(template, screen, scales, maxDiff):
             best = (diff, loc[0], loc[1], w, h)
     return best[1:] if best else None
 
+def locateTransparentImagesOnScreen(target, x,y,w,h, threshold):
+    """Every copy of the template on screen, as (score, (x, y)) best first. A match within half a template of a better one is the same copy."""
+    screen_gray = _to_gray(mssScreenshotNP(x,y,w,h))
+    target_gray = _to_gray(target)
+    if screen_gray is None or target_gray is None or target_gray.shape[0] > screen_gray.shape[0] or target_gray.shape[1] > screen_gray.shape[1]:
+        return []
+    res = cv2.matchTemplate(screen_gray, target_gray, cv2.TM_CCOEFF_NORMED)
+    th, tw = target_gray.shape[:2]
+    found = []
+    for score, py, px in sorted(((res[py, px], py, px) for py, px in zip(*np.where(res >= threshold))), reverse=True):
+        if all(abs(px - fx) >= tw // 2 or abs(py - fy) >= th // 2 for _, (fx, fy) in found):
+            found.append((float(score), (int(px), int(py))))
+    return found
+
 
 def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", best=1, draw=False):
     """

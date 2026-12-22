@@ -220,7 +220,7 @@ function buildInput(id, type) {
     const variantClass = type.variant
       ? ` ${String(type.variant).split(/\s+/).filter(Boolean).map((x) => `multi-checklist-${x}`).join(" ")}`
       : "";
-    const showTileLabel = String(type.variant || "").split(/\s+/).includes("report-buffs");
+    const showTileLabel = /(^|\s)(report-buffs|stickers)(\s|$)/.test(type.variant || "");
     const maxSelectionsAttr = type.maxSelections ? ` data-max-selections="${type.maxSelections}"` : "";
     // inverted: a lit tile means enabled, and the saved list holds the tiles left unlit
     const invertAttr = type.inverted ? ` data-inverted="true"` : "";

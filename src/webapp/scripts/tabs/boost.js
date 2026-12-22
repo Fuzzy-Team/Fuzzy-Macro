@@ -104,8 +104,11 @@ async function loadBoost(){
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
     const activeSlot = document.querySelector("#boost-hotbar-strip .boost-hotbar-slot.active")
     switchBoostHotbarSlot(activeSlot ? Number(activeSlot.id.replace("boost-slot-", "")) : 1)
+    //the sticker chips must exist before loadInputs ticks the saved ones
+    await buildStickerKeepList();
     const settings = await loadAllSettings();
     loadInputs(settings);
+    showKeptStickers();
     try {
         const patterns = await eel.getDefaultPatterns()();
         setDropdownData("tad_alt_gather_shape", patterns);
