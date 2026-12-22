@@ -642,11 +642,31 @@ class macro(
                 pass
             return True
 
+        def _robloxIsSetToScale():
+            # The Get Info checkbox itself, read through the key Finder uses for it. When it is on,
+            # the screen checks can still report a notch and a black strip.
+            try:
+                from AppKit import NSRunningApplication, NSWorkspace
+                # Read the copy that is running. A second Roblox.app has its own checkbox.
+                running = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.roblox.RobloxPlayer")
+                if running:
+                    app = running[0].bundleURL()
+                else:
+                    app = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_("com.roblox.RobloxPlayer")
+                if app is None:
+                    return False
+                read, enabled, _ = app.getResourceValue_forKey_error_(
+                    None, "_NSURLApplicationPrefersGenericFullScreenCompatibilityKey", None
+                )
+                return bool(read and enabled)
+            except (AttributeError, ImportError, TypeError, ValueError):
+                return False
+
         def _topStripIsBlack():
             topScreen = mssScreenshot(0, 0, max(1, int(self.robloxWindow.mw)), 2)
             return topScreen.convert("L").getextrema() == (0, 0)
 
-        if not (_displayHasUnshieldedNotch() and _topStripIsBlack()):
+        if _robloxIsSetToScale() or not (_displayHasUnshieldedNotch() and _topStripIsBlack()):
             return False
 
         time.sleep(0.5)
@@ -659,7 +679,7 @@ class macro(
         self.moveMouseToDefault()
         time.sleep(1)
         if self._hasUnscaledMacNotch():
-            messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera"', title='Roblox scaling')
+            messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera" (called "automatically size to fit on screen" on newer macOS)', title='Roblox scaling')
         time.sleep(1)
         self.moveMouseToDefault()
 
