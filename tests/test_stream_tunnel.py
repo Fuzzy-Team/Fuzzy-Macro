@@ -111,3 +111,38 @@ def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_mo
     third.streaming, third.cfToken = True, "launch-token"
     assert not third.ensureServer()  # every port answers, but none is its own
     assert not third.streaming and third.cfToken is None
+
+
+def test_screen_key_stays_in_the_link(monkeypatch, stream_module):
+    """A cookie would reach every port on this computer, including another account's."""
+    import re
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    monkeypatch.setattr(stream_module.cloudflaredStream, "PORTS", (0,))
+    stream = stream_module.cloudflaredStream()
+    page = stream.index("some-key")
+    stream.streaming = True
+    page += stream.index("some-key")
+    links = re.findall(r"""["'](/(?:video_feed|fps|cooldowns)[^"']*)""", page)
+    assert len(links) > 4 and all("?k=some-key" in link for link in links)
+    assert "%%" not in page
+
+    servers = []
+    real_server = stream_module._StreamServer
+    monkeypatch.setattr(stream_module, "_StreamServer", lambda *a: servers.append(real_server(*a)) or servers[-1])
+    stream._startServerThread()
+    try:
+        base = f"http://127.0.0.1:{servers[0].server_address[1]}"
+        with urllib.request.urlopen(f"{base}/?k={stream.videoKey}", timeout=5) as response:
+            assert response.headers["Set-Cookie"] is None
+        assert urllib.request.urlopen(f"{base}/fps?k={stream.videoKey}", timeout=5).status == 200
+        assert urllib.request.urlopen(f"{base}/report", timeout=5).status == 200
+        for path in ("/", "/fps", "/cooldowns", "/video_feed", "/fps?k=wrong"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(base + path, timeout=5)
+            assert error.value.code == 403
+    finally:
+        servers[0].shutdown()
+        servers[0].server_close()

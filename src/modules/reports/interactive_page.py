@@ -258,7 +258,7 @@ let hidden = new Set();
 const saveHidden = () => { document.cookie = "fuzzyReportHidden=" + encodeURIComponent(JSON.stringify([...hidden])) + "; Path=/report; Max-Age=31536000; SameSite=Lax"; };
 try {
   const saved = document.cookie.match(/(?:^|; )fuzzyReportHidden=([^;]*)/);
-  hidden = new Set(JSON.parse(saved ? decodeURIComponent(saved[1]) : localStorage.getItem("fuzzyReportHidden") || "[]"));
+  hidden = new Set(JSON.parse(saved ? decodeURIComponent(saved[1]) : "[]"));
   if (hidden.size) saveHidden();  // keeps it from expiring
 } catch (e) {}
 

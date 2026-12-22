@@ -15,13 +15,9 @@ import sys
 import hmac
 import secrets
 from collections import deque
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
-
-
-VIDEO_COOKIE = "fzk"
 
 
 class _TunnelLaunch:
@@ -66,8 +62,9 @@ class cloudflaredStream:
         self.publicURL = None
         # Set when the last stream_url.txt write failed, so a later enable retries it.
         self.url_file_dirty = False
-        # The screen stream needs this key (in its link, then a cookie); the report
-        # does not, so a report link cannot open the video. It changes whenever the
+        # The screen stream needs this key in every link; the report does not, so
+        # a report link cannot open the video. It is not a cookie, because browsers send
+        # those to every port on this computer. It changes whenever the
         # tunnel is retired or the video is stopped.
         self.videoKey = secrets.token_urlsafe(16)
         self.cfProc = None
@@ -213,7 +210,7 @@ class cloudflaredStream:
                             if (errorCount > 3) {
                                 console.log("Stream error detected, reconnecting...");
                                 setTimeout(() => {
-                                    img.src = "/video_feed?t=" + new Date().getTime();
+                                    img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                                     errorCount = 0;
                                 }, 1000);
                             }
@@ -221,7 +218,7 @@ class cloudflaredStream:
                         
                         // Check stream health periodically
                         setInterval(() => {
-                            fetch('/fps')
+                            fetch('/fps?k=%%KEY%%')
                                 .then(response => response.json())
                                 .then(data => {
                                     fpsCounter.textContent = data.fps.toFixed(1);
@@ -261,7 +258,7 @@ class cloudflaredStream:
                     }
 
                     function loadCooldowns() {
-                        fetch('/cooldowns')
+                        fetch('/cooldowns?k=%%KEY%%')
                             .then(response => response.json())
                             .then(data => {
                                 const now = Date.now();
@@ -279,7 +276,7 @@ class cloudflaredStream:
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
                             if (img) {
-                                img.src = "/video_feed?t=" + new Date().getTime();
+                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                             }
                         });
                     }
@@ -296,7 +293,7 @@ class cloudflaredStream:
         </body>
         </html>
         """
-        self.HTML_STREAMING = """<img src="/video_feed" alt="Live Stream">
+        self.HTML_STREAMING = """<img src="/video_feed?k=%%KEY%%" alt="Live Stream">
                     <div class="stats">FPS: <span id="fps-counter">0.0</span></div>"""
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
@@ -330,10 +327,11 @@ class cloudflaredStream:
     def videoActive(self):
         return self.streaming and self.videoEnabled
 
-    def index(self):
+    def index(self, videoKey):
         return (self.HTML_PAGE
                 .replace("%%VIDEO%%", self.HTML_STREAMING if self.videoActive else self.HTML_STOPPED)
-                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else ""))
+                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else "")
+                .replace("%%KEY%%", videoKey))
 
     def cooldowns(self):
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
@@ -594,42 +592,29 @@ class cloudflaredStream:
         stream = self
 
         class Handler(BaseHTTPRequestHandler):
-            def _send(self, status, contentType, body=b"", cookie=False):
+            def _send(self, status, contentType, body=b""):
                 self.send_response(status)
                 self.send_header("Content-Type", contentType)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
-                if cookie:
-                    self.send_header("Set-Cookie", f"{VIDEO_COOKIE}={self.videoKey}; Path=/; HttpOnly; SameSite=Lax")
                 self.end_headers()
                 self.wfile.write(body)
 
             def _holdsKey(self):
-                """Returns (holds the screen-stream key, it came in the link)."""
+                """Whether the link has the screen-stream key."""
                 self.videoKey = stream.videoKey
-                key = self.videoKey.encode()
                 inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
-                if hmac.compare_digest(inLink.encode(), key):
-                    return True, True
-                cookies = SimpleCookie()
-                try:
-                    cookies.load(self.headers.get("Cookie", ""))
-                except CookieError:
-                    return False, False
-                morsel = cookies.get(VIDEO_COOKIE)
-                return bool(morsel) and hmac.compare_digest(morsel.value.encode(), key), False
+                return hmac.compare_digest(inLink.encode(), self.videoKey.encode())
 
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                setCookie = False
                 if path != "/report" and not path.startswith("/report/"):
                     # Everything outside the report is the screen stream.
-                    allowed, setCookie = self._holdsKey()
-                    if not allowed:
+                    if not self._holdsKey():
                         self._send(403, "text/plain", b"Forbidden")
                         return
                 if path == "/":
-                    self._send(200, "text/html; charset=utf-8", stream.index().encode("utf-8"), cookie=setCookie)
+                    self._send(200, "text/html; charset=utf-8", stream.index(self.videoKey).encode("utf-8"))
                 elif path == "/fps":
                     self._send(200, "application/json", json.dumps({"fps": stream.current_fps}).encode())
                 elif path == "/cooldowns":
