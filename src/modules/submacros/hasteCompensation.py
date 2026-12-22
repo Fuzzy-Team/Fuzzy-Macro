@@ -133,6 +133,13 @@ class HasteCompensationRevamped():
             self.robloxWindow.mw, 48,
         )
 
+    def readHasteCount(self, screen, hasteX):
+        """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
+        for i, img in enumerate(self.countBitmaps):
+            if bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=38*self.robloxWindow.multi, variance=0):
+                return i+2
+        return 1
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -162,14 +169,7 @@ class HasteCompensationRevamped():
 
         #haste found, get count
         if hasteIcons:
-            for i, img in enumerate(self.countBitmaps):
-                res = bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=38*self.robloxWindow.multi, variance=0)
-                if res:
-                    haste = i+2
-                    break
-            else:
-                haste = 1
-            
+            haste = self.readHasteCount(screen, hasteX)
         
         #search for bear morphs
         bearmorphSpeed = 0

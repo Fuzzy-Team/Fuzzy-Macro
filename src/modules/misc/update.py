@@ -16,7 +16,7 @@ from modules.misc.messageBox import msgBox
 # These are shipped patterns whose implementation must stay in sync with the
 # bundled model manager.  They are not user-authored patterns, so always
 # replace them during an update instead of preserving an obsolete copy.
-PATTERN_OVERWRITE_EXCEPTIONS = {"blooms_ai.py", "fuzzy_ai_gather.py"}
+PATTERN_OVERWRITE_EXCEPTIONS = {"blooms_ai.py", "fuzzy_ai_gather.py", "red_ai_gather.py"}
 INSTALLED_FILES_MANIFEST = os.path.join("src", "data", "user", "installed_files.json")
 # Users add their own files next to the shipped ones in these folders. Only
 # remove a file here when a previous update installed it and it is unedited.

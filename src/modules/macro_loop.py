@@ -20,6 +20,7 @@ from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_STICKER_SPROUT,
     INTERRUPT_FIND_ITEM,
+    take_interrupt,
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
@@ -226,8 +227,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
-    if skipTask is not None:
-        skipTask.value = INTERRUPT_NONE
+    take_interrupt(skipTask)
+
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
     import modules.macro as macroModule
@@ -393,6 +394,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Consecutive failures per task (keyed by function and its first two args), cleared when a gather finishes
     MAX_TASK_FAILURES = 3
     taskFailures = {}
+    skippedCalls = [] #(function name, args) of each task the user skipped this pass
 
     #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
@@ -400,6 +402,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
         nonlocal taskCompleted
+        funcStarted = False
+        funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
@@ -428,7 +432,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         def handle_interrupt(action):
             nonlocal taskCompleted
-            skipTask.value = INTERRUPT_NONE
             macro.stickerSproutInterruptRequested = False
             macro.keyboard.releaseMovement()
             mouse.mouseUp()
@@ -437,19 +440,24 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             taskCompleted = True
             freshQuestReads.clear()
             if action == INTERRUPT_SKIP:
-                if func == macro.gather and len(args) > 4 and args[4]:
-                    macro.badgeGatherSkipped = True
-                elif func == macro.gather and len(args) > 2 and args[2]:
-                    macro.questGatherOutcome = "skipped"
-                    macro.deferredQuestObjectives.add(args[2]["id"])
-                else:
-                    for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
-                        objective = next((row for row in (macro.questObservations.get(giver) or [])
-                                          if row["action"] == watchedAction and row["status"] != "complete"
-                                          and row["id"] not in macro.deferredQuestObjectives), None)
-                        if objective:
-                            macro.deferredQuestObjectives.add(objective["id"])
-                            break
+                # a Skip after func finished was for the reset or a priority task that followed it
+                if not funcFinished:
+                    # one from before func started was for the task before it
+                    if funcStarted:
+                        skippedCalls.append((getattr(func, "__name__", ""), args))
+                    if func == macro.gather and len(args) > 4 and args[4]:
+                        macro.badgeGatherSkipped = True
+                    elif func == macro.gather and len(args) > 2 and args[2]:
+                        macro.questGatherOutcome = "skipped"
+                        macro.deferredQuestObjectives.add(args[2]["id"])
+                    else:
+                        for giver, watchedAction in macro.questTaskWatchers.get(watchedTaskKey(), []):
+                            objective = next((row for row in (macro.questObservations.get(giver) or [])
+                                              if row["action"] == watchedAction and row["status"] != "complete"
+                                              and row["id"] not in macro.deferredQuestObjectives), None)
+                            if objective:
+                                macro.deferredQuestObjectives.add(objective["id"])
+                                break
                 macro.logger.webhook("Task Skipped", f"Skipped: {interrupted_status}", "orange")
             elif action == INTERRUPT_RESET:
                 macro.logger.webhook("Task Reset", f"Resetting and retrying: {interrupted_status}", "orange")
@@ -487,8 +495,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures)
             return None
 
-        pending_action = int(skipTask.value)
-        if pending_action != INTERRUPT_NONE:
+        pending_action = take_interrupt(skipTask)
+        if pending_action == INTERRUPT_SKIP:
+            # A Skip that arrived while no task was armed does not belong to this task.
+            macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
+        elif pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
         
         questWatchContext = None
@@ -506,6 +517,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # outside here with no handler, so they must not be handed an interrupt.
         arm_interrupts()
         armed = True
+        funcStarted = True
         try:
             if taskWatchKey:
                 questWatchContext = macro.startQuestTaskWatch(taskWatchKey)
@@ -522,6 +534,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             freshQuestReads.clear()
             if func:
                 returnVal = func(*args)
+                funcFinished = True
                 taskCompleted = True
                 # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
                 # tasks add delay. Gate on the function so a later runTask (for example
@@ -591,17 +604,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         except InterruptRequested as interrupt:
             disarm_interrupts()
             armed = False
-            skipTask.value = INTERRUPT_NONE
+            interrupt.consume(skipTask)
             if questWatchContext:
                 macro.finishQuestTaskWatch(questWatchContext, checkCompletion=False)
                 questWatchContext = None
             return handle_interrupt(interrupt.action)
         finally:
+            late_skip = False
             if armed:
                 disarm_interrupts()
+                # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
+                late_skip = take_interrupt(skipTask, INTERRUPT_SKIP) == INTERRUPT_SKIP
             if questWatchContext:
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)
+            if late_skip:
+                macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
         macro.clear_task_status()
         return returnVal
@@ -829,7 +847,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskName in regularMobData:
                 killedInAnyField = False
                 for field in regularMobData[taskName]:
-                    if macro.hasMobRespawned(taskName, field):
+                    if ("killMob", (taskName, field)) not in skippedCalls and macro.hasMobRespawned(taskName, field):
                         runTask(macro.killMob, args=(taskName, field,), convertAfter=False)
                         killedInAnyField = True
                 if killedInAnyField:
@@ -1165,6 +1183,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if run.value == 0:
             break
 
+        skippedCalls.clear()
+
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
@@ -1380,7 +1400,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if mob in regularMobData and macro.setdat.get(mob, False):
                     killedInAnyField = False
                     for field in regularMobData[mob]:
-                        if macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
+                        if ("killMob", (mob, field)) not in skippedCalls and macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field):
                             runTask(macro.killMob, args=(mob, field,), convertAfter=False)
                             killedInAnyField = True
                     if killedInAnyField:
@@ -1541,7 +1561,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 # Gather in boosted field for 15 minutes
                                 st = time.time()
                                 pausedAtStart = paused_seconds()
-                                while run.value != 0 and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
+                                boostedGather = ("gather", (boostedField,))
+                                skipsAtStart = skippedCalls.count(boostedGather)
+                                while run.value != 0 and skippedCalls.count(boostedGather) == skipsAtStart and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
                                     runTask(macro.gather, args=(boostedField,), resetAfter=False)
                             executedTasks.add(taskId)
                             return True
@@ -1608,7 +1630,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         # Check all fields for this mob and kill in each field where it has respawned
                         # We need to check ALL fields before moving to the next task
                         for f in regularMobData[mob]:
-                            if macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
+                            # a skipped mob is still alive, so leave it for the next pass
+                            if ("killMob", (mob, f)) not in skippedCalls and macro.bugRunAllows(mob, f) and macro.hasMobRespawned(mob, f):
                                 runTask(macro.killMob, args=(mob, f,), convertAfter=False)
                                 # After killing in one field, return True to trigger re-check
                                 # This allows the outer loop to iterate again and check remaining fields
@@ -2165,8 +2188,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if not planter.get("planter") or not planter.get("field"):
                             continue
                         if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True, resetAfter=False):
-                            bonusLoot.trackHarvest(planter["planter"], planter["field"], bonusLoot.fullyGrown(
-                                planter["planter"], planter["field"], planter["placed_time"], planter["natural_grow_duration"] or None))
+                            bonusLoot.trackHarvest(
+                                planter["planter"],
+                                planter["field"],
+                                bonusLoot.fullyGrown(
+                                    planter["planter"],
+                                    planter["field"],
+                                    planter["placed_time"],
+                                    planter["natural_grow_duration"] or None,
+                                ),
+                                placedTime=planter["placed_time"],
+                            )
                             recordFieldDegradation(planter)
                             planterData[slot] = emptyAutoPlanterSlot()
                             currentNectarCache.clear()
@@ -2216,16 +2248,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             rankedName = planterName.replace("_", " ")
                             macro.lastPlanterPlacementFailure = None
                             if runTask(macro.placePlanter, args=(rankedName, field, False), resetAfter=True, convertAfter=False, allowAFB=False):
-                                growHours = bonusLoot.growHours(planterName, field, getFieldDegradationHours(field))
-                                multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
                                 # runTask stamps completion before its reset and priority tasks.
                                 now = getattr(macro, "lastTaskCompletedAt", None) or time.time()
+                                placedDegradation = getDecayedDegradationEntry(field, defaultNow=now)["hours"]
+                                growHours = bonusLoot.growHours(planterName, field, placedDegradation)
+                                multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
+                                growSeconds = growHours * 3600
+                                earliestHarvest = bonusLoot.earliestHarvestTime(planterName, field, now, growSeconds) if macro.setdat.get("planter_bonus_loot") else 0
+                                harvestTime = max(now + growSeconds, earliestHarvest)
                                 savePlacedPlanter(slot, field, {"name": rankedName}, fieldToNectar[field], {
-                                    "grow_duration": growHours * 3600,
-                                    "harvest_time": now + growHours * 3600,
+                                    "grow_duration": harvestTime - now,
+                                    "harvest_time": harvestTime,
                                     "placed_time": now,
                                     "nectar_est_percent": min(100.0, round(growth * multiplier / 0.24, 1)),
-                                    "natural_grow_duration": growHours * 3600
+                                    "natural_grow_duration": growSeconds
                                 }, bonus=True)
                                 if gatherFlag:
                                     runTask(macro.gather, args=(field,), resetAfter=False)

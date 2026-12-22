@@ -82,7 +82,8 @@ def mssScreenshotNP(x,y,w,h, save = False):
         return np.asarray(sct_img)
 
 
-def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
+def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notifications=False):
+    """hide_notifications is for images that get sent, so banners don't go with them."""
     heartbeat()
     default_w, default_h = virtual_display.screen_size() if virtual_display.active() else (mw, mh)
     w = default_w if w is None else w
@@ -95,7 +96,8 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None):
         return img
     else:
         if not virtual_display.active():
-            screen = screen_stream.grab(x, y, w, h)
+            grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
+            screen = grab(x, y, w, h)
             if screen is not None:
                 img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
                 if save: img.save(filename if filename else f"screen-{time.time()}.png")
@@ -125,7 +127,7 @@ def screenshotRobloxWindow(filename = None, regionMultipliers = None):
         y += h*regionMultipliers[1] if regionMultipliers[1] <= 1 else regionMultipliers[1]
         w = w*regionMultipliers[2] if regionMultipliers[2] <= 1 else regionMultipliers[2]
         h = h*regionMultipliers[3] if regionMultipliers[3] <= 1 else regionMultipliers[3]
-    return mssScreenshot(x,y,w,h, save=bool(filename), filename=filename)
+    return mssScreenshot(x,y,w,h, save=bool(filename), filename=filename, hide_notifications=True)
 
 def benchmarkMSS():
     global usePillow

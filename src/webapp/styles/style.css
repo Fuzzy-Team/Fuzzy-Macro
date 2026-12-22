@@ -1714,6 +1714,51 @@ select:focus {
   flex: 1 1 10rem;
 }
 
+
+/* Sticker Stack keep list: chips in a scrolling box under a search field */
+.sticker-keep-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+  margin-top: 0.6rem;
+}
+
+.sticker-keep-toolbar input {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+.sticker-keep-summary {
+  margin: 0.5rem 0 0;
+}
+
+.multi-checklist-stickers {
+  align-content: flex-start;
+  max-height: 18rem;
+  padding: 0 0.25rem 0.25rem 0;
+}
+
+.multi-checklist-stickers .multi-check-tile {
+  gap: 0.4rem;
+  padding: 0.25rem 0.7rem 0.25rem 0.4rem;
+}
+
+.standard-container .multi-checklist-stickers .multi-check-tile img {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: 0 0 auto;
+}
+
+.sticker-keep-group {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
+.multi-checklist-stickers [hidden] {
+  display: none;
+}
+
 /* Drag List */
 .drag-list {
   background: var(--surface);
@@ -2006,6 +2051,21 @@ select:focus {
 
 .planter-timers .planter .time {
   color: #adb5bd;
+}
+
+.planter-timers .planter-empty .planter-img {
+  filter: brightness(0);
+  opacity: 0.6;
+}
+
+.planter-timers .planter-empty span {
+  color: #adb5bd;
+}
+
+.planter-timers .planter-empty button {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
 }
 
 .planter-timers .planter span.ready {

@@ -205,7 +205,7 @@ function getPlanterRestrictionInputsByPlanter(){
 }
 
 let planterLoadVersion = 0
-async function loadPlanters(){
+async function loadPlanters({ saveDefaults = true } = {}){
     const version = ++planterLoadVersion
     const cycleElement = document.getElementById("manual-planters-cycles")
     const cycleParts = [`
@@ -362,7 +362,7 @@ async function loadPlanters(){
         }
     }
     updatePlanterRestrictionSummaries()
-    if (Object.keys(missingDefaults).length){
+    if (saveDefaults && Object.keys(missingDefaults).length){
         eel.saveDictProfileSettings(missingDefaults)().catch(error => console.warn('Could not save planter defaults', error))
     }
     // load auto-planter JSON to set the global gather checkbox

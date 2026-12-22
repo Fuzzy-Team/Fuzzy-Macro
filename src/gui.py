@@ -7,6 +7,7 @@ from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
+from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
@@ -670,8 +671,13 @@ def openInteractiveReport(kind="hourly"):
     if _report_stream is None or not _report_stream.ensureServer():
         return False
     kind = "session" if kind == "session" else "hourly"
-    webbrowser.open(f"http://localhost:8081/report#{kind}", new=2)
+    webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report#{kind}", new=2)
     return True
+
+
+@eel.expose
+def getStickerNames():
+    return stickerNames
 
 
 @eel.expose
@@ -770,9 +776,14 @@ def getPatterns():
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()
-        for x in os.listdir(patterns_dir):
+        files = os.listdir(patterns_dir)
+        python_patterns = {os.path.splitext(x)[0].lower() for x in files if x.lower().endswith(".py")}
+        for x in files:
             root, ext = os.path.splitext(x)
             if ext.lower() not in (".py", ".ahk"):
+                continue
+            # an imported .ahk pattern sits beside the .py it was converted to
+            if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
             metadata = pattern_metadata.get(root, {})
             patterns.append(
@@ -987,8 +998,11 @@ def clearAutoPlanters():
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
     except Exception:
         data = defaultAutoPlanterData()
+    clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
     data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
     settingsManager.saveUserJson("auto_planters.json", data)
+    for slot in clearedSlots:
+        planterBonusLoot.trackCollectedSlot(slot)
 
 
 @eel.expose
@@ -1045,18 +1059,25 @@ def resetAutoPlanterTimer(index):
     """Reset one auto planter slot by index (0-2), or every slot with 'all'"""
     try:
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
-
         if index == "all":
+            clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
             data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
             settingsManager.saveUserJson("auto_planters.json", data)
+            for slot in clearedSlots:
+                # A planter that was due has had its drop taken, so clearing its timer starts the drop cooldown.
+                planterBonusLoot.trackCollectedSlot(slot)
             return True
 
-        if index < 0 or index >= len(data.get("planters", [])):
+        # Check if index is valid
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(data.get("planters", [])):
             return False
-        
+
+        # Clear the specific planter before recording its drop so a failed save cannot double-track on retry.
+        slot = data["planters"][index]
+        clearedSlot = dict(slot) if isinstance(slot, dict) else slot
         data["planters"][index] = emptyAutoPlanterSlot()
-        
         settingsManager.saveUserJson("auto_planters.json", data)
+        planterBonusLoot.trackCollectedSlot(clearedSlot)
 
         return True
     except Exception as e:

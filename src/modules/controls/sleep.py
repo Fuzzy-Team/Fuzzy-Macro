@@ -1,4 +1,6 @@
 #custom sleep function with pause support
+import contextlib
+from contextvars import ContextVar
 import faulthandler
 import os
 import re
@@ -27,10 +29,51 @@ INTERRUPT_STICKER_SPROUT = 5
 INTERRUPT_FIND_ITEM = 6
 
 
+def take_interrupt(slot, expected=None):
+    """Consume a pending action, leaving a different, newer request in place."""
+    if slot is None:
+        return INTERRUPT_NONE
+    if hasattr(slot, "take"):
+        return slot.take(expected)
+    # Plain, single-process callers may only provide a .value attribute.
+    action = int(slot.value)
+    if expected is not None and action != expected:
+        return INTERRUPT_NONE
+    if action != INTERRUPT_NONE:
+        slot.value = INTERRUPT_NONE
+    return action
+
+
 class InterruptRequested(Exception):
     def __init__(self, action):
         self.action = action
+        self._consumed = False
         super().__init__(f"Interrupt requested: {action}")
+
+    def consume(self, slot):
+        # Gather re-raises the same exception. A second take could erase a new request of the same kind.
+        if not self._consumed:
+            take_interrupt(slot, self.action)
+            self._consumed = True
+
+
+_cleaning_interrupt = ContextVar("cleaning_interrupt", default=False)
+
+
+@contextlib.contextmanager
+def interrupt_cleanup(error, slot):
+    """Don't let a sleep during gather cleanup replace the exception being handed to the runner."""
+    if not isinstance(error, InterruptRequested):
+        yield
+        return
+    error.consume(slot)
+    previous = _cleaning_interrupt.get()
+    _cleaning_interrupt.set(True)
+    try:
+        yield
+    finally:
+        _cleaning_interrupt.set(previous)
+
 
 def set_run_state(run):
     """Set the shared run state for pause checking"""
@@ -78,7 +121,7 @@ def get_interrupt_action():
 
 def raise_if_interrupted():
     """Raise on a pending action, but only for a caller that armed interrupts."""
-    if not interrupts_armed():
+    if not interrupts_armed() or _cleaning_interrupt.get():
         return
     action = get_interrupt_action()
     if action != INTERRUPT_NONE:

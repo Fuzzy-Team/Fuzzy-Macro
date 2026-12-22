@@ -73,7 +73,8 @@ if errorlevel 1 goto :failed
 
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
-call "%PROJECT_ROOT%run_macro.bat"
+:: --after-install stops the macro from starting this installer again if it still cannot load a library.
+call "%PROJECT_ROOT%run_macro.bat" --after-install
 exit /b %errorlevel%
 
 :install_python

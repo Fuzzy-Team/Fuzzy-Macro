@@ -77,10 +77,10 @@ function setDropdownData(id, data) {
     if (typeof value === "string") {
       value = stripHTMLTags(value);
       try {
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, "");
       } catch (e) {
         // If the unicode regex isn't supported, fall back to a simpler remove-emojis step
-        value = value.replace(/[^\w\s\-\.,]/g, "");
+        value = value.replace(/[^\w\s\-\.,+=~|]/g, "");
       }
       value = value.trim().toLowerCase();
     }
@@ -141,7 +141,7 @@ function buildInput(id, type) {
       }
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, ""); //remove emojis
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, ""); //remove emojis
         value = value.trim().toLowerCase();
       }
       parts.push(`<div class = "option" data-value = "${value}">${display}</div>`);
@@ -220,7 +220,7 @@ function buildInput(id, type) {
     const variantClass = type.variant
       ? ` ${String(type.variant).split(/\s+/).filter(Boolean).map((x) => `multi-checklist-${x}`).join(" ")}`
       : "";
-    const showTileLabel = String(type.variant || "").split(/\s+/).includes("report-buffs");
+    const showTileLabel = /(^|\s)(report-buffs|stickers)(\s|$)/.test(type.variant || "");
     const maxSelectionsAttr = type.maxSelections ? ` data-max-selections="${type.maxSelections}"` : "";
     // inverted: a lit tile means enabled, and the saved list holds the tiles left unlit
     const invertAttr = type.inverted ? ` data-inverted="true"` : "";
@@ -253,7 +253,7 @@ function buildInput(id, type) {
       }
       if ($.type(value) === "string") {
         value = stripHTMLTags(value);
-        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}^$\n]/gu, "");
+        value = value.replace(/[^\p{L}\p{N}\p{P}\p{Z}\p{Sm}^$\n]/gu, "");
         value = value.trim().toLowerCase();
       }
       const labelHtml = showTileLabel ? `<span class="multi-check-label">${display}</span>` : "";
