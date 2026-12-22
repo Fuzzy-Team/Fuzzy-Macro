@@ -46,6 +46,73 @@ def test_tad_alt_sync_field_names_use_single_spaces(name):
     assert field == field.strip() == field.lower()
 
 
+def test_resetting_a_due_auto_planter_timer_starts_the_drop_cooldown(monkeypatch):
+    """The reset command clears an auto planter slot without the macro, so it records the drop
+    a due planter gave; otherwise the Bonus Loot scheduler treats the stale deadline as expired."""
+    from modules.macro import planter_bonus_loot
+    from modules.discord_bot import discordBot
+
+    now = time.time()
+    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
+           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
+    written = {}
+    monkeypatch.setattr(discordBot, "_get_active_planter_choices", lambda settings: [("heat_treated", 0)])
+    monkeypatch.setattr(discordBot, "_load_auto_planter_data", lambda: {"planters": [due]})
+    monkeypatch.setattr(discordBot.settingsManager, "saveUserJson", lambda name, data: written.update({name: data}))
+    monkeypatch.setattr(planter_bonus_loot, "loadState", lambda: {})
+    monkeypatch.setattr(planter_bonus_loot, "saveState", lambda state: written.update({"state": state}))
+
+    ok, message = discordBot._reset_planter_timer_by_name({"planters_mode": 2}, "heat treated")
+
+    assert ok and "auto mode" in message
+    assert written["auto_planters.json"]["planters"][0]["planter"] == ""
+    assert written["state"]["heat_treated_loaded"] == pytest.approx(now + 86400, abs=5)
+
+
+def test_resetting_auto_planter_does_not_track_if_save_fails(monkeypatch):
+    from modules.macro import planter_bonus_loot
+    from modules.discord_bot import discordBot
+
+    now = time.time()
+    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
+           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
+    tracked = []
+    monkeypatch.setattr(discordBot, "_get_active_planter_choices", lambda settings: [("heat_treated", 0)])
+    monkeypatch.setattr(discordBot, "_load_auto_planter_data", lambda: {"planters": [due]})
+    monkeypatch.setattr(discordBot.settingsManager, "saveUserJson", lambda name, data: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(planter_bonus_loot, "trackCollectedSlot", lambda slot: tracked.append(slot))
+
+    ok, message = discordBot._reset_planter_timer_by_name({"planters_mode": 2}, "heat treated")
+
+    assert not ok and "disk full" in message
+    assert tracked == []
+
+
+def test_gui_reset_auto_planter_saves_before_tracking_and_rejects_bool(monkeypatch):
+    import gui
+    from modules.macro import planter_bonus_loot
+
+    now = time.time()
+    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
+           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
+    events = []
+    monkeypatch.setattr(gui.settingsManager, "loadUserJson", lambda name: {"planters": [dict(due)]})
+    monkeypatch.setattr(gui.settingsManager, "saveUserJson", lambda name, data: events.append(("save", data["planters"][0]["planter"])))
+    monkeypatch.setattr(planter_bonus_loot, "trackCollectedSlot", lambda slot: events.append(("track", slot["planter"])))
+
+    assert gui.resetAutoPlanterTimer(True) is False
+    assert gui.resetAutoPlanterTimer(False) is False
+    assert events == []
+
+    assert gui.resetAutoPlanterTimer(0) is True
+    assert events == [("save", ""), ("track", "Heat-Treated")]
+
+    events.clear()
+    monkeypatch.setattr(gui.settingsManager, "saveUserJson", lambda name, data: (_ for _ in ()).throw(OSError("disk full")))
+    assert gui.resetAutoPlanterTimer(0) is False
+    assert events == []
+
+
 def test_prefix_commands_follow_the_command_style_setting():
     """Only the "prefix" style (any case) switches the bot to fuzz! commands on discord.py 2.x."""
     from modules.discord_bot import legacyCommands
@@ -158,70 +225,3 @@ def test_logs_keep_the_newest_lines():
 
     text = "\n".join(_recent_log_chunks([{"time": "", "title": f"entry {i};", "desc": "x" * 300} for i in range(50)]))
     assert "entry 49;" in text and "entry 0;" not in text
-
-
-def test_resetting_a_due_auto_planter_timer_starts_the_drop_cooldown(monkeypatch):
-    """The reset command clears an auto planter slot without the macro, so it records the drop
-    a due planter gave; otherwise the Bonus Loot scheduler treats the stale deadline as expired."""
-    from modules.macro import planter_bonus_loot
-    from modules.discord_bot import discordBot
-
-    now = time.time()
-    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
-           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
-    written = {}
-    monkeypatch.setattr(discordBot, "_get_active_planter_choices", lambda settings: [("heat_treated", 0)])
-    monkeypatch.setattr(discordBot, "_load_auto_planter_data", lambda: {"planters": [due]})
-    monkeypatch.setattr(discordBot.settingsManager, "saveUserJson", lambda name, data: written.update({name: data}))
-    monkeypatch.setattr(planter_bonus_loot, "loadState", lambda: {})
-    monkeypatch.setattr(planter_bonus_loot, "saveState", lambda state: written.update({"state": state}))
-
-    ok, message = discordBot._reset_planter_timer_by_name({"planters_mode": 2}, "heat treated")
-
-    assert ok and "auto mode" in message
-    assert written["auto_planters.json"]["planters"][0]["planter"] == ""
-    assert written["state"]["heat_treated_loaded"] == pytest.approx(now + 86400, abs=5)
-
-
-def test_resetting_auto_planter_does_not_track_if_save_fails(monkeypatch):
-    from modules.macro import planter_bonus_loot
-    from modules.discord_bot import discordBot
-
-    now = time.time()
-    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
-           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
-    tracked = []
-    monkeypatch.setattr(discordBot, "_get_active_planter_choices", lambda settings: [("heat_treated", 0)])
-    monkeypatch.setattr(discordBot, "_load_auto_planter_data", lambda: {"planters": [due]})
-    monkeypatch.setattr(discordBot.settingsManager, "saveUserJson", lambda name, data: (_ for _ in ()).throw(OSError("disk full")))
-    monkeypatch.setattr(planter_bonus_loot, "trackCollectedSlot", lambda slot: tracked.append(slot))
-
-    ok, message = discordBot._reset_planter_timer_by_name({"planters_mode": 2}, "heat treated")
-
-    assert not ok and "disk full" in message
-    assert tracked == []
-
-
-def test_gui_reset_auto_planter_saves_before_tracking_and_rejects_bool(monkeypatch):
-    import gui
-    from modules.macro import planter_bonus_loot
-
-    now = time.time()
-    due = {"planter": "Heat-Treated", "field": "Mushroom", "harvest_time": now - 60,
-           "placed_time": now - 10 * 3600, "natural_grow_duration": 9 * 3600}
-    events = []
-    monkeypatch.setattr(gui.settingsManager, "loadUserJson", lambda name: {"planters": [dict(due)]})
-    monkeypatch.setattr(gui.settingsManager, "saveUserJson", lambda name, data: events.append(("save", data["planters"][0]["planter"])))
-    monkeypatch.setattr(planter_bonus_loot, "trackCollectedSlot", lambda slot: events.append(("track", slot["planter"])))
-
-    assert gui.resetAutoPlanterTimer(True) is False
-    assert gui.resetAutoPlanterTimer(False) is False
-    assert events == []
-
-    assert gui.resetAutoPlanterTimer(0) is True
-    assert events == [("save", ""), ("track", "Heat-Treated")]
-
-    events.clear()
-    monkeypatch.setattr(gui.settingsManager, "saveUserJson", lambda name, data: (_ for _ in ()).throw(OSError("disk full")))
-    assert gui.resetAutoPlanterTimer(0) is False
-    assert events == []
