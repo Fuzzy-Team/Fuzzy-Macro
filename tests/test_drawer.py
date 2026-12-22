@@ -1,8 +1,12 @@
+import pickle
 import re
+import threading
 
 from hypothesis import given, example, strategies as st
 
+from modules.misc import settingsManager
 from modules.reports.drawer import HourlyReportDrawer
+from modules.reports.hourly import HourlyReport
 
 _SECONDS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
 
@@ -42,3 +46,26 @@ def test_unfound_buff_stack_falls_back_to_the_uptime_samples():
     assert value("0") == 3
     assert value(0) == 3
     assert value("4") == "4"
+
+
+def test_uptime_samples_never_exceed_the_buff_stack_cap():
+    """A misread stack (haste x1000) used to fill the report graph and inflate its average."""
+    report = HourlyReport.__new__(HourlyReport)  # recording a sample only needs these
+    report.uptimeBuffsValues, report.sessionUptimeBuffsValues = {}, {}
+    report.sessionUptimeSampleCount, report.sessionUptimeStride = 0, 1
+    report.recordUptimeSample(0, {"haste": 1000, "inspire": 37, "blue_boost": 31},
+                              monitoredBuffs=["haste", "inspire", "blue_boost"])
+    recorded = {key: values[0] for key, values in report.sessionUptimeBuffsValues.items()}
+    assert recorded == {"haste": 10, "inspire": 37, "blue_boost": 10}
+
+
+def test_saved_stacks_above_the_cap_are_cut_on_load(tmp_path, monkeypatch):
+    path = tmp_path / "stats.pkl"
+    path.write_bytes(pickle.dumps({"hourlyReportStats": {}, "uptimeBuffsValues": {"haste": [0, 31, 4]},
+                                   "sessionUptimeBuffsValues": {"haste": [20]}}))
+    report = HourlyReport.__new__(HourlyReport)
+    report._saveLock, report._dirty = threading.RLock(), False
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(path))
+    report.loadHourlyReportData(quarantine=False)
+    assert report.uptimeBuffsValues == {"haste": [0, 10, 4]}
+    assert report.sessionUptimeBuffsValues == {"haste": [10]}

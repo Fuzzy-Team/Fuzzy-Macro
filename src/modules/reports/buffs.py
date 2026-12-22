@@ -43,7 +43,7 @@ BUFF_RENDER_CONFIG = {
     "focus":         ("stackable", 10,  (30,  191, 5),   "focus_buff"),
     "bomb_combo":    ("stackable", 10,  (160, 160, 160), "bomb_combo_buff"),
     "balloon_aura":  ("stackable", 10,  (50,  80,  200), "balloon_aura_buff"),
-    "inspire":       ("stackable", 10,  (195, 191, 18),  "inspire_buff"),
+    "inspire":       ("stackable", 50,  (195, 191, 18),  "inspire_buff"),
     "reindeerfetch": ("stackable", 10,  (204, 44,  44),  "reindeerfetch_buff"),
     "wealth_clock":  ("stackable", 5,   (255, 215, 0),   "wealth_clock_buff"),
     "tide_blessing": ("stackable", 1.2, (91,  211, 255), "tide_blessing_buff"),
@@ -61,6 +61,14 @@ BUFF_RENDER_CONFIG = {
     "scorching_star": ("binary",   1,   (255, 52,  0),   "scorching_star_buff"),
     "gummy_star":    ("binary",    1,   (241, 145, 255), "gummy_star_buff"),
     "guiding":       ("binary",    1,   (255, 255, 128), "guiding_buff"),
+}
+
+
+# The most stacks each recorded uptime series can have; a higher reading is a misread.
+UPTIME_BUFF_MAX_VALUES = {
+    dataKey: maxY
+    for key, (chartType, maxY, colorInfo, _) in BUFF_RENDER_CONFIG.items()
+    for dataKey in ([k for k, _ in colorInfo] if chartType == "multi" else [key])
 }
 
 
@@ -99,6 +107,7 @@ HOURLY_BUFF_OCR_MAX_VALUES = {
     "blessing": 100,
     "bloat": 6,
     "tide_blessing": 1.2,
+    "mondo": 10,
 }
 
 
