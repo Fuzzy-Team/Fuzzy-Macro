@@ -467,24 +467,43 @@ function updateGatherPatternUI() {
 }
 
 /*
-Field preview: the start location range, the sprinklers and one loop of the pattern, in studs from the
-field center (x right, y up, as the camera faces on landing). The macro works out every position.
+Field preview: the field with its walls, the sprinklers and one loop of the pattern, in studs from the
+field center (x right, y up, as the camera faces on landing). The macro works out the field and the pattern's
+moves; the camera turn, the walls and the drag are applied here so the map can follow the pointer.
 */
 let gatherPreview = null;
 let gatherPreviewTimer = null;
 let gatherPreviewRequest = 0;
 let gatherPreviewDrag = null;
 const GATHER_PREVIEW_STEP = 0.5; //flowers per arrow key press and drag snap
+const GATHER_PREVIEW_TILE = 4; //studs per flower tile on the map
+const GATHER_PREVIEW_KNOB = 40; //pixels from the character to the facing knob
+const GATHER_PREVIEW_WALL = 5; //studs thick the walls are drawn
+const GATHER_PREVIEW_COMPASS = 30; //pixels from the compass's center to its rim
+const GATHER_PREVIEW_COLORS = {
+  ground: "#2c4a2b", groundDark: "#264126", soil: "#1f3a20",
+  tile: "#3d8a42", tileAlt: "#388140", walked: "#24542b", walkedAlt: "#215028",
+  white: "#f3f5ec", red: "#ea4b35", blue: "#4a6df0", pollen: "#ffd24a",
+  wall: "#2f6fe0",
+  path: "#ffd24a", casing: "rgba(12, 28, 14, 0.75)", sprinkler: "#62dcea",
+  shirt: "#f3f5ec", hair: "#4a3527", pack: "#b9452f", outline: "#14240f",
+};
+
+function gatherPreviewOpen() {
+  return Boolean(document.getElementById("gather-preview")?.open);
+}
 
 function refreshGatherPreview() {
   clearTimeout(gatherPreviewTimer);
+  //the pattern only runs while the map is showing
+  if (!gatherPreviewOpen()) return;
   gatherPreviewTimer = setTimeout(async () => {
     const request = ++gatherPreviewRequest;
     let preview;
     try {
       preview = await eel.getGatherPreview(getSelectedGatherField(), getGatherFieldDataFromInputs())();
     } catch (error) {
-      preview = { half: null, note: `The preview could not load: ${error?.errorText || error}` };
+      preview = { map: null, note: `The preview could not load: ${error?.errorText || error}` };
     }
     //a newer request is on its way
     if (request !== gatherPreviewRequest || gatherPreviewDrag) return;
@@ -495,6 +514,12 @@ function refreshGatherPreview() {
 
 function gatherPreviewOffset() {
   return ["sprinkler_offset_x", "sprinkler_offset_y"].map((id) => Number(document.getElementById(id)?.value) || 0);
+}
+
+//eighth turns of the camera from how it faces on landing, left positive
+function gatherPreviewTurns() {
+  const [turn, times] = ["turn", "turn_times"].map((id) => getDropdownValue(document.getElementById(id)));
+  return (Number(times) || 0) * ({ left: 1, right: -1 }[turn] || 0);
 }
 
 function gatherPreviewStartLocation(preview) {
@@ -536,136 +561,442 @@ function gatherPreviewClampedSprinklers(count, spacing, half, start) {
   return ordered;
 }
 
-//screen transform fitting the start range, the path and the sprinklers with some room around them
+//how far the player can walk each way, in studs from the field center
+function gatherPreviewBounds({ width, height, walls }) {
+  const limit = (side, half) => (side in walls ? half + walls[side] : Infinity);
+  return { minX: -limit("left", width / 2), maxX: limit("right", width / 2), minY: -limit("bottom", height / 2), maxY: limit("top", height / 2) };
+}
+
+function gatherPreviewInside([x, y], { minX, maxX, minY, maxY }) {
+  return [Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y))];
+}
+
+//the pattern's moves from the gather start, turned with the camera. The player slides along a wall instead of passing it
+function gatherPreviewWalk(preview) {
+  const bounds = gatherPreviewBounds(preview.map);
+  const angle = gatherPreviewTurns() * Math.PI / 4, cos = Math.cos(angle), sin = Math.sin(angle);
+  let here = gatherPreviewInside(preview.start, bounds);
+  const points = [here];
+  let blocked = false;
+  for (let i = 1; i < preview.path.length; i++) {
+    const mx = preview.path[i][0] - preview.path[i - 1][0], my = preview.path[i][1] - preview.path[i - 1][1];
+    const dx = mx * cos - my * sin, dy = mx * sin + my * cos;
+    const from = here;
+    //where along this move each wall is reached, so the path bends there
+    const hits = [[dx, from[0], bounds.minX, bounds.maxX], [dy, from[1], bounds.minY, bounds.maxY]]
+      .filter(([d]) => Math.abs(d) > 1e-6)
+      .map(([d, at, min, max]) => ((d > 0 ? max : min) - at) / d)
+      .filter((t) => t < 1 - 1e-6);
+    if (hits.length) blocked = true;
+    for (const t of [...hits.filter((t) => t > 1e-6).sort((a, b) => a - b), 1]) {
+      here = gatherPreviewInside([from[0] + dx * t, from[1] + dy * t], bounds);
+      points.push(here);
+    }
+  }
+  return { points, blocked };
+}
+
+//screen transform fitting the field and its walls. The path can run off the map, so the map keeps its size while settings change
 function gatherPreviewLayout(canvas, preview) {
-  const [hw, hh] = preview.half;
-  const xs = [-hw, hw, preview.start[0]];
-  const ys = [-hh, hh, preview.start[1]];
-  for (const p of preview.path) { xs.push(p[0]); ys.push(p[1]); }
-  for (const p of preview.sprinklers) { xs.push(p[0]); ys.push(p[1]); }
-  const pad = 8;
-  const [rawMinX, rawMaxX] = gatherPreviewRange(xs);
-  const [rawMinY, rawMaxY] = gatherPreviewRange(ys);
-  const minX = rawMinX - pad, maxX = rawMaxX + pad;
-  const minY = rawMinY - pad, maxY = rawMaxY + pad;
+  const { width: fieldWidth, height: fieldHeight, walls } = preview.map;
   const width = canvas.clientWidth;
-  const height = Math.max(220, Math.min(420, width * (maxY - minY) / (maxX - minX)));
-  const scale = Math.min(width / (maxX - minX), height / (maxY - minY));
-  const cx = width / 2 - ((minX + maxX) / 2) * scale;
-  const cy = height / 2 + ((minY + maxY) / 2) * scale;
-  return { height, scale, X: (x) => cx + x * scale, Y: (y) => cy - y * scale, toField: (px, py) => [(px - cx) / scale, (cy - py) / scale] };
+  const [sx, sy] = gatherPreviewInside(preview.start, gatherPreviewBounds(preview.map));
+  const wall = (side) => (side in walls ? Math.max(0, walls[side]) + GATHER_PREVIEW_WALL : 0);
+  const fitInto = (roomWidth, roomHeight) => {
+    //the arrow ahead of the character needs room at every edge of the field, and an offset can put them outside it
+    const arrow = GATHER_PREVIEW_KNOB + 12;
+    const right = Math.max(fieldWidth / 2, sx), left = Math.max(fieldWidth / 2, -sx);
+    const top = Math.max(fieldHeight / 2, sy), bottom = Math.max(fieldHeight / 2, -sy);
+    const axis = (room, low, high, wallLow, wallHigh) => {
+      //whichever of the wall and the arrow needs more room on each side sets the scale
+      let scale = Infinity;
+      for (const [a, pxA] of [[wallLow, 0], [low, arrow]]) for (const [b, pxB] of [[wallHigh, 0], [high, arrow]]) scale = Math.min(scale, (room - pxA - pxB) / (a + b));
+      return scale;
+    };
+    const wallLeft = fieldWidth / 2 + wall("left"), wallRight = fieldWidth / 2 + wall("right");
+    const wallTop = fieldHeight / 2 + wall("top"), wallBottom = fieldHeight / 2 + wall("bottom");
+    const scale = Math.min(axis(roomWidth, left, right, wallLeft, wallRight), axis(roomHeight, bottom, top, wallBottom, wallTop));
+    const need = (edge, wallEdge) => Math.max(edge * scale + arrow, wallEdge * scale);
+    const [l, r, t, b] = [need(left, wallLeft), need(right, wallRight), need(top, wallTop), need(bottom, wallBottom)];
+    return { scale, cx: (roomWidth + l - r) / 2, cy: (roomHeight + t - b) / 2, tall: t + b };
+  };
+  const mapHeight = (room, top) => Math.max(300, Math.min(500, fitInto(room, Infinity).tall + top));
+  const place = (room, top) => {
+    const height = mapHeight(room, top);
+    const { scale, cx, cy } = fitInto(room, height - top);
+    return { width, height, scale, cx, cy: cy + top };
+  };
+  //a field that would reach under the compass moves beside or below it, whichever leaves it larger
+  const compass = GATHER_PREVIEW_COMPASS * 2 + 32, compassBottom = GATHER_PREVIEW_COMPASS * 2 + 45;
+  let layout = place(width, 0);
+  if (layout.cx + fieldWidth / 2 * layout.scale > width - compass && layout.cy - fieldHeight / 2 * layout.scale < compassBottom) {
+    const beside = place(width - compass, 0), below = place(width, compassBottom);
+    layout = beside.scale >= below.scale ? beside : below;
+  }
+  const { height, scale, cx, cy } = layout;
+  return { width, height, scale, X: (x) => cx + x * scale, Y: (y) => cy - y * scale, toField: (px, py) => [(px - cx) / scale, (cy - py) / scale] };
+}
+
+//the same tile always gets the same number from 0 to 1, so the field doesn't change between draws
+function gatherPreviewNoise(column, row, salt) {
+  const v = Math.sin(column * 127.1 + row * 311.7 + salt * 74.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+function drawGatherPreviewFlower(g, x, y, size, color) {
+  const petal = size * 0.3;
+  g.fillStyle = GATHER_PREVIEW_COLORS[color];
+  g.beginPath();
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    g.moveTo(x + dx * petal * 0.9 + petal * 0.72, y + dy * petal * 0.9);
+    g.arc(x + dx * petal * 0.9, y + dy * petal * 0.9, petal * 0.72, 0, Math.PI * 2);
+  }
+  g.fill();
+  g.fillStyle = color === "white" ? GATHER_PREVIEW_COLORS.pollen : GATHER_PREVIEW_COLORS.white;
+  g.beginPath();
+  g.arc(x, y, petal * 0.45, 0, Math.PI * 2);
+  g.fill();
+}
+
+function drawGatherPreviewField(g, layout, map, points) {
+  const { X, Y, scale } = layout;
+  const colors = GATHER_PREVIEW_COLORS;
+  const left = -map.width / 2, top = map.height / 2;
+  const columns = Math.round(map.width / GATHER_PREVIEW_TILE), rows = Math.round(map.height / GATHER_PREVIEW_TILE);
+
+  //grass around the field
+  g.fillStyle = colors.ground;
+  g.fillRect(0, 0, layout.width, layout.height);
+  g.strokeStyle = colors.groundDark;
+  g.lineWidth = 2;
+  g.beginPath();
+  for (let i = 0; i * 22 < layout.width; i++) {
+    for (let j = 0; j * 22 < layout.height; j++) {
+      const x = i * 22 + gatherPreviewNoise(i, j, 1) * 18, y = j * 22 + gatherPreviewNoise(i, j, 2) * 18;
+      g.moveTo(x - 3, y - 4); g.lineTo(x, y); g.lineTo(x + 3, y - 4);
+    }
+  }
+  g.stroke();
+
+  //tiles the player walks over: their feet cover about a tile
+  const walked = new Set();
+  const step = (x, y) => {
+    for (const ox of [-1.5, 1.5]) for (const oy of [-1.5, 1.5]) {
+      walked.add(Math.floor((x + ox - left) / GATHER_PREVIEW_TILE) + "," + Math.floor((top - y - oy) / GATHER_PREVIEW_TILE));
+    }
+  };
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) || 1;
+    for (let k = 0; k <= steps; k++) step(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps);
+  }
+
+  //the bed, then its tiles and flowers
+  const tile = GATHER_PREVIEW_TILE * scale;
+  g.fillStyle = colors.soil;
+  g.fillRect(X(left) - 4, Y(top) - 4, map.width * scale + 8, map.height * scale + 10);
+  const total = map.flowers.reduce((sum, share) => sum + share, 0);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const x = X(left) + column * tile, y = Y(top) + row * tile;
+      const isWalked = walked.has(column + "," + row);
+      const alt = (row + column) % 2;
+      g.fillStyle = isWalked ? (alt ? colors.walkedAlt : colors.walked) : (alt ? colors.tileAlt : colors.tile);
+      g.fillRect(x, y, tile + 0.5, tile + 0.5);
+      const pick = gatherPreviewNoise(column, row, 3) * total;
+      const color = pick < map.flowers[0] ? "white" : pick < map.flowers[0] + map.flowers[1] ? "red" : "blue";
+      const count = 1 + Math.floor(gatherPreviewNoise(column, row, 4) ** 3 * 3);
+      const size = tile * (count === 1 ? 0.62 : 0.42) * (isWalked ? 0.6 : 1);
+      const spots = { 1: [[0.5, 0.5]], 2: [[0.3, 0.32], [0.7, 0.68]], 3: [[0.5, 0.27], [0.27, 0.7], [0.73, 0.7]] }[count];
+      g.globalAlpha = isWalked ? 0.45 : 1;
+      for (const [fx, fy] of spots) drawGatherPreviewFlower(g, x + fx * tile, y + fy * tile, size, color);
+      g.globalAlpha = 1;
+    }
+  }
+}
+
+//a blue bar along each wall. The player stops at its inner edge
+function drawGatherPreviewWalls(g, layout, map) {
+  const { X, Y, scale } = layout;
+  const { minX, maxX, minY, maxY } = gatherPreviewBounds(map);
+  const thick = GATHER_PREVIEW_WALL * scale;
+  //each bar runs to the outside of the walls it meets, or off the map
+  const left = Number.isFinite(minX) ? X(minX) - thick : -thick, right = Number.isFinite(maxX) ? X(maxX) + thick : layout.width + thick;
+  const top = Number.isFinite(maxY) ? Y(maxY) - thick : -thick, bottom = Number.isFinite(minY) ? Y(minY) + thick : layout.height + thick;
+  g.fillStyle = GATHER_PREVIEW_COLORS.wall;
+  if ("left" in map.walls) g.fillRect(left, top, thick, bottom - top);
+  if ("right" in map.walls) g.fillRect(right - thick, top, thick, bottom - top);
+  if ("top" in map.walls) g.fillRect(left, top, right - left, thick);
+  if ("bottom" in map.walls) g.fillRect(left, bottom - thick, right - left, thick);
+}
+
+function drawGatherPreviewPath(g, { X, Y }, points) {
+  if (points.length < 2) return;
+  const colors = GATHER_PREVIEW_COLORS;
+  g.lineJoin = g.lineCap = "round";
+  for (const [color, width] of [[colors.casing, 6], [colors.path, 2.5]]) {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.beginPath();
+    points.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
+    g.stroke();
+  }
+  const arrow = (x, y, angle, size) => {
+    g.beginPath();
+    g.moveTo(x + Math.cos(angle) * size, y + Math.sin(angle) * size);
+    g.lineTo(x + Math.cos(angle + 2.4) * size, y + Math.sin(angle + 2.4) * size);
+    g.lineTo(x + Math.cos(angle - 2.4) * size, y + Math.sin(angle - 2.4) * size);
+    g.closePath();
+    g.strokeStyle = colors.casing;
+    g.lineWidth = 3;
+    g.stroke();
+    g.fillStyle = colors.path;
+    g.fill();
+  };
+  //arrows along the way, far enough apart to follow
+  let travelled = 0;
+  for (let i = 1; i < points.length; i++) travelled += Math.hypot(X(points[i][0]) - X(points[i - 1][0]), Y(points[i][1]) - Y(points[i - 1][1]));
+  const spacing = Math.max(80, travelled / 14);
+  let since = 0, angle = 0;
+  for (let i = 1; i < points.length; i++) {
+    const ax = X(points[i - 1][0]), ay = Y(points[i - 1][1]), bx = X(points[i][0]), by = Y(points[i][1]);
+    const length = Math.hypot(bx - ax, by - ay);
+    if (length < 0.5) continue;
+    angle = Math.atan2(by - ay, bx - ax);
+    since += length;
+    if (since > spacing && length > 22) {
+      arrow((ax + bx) / 2, (ay + by) / 2, angle, 5.5);
+      since = 0;
+    }
+  }
+  const last = points[points.length - 1];
+  arrow(X(last[0]), Y(last[1]), angle, 9);
+}
+
+//reach is how far out the spray starts, so it still shows around a character standing on it
+function drawGatherPreviewSprinkler(g, x, y, reach) {
+  const colors = GATHER_PREVIEW_COLORS;
+  g.lineCap = "round";
+  for (const [color, width] of [[colors.casing, 5], [colors.sprinkler, 2.5]]) {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i + 0.5) * Math.PI / 4;
+      g.moveTo(x + Math.cos(a) * reach, y + Math.sin(a) * reach);
+      g.lineTo(x + Math.cos(a) * (reach + reach / 3), y + Math.sin(a) * (reach + reach / 3));
+    }
+    g.stroke();
+  }
+  g.beginPath();
+  g.arc(x, y, 6, 0, Math.PI * 2);
+  g.fillStyle = colors.sprinkler;
+  g.fill();
+  g.strokeStyle = colors.outline;
+  g.lineWidth = 2;
+  g.stroke();
+}
+
+//where the facing knob sits, in pixels from the character
+function gatherPreviewKnob() {
+  const angle = -Math.PI / 2 - gatherPreviewTurns() * Math.PI / 4;
+  return [Math.cos(angle) * GATHER_PREVIEW_KNOB, Math.sin(angle) * GATHER_PREVIEW_KNOB];
+}
+
+//the player from above, with the camera's view ahead of them
+function drawGatherPreviewPlayer(g, x, y) {
+  const colors = GATHER_PREVIEW_COLORS;
+  g.save();
+  g.translate(x, y);
+  g.rotate(-gatherPreviewTurns() * Math.PI / 4);
+  const view = g.createRadialGradient(0, 0, 10, 0, 0, 90);
+  view.addColorStop(0, "rgba(255, 255, 255, 0.5)");
+  view.addColorStop(1, "rgba(255, 255, 255, 0)");
+  g.fillStyle = view;
+  g.beginPath();
+  g.moveTo(0, 0);
+  g.arc(0, 0, 90, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+  g.fill();
+  //the knob that turns them
+  g.strokeStyle = colors.outline;
+  g.lineWidth = 5;
+  g.beginPath(); g.moveTo(0, -12); g.lineTo(0, -GATHER_PREVIEW_KNOB + 8); g.stroke();
+  g.strokeStyle = colors.shirt;
+  g.lineWidth = 2;
+  g.stroke();
+  g.beginPath();
+  g.moveTo(0, -GATHER_PREVIEW_KNOB - 9); g.lineTo(9, -GATHER_PREVIEW_KNOB + 6); g.lineTo(-9, -GATHER_PREVIEW_KNOB + 6);
+  g.closePath();
+  g.fillStyle = colors.shirt;
+  g.strokeStyle = colors.outline;
+  g.lineWidth = 2;
+  g.lineJoin = "round";
+  g.fill();
+  g.stroke();
+  //backpack behind, shoulders, then head
+  const block = (color, bx, by, width, height) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.rect(bx, by, width, height);
+    g.fill();
+    g.stroke();
+  };
+  block(colors.pack, -8, 4, 16, 9);
+  block(colors.shirt, -14, -5, 28, 10);
+  g.beginPath();
+  g.arc(0, 0, 7.5, 0, Math.PI * 2);
+  g.fillStyle = colors.hair;
+  g.fill();
+  g.stroke();
+  g.restore();
+}
+
+//the needle and comb point at the hives, which are always on the same side of the map as in the game
+function drawGatherPreviewCompass(g, { width }, hives) {
+  const colors = GATHER_PREVIEW_COLORS;
+  const radius = GATHER_PREVIEW_COMPASS, x = width - radius - 16, y = radius + 16;
+  g.fillStyle = "rgba(14, 22, 13, 0.86)";
+  g.beginPath();
+  g.arc(x, y, radius + 6, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = "rgba(255, 255, 255, 0.45)";
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4, inner = radius - (i % 2 ? 0 : 3);
+    g.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner);
+    g.lineTo(x + Math.cos(a) * (radius + 3), y + Math.sin(a) * (radius + 3));
+  }
+  g.stroke();
+  g.save();
+  g.translate(x, y);
+  g.rotate({ top: 0, right: Math.PI / 2, bottom: Math.PI, left: -Math.PI / 2 }[hives]);
+  g.fillStyle = colors.path;
+  g.beginPath(); g.moveTo(0, -12); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill();
+  g.fillStyle = "rgba(255, 255, 255, 0.4)";
+  g.beginPath(); g.moveTo(0, 16); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill();
+  //a cell of honeycomb
+  g.translate(0, -radius + 5);
+  g.beginPath();
+  for (let i = 0; i < 6; i++) g.lineTo(Math.cos(i * Math.PI / 3) * 10, Math.sin(i * Math.PI / 3) * 10);
+  g.closePath();
+  g.fillStyle = colors.path;
+  g.strokeStyle = colors.outline;
+  g.lineWidth = 2.5;
+  g.fill();
+  g.stroke();
+  g.beginPath();
+  g.arc(0, 0, 3.2, 0, Math.PI * 2);
+  g.fillStyle = "#a8690f";
+  g.fill();
+  g.restore();
+  g.font = `600 12px ${getComputedStyle(document.documentElement).getPropertyValue("--font-ui").trim() || "sans-serif"}`;
+  g.textAlign = "center";
+  g.lineJoin = "round";
+  g.strokeStyle = "rgba(14, 22, 13, 0.86)";
+  g.lineWidth = 4;
+  g.strokeText("Hives", x, y + radius + 22);
+  g.fillStyle = "#ffffff";
+  g.fillText("Hives", x, y + radius + 22);
+}
+
+function gatherPreviewFacingText(turns) {
+  if (!turns) return "As you land";
+  if (Math.abs(turns) === 4) return "Turned around";
+  return `${Math.abs(turns) * 45}° ${turns > 0 ? "left" : "right"}`;
 }
 
 function drawGatherPreview() {
   const canvas = document.getElementById("gather-preview-canvas");
   const note = document.getElementById("gather-preview-note");
-  const summary = document.getElementById("gather-preview-summary");
-  const reset = document.getElementById("gather-preview-reset");
-  const legend = document.querySelector(".gather-preview-legend");
   const preview = gatherPreview;
-  if (!canvas || !preview) return;
-  note.textContent = preview.note || "";
-  note.hidden = !preview.note;
-  const hasMap = Boolean(preview.half);
-  canvas.hidden = legend.hidden = summary.hidden = reset.hidden = !hasMap;
-  if (!hasMap || !canvas.clientWidth) return;
+  if (!canvas || !preview || !gatherPreviewOpen()) return;
+  const { map } = preview;
+  document.getElementById("gather-preview-map").hidden = !map;
+  if (!map) {
+    note.textContent = preview.note || "";
+    note.hidden = !preview.note;
+    return;
+  }
+  //a tall field has room for its details at the side
+  document.getElementById("gather-preview-map").classList.toggle("tall", map.height > map.width);
+  if (!canvas.clientWidth) return;
 
-  const style = getComputedStyle(document.documentElement);
-  const color = (name) => style.getPropertyValue(name).trim();
-  const primaryRgb = color("--primary-rgb");
-  //the map holds still while the sprinkler is dragged, so it doesn't slide under the pointer
+  //the map holds still while something is dragged, so it doesn't slide under the pointer
   const layout = gatherPreviewDrag?.layout || gatherPreviewLayout(canvas, preview);
-  const { X, Y, scale } = layout;
+  const { X, Y } = layout;
   const dpr = window.devicePixelRatio || 1;
   canvas.style.height = `${layout.height}px`;
-  canvas.width = Math.round(canvas.clientWidth * dpr);
+  canvas.width = Math.round(layout.width * dpr);
   canvas.height = Math.round(layout.height * dpr);
   const g = canvas.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, canvas.clientWidth, layout.height);
 
-  //flower grid, every 5 flowers out from the center
-  const gridStep = 5 * preview.studsPerFlower * scale;
-  g.strokeStyle = color("--border");
-  g.lineWidth = 1;
-  g.beginPath();
-  for (let x = X(0) % gridStep; x < canvas.clientWidth; x += gridStep) { g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, layout.height); }
-  for (let y = Y(0) % gridStep; y < layout.height; y += gridStep) { g.moveTo(0, Math.round(y) + 0.5); g.lineTo(canvas.clientWidth, Math.round(y) + 0.5); }
-  g.stroke();
+  const bounds = gatherPreviewBounds(map);
+  const { points, blocked } = gatherPreviewWalk(preview);
+  drawGatherPreviewField(g, layout, map, points);
+  drawGatherPreviewWalls(g, layout, map);
+  drawGatherPreviewPath(g, layout, points);
 
-  //start location range
-  const [hw, hh] = preview.half;
-  g.fillStyle = `rgba(${primaryRgb}, 0.07)`;
-  g.fillRect(X(-hw), Y(hh), 2 * hw * scale, 2 * hh * scale);
-  g.setLineDash([6, 5]);
-  g.strokeStyle = `rgba(${primaryRgb}, 0.6)`;
-  g.strokeRect(X(-hw), Y(hh), 2 * hw * scale, 2 * hh * scale);
-  g.setLineDash([]);
-
-  //camera forward
-  g.fillStyle = color("--text-dim");
-  g.font = `600 12px ${color("--font-ui") || "sans-serif"}`;
-  g.textAlign = "left";
-  g.fillText("▲ Camera forward", 10, 20);
-
-  //pattern path, with a dot where it starts and an arrow where it ends
-  const path = preview.path;
-  if (path.length > 1) {
-    g.strokeStyle = color("--primary");
-    g.lineWidth = 2;
-    g.lineJoin = g.lineCap = "round";
-    g.beginPath();
-    path.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
-    g.stroke();
-    const [a, b] = [path[path.length - 2], path[path.length - 1]];
-    const angle = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
-    g.fillStyle = color("--primary");
-    g.beginPath();
-    g.moveTo(X(b[0]) + Math.cos(angle) * 7, Y(b[1]) + Math.sin(angle) * 7);
-    g.lineTo(X(b[0]) + Math.cos(angle + 2.5) * 7, Y(b[1]) + Math.sin(angle + 2.5) * 7);
-    g.lineTo(X(b[0]) + Math.cos(angle - 2.5) * 7, Y(b[1]) + Math.sin(angle - 2.5) * 7);
-    g.fill();
-  }
-
-  //start location before the offset
-  const [sx, sy] = gatherPreviewStartLocation(preview);
-  g.strokeStyle = color("--text-main");
-  g.lineWidth = 1.5;
-  g.beginPath();
-  g.arc(X(sx), Y(sy), 5, 0, Math.PI * 2);
-  g.stroke();
-
-  //sprinklers
-  const sprinklerColor = "#5ec8f2";
-  for (const [x, y] of preview.sprinklers) {
-    g.fillStyle = sprinklerColor;
-    g.strokeStyle = color("--surface");
-    g.lineWidth = 2;
-    g.beginPath();
-    g.arc(X(x), Y(y), 7, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-  }
-  //the drag handle: where the player stands to place the sprinkler and start the pattern
-  g.strokeStyle = sprinklerColor;
-  g.lineWidth = 2;
-  g.beginPath();
-  g.arc(X(preview.start[0]), Y(preview.start[1]), 11, 0, Math.PI * 2);
-  g.stroke();
-
+  //the start location, joined to where the offset moves the gather
   const [ox, oy] = gatherPreviewOffset();
+  const [sx, sy] = gatherPreviewStartLocation(preview);
+  const [px, py] = points[0];
+  if (ox || oy) {
+    g.strokeStyle = GATHER_PREVIEW_COLORS.white;
+    g.lineWidth = 2;
+    g.setLineDash([4, 5]);
+    g.beginPath(); g.moveTo(X(sx), Y(sy)); g.lineTo(X(px), Y(py)); g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = GATHER_PREVIEW_COLORS.outline;
+    g.beginPath(); g.arc(X(sx), Y(sy), 6, 0, Math.PI * 2); g.fill();
+    g.stroke();
+  }
+  for (const spot of preview.sprinklers) {
+    const [x, y] = gatherPreviewInside(spot, bounds);
+    drawGatherPreviewSprinkler(g, X(x), Y(y), Math.hypot(X(x) - X(px), Y(y) - Y(py)) < 8 ? 18 : 9);
+  }
+  drawGatherPreviewPlayer(g, X(px), Y(py));
+  drawGatherPreviewCompass(g, layout, map.hives);
+
+  //details
+  const show = (id, text) => {
+    const value = document.getElementById(id);
+    value.textContent = text;
+    value.parentElement.hidden = !text;
+  };
   const flowers = (studs) => Math.round(studs / preview.studsPerFlower);
-  const [pathMinX, pathMaxX] = path.length > 1 ? gatherPreviewRange(path.map((p) => p[0])) : [0, 0];
-  const [pathMinY, pathMaxY] = path.length > 1 ? gatherPreviewRange(path.map((p) => p[1])) : [0, 0];
-  const offsetText = ox || oy
-    ? `Gather starts ${Math.abs(ox)} flowers ${ox < 0 ? "left" : "right"} and ${Math.abs(oy)} flowers ${oy < 0 ? "down" : "up"} from the start location.`
-    : "Gather starts on the start location.";
-  const loopText = path.length > 1
-    ? ` One loop takes about ${preview.seconds} s at ${preview.movespeed} move speed and spans ${flowers(pathMaxX - pathMinX)} flowers across by ${flowers(pathMaxY - pathMinY)} up and down.`
-    : "";
-  summary.textContent = offsetText + loopText;
-  canvas.setAttribute("aria-label", `Field preview of ${preview.field}. ${summary.textContent}`);
-  reset.disabled = !ox && !oy;
+  const turns = gatherPreviewTurns();
+  const facing = gatherPreviewFacingText(turns);
+  const offset = [ox && `${Math.abs(ox)} ${ox < 0 ? "left" : "right"}`, oy && `${Math.abs(oy)} ${oy < 0 ? "down" : "up"}`].filter(Boolean).join(", ") || "None";
+  const hasPath = points.length > 1;
+  let covers = "", onField = "";
+  if (hasPath) {
+    const [minX, maxX] = gatherPreviewRange(points.map((p) => p[0]));
+    const [minY, maxY] = gatherPreviewRange(points.map((p) => p[1]));
+    covers = `${flowers(maxX - minX)} × ${flowers(maxY - minY)} flowers`;
+    let inside = 0, total = 0;
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.ceil(length) || 1;
+      for (let k = 0; k < steps; k++) {
+        const t = (k + 0.5) / steps;
+        if (Math.abs(a[0] + (b[0] - a[0]) * t) <= map.width / 2 && Math.abs(a[1] + (b[1] - a[1]) * t) <= map.height / 2) inside += length / steps;
+      }
+      total += length;
+    }
+    onField = total ? `${Math.round(inside / total * 100)}% of the path` : "";
+  }
+  document.getElementById("gather-preview-facing").textContent = facing;
+  document.getElementById("gather-preview-offset").textContent = offset;
+  document.getElementById("gather-preview-reset").disabled = !ox && !oy;
+  show("gather-preview-loop", hasPath ? `${preview.seconds} s at ${preview.movespeed} move speed` : "");
+  show("gather-preview-covers", covers);
+  show("gather-preview-on-field", onField);
+  note.textContent = [preview.note, blocked && "A wall stops part of this path."].filter(Boolean).join(" ");
+  note.hidden = !note.textContent;
+  const hivesText = { top: "ahead of", bottom: "behind", left: "to the left of", right: "to the right of" }[map.hives];
+  canvas.setAttribute("aria-label", `Map of the ${preview.field} field as you land, with the hives ${hivesText} you. Facing: ${facing}. Sprinkler offset: ${offset}.${hasPath ? ` The path covers ${covers}, with ${onField} on the field.` : ""}`);
 }
 
 //move the sprinkler offset to the given flowers and save; the drawing follows right away and the macro's version replaces it
@@ -679,7 +1010,7 @@ function setGatherPreviewOffset(x, y, save) {
   }
   document.getElementById("sprinkler_offset_x").value = nx;
   document.getElementById("sprinkler_offset_y").value = ny;
-  if (gatherPreview?.half) {
+  if (gatherPreview?.map) {
     const dx = (nx - ox) * gatherPreview.studsPerFlower, dy = (ny - oy) * gatherPreview.studsPerFlower;
     const shift = (p) => [p[0] + dx, p[1] + dy];
     const nextStart = shift(gatherPreview.start);
@@ -687,7 +1018,18 @@ function setGatherPreviewOffset(x, y, save) {
     const nextSprinklers = mode?.count > 1 && mode?.spacing > 0
       ? gatherPreviewClampedSprinklers(mode.count, mode.spacing, gatherPreview.half, nextStart)
       : gatherPreview.sprinklers.map(shift);
-    gatherPreview = { ...gatherPreview, start: nextStart, path: gatherPreview.path.map(shift), sprinklers: nextSprinklers };
+    gatherPreview = { ...gatherPreview, start: nextStart, sprinklers: nextSprinklers };
+    drawGatherPreview();
+  }
+  if (save) saveField();
+}
+
+//turn the camera setting to this many eighths left (right is negative), going around past a half turn
+function setGatherPreviewTurns(turns, save) {
+  const wrapped = turns > 4 ? turns - 8 : turns < -4 ? turns + 8 : turns;
+  if (wrapped !== gatherPreviewTurns()) {
+    setDropdownValue(document.getElementById("turn"), wrapped > 0 ? "left" : wrapped < 0 ? "right" : "none");
+    if (wrapped) setDropdownValue(document.getElementById("turn_times"), Math.abs(wrapped));
     drawGatherPreview();
   }
   if (save) saveField();
@@ -698,35 +1040,49 @@ function setupGatherPreview() {
   if (!canvas) return;
   const pointerAt = (event) => {
     const box = canvas.getBoundingClientRect();
-    const layout = gatherPreviewDrag?.layout || gatherPreviewLayout(canvas, gatherPreview);
-    return layout.toField(event.clientX - box.left, event.clientY - box.top);
+    return [event.clientX - box.left, event.clientY - box.top];
   };
-  const nearHandle = (event) => {
-    if (!gatherPreview?.half) return false;
+  //what the pointer would drag: the character ("move") or the arrow ahead of them ("turn")
+  const handleAt = (event) => {
+    if (!gatherPreview?.map) return null;
     const [x, y] = pointerAt(event);
-    const scale = gatherPreviewLayout(canvas, gatherPreview).scale;
-    return Math.hypot(x - gatherPreview.start[0], y - gatherPreview.start[1]) * scale <= 16;
+    const { X, Y } = gatherPreviewLayout(canvas, gatherPreview);
+    const start = gatherPreviewInside(gatherPreview.start, gatherPreviewBounds(gatherPreview.map));
+    const dx = x - X(start[0]), dy = y - Y(start[1]);
+    const [kx, ky] = gatherPreviewKnob();
+    if (Math.hypot(dx - kx, dy - ky) <= 15) return "turn";
+    return Math.hypot(dx, dy) <= 19 ? "move" : null;
   };
   canvas.addEventListener("pointerdown", (event) => {
-    if (!nearHandle(event)) return;
+    const handle = handleAt(event);
+    if (!handle) return;
     event.preventDefault();
     canvas.focus();
     canvas.setPointerCapture(event.pointerId);
-    const [x, y] = pointerAt(event);
+    const layout = gatherPreviewLayout(canvas, gatherPreview);
+    const start = gatherPreviewInside(gatherPreview.start, gatherPreviewBounds(gatherPreview.map));
+    const [x, y] = layout.toField(...pointerAt(event));
     gatherPreviewDrag = {
+      handle,
+      layout,
+      start,
       grab: [x - gatherPreview.start[0], y - gatherPreview.start[1]],
       origin: gatherPreviewStartLocation(gatherPreview),
-      layout: gatherPreviewLayout(canvas, gatherPreview),
     };
     canvas.classList.add("dragging");
   });
   canvas.addEventListener("pointermove", (event) => {
     if (!gatherPreviewDrag) {
-      canvas.classList.toggle("grabbable", nearHandle(event));
+      canvas.classList.toggle("grabbable", Boolean(handleAt(event)));
       return;
     }
-    const [x, y] = pointerAt(event);
-    const { grab, origin } = gatherPreviewDrag;
+    const { handle, layout, start, grab, origin } = gatherPreviewDrag;
+    const [x, y] = layout.toField(...pointerAt(event));
+    if (handle === "turn") {
+      if (Math.hypot(x - start[0], y - start[1]) * layout.scale < 8) return;
+      setGatherPreviewTurns(Math.round(Math.atan2(start[0] - x, y - start[1]) / (Math.PI / 4)), false);
+      return;
+    }
     const per = gatherPreview.studsPerFlower;
     setGatherPreviewOffset((x - grab[0] - origin[0]) / per, (y - grab[1] - origin[1]) / per, false);
   });
@@ -740,16 +1096,22 @@ function setupGatherPreview() {
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
   canvas.addEventListener("keydown", (event) => {
-    const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-    const move = moves[event.key];
-    if (!move || !gatherPreview?.half) return;
+    if (!gatherPreview?.map || event.ctrlKey || event.metaKey || event.altKey) return;
+    const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+    //the same keys that turn the camera in the game
+    const turn = { ",": 1, ".": -1 }[event.key];
+    if (!move && !turn) return;
     event.preventDefault();
+    if (turn) return setGatherPreviewTurns(gatherPreviewTurns() + turn, true);
     const [ox, oy] = gatherPreviewOffset();
     setGatherPreviewOffset(ox + move[0] * GATHER_PREVIEW_STEP, oy + move[1] * GATHER_PREVIEW_STEP, true);
   });
   document.getElementById("gather-preview-reset").addEventListener("click", () => setGatherPreviewOffset(0, 0, true));
-  //observe the card rather than canvas so an unmapped/error hidden canvas still refreshes on tab return
-  const container = canvas.closest(".gather-preview") || canvas;
+  document.getElementById("gather-preview-turn-left").addEventListener("click", () => setGatherPreviewTurns(gatherPreviewTurns() + 1, true));
+  document.getElementById("gather-preview-turn-right").addEventListener("click", () => setGatherPreviewTurns(gatherPreviewTurns() - 1, true));
+  document.getElementById("gather-preview").addEventListener("toggle", refreshGatherPreview);
+  //observe the content rather than the canvas so an unmapped/error hidden canvas still refreshes on tab return
+  const container = document.getElementById("gather-preview-content");
   let wasHidden = container.clientWidth === 0;
   new ResizeObserver(() => {
     const hidden = container.clientWidth === 0;

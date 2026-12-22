@@ -331,24 +331,48 @@
       parentElement.insertAdjacentHTML(
         "beforeend",
         `
-          <div class="poppins-medium standard-container gather-preview" style="display: block; padding-top: 1rem;">
-            <h2 id="field-preview">Field Preview</h2>
-            <p style="font-weight:500; font-size:1rem;">Where the sprinkler goes and the path one loop of the pattern walks, seen from the camera as you land. Drag the blue ring, or click the map and use the arrow keys, to change the sprinkler offset</p>
-            <div class="seperator"></div>
-            <canvas id="gather-preview-canvas" tabindex="0" role="img" aria-label="Field preview"></canvas>
-            <ul class="gather-preview-legend" aria-hidden="true">
-              <li><i class="path"></i>Pattern</li>
-              <li><i class="handle"></i>Gather start (drag)</li>
-              <li><i class="sprinkler"></i>Sprinkler</li>
-              <li><i class="start"></i>Start location</li>
-              <li><i class="area"></i>Furthest start locations (not the field edge)</li>
-            </ul>
-            <div class="gather-preview-footer">
-              <p id="gather-preview-summary" aria-live="polite"></p>
-              <button type="button" id="gather-preview-reset" class="import-export-button">Reset Offset</button>
+          <details id="gather-preview" class="poppins-medium model-downloads gather-preview">
+            <summary>
+              <span>Field Preview</span>
+              <span class="import-export-button gather-preview-toggle"></span>
+            </summary>
+            <div id="gather-preview-content" class="model-download-content">
+              <p>The field as you see it when you land. Drag the character to set the sprinkler offset, or the arrow in front of them to turn the camera. You can also click the map, then press the arrow keys to move and comma or period to turn.</p>
+              <div id="gather-preview-map">
+                <canvas id="gather-preview-canvas" tabindex="0" role="img" aria-label="Field preview"></canvas>
+                <div class="gather-preview-details">
+                  <dl>
+                    <div>
+                      <dt>Facing</dt>
+                      <dd id="gather-preview-facing" aria-live="polite"></dd>
+                      <dd class="gather-preview-actions">
+                        <button type="button" id="gather-preview-turn-left" class="import-export-button" aria-label="Turn left 45°" title="Turn left 45°">&#8634;</button>
+                        <button type="button" id="gather-preview-turn-right" class="import-export-button" aria-label="Turn right 45°" title="Turn right 45°">&#8635;</button>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Sprinkler offset</dt>
+                      <dd id="gather-preview-offset" aria-live="polite"></dd>
+                      <dd class="gather-preview-actions">
+                        <button type="button" id="gather-preview-reset" class="import-export-button">Reset</button>
+                      </dd>
+                    </div>
+                    <div><dt>One loop</dt><dd id="gather-preview-loop"></dd></div>
+                    <div><dt>Covers</dt><dd id="gather-preview-covers"></dd></div>
+                    <div><dt>On the field</dt><dd id="gather-preview-on-field"></dd></div>
+                  </dl>
+                  <ul class="gather-preview-legend" aria-hidden="true">
+                    <li><i class="path"></i>Path</li>
+                    <li><i class="walked"></i>Flowers walked over</li>
+                    <li><i class="sprinkler"></i>Sprinkler</li>
+                    <li><i class="start"></i>Start location before the offset</li>
+                    <li><i class="wall"></i>Wall</li>
+                  </ul>
+                </div>
+              </div>
+              <p id="gather-preview-note" class="gather-preview-note" hidden></p>
             </div>
-            <p id="gather-preview-note" class="gather-preview-note"></p>
-          </div>
+          </details>
         `
       );
 

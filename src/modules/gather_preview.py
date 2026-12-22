@@ -1,7 +1,8 @@
 """The Gather tab's field preview: where a gather starts, where its sprinklers go and the path its pattern walks.
 
 Distances are in studs from the field center, x right and y up, as the camera faces when the player lands in the
-field. The pattern file runs for real with a keyboard that records moves instead of pressing keys. It follows the
+field. The path is relative to the gather start, before the camera turn setting and the field's walls, which the map
+applies so it can follow a drag. The pattern file runs for real with a keyboard that records moves instead of pressing keys. It follows the
 macro's keyboard code: walk(k, t) covers 28·t studs, tileWait(n) covers 4·n − ⅛ studs, held keys add up and the
 camera turn keys rotate the keys' directions by 45°.
 """
@@ -18,6 +19,7 @@ from modules.field_layout import (
     STUDS_PER_FLOWER,
     STUDS_PER_MS,
     STUDS_PER_TILE,
+    landingFieldMap,
     sprinklerCount,
     sprinklerOffsetTiles,
     sprinklerSpots,
@@ -37,9 +39,9 @@ class NeedsMacro(Exception):
 
 
 class Recorder:
-    def __init__(self, movespeed, yaw):
+    def __init__(self, movespeed):
         self.movespeed = movespeed
-        self.yaw = yaw
+        self.yaw = 0
         self.x = self.y = self.t = 0.0
         self.held = []
         self.path = [(0.0, 0.0)]
@@ -197,7 +199,7 @@ class PreviewMacro:
         raise AttributeError(name)
 
 
-def runPattern(path, fieldSetting, field, setdat, yaw):
+def runPattern(path, fieldSetting, field, setdat):
     """The path one loop of the pattern walks, starting at (0, 0). Returns (points, seconds) or raises."""
     with open(path, encoding="utf-8") as patternFile:
         code = compile(patternFile.read(), path, "exec")
@@ -205,7 +207,7 @@ def runPattern(path, fieldSetting, field, setdat, yaw):
         movespeed = float(setdat.get("movespeed", 28) or 28)
     except (TypeError, ValueError):
         movespeed = 28.0
-    recorder = Recorder(max(1.0, movespeed), yaw)
+    recorder = Recorder(max(1.0, movespeed))
 
     def sleep(seconds=0, *args, **kwargs):
         recorder.hold(float(seconds))
@@ -259,28 +261,21 @@ def runPattern(path, fieldSetting, field, setdat, yaw):
     return recorder.path, recorder.t
 
 
-def _startYaw(fieldSetting):
-    try:
-        turns = int(fieldSetting.get("turn_times", 0) or 0)
-    except (TypeError, ValueError):
-        turns = 0
-    turn = str(fieldSetting.get("turn", "none")).lower()
-    return turns*TURN_DEGREES if turn == "left" else -turns*TURN_DEGREES if turn == "right" else 0
-
-
 def buildPreview(field, fieldSetting, setdat, patternsDir):
     """Everything the preview draws for one gather-list entry."""
-    from modules.macro.game_data import startLocationDimensions
+    from modules.macro.game_data import fieldFaceNorthKeys, startLocationDimensions
 
     field = str(field).replace("_", " ").lower()
     fieldSetting = fieldSetting if isinstance(fieldSetting, dict) else {}
     setdat = setdat if isinstance(setdat, dict) else {}
     dims = startLocationDimensions.get(field)
-    result = {"field": field, "half": None, "start": [0, 0], "sprinklers": [], "path": [], "seconds": 0,
+    result = {"field": field, "map": None, "half": None, "start": [0, 0], "sprinklers": [], "path": [], "seconds": 0,
               "pattern": str(fieldSetting.get("shape", "")), "note": "", "studsPerFlower": STUDS_PER_FLOWER}
-    if not dims or not dims[0]:
+    fieldMap = landingFieldMap(field, fieldFaceNorthKeys.get(field))
+    if not dims or not dims[0] or not fieldMap:
         result["note"] = "This field has no map to preview."
         return result
+    result["map"] = fieldMap
     result["half"] = [dims[1]*STUDS_PER_MS, dims[0]*STUDS_PER_MS]
 
     try:
@@ -327,14 +322,13 @@ def buildPreview(field, fieldSetting, setdat, patternsDir):
         result["note"] = f"The pattern file {pattern}.py was not found."
         return result
     try:
-        points, seconds = runPattern(path, fieldSetting, field, setdat, _startYaw(fieldSetting))
+        points, seconds = runPattern(path, fieldSetting, field, setdat)
     except NeedsMacro as error:
         result["note"] = f"This pattern reads the game while it runs ({error}), so its path can only be seen in a real gather."
         return result
     except Exception as error:
         result["note"] = f"The pattern could not be previewed: {error}"
         return result
-    sx, sy = result["start"]
-    result["path"] = [[round(sx + x, 2), round(sy + y, 2)] for x, y in points]
+    result["path"] = [[round(x, 2), round(y, 2)] for x, y in points]
     result["seconds"] = round(seconds, 1)
     return result

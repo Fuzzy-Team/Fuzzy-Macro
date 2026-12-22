@@ -3,6 +3,7 @@ import os
 import pytest
 
 from modules.gather_preview import buildPreview
+from modules.macro.game_data import startLocationDimensions
 from modules.misc.settingsManager import getPatternsDir
 
 FIELD = {"shape": "e_lol", "size": "m", "width": 3, "start_location": "center", "distance": 1,
@@ -14,11 +15,11 @@ def preview(field="pine tree", setdat=SETTINGS, patternsDir=None, **changes):
     return buildPreview(field, {**FIELD, **changes}, setdat, patternsDir or getPatternsDir())
 
 
-def test_pattern_path_starts_at_the_sprinkler():
+def test_sprinkler_goes_where_the_gather_starts():
     result = preview(sprinkler_offset_x=2, sprinkler_offset_y=-1)
     assert result["note"] == ""
     assert len(result["path"]) > 2
-    assert result["path"][0] == pytest.approx(result["start"], abs=0.01)
+    assert result["path"][0] == [0, 0]
     assert result["start"] == pytest.approx([2*3.908, -3.908])
     assert result["sprinklers"] == [pytest.approx(result["start"])]
 
@@ -27,6 +28,25 @@ def test_start_location_matches_the_gather_walk():
     # upper right at distance 10 walks the full start-location dimensions, at 18 studs per second
     result = preview(field="sunflower", start_location="upper right", distance=10)
     assert result["start"] == pytest.approx([2000*0.018, 1250*0.018])
+
+
+def test_field_map_is_turned_to_how_the_player_lands():
+    # Sunflower lands facing west: the near wall is ahead, the far one to the right and the hives to the left
+    assert preview(field="sunflower")["map"] == {
+        "width": 132, "height": 80, "walls": {"right": 41, "top": 3.5}, "flowers": [0.7, 0.15, 0.15], "hives": "left"}
+    assert preview(field="pine tree")["map"]["hives"] == "bottom"
+    assert preview(field="dandelion")["map"]["hives"] == "right"
+    assert preview(field="clover")["map"]["hives"] == "top"
+
+
+def test_every_start_location_is_inside_its_field():
+    for field in startLocationDimensions:
+        result = preview(field=field, start_location="upper right", distance=10)
+        if field == "hive hub":
+            assert result["map"] is None
+            continue
+        assert 0 < result["start"][0] < result["map"]["width"]/2, field
+        assert 0 < result["start"][1] < result["map"]["height"]/2, field
 
 
 def test_spread_sprinklers_cover_the_field():

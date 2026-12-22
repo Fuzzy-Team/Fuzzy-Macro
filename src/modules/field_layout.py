@@ -68,3 +68,42 @@ def startLocationMs(fieldDimensions, startLocation, distance):
 #the field's sprinkler offset setting, in (right, up) tiles
 def sprinklerOffsetTiles(fieldSetting):
     return tuple(float(fieldSetting.get(key, 0) or 0)*STUDS_PER_FLOWER/STUDS_PER_TILE for key in ("sprinkler_offset_x", "sprinkler_offset_y"))
+
+
+#each field's flowers and walls in studs, with north up (the hives are south)
+#(width, height, {side: studs from the field's edge to the wall, negative inside the field}, (white, red, blue) share of the flowers)
+FIELD_MAPS = {
+    "sunflower": (80, 132, {"top": 41, "left": 3.5}, (0.7, 0.15, 0.15)),
+    "dandelion": (144, 72, {"bottom": 0.5, "right": 21}, (0.85, 0.05, 0.1)),
+    "mushroom": (128, 92, {"top": 0, "left": 4, "right": 3}, (0.3, 0.7, 0)),
+    "blue flower": (172, 68, {"top": 0, "bottom": 0, "right": 24}, (0.3, 0, 0.7)),
+    "clover": (104, 116, {"bottom": 4, "right": 47.5}, (0.34, 0.33, 0.33)),
+    "strawberry": (88, 104, {"top": 0, "left": 0}, (0.25, 0.75, 0)),
+    "spider": (112, 104, {"top": -4}, (1, 0, 0)),
+    "bamboo": (156, 72, {"top": 0, "right": 4}, (0.25, 0, 0.75)),
+    "pineapple": (132, 92, {"top": 0, "left": 0}, (0.9, 0.05, 0.05)),
+    "stump": (100, 108, {}, (0.18, 0.07, 0.75)),
+    "cactus": (132, 72, {"right": 3}, (0.06, 0.47, 0.47)),
+    "pumpkin": (132, 68, {"top": 0, "right": 3}, (0.6, 0.2, 0.2)),
+    "pine tree": (92, 124, {"top": 3, "left": 0}, (0.15, 0, 0.85)),
+    "rose": (124, 80, {"top": 3, "right": 0}, (0.15, 0.85, 0)),
+    "mountain top": (96, 112, {"top": 21}, (0, 0.5, 0.5)),
+    "pepper": (84, 108, {"top": 19, "bottom": 22.3, "left": 12}, (0.15, 0.85, 0)),
+    "coconut": (120, 84, {"bottom": 5, "left": 0, "right": 0}, (0.9, 0.1, 0)),
+}
+
+#counterclockwise, so turning the map a quarter left moves each side on by one
+MAP_SIDES = ("top", "left", "bottom", "right")
+
+
+#the field as the camera faces when the player lands. faceNorthKeys are the camera turns from there to north
+def landingFieldMap(field, faceNorthKeys):
+    if field not in FIELD_MAPS:
+        return None
+    width, height, walls, flowers = FIELD_MAPS[field]
+    quarterTurns = sum(1 if key == "," else -1 for key in faceNorthKeys or [])//2
+    turned = {side: MAP_SIDES[(i + quarterTurns) % 4] for i, side in enumerate(MAP_SIDES)}
+    if quarterTurns % 2:
+        width, height = height, width
+    return {"width": width, "height": height, "walls": {turned[side]: studs for side, studs in walls.items()},
+            "flowers": list(flowers), "hives": turned["bottom"]}
