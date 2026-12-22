@@ -10,6 +10,7 @@ A webhook post takes ~0.2s and Discord pushes it to every bot at about the same 
 start within a second of each other. Each account posts once per field, which stays far below
 Discord's webhook (5 per 2s) and channel (30 per minute) limits.
 """
+import copy
 import json
 import os
 import threading
@@ -71,11 +72,28 @@ def state_path():
     return os.path.join(settingsManager.getProjectRoot(), "src", "data", "user", "pattern_sync.json")
 
 
+_READ_CACHE = {}
+_READ_CACHE_LOCK = threading.Lock()
+
+
 def _read():
+    path = state_path()
     try:
-        data = json.loads(readFile(state_path()))
-        return data if isinstance(data, dict) else {}
+        stat = os.stat(path)
+        stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        with _READ_CACHE_LOCK:
+            cached = _READ_CACHE.get(path)
+        if cached is not None and cached[0] == stamp:
+            return copy.deepcopy(cached[1])
+        data = json.loads(readFile(path))
+        if not isinstance(data, dict):
+            data = {}
+        with _READ_CACHE_LOCK:
+            _READ_CACHE[path] = (stamp, data)
+        return copy.deepcopy(data)
     except (OSError, ValueError):
+        with _READ_CACHE_LOCK:
+            _READ_CACHE.pop(path, None)
         return {}
 
 
@@ -90,6 +108,8 @@ def _update(change):
         with open(temp, "w", encoding="utf-8") as file:
             json.dump(data, file)
         replaceFile(temp, path)
+        with _READ_CACHE_LOCK:
+            _READ_CACHE.pop(path, None)
     return result
 
 

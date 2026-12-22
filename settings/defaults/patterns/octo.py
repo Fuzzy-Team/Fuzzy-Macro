@@ -23,13 +23,17 @@ def find_octo_color():
     Returns (x, y) in window pixels, or None."""
     window = self.robloxWindow
     bgra = mssScreenshotNP(window.mx, window.my, window.mw, window.mh)
-    bgr = bgra[:, :, :3].astype(np.int16)
-    close = np.all(np.abs(bgr - np.array([255, 216, 1], dtype=np.int16)) <= 8, axis=2)
-    hits = np.argwhere(close)
-    if len(hits) == 0:
-        return None
-    y, x = hits[0]
-    return int(x), int(y)
+    lower = (247, 208, 0, 0)
+    upper = (255, 224, 9, 255)
+    height = bgra.shape[0]
+    block_rows = 64
+    for y0 in range(0, height, block_rows):
+        mask = cv2.inRange(bgra[y0:y0 + block_rows], lower, upper)
+        first = int(mask.argmax())
+        if mask.flat[first]:
+            row, col = divmod(first, mask.shape[1])
+            return col, y0 + row
+    return None
 
 def go_to_xy(x, y, win_x, win_y):
     """Walk toward a window pixel: diagonal first, then the rest of the way on one axis."""

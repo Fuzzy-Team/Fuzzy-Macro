@@ -1,3 +1,5 @@
+from unittest import mock
+
 from hypothesis import example, given, strategies as st
 
 from modules.macro.afb import AFBMixin
@@ -27,3 +29,17 @@ def test_boost_field_extraction_never_crashes(text):
     """Any OCR feed text gives a list of known field names."""
     result = AFBMixin()._extractAFBBoostedFields(text, list(startLocationDimensions.keys()))
     assert set(result) <= set(startLocationDimensions.keys())
+
+
+def test_missing_glitter_goes_back_to_dice(monkeypatch):
+    """Glitter that ran out was reported as used, or kept interrupting every gather."""
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True)
+    host.findItemInInventory.return_value = None
+    host.useItemInInventory.return_value = False
+    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
+    assert host.AFBglitter is False
+    assert host.cAFBglitter is False
+    host.saveAFB.assert_not_called()
+    # a conversion that called this continues at the hive
+    host.reset.assert_called_once_with()

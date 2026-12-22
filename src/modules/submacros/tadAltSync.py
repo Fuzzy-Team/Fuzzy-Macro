@@ -317,7 +317,7 @@ class TadAltSync:
     def _restart_after_abort(self, webhooks, restart_delay, stopped_at):
         """Start alts that a cancelled manual send left stopped. The normal block sends ?start at
         tad_alt_restart_delay + START_HOLD_SECONDS after ?stop, and the alt ignores ?start until its own stop
-        cleanup has set run.value = 3 (discordBot.py:850-856), so wait out the rest of that same span. The cancel
+        cleanup has set run.value = 3 (discordBot.py's action == "start" handler), so wait out the rest of that same span. The cancel
         already won, so a newer generation must not cut this wait short."""
         remaining = restart_delay + START_HOLD_SECONDS - (time.monotonic() - stopped_at)
         if remaining > 0:

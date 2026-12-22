@@ -192,8 +192,8 @@ class PlanterMixin:
             # about this placement.
             blueTextBeforePlacement = self.blueTextScreen()
 
-            # Search the inventory while walking to the field, but only once the cannon is
-            # done: the reset and cannon walk can't share the screen with an open inventory.
+            # Search the inventory once the player has reached the field, during the walk to
+            # the planter spot; the reset, cannon and field walk can't share the screen with it.
             def startInventorySearch():
                 nonlocal findPlanterInventoryThread
                 findPlanterInventoryThread = threading.Thread(target=self.findPlanterInInventory, args=(name, stopInventorySearch))
@@ -247,7 +247,7 @@ class PlanterMixin:
                     time.sleep(cooldown_seconds)
                     continue
                 else:
-                    # Final attempt failed — give up immediately.
+                    # Final attempt failed: unless the planter is already placed here, give up.
                     if recoverAlreadyPlacedPlanterState():
                         self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
                         updateHourlyTime()
@@ -312,7 +312,6 @@ class PlanterMixin:
                 placedPlanter = recoverAlreadyPlacedPlanterState()
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
-                #use glitter
                 if glitter and not is_stopped():
                     self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
                 updateHourlyTime()
@@ -353,8 +352,6 @@ class PlanterMixin:
         def getPlanterLocation():
             screen = mssScreenshotNP(self.robloxWindow.mx,self.robloxWindow.my,self.robloxWindow.mw,self.robloxWindow.mh)
             screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-            # #screen = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            #screen = cv2.imread("b.png")
             point = findColorObjectRGB(screen, (134, 213, 112), kernel=kernel, variance=2, draw=False)
             if not point:
                 point = findColorObjectRGB(screen, (31, 231, 68), kernel=kernel, variance=2)
@@ -378,7 +375,7 @@ class PlanterMixin:
         
         x,y = location
 
-        #move towards saturator
+        #move towards the planter
         if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
             return
         try:
@@ -399,7 +396,7 @@ class PlanterMixin:
             while hmove or vmove:
                 if is_stopped():
                     return False
-                #check if reached saturator
+                #check if reached the planter
                 if (hmove == "a" and x >= winLeft) or (hmove == "d" and x <= winRight):
                     keyboard.keyUp(hmove, False)
                     hmove = ""
@@ -414,7 +411,6 @@ class PlanterMixin:
                     print("give up")
                     keyboard.releaseMovement()
                     break
-                #update planter location
                 location = getPlanterLocation()
                 if location:
                     x,y = location
@@ -427,7 +423,6 @@ class PlanterMixin:
                         if is_stopped():
                             return False
                         location = getPlanterLocation()
-                        #planter found
                         if location:
                             #move towards planter
                             if hmove:
@@ -498,7 +493,6 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 self.reset()
-                # if this was the last attempt, update time and return False
                 if attempt == attempts - 1:
                     updateHourlyTime()
                     return False

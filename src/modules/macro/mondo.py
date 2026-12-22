@@ -20,13 +20,11 @@ def _colorMask(frame, color, variation=0, run=0):
     """Pixels of the colour, keeping only those that also continue for run pixels below them."""
     bgr = np.array([color & 255, color >> 8 & 255, color >> 16 & 255])
     hits = cv2.inRange(frame, np.clip(bgr - variation, 0, 255).astype(np.uint8),
-                       np.clip(bgr + variation, 0, 255).astype(np.uint8)) > 0
-    colored = hits.copy()
-    for step in range(1, run + 1):
-        below = np.zeros_like(hits)
-        below[:-step] = colored[step:]
-        hits &= below
-    return hits
+                       np.clip(bgr + variation, 0, 255).astype(np.uint8))
+    if run > 0:
+        kernel = np.ones((int(run) + 1, 1), np.uint8)
+        hits = cv2.erode(hits, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    return hits > 0
 
 
 def _firstInMask(hits, rightToLeft=False):

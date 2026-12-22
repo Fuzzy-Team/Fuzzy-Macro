@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from typing import TYPE_CHECKING
-from modules.controls.sleep import is_paused, is_stopped, wait_while_paused
+from modules.controls.sleep import check_run_state, is_paused, is_stopped, wait_while_paused
 
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
@@ -50,19 +50,18 @@ SPEED_POLL_SECONDS = 0.1
 
 
 def _pausePoint():
-    """If paused, release the held keys, wait for resume, then press them again.
+    """Release the held keys, wait for resume, then press them again.
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
-    if not is_paused():
-        return 0
     start = time.perf_counter()
     held = list(_held)
     for k in held:
         keys.keyUp(k, _pause=False)
-    wait_while_paused()
-    if not is_stopped():
+    if not wait_while_paused():
         if virtual_display.active(): virtual_display.state(require_window=True)
-        for k in held:
-            keys.keyDown(k, _pause=False)
+        # Stop can arrive during window validation on resume.
+        if not is_stopped():
+            for k in held:
+                keys.keyDown(k, _pause=False)
     return time.perf_counter() - start
 
 
@@ -70,8 +69,13 @@ def _holdFor(duration, until=None):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
     until() is checked every 10 ms and ends the wait early when it returns True."""
     end = time.perf_counter() + duration
-    while not is_stopped():
-        end += _pausePoint()
+    while True:
+        stopped, paused = check_run_state()
+        if stopped:
+            return
+        if paused:
+            end += _pausePoint()
+            continue  # Stop may have been requested while waiting; don't run until().
         if until and until():
             return
         remaining = end - time.perf_counter()
@@ -120,8 +124,13 @@ class keyboard:
         Returns False if until() ended it."""
         last = time.perf_counter()
         speed = self.currentSpeed()
-        while distance > 0 and not is_stopped():
-            last += _pausePoint()
+        while distance > 0:
+            stopped, paused = check_run_state()
+            if stopped:
+                break
+            if paused:
+                last += _pausePoint()
+                continue
             if until and until():
                 return False
             #a speed of zero would never get there
@@ -168,7 +177,7 @@ class keyboard:
                 keyboard.keyUp(k, False)
 
     @staticmethod
-    #call the press function of the pag library
+    # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
     def pagPress(k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         keys.press(k)
@@ -213,7 +222,7 @@ class keyboard:
     def timeWait(self, duration):
 
         baseSpeed = 28
-        target_distance = baseSpeed * duration  # Total distance the player should travel
+        target_distance = baseSpeed * duration
         traveledDistance = 0
         maxTime = baseSpeed/24*duration
 
@@ -221,10 +230,15 @@ class keyboard:
         prevTime = st
         prevSpeed = self.getMoveSpeed()
 
-        while traveledDistance < target_distance and prevTime-st < maxTime and not is_stopped():
-            paused = _pausePoint()
-            st += paused
-            prevTime += paused
+        while traveledDistance < target_distance and prevTime-st < maxTime:
+            stopped, paused = check_run_state()
+            if stopped:
+                break
+            if paused:
+                elapsed = _pausePoint()
+                st += elapsed
+                prevTime += elapsed
+                continue
             currentTime = time.perf_counter()
             speed = self.getMoveSpeed()
 
@@ -233,7 +247,6 @@ class keyboard:
             # Apply trapezoidal integration to calculate traveled distance
             traveledDistance += ((prevSpeed + speed) / 2) * delta_t
 
-            # Update previous values
             prevTime = currentTime
             prevSpeed = speed
 

@@ -214,10 +214,6 @@ class GatherMixin:
         else:
             time.sleep(20)
 
-    #background thread for gather
-    #check if mobs have been killed and reset their timings
-    #check if player died
-
     def convertSecsToMinsAndSecs(self, n):
         m = n // 60
         s = n % 60
@@ -423,6 +419,10 @@ class GatherMixin:
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
         if not landedInField: #failed too many times
+            if isHiveHubField and not is_stopped():
+                # The Hive Hub only has its own field, so no other task can run from there.
+                self.logger.webhook("", "Could not reach the Hive Hub; returning to the main game", "red", "screen")
+                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             return
         if is_stopped():
             return
@@ -638,6 +638,7 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
+        useGoo = bool(fieldSetting.get("goo", False))
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -648,7 +649,7 @@ class GatherMixin:
         inactiveHoneyEvent = threading.Event()
 
         # Add goo status to webhook message
-        gooStatus = " - Goo Enabled" if fieldSetting.get("goo", False) else ""
+        gooStatus = " - Goo Enabled" if useGoo else ""
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         if isSproutGather:
             self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
@@ -661,11 +662,10 @@ class GatherMixin:
 
         def gooTimerThread():
             nonlocal lastGooTime
-            useGoo = fieldSetting.get("goo", False)
             gooInterval = int(fieldSetting.get("goo_interval", 3))
             while gooTimerActive:
                 currentTime = time.time()
-                if useGoo and not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
+                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
                     self.keyboard.press(str(self.setdat["goo_slot"]))
                     time.sleep(0.05)
                     lastGooTime = currentTime
@@ -760,8 +760,9 @@ class GatherMixin:
             stopGather()
             return
         try:
-            gooThread = threading.Thread(target=gooTimerThread, daemon=True)
-            gooThread.start()
+            if useGoo:
+                gooThread = threading.Thread(target=gooTimerThread, daemon=True)
+                gooThread.start()
             if inactiveHoneyResetEnabled:
                 inactiveHoneyThread = threading.Thread(target=inactiveHoneyTimerThread, daemon=True)
                 inactiveHoneyThread.start()
@@ -780,7 +781,6 @@ class GatherMixin:
             finally:
                 self._inventoryInteractionLock.release()
             while keepGathering:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     stopGather()
@@ -842,7 +842,6 @@ class GatherMixin:
 
                 #cycle ends
                 mouse.mouseUp()
-                #add gather time stat
                 if not isSproutGather:
                     self.hourlyReport.addHourlyStat("gathering_time", time.time()-patternStartTime)
                 gatherTime = self.convertSecsToMinsAndSecs(getGatherTime())
@@ -894,7 +893,6 @@ class GatherMixin:
                         keepGathering = False
                         continue
 
-                #check for AFB
                 if inactiveHoneyEvent.is_set():
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
@@ -1098,13 +1096,9 @@ class GatherMixin:
         else:
             stopGather()
 
-        #goo timer continues via background thread during return process
-
-        #go back to hive
         def walkToHive(convertAtHive=True):
             if is_stopped():
                 return False
-            #walk to hive
             #face correct direction (towards hive)
             if fieldSetting["turn"] == "left":
                 for _ in range(fieldSetting["turn_times"]):
@@ -1131,12 +1125,10 @@ class GatherMixin:
             if pathResult is False or is_stopped():
                 return False
             #find hive and convert
-            #self.keyboard.walk("a", (self.setdat["hive_number"]-1)*0.8)
             try:
                 self.keyboard.keyDown("a")
                 st = time.time()
                 while time.time()-st < 10:
-                    #goo timer continues via background thread during hive search
                     pausedBefore = paused_seconds()
                     checkStart = time.time()
                     if self.checkPauseAndWait():
@@ -1173,7 +1165,6 @@ class GatherMixin:
             for _ in range(7):
                 if is_stopped():
                     return False
-                #goo timer continues via background thread during conversion attempts
                 converted = self.convert(forced_convert_balloon=(str(self.setdat.get("convert_balloon","")).lower().replace(" ","_")=="every_gather"))
                 if is_stopped():
                     return False
@@ -1240,13 +1231,10 @@ class GatherMixin:
             return
 
         if returnType == "reset":
-            #goo timer continues via background thread during reset
             self.reset()
         elif returnType == "rejoin":
-            #goo timer continues via background thread during rejoin
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
         elif returnType == "whirligig":
-            #goo timer continues via background thread during whirligig usage
             self.useItemInInventory("whirligig")
             time.sleep(1)
             if not self.convert(forced_convert_balloon=(str(self.setdat.get("convert_balloon","")).lower().replace(" ","_")=="every_gather")):
@@ -1255,11 +1243,8 @@ class GatherMixin:
                 gooTimerActive = False
                 return
             #whirligig sucessful
-            #goo timer continues via background thread after whirligig success
             self.reset(convert=False)
         elif returnType == "walk":
-            #goo timer continues via background thread during walk to hive
             walkToHive()
         
-        # Stop the goo timer thread when gathering is completely finished
         gooTimerActive = False

@@ -14,11 +14,13 @@ import sys
 import os
 import re
 import asyncio
+import contextvars
+import functools
 import json
 import ast
 import math
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
@@ -208,6 +210,11 @@ def clear_settings_cache():
     global _settings_cache, _cache_timestamp
     _settings_cache = {}
     _cache_timestamp = 0
+
+
+def _has_video_stream_key(stream_url):
+    """True only when a stream URL carries the key that opens the screen stream."""
+    return bool(stream_url and parse_qs(urlsplit(stream_url).query).get("k"))
 
 
 TAD_ALT_SYNC_HELP_TEXT = (
@@ -601,6 +608,39 @@ def update_setting(setting_key, value):
     except Exception as e:
         return False, f"❌ Error updating setting: {str(e)}"
 
+def _recent_log_chunks(entries, limit=5500):
+    """The newest log lines as embed field values. Discord allows 1024 characters a field and 6000 an embed."""
+    lines = []
+    for entry in reversed(entries):
+        line = f"`{entry.get('time', 'Unknown')}` **{entry.get('title', 'Unknown')}**"
+        if entry.get("desc"):
+            line += f" - {entry['desc']}"
+        line = " ".join(line.split())
+        if len(line) > 1024:
+            line = line[:1021] + "..."
+        limit -= len(line) + 1
+        if limit < 0:
+            break
+        lines.insert(0, line)
+    chunks = []
+    for line in lines:
+        if chunks and len(chunks[-1]) + 1 + len(line) <= 1024:
+            chunks[-1] += "\n" + line
+        else:
+            chunks.append(line)
+    return chunks
+
+def _set_gather_slot_field(slot_index, field, current=None):
+    """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
+    try:
+        if current is None:
+            settingsManager.ensureGatherEntry(slot_index)
+        settingsManager.setGatherEntryField(slot_index, field, current)
+        clear_settings_cache()
+        return True, f"✅ Gather {slot_index + 1} is now {field.title()}"
+    except Exception as e:
+        return False, f"❌ Error updating field: {str(e)}"
+
 def _detect_shift_lock_state_with_retries():
     from modules.screen.robloxWindow import RobloxWindowBounds
     from modules.screen.shiftLock import detect_shift_lock, detect_shift_lock_with_retries
@@ -708,7 +748,13 @@ def _build_logger_embed(data):
     return embed
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash"):
+async def _to_thread(func, *args):
+    """Run a blocking function in a worker thread, like asyncio.to_thread, which Python 3.9 added."""
+    ctx = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
+
+
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -725,7 +771,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     else:
         bot = commands.Bot(command_prefix="fuzz!", intents=intents)
     
-    # Store pin requests queue
     _pin_requests = pin_requests
     _discord_message_queue = discord_message_queue
     _planter_command_queue = planter_command_queue
@@ -841,7 +886,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not patternSync.enabled(settings):
             return
         try:
-            await asyncio.to_thread(patternSync.record, sync_message)
+            await _to_thread(patternSync.record, sync_message)
         except OSError as error:
             print(f"Could not save a pattern sync message: {error}")
             return
@@ -851,12 +896,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def coordinate_pattern_sync(field, arrival):
         settings = get_cached_settings()
         try:
-            go, check_in = await asyncio.to_thread(patternSync.coordinate, settings, field, arrival)
+            go, check_in = await _to_thread(patternSync.coordinate, settings, field, arrival)
         except OSError as error:
             print(f"Could not read the pattern sync wait: {error}")
             return
         if go:
-            await asyncio.to_thread(patternSync.post, settings, patternSync.go_message(field))
+            await _to_thread(patternSync.post, settings, patternSync.go_message(field))
         elif check_in is not None:
             # the go goes out at the timeout even if the other alts never arrive
             asyncio.get_running_loop().call_later(
@@ -924,10 +969,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if value not in valid_fields:
                     print(f"Ignored Alt Sync field: {value}")
                     return
-                settings = settingsManager.loadSettings()
-                fields = list(settings.get("fields", []))
-                if len(fields) < 3:
-                    settingsManager.saveProfileSetting("fields", fields + ["sunflower"] * (3 - len(fields)))
+                settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
                 settingsManager.setGatherEntryField(0, value)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
@@ -1042,7 +1084,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                             for embed in pinned_msg.embeds:
                                 title = getattr(embed, 'title', '') or ''
                                 desc = getattr(embed, 'description', '') or ''
-                                # If title mentions Stream Started and description contains a URL or Stream URL text
                                 if ("Stream Started" in title) and ("http" in desc or "Stream URL" in desc):
                                     should_unpin = True
                                     break
@@ -1050,7 +1091,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                                 if "http" in desc and ("stream" in desc.lower() or "stream url" in desc.lower()):
                                     should_unpin = True
                                     break
-                        # Also check message content for URLs
                         if not should_unpin and pinned_msg.content:
                             content = pinned_msg.content or ''
                             if "http" in content and ("stream" in content.lower() or "stream url" in content.lower()):
@@ -1066,7 +1106,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     print(f"Error checking/unpinning old messages: {e}")
                 
                 # Now search for and pin the new message
-                # Get recent messages (last 10)
                 messages = []
                 async for message in channel.history(limit=10):
                     messages.append(message)
@@ -1074,7 +1113,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 # Search for message with the search text
                 for message in messages:
                     found = False
-                    # Check embeds
                     if message.embeds:
                         for embed in message.embeds:
                             title = getattr(embed, 'title', '') or ''
@@ -1082,7 +1120,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                             if search_text.lower() in title.lower() or search_text.lower() in desc.lower():
                                 found = True
                                 break
-                    # Check message content
                     if not found and message.content and search_text.lower() in message.content.lower():
                         found = True
                     
@@ -1307,7 +1344,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         return bool(settings.get(task_id, False))
 
     def _task_toggle_change(task_id: str, enabled: bool, settings: Dict) -> Optional[Tuple[str, object]]:
-        """The (setting, value) that turns a task on or off, or None when the task is unknown."""
+        """The (setting, value) that turns a task on or off, or None when a gather_ task names a field that is not in the gather list."""
         if task_id.startswith("quest_"):
             quest_key = f"{task_id.replace('quest_', '')}_quest"
             return quest_key, enabled
@@ -1537,6 +1574,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception:
             return {}
 
+    def _load_slot_field_data(slot_index: int, field_name: str) -> Dict:
+        """The settings the macro uses for a gather slot, or its field's settings if the slot isn't saved yet."""
+        try:
+            return dict(settingsManager.loadGatherEntry(slot_index))
+        except Exception:
+            return dict(_load_field_map().get(field_name, {}))
+
     def _normalize_return_value(value: str) -> str:
         if not value:
             return "walk"
@@ -1562,11 +1606,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if slot_index < 0 or slot_index >= len(fields):
             return False, "Invalid gather slot."
         field_name = fields[slot_index]
-        field_map = _load_field_map()
-        field_data = dict(field_map.get(field_name, {}))
-        field_data[setting_key] = setting_value
         try:
-            settingsManager.saveField(field_name, field_data)
+            settingsManager.ensureGatherEntry(slot_index)
+            field_data = _load_slot_field_data(slot_index, field_name)
+            field_data[setting_key] = setting_value
+            settingsManager.saveGatherEntry(slot_index, field_name, field_data)
             clear_settings_cache()
             return True, f"Updated {setting_key} for Gather {slot_index + 1}."
         except Exception as e:
@@ -1610,9 +1654,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     def _build_fields_slot_embed(slot_index: int, section_key: str, settings: Dict, status_message: Optional[str] = None) -> discord.Embed:
         fields, fields_enabled = _get_field_slots(settings)
-        field_map = _load_field_map()
         field_name = fields[slot_index] if slot_index < len(fields) else "sunflower"
-        field_data = dict(field_map.get(field_name, {}))
+        field_data = _load_slot_field_data(slot_index, field_name)
         section_label = dict(FIELD_SECTION_OPTIONS).get(section_key, section_key.title())
 
         embed = discord.Embed(title=f"Fields: Gather {slot_index + 1} · {section_label}", color=0x00ff00)
@@ -1788,7 +1831,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             for mob_key, _ in MOB_SETTINGS:
                 if settings.get(mob_key, False):
                     enabled_tasks.append(f"kill_{mob_key}")
-            # include ant challenge and stinger hunt if enabled
             if settings.get("ant_challenge", False):
                 enabled_tasks.append("ant_challenge")
             if settings.get("stinger_hunt", False):
@@ -1938,8 +1980,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             slot_index = self.view.slot_index
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
-            fields[slot_index] = self.values[0]
-            success, message = update_setting("fields", fields)
+            if fields[slot_index] == self.values[0]:
+                success, message = True, f"Gather {slot_index + 1} is already {self.values[0].title()}."
+            else:
+                success, message = _set_gather_slot_field(slot_index, self.values[0])
             status_message = message if success else "Failed to update slot field."
             await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=status_message, dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
 
@@ -2034,17 +2078,38 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             shift_lock_changed = shift_lock_value != initial_shift_lock
             drift_changed = drift_value != initial_drift
 
-            fields[self.slot_index] = requested_field
             fields_enabled[self.slot_index] = bool(task_enabled_value)
-            success_fields, _ = update_setting("fields", fields)
-            success_enabled, _ = update_setting("fields_enabled", fields_enabled)
+            success_fields = True
+            if requested_field != current_field:
+                success_fields, _ = _set_gather_slot_field(self.slot_index, requested_field)
+            else:
+                try:
+                    settingsManager.ensureGatherEntry(self.slot_index)
+                    clear_settings_cache()
+                except (OSError, ValueError, settingsManager.MacroProfileError):
+                    success_fields = False
+            if success_fields:
+                try:
+                    stored_fields = settingsManager.loadSettings().get("fields") or []
+                except (OSError, ValueError, settingsManager.MacroProfileError):
+                    success_fields = False
+                    success_enabled = False
+                else:
+                    if self.slot_index < len(stored_fields):
+                        trimmed_enabled = fields_enabled[:len(stored_fields)]
+                        success_enabled, _ = update_setting("fields_enabled", trimmed_enabled)
+                    else:
+                        success_fields = False
+                        success_enabled = False
+            else:
+                success_enabled = False
 
             def save_basic_flag(value, changed, setting_key):
                 # When the slot moves to a new field, an untouched input still
                 # contains the old field's value; do not overwrite the new field.
                 if field_changed and not changed:
                     return True
-                if requested_field != current_field and not success_fields:
+                if not success_fields:
                     return False
                 success, _ = _save_slot_field_setting(self.slot_index, setting_key, bool(value))
                 return success
@@ -2291,9 +2356,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
             fields, fields_enabled = _get_field_slots(settings)
-            field_map = _load_field_map()
             field_name = fields[self.slot_index]
-            field_data = dict(field_map.get(field_name, {}))
+            field_data = _load_slot_field_data(self.slot_index, field_name)
             await interaction.response.send_modal(
                 BasicFieldModal(
                     slot_index=self.slot_index,
@@ -2316,9 +2380,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
-            field_map = _load_field_map()
             field_name = fields[self.slot_index]
-            field_data = dict(field_map.get(field_name, {}))
+            field_data = _load_slot_field_data(self.slot_index, field_name)
             await interaction.response.send_modal(
                 PatternFlagsModal(
                     self.slot_index,
@@ -2338,9 +2401,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
-            field_map = _load_field_map()
             field_name = fields[self.slot_index]
-            field_data = dict(field_map.get(field_name, {}))
+            field_data = _load_slot_field_data(self.slot_index, field_name)
             await interaction.response.send_modal(
                 UntilFieldModal(
                     self.slot_index,
@@ -2360,9 +2422,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
-            field_map = _load_field_map()
             field_name = fields[self.slot_index]
-            field_data = dict(field_map.get(field_name, {}))
+            field_data = _load_slot_field_data(self.slot_index, field_name)
             await interaction.response.send_modal(
                 GooFieldModal(
                     self.slot_index,
@@ -2383,9 +2444,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
-            field_map = _load_field_map()
             field_name = fields[slot_index]
-            field_data = dict(field_map.get(field_name, {}))
+            field_data = _load_slot_field_data(slot_index, field_name)
 
             self.add_item(FieldsSlotSelect(current_slot=slot_index))
             self.add_item(FieldsSectionSelect(current_section=section_key))
@@ -2703,7 +2763,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def show_logs(interaction: discord.Interaction, count: int = 10):
         """Show recent actions from the macro log (limit by `count`)"""
         try:
-            if recentLogs is None or len(recentLogs) == 0:
+            if recentLogs is None:
                 await interaction.response.send_message("📝 No recent macro logs available.")
                 return
 
@@ -2720,48 +2780,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if count > 50:
                 count = 50
 
-            # Get the last `count` logs (or fewer if not available)
-            recent_actions = list(recentLogs)[-count:] if len(recentLogs) > count else list(recentLogs)
+            # Slice the proxy directly so only the last `count` entries cross IPC.
+            recent_actions = recentLogs[-count:]
+            if not recent_actions:
+                await interaction.response.send_message("📝 No recent macro logs available.")
+                return
 
-            log_text = ""
-            for log_entry in recent_actions:
-                time_str = log_entry.get('time', 'Unknown')
-                title = log_entry.get('title', 'Unknown')
-                desc = log_entry.get('desc', '')
+            chunks = _recent_log_chunks(recent_actions)
+            for index, chunk in enumerate(chunks):
+                name = f"Recent Actions (Part {index + 1})" if len(chunks) > 1 else "Recent Actions"
+                embed.add_field(name=name, value=chunk, inline=False)
 
-                # Format the log entry
-                if desc:
-                    log_text += f"`{time_str}` **{title}** - {desc}\n"
-                else:
-                    log_text += f"`{time_str}` **{title}**\n"
-
-            if log_text:
-                # Ensure each embed field value is <= 1024 characters (Discord limit)
-                if len(log_text) > 1024:
-                    # Split by lines into chunks that fit within 1024 chars
-                    lines = log_text.rstrip().splitlines(keepends=True)
-                    chunks = []
-                    current_chunk = ""
-                    for line in lines:
-                        if len(current_chunk) + len(line) > 1024:
-                            if current_chunk:
-                                chunks.append(current_chunk.rstrip())
-                            current_chunk = line
-                        else:
-                            current_chunk += line
-
-                    if current_chunk:
-                        chunks.append(current_chunk.rstrip())
-
-                    for i, chunk in enumerate(chunks):
-                        field_name = f"Recent Actions (Part {i + 1})" if len(chunks) > 1 else "Recent Actions"
-                        embed.add_field(name=field_name, value=chunk, inline=False)
-                else:
-                    embed.add_field(name="Recent Actions", value=log_text.rstrip(), inline=False)
-            else:
-                embed.add_field(name="Recent Actions", value="No actions to display", inline=False)
-
-            embed.set_footer(text=f"Showing last {len(recent_actions)} actions")
+            shown = sum(len(chunk.splitlines()) for chunk in chunks)
+            embed.set_footer(text=f"Showing last {shown} actions")
             await interaction.response.send_message(embed=embed)
 
         except Exception as e:
@@ -2789,13 +2820,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             deadline = float(getattr(standby_state, "deadline", 0) or 0)
             until = "Until disabled" if not deadline else f"Until <t:{int(deadline)}:R>"
         elif run.value == 2:
-            embed_color = 0x00ff00  # Green
+            embed_color = 0x00ff00
             until = None
         elif run.value == 6:
-            embed_color = 0xffa500  # Orange for paused
+            embed_color = 0xffa500
             until = None
         else:
-            embed_color = 0xff0000  # Red
+            embed_color = 0xff0000
             until = None
 
         embed = discord.Embed(title="📊 Macro Status", color=embed_color)
@@ -3111,7 +3142,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if sys.platform != "darwin":
                 raise OSError("Not running on macOS")
             state = "true" if muted else "false"
-            # Use osascript to set the output muted state
             subprocess.check_call(["osascript", "-e", f'set volume output muted {state}' ])
         except Exception:
             raise
@@ -3191,19 +3221,35 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def goo_status(interaction: discord.Interaction):
         print("goostatus command called")
         try:
-            # Import the settings functions
             from modules.misc.settingsManager import loadFields
 
-            # Load current field settings
             fieldSettings = loadFields()
 
-            # Create status message
             statusMessage = "**Goo Status for All Fields:**\n"
             enabledFields = []
             disabledFields = []
 
+            def parse_goo_bool(value):
+                if isinstance(value, str):
+                    return value.strip().lower() in {"1", "true", "yes", "y", "on", "enabled"}
+                return bool(value)
+
+            # an enabled gather-list entry uses its own settings
+            profileSettings = settingsManager.loadSettings()
+            fieldsEnabled = profileSettings.get("fields_enabled") or []
+            entries = profileSettings.get("fields_settings") or []
+            gatherGoo = {}
+            for index, fieldName in enumerate(profileSettings.get("fields") or []):
+                if index >= len(fieldsEnabled) or not fieldsEnabled[index]:
+                    continue
+                own = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
+                goo = own.get("goo")
+                if goo is None:
+                    goo = fieldSettings.get(fieldName, {}).get("goo", False)
+                gatherGoo[fieldName] = gatherGoo.get(fieldName, False) or parse_goo_bool(goo)
+
             for fieldName, settings in fieldSettings.items():
-                if settings.get("goo", False):
+                if gatherGoo.get(fieldName, parse_goo_bool(settings.get("goo", False))):
                     enabledFields.append(fieldName.title())
                 else:
                     disabledFields.append(fieldName.title())
@@ -3253,7 +3299,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
-            # Attempt profile switch
             success, message = settingsManager.switchProfile(profile)
             if success:
                 # Clear settings cache to reload new profile settings
@@ -3278,7 +3323,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if os.path.exists(stream_url_file):
                 with open(stream_url_file, 'r') as f:
                     stream_url = f.read().strip()
-                if stream_url:
+                if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
                     await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
@@ -3339,8 +3384,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     with open(stream_url_file, "r") as f:
                         stream_url = f.read().strip()
 
-                if stream_url:
+                if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"✅ Stream is enabled and active:\n{stream_url}", ephemeral=True)
+                elif stream_url:
+                    await interaction.response.send_message("⏹️ Stream video is off. The interactive report is active.", ephemeral=True)
                 elif currently_enabled:
                     await interaction.response.send_message("✅ Stream is enabled, but no active URL is available yet.")
                 else:
@@ -3461,7 +3508,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def all_fields_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for all possible field names"""
-        # All possible field names in the game
         all_possible_fields = [
             "sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawberry",
             "spider", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree",
@@ -3599,7 +3645,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # Normalize field names for comparison
             normalized_fields = [f.lower().replace("_", " ").strip() for f in field_list]
 
-            # Check if current field exists
             if current_field not in normalized_fields:
                 available = ', '.join([f.replace('_', ' ').title() for f in normalized_fields])
                 await interaction.response.send_message(f"❌ Current field '{current}' not found. Available fields: {available}")
@@ -3613,15 +3658,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(f"❌ New field '{new}' not found. Available fields: {available}")
                 return
 
-            # Find the field index
             field_index = normalized_fields.index(current_field)
 
-            # Update the field in the list
             original_field_name = field_list[field_index]
-            field_list[field_index] = new_field
-
-            # Save the updated fields list
-            update_setting("fields", field_list)
+            if new_field != current_field:
+                success, message = _set_gather_slot_field(field_index, new_field, original_field_name)
+                if not success:
+                    await interaction.response.send_message(message)
+                    return
 
             await interaction.response.send_message(f"✅ Swapped field: **{original_field_name.title()}** → **{new_field.replace('_', ' ').title()}**")
 
@@ -3778,6 +3822,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             settings = get_cached_settings()
             success, message = _reset_planter_timer_by_name(settings, planter)
+            if success and refreshTasks is not None:
+                refreshTasks.set()
             await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error resetting planter timer: {str(e)}")
@@ -3999,7 +4045,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def hive_slot(interaction: discord.Interaction, slot: int):
         """Change the preferred hive slot."""
         try:
-            # Validate slot range
             if slot < 1 or slot > 6:
                 await interaction.response.send_message("❌ Preferred hive slot must be between 1 and 6")
                 return
@@ -4098,7 +4143,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             success, message = update_setting("macro_mode", mode)
 
-            # Update GUI if available
             try:
                 import eel
                 eel.updateMacroMode()
@@ -4187,7 +4231,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def hourlyReport(interaction: discord.Interaction):
         await interaction.response.defer()
         try:
-            # Load settings and prepare report objects
             setdat = get_cached_settings()
 
             def _generate():
@@ -4309,7 +4352,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.followup.send(f"❌ Error generating final session report: {str(e)}")
 
         
-    #start bot
     try:
         bot.run(token)
     except discord.errors.LoginFailure:

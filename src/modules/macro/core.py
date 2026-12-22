@@ -7,6 +7,7 @@ import threading
 import traceback
 import ctypes
 import time as raw_time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import modules.controls.mouse as mouse
 import modules.logging.log as logModule
@@ -241,12 +242,6 @@ class macro(
     def checkAndReloadSettings(self):
         """Reload settings for a new loop pass and apply profile changes"""
         profile = settingsManager.loadMacroProfile()
-        # Start every pass from the saved settings so quest overrides do not carry over.
-        self.setdat = copy.deepcopy(profile["settings"])
-        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
-        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
-        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
-            self.setdat["macro_mode"] = "night"
         self.reportProfileProblems(profile)
         last = self._loadedProfile
         profileChanged = profile["profile"] != last["profile"]
@@ -256,7 +251,15 @@ class macro(
             or profile["fields"] != last["fields"]
         )
         if settingsChanged:
-            self._loadedProfile = profile
+            self._loadedProfile = copy.deepcopy(profile)
+        # Start every pass from the saved settings so quest overrides do not carry over.
+        # loadMacroProfile() returns fresh containers; _loadedProfile kept its own copy above.
+        self.setdat = profile["settings"]
+        self.setdat["movespeed"] = _normalizeMovespeed(self.setdat.get("movespeed"))
+        # The Night Hop tool starts this process with the variable set, without changing the saved mode.
+        if os.environ.get("FUZZY_NIGHT_HOP") == "1":
+            self.setdat["macro_mode"] = "night"
+        if settingsChanged:
             if profileChanged or not self.setdat.get("field_booster_glitter_extend_enabled", False):
                 with self._fieldBoosterGlitterLock:
                     self._fieldBoosterGlitterGeneration += 1
@@ -285,7 +288,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            # Update hourly report time format
             self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
@@ -369,23 +371,58 @@ class macro(
             return True
         return time.monotonic() < self._inactiveHoneyResetResumeBlockUntil
 
+    @contextmanager
+    def timingSnapshot(self):
+        """Reuse one timings.txt read across calls on the current thread within a scan."""
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is None:
+            local = threading.local()
+            self._timingSnapshotLocal = local
+        if hasattr(local, "data"):
+            yield local
+            return
+        local.data = None
+        try:
+            yield local
+        finally:
+            del local.data
+
     def getTiming(self,name = None):
-        timings_path = settingsManager.getUserDataPath("timings.txt")
-        for _ in range(3):
-            data = settingsManager.readSettingsFile(timings_path)
-            if data: break #most likely another process is writing to the file
-            time.sleep(0.1)
-        data = data or {}
+        local = getattr(self, "_timingSnapshotLocal", None)
+        use_snapshot = local is not None and hasattr(local, "data")
+        if use_snapshot and local.data is not None:
+            data = local.data
+        else:
+            timings_path = settingsManager.getUserDataPath("timings.txt")
+            for _ in range(3):
+                data = settingsManager.readSettingsFile(timings_path)
+                if data: break #most likely another process is writing to the file
+                time.sleep(0.1)
+            data = data or {}
+            if use_snapshot:
+                local.data = data
         if name is not None:
             if not name in data:
                 print(f"could not find timing for {name}, setting a new one")
-                settingsManager.saveSettingFile(name, 0, timings_path)
+                settingsManager.saveSettingFile(name, 0, settingsManager.getUserDataPath("timings.txt"))
+                if use_snapshot:
+                    data[name] = 0
                 return 0
             return data[name]
         return data
 
-    def saveTiming(self, name):
-        return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("timings.txt"))
+    def saveTiming(self, name, remaining=None):
+        """Save now as when `name` was last used. `remaining` is the seconds the game still shows on a
+        cooldown that already started, saved as the time it began so it still ends on time after a restart."""
+        now = time.time()
+        cooldown = self.collectCooldowns.get(name) if remaining else None
+        if cooldown:
+            now -= cooldown - remaining
+        result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
+        local = getattr(self, "_timingSnapshotLocal", None)
+        if local is not None and getattr(local, "data", None) is not None:
+            local.data[name] = now
+        return result
 
     #returns true if the cooldown is up
     #note that cooldown is in seconds
@@ -424,7 +461,6 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        #night detection
         if self.enableNightDetection:
             self.detectNight()
         self.scanBlueTextAnnouncements()
@@ -541,7 +577,6 @@ class macro(
             if is_stopped() or is_paused():
                 return
             print(f"pressed hotbar {i}")
-            #press the key
             for _ in range(2):
                 keyboard.pagPress(str(i))
                 # One bean is used per press that actually went out, so count it now.
@@ -552,7 +587,6 @@ class macro(
                     break
             if slotUseWhen == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
-            #update the time pressed
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
 
@@ -622,7 +656,6 @@ class macro(
         return _displayHasUnshieldedNotch() and _topStripIsBlack()
 
     def startDetect(self):
-        #disable game mode
         self.moveMouseToDefault()
         time.sleep(1)
         if self._hasUnscaledMacNotch():
@@ -631,8 +664,7 @@ class macro(
         self.moveMouseToDefault()
 
         #check for accessibility
-        #this is done by taking 2 different screenshots
-        #if they are both the same, we assume that the keypress didnt go through and hence accessibility is not enabled
+        #if the cursor didn't move, assume accessibility is not enabled
         originalX = mouse.getPos()[0]
         mouse.moveBy(100, 0)
         time.sleep(0.15)

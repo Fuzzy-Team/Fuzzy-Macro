@@ -8,7 +8,6 @@ hwalign = 0.2  # honey wall align.
 hwdrift = 0.4  # honey wall drift aling.
 # advanced settings.
 digi = False   # digi stops.
-#for i in range(2): idk why this here
 
 step = 0.5
 
@@ -126,8 +125,5 @@ self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 self.keyboard.press(rotdown)
 sleep(0.05)
-
-#dy_walk(t, d, s=nm_walk(t,d,s) if 0) => (s else nm_walk(t,d),sleep(20),0)
-#(send("{o 5}"),sleep(ms)) if ds(ms) => (digi else 0,0)
 
 #converted by Electro3.14 (never doing this again :sob:)

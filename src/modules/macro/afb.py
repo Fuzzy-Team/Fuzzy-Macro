@@ -150,6 +150,14 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
+            if not results.get("glitter"):
+                self.logger.webhook("", "Glitter: Not found in inventory", "red")
+                # go back to dice, or every gather would be interrupted to look for Glitter again
+                self.AFBglitter = False
+                self.cAFBglitter = False
+                # it already went to the field, and a conversion that called this has to be at the hive
+                self.reset()
+                return False
             self.clickYes()
             if is_stopped():
                 return False

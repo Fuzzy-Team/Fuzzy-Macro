@@ -39,14 +39,12 @@ if (window.eel) eel.expose(window.updateProgress, "updateProgress");
 // Auto-update check functionality
 async function checkForUpdatesOnStartup() {
   try {
-    // Check if auto-update checking is disabled
     const isDisabled = await eel.getAutoUpdateCheckDisabled()();
     if (isDisabled) {
       console.log("Auto-update check is disabled");
       return;
     }
 
-    // Check for updates
     const updateInfo = await eel.checkForUpdates()();
     if (updateInfo && updateInfo.available) {
       showUpdateModal(updateInfo);
@@ -57,13 +55,11 @@ async function checkForUpdatesOnStartup() {
 }
 
 function showUpdateModal(updateInfo) {
-  // Remove any existing modal
   const existingModal = document.getElementById("update-notification-modal");
   if (existingModal) {
     existingModal.remove();
   }
 
-  // Create modal
   const modal = document.createElement("div");
   modal.id = "update-notification-modal";
   modal.style.cssText = `
@@ -156,31 +152,66 @@ async function startUpdate() {
 
 // Show model downloads in the update progress bar. A real update takes over the bar.
 let showingModelProgress = false;
+let modelDownloadPollInFlight = false;
+let modelDownloadTimer = null;
+const MODEL_DOWNLOAD_ACTIVE_MS = 1000;
+const MODEL_DOWNLOAD_IDLE_MS = 15000;
+
+function scheduleModelDownloadPoll(delayMs) {
+  if (modelDownloadTimer) clearTimeout(modelDownloadTimer);
+  modelDownloadTimer = setTimeout(showModelDownloadProgress, delayMs);
+}
+
 async function showModelDownloadProgress() {
+  modelDownloadTimer = null;
+  if (modelDownloadPollInFlight) return;
+  if (document.hidden) {
+    scheduleModelDownloadPoll(MODEL_DOWNLOAD_IDLE_MS);
+    return;
+  }
   const updateBtn = document.getElementById("update-btn");
-  if (updateBtn && updateBtn.classList.contains("active")) return;
-  let state = null;
+  if (updateBtn && updateBtn.classList.contains("active")) {
+    scheduleModelDownloadPoll(MODEL_DOWNLOAD_IDLE_MS);
+    return;
+  }
+  modelDownloadPollInFlight = true;
+  let nextDelay = MODEL_DOWNLOAD_IDLE_MS;
   try {
-    state = await eel.getModelDownloadProgress()();
+    const state = await eel.getModelDownloadProgress()();
+    if (document.hidden || document.getElementById("update-btn")?.classList.contains("active")) return;
+    // The download worker may not have progress to report on its first tick.
+    if (typeof modelDownloadInFlight !== "undefined" && modelDownloadInFlight) nextDelay = MODEL_DOWNLOAD_ACTIVE_MS;
+    const progress = document.getElementById("update-progress");
+    if (!state) {
+      if (showingModelProgress && progress) progress.classList.add("d-none");
+      showingModelProgress = false;
+    } else {
+      const [done, total] = state;
+      showingModelProgress = true;
+      nextDelay = MODEL_DOWNLOAD_ACTIVE_MS;
+      if (progress) progress.classList.remove("d-none");
+      const bar = document.getElementById("update-progress-bar");
+      const label = document.getElementById("update-progress-label");
+      const percent = document.getElementById("update-progress-percent");
+      if (bar) bar.style.width = `${total ? (100 * done) / total : 100}%`;
+      if (label) label.textContent = `Downloading models (${done}/${total})`;
+      if (percent) percent.textContent = `${total ? Math.round((100 * done) / total) : 100}%`;
+    }
   } catch (e) {
-    return;
+    nextDelay = MODEL_DOWNLOAD_IDLE_MS;
+  } finally {
+    modelDownloadPollInFlight = false;
+    if (window.eel) scheduleModelDownloadPoll(nextDelay);
   }
-  const progress = document.getElementById("update-progress");
-  if (!state) {
-    if (showingModelProgress && progress) progress.classList.add("d-none");
-    showingModelProgress = false;
-    return;
-  }
-  const [done, total] = state;
-  showingModelProgress = true;
-  progress.classList.remove("d-none");
-  document.getElementById("update-progress-bar").style.width = `${total ? (100 * done) / total : 100}%`;
-  document.getElementById("update-progress-label").textContent = `Downloading models (${done}/${total})`;
-  document.getElementById("update-progress-percent").textContent = `${total ? Math.round((100 * done) / total) : 100}%`;
 }
 
 document.addEventListener("DOMContentLoaded", function () {
-  if (window.eel) setInterval(showModelDownloadProgress, 1000);
+  if (window.eel) {
+    scheduleModelDownloadPoll(MODEL_DOWNLOAD_ACTIVE_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) scheduleModelDownloadPoll(0);
+    });
+  }
   // Check for updates on startup (with a small delay to ensure eel is ready)
   setTimeout(() => {
     checkForUpdatesOnStartup();
@@ -190,7 +221,6 @@ document.addEventListener("DOMContentLoaded", function () {
 //element: the purple button element
 //label: the text labels of the button [not-active-label, active-label]
 function purpleButtonToggle(element, labels) {
-  //check for active class
   if (element.classList.contains("active")) {
     element.innerText = labels[0];
     element.classList.remove("active");
@@ -260,10 +290,18 @@ async function loadSettings() {
 
 //result of the most recent loadAllSettings call, for pollers that shouldn't reread the settings files every tick
 let cachedSettings = {};
+let settingsRequest = 0;
+let cachedRequest = 0;
 
 async function loadAllSettings() {
-  cachedSettings = await eel.loadAllSettings()();
-  return cachedSettings;
+  const request = ++settingsRequest;
+  const settings = await eel.loadAllSettings()();
+  // A slow read from the previous profile must not rewind the pollers' cache.
+  if (request > cachedRequest) {
+    cachedRequest = request;
+    cachedSettings = settings;
+  }
+  return settings;
 }
 
 // A reward disabled for all boards stays off in every board's reward list. The board lists are
@@ -305,84 +343,106 @@ window.refreshCurrentTabContent = async function () {
       ? activeSidebarTab.id.split("-")[0]
       : "home";
 
-    if (activeMainTab === "home" && typeof loadTasks === "function") {
-      await loadTasks();
-      return true;
-    }
-
-    if (activeMainTab === "gather" && typeof switchGatherTab === "function") {
-      const activeGatherTab = document.querySelector(".gather-tab-item.active");
-      if (activeGatherTab) {
-        await switchGatherTab(activeGatherTab);
-      } else {
-        const defaultGatherTab = document.getElementById("field-1");
-        if (defaultGatherTab) await switchGatherTab(defaultGatherTab);
-      }
-      return true;
-    }
-
-    if (activeMainTab === "collect" && typeof loadCollect === "function") {
-      await loadCollect();
-      return true;
-    }
-
-    if (activeMainTab === "boost" && typeof loadBoost === "function") {
-      await loadBoost();
-      return true;
-    }
-
-    if (activeMainTab === "kill" && typeof loadKill === "function") {
-      await loadKill();
-      return true;
-    }
-
-    if (activeMainTab === "quests" && typeof switchQuestsTab === "function") {
-      const activeQuestsTab = document.querySelector(".quests-tab-item.active");
-      if (activeQuestsTab) {
-        switchQuestsTab(activeQuestsTab);
-      } else {
-        const defaultQuestsTab = document.getElementById("quests-settings");
-        if (defaultQuestsTab) switchQuestsTab(defaultQuestsTab);
-      }
-      return true;
-    }
-
-    if (activeMainTab === "planters" && typeof loadPlanters === "function") {
-      await loadPlanters();
-      return true;
-    }
-
-    if (activeMainTab === "config") {
-      if (typeof switchConfigTab === "function") {
-        const activeConfigTab = document.querySelector(".config-tab-item.active");
-        if (activeConfigTab) {
-          await switchConfigTab(activeConfigTab);
-          return true;
+    // Refresh the visible tab first so the UI responds immediately; then refresh
+    // hidden once-loaded tabs so opening one later does not show stale profile data.
+    const refreshHiddenTabs = async () => {
+      const hiddenTabs = {
+        gather: async () => {
+          if (typeof switchGatherTab !== "function") return;
+          const gatherTab =
+            document.querySelector("#gather-placeholder .gather-tab-item.active") ||
+            document.getElementById("field-1");
+          if (gatherTab) await switchGatherTab(gatherTab);
+        },
+        collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
+        quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
+        planters: () =>
+          typeof loadPlanters === "function"
+            ? loadPlanters({ saveDefaults: false })
+            : undefined,
+      };
+      for (const [tab, load] of Object.entries(hiddenTabs)) {
+        if (tab === activeMainTab) continue;
+        try {
+          await load();
+        } catch (error) {
+          console.error(`Error refreshing the ${tab} tab:`, error);
         }
       }
-      if (typeof loadConfig === "function") {
-        await loadConfig();
-        return true;
+    };
+
+    let refreshed = false;
+    try {
+      if (activeMainTab === "home" && typeof loadTasks === "function") {
+        await loadTasks();
+        refreshed = true;
+      } else if (activeMainTab === "gather" && typeof switchGatherTab === "function") {
+        const activeGatherTab = document.querySelector("#gather-placeholder .gather-tab-item.active");
+        if (activeGatherTab) {
+          await switchGatherTab(activeGatherTab);
+        } else {
+          const defaultGatherTab = document.getElementById("field-1");
+          if (defaultGatherTab) await switchGatherTab(defaultGatherTab);
+        }
+        refreshed = true;
+      } else if (activeMainTab === "collect" && typeof loadCollect === "function") {
+        await loadCollect();
+        refreshed = true;
+      } else if (activeMainTab === "boost" && typeof loadBoost === "function") {
+        await loadBoost();
+        refreshed = true;
+      } else if (activeMainTab === "kill" && typeof loadKill === "function") {
+        await loadKill();
+        refreshed = true;
+      } else if (activeMainTab === "quests") {
+        if (typeof loadQuests === "function") {
+          await loadQuests();
+          refreshed = true;
+        } else if (typeof switchQuestsTab === "function") {
+          const activeQuestsTab = document.querySelector("#quests-placeholder .quests-tab-item.active");
+          if (activeQuestsTab) {
+            switchQuestsTab(activeQuestsTab);
+          } else {
+            const defaultQuestsTab = document.getElementById("quests-settings");
+            if (defaultQuestsTab) switchQuestsTab(defaultQuestsTab);
+          }
+          refreshed = true;
+        }
+      } else if (activeMainTab === "planters" && typeof loadPlanters === "function") {
+        await loadPlanters();
+        refreshed = true;
+      } else if (activeMainTab === "config") {
+        if (typeof switchConfigTab === "function") {
+          const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
+          if (activeConfigTab) {
+            await switchConfigTab(activeConfigTab);
+            refreshed = true;
+          }
+        }
+        if (!refreshed && typeof loadConfig === "function") {
+          await loadConfig();
+          refreshed = true;
+        }
+      } else if (activeMainTab === "tools" && typeof switchToolsTab === "function") {
+        const activeToolsTab = document.querySelector("#tools-placeholder .tools-tab-item.active");
+        if (activeToolsTab) {
+          switchToolsTab(activeToolsTab);
+        } else {
+          const defaultToolsTab = document.getElementById("tools-autoclicker");
+          if (defaultToolsTab) switchToolsTab(defaultToolsTab);
+        }
+        refreshed = true;
       }
-    }
 
-    if (activeMainTab === "tools" && typeof switchToolsTab === "function") {
-      const activeToolsTab = document.querySelector(".tools-tab-item.active");
-      if (activeToolsTab) {
-        switchToolsTab(activeToolsTab);
-      } else {
-        const defaultToolsTab = document.getElementById("tools-autoclicker");
-        if (defaultToolsTab) switchToolsTab(defaultToolsTab);
+      if (!refreshed && typeof loadTasks === "function") {
+        await loadTasks();
+        refreshed = true;
       }
-      return true;
+    } finally {
+      // Even if the visible tab fails, hidden tabs must not keep the old profile's values.
+      await refreshHiddenTabs();
     }
-
-    if (typeof loadTasks === "function") {
-      await loadTasks();
-      return true;
-    }
-
-    return false;
+    return refreshed;
   } catch (error) {
     console.error("Error refreshing active tab content:", error);
     return false;
@@ -555,12 +615,10 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     if (searchInput) searchInput.value = "";
   }
 
-  // Clear existing items
   container.innerHTML = "";
 
   const renderOrder = orderArray.slice();
 
-  // Helper function to check if a task is enabled
   function isTaskEnabled(taskId, settings) {
     if (taskId.startsWith("gather_")) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
@@ -632,7 +690,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return false;
   }
 
-  // Helper function to get category
   function getCategory(taskId) {
     // Chip colour follows the chip word: config.html mirrors this mapping.
     if (taskId === "planters") return "planters";
@@ -655,7 +712,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     return "special";
   }
 
-  // Helper function to get category badge
   function getCategoryBadge(category, taskId) {
     const badges = {
       gather: "GATHER",
@@ -687,6 +743,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
 
   // Create items in the specified order
   let plantersRendered = false;
+  const fragment = document.createDocumentFragment();
 
   renderOrder.forEach((taskId) => {
     // A saved order can list planters more than once; render the row only once.
@@ -821,8 +878,9 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
         <button class="drag-action-btn move-to-bottom" title="Move to bottom">↓ Bottom</button>
       </div>
     `;
-    container.appendChild(itemElement);
+    fragment.appendChild(itemElement);
   });
+  container.appendChild(fragment);
 }
 
 //load fields based on the obj data
@@ -836,13 +894,11 @@ function loadInputs(obj, save = "") {
     } else if (ele.className.includes("custom-select")) {
       setDropdownValue(ele, v);
     } else if (ele.className.includes("keybind-input")) {
-      // Handle keybind elements
       const keybind = normalizeKeybindString(v);
       ele.dataset.keybind = keybind;
       const displayText = keybind ? keybindDisplayText(keybind) : "Click to record";
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
-      // Handle drag list elements
       loadDragListOrder(ele, v, obj);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
@@ -863,40 +919,51 @@ function loadInputs(obj, save = "") {
     }
   }
 
-  for (const [k, v] of Object.entries(obj)) {
-    // Specific logic for theme switching
-    if (k === "gui_theme") {
-      applyTheme(v);
-    } else if (k === "font_scale") {
-      applyFontScale(v);
-    } else if (k === "gui_font") {
-      applyFont(v);
-    }
-    const ele = document.getElementById(k);
-    if (ele) setInputElementValue(ele, v);
-
-    document.querySelectorAll(`[data-setting-id="${k}"]`).forEach(boundEle => {
-      if (boundEle !== ele) setInputElementValue(boundEle, v);
+  const entries = obj && typeof obj === "object" ? Object.entries(obj) : [];
+  const boundBySettingId = new Map();
+  if (entries.length > 0) {
+    document.querySelectorAll("[data-setting-id]").forEach((boundEle) => {
+      const settingId = boundEle.dataset?.settingId || boundEle.getAttribute?.("data-setting-id");
+      if (!settingId) return;
+      let list = boundBySettingId.get(settingId);
+      if (!list) {
+        list = [];
+        boundBySettingId.set(settingId, list);
+      }
+      list.push(boundEle);
     });
-
-    //check if element exists
-    if (!ele && !document.querySelector(`[data-setting-id="${k}"]`)) {
-      continue;
-    }
   }
-  // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
-  // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
-  // save filter see the profile being loaded; partial obj objects never wipe absent lists.
-  if (obj && typeof obj === "object") {
-    for (const [key, value] of Object.entries(obj)) {
+
+  runWithBatchedDependentFields(() => {
+    for (const [k, v] of entries) {
+      // Specific logic for theme switching
+      if (k === "gui_theme") {
+        applyTheme(v);
+      } else if (k === "font_scale") {
+        applyFontScale(v);
+      } else if (k === "gui_font") {
+        applyFont(v);
+      }
+      // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
+      // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
+      // save filter see the profile being loaded; partial obj objects never wipe absent lists.
       if (
-        value !== undefined &&
-        (key === "memory_match_disabled_rewards" || key.startsWith("memory_match_disabled_rewards_"))
+        v !== undefined &&
+        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_"))
       ) {
-        cachedSettings[key] = value;
+        cachedSettings[k] = v;
+      }
+      const ele = document.getElementById(k);
+      if (ele) setInputElementValue(ele, v);
+
+      const bound = boundBySettingId.get(k);
+      if (bound) {
+        for (const boundEle of bound) {
+          if (boundEle !== ele) setInputElementValue(boundEle, v);
+        }
       }
     }
-  }
+  });
   syncMemoryMatchBoardRewardTiles();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
@@ -914,8 +981,20 @@ function loadInputs(obj, save = "") {
   }
 }
 
-// Show/hide inputs that depend on the 'return' dropdown value
+let dependentFieldsBatchDepth = 0;
+
+function runWithBatchedDependentFields(fn) {
+  dependentFieldsBatchDepth += 1;
+  try {
+    fn();
+  } finally {
+    dependentFieldsBatchDepth -= 1;
+  }
+}
+
+// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar)
 function updateDependentFields() {
+  if (dependentFieldsBatchDepth > 0) return;
   updateReturnDependentFields();
   updateScheduledRejoinDependentFields();
   updateHiveSlotFields();
@@ -969,8 +1048,7 @@ Utils
 =============================================
 */
 
-//utility to run after content has loaded
-//to be fired as a callback in ajax .load
+//keypress filter for numeric textboxes: enforces data-input-limit and int/float characters
 function textboxRestriction(ele, evt) {
   var charCode = evt.which ? evt.which : evt.keyCode;
   if (ele.dataset.inputLimit != 0 && ele.value.length >= ele.dataset.inputLimit)
@@ -1052,15 +1130,6 @@ function pickCustomColor(picker) {
   saveCustomColor(box);
 }
 
-//disable browser actions
-/*
-window.oncontextmenu = function(event) {
-    // block right-click / context-menu
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-};
-*/
 const keybindModifierOrder = ["Ctrl", "Alt", "Shift", "Cmd"];
 const keybindIds = [
   "start_keybind",
@@ -1251,7 +1320,7 @@ function isConfiguredKeybind(event) {
 
   const currentComboString = keybindFromEvent(event);
 
-  // Check if it matches either configured keybind
+  // Check if it matches any configured keybind
   return (
     currentComboString === startKeybind ||
     currentComboString === pauseKeybind ||
@@ -1398,10 +1467,8 @@ function updateDropDownDisplay(optionEle) {
     updateMultiDropdownDisplay(parentEle, nextValues);
     return;
   }
-  //set the data-value attribute of the select
   const selectEle = parentEle.children[0].children[0];
   selectEle.dataset.value = optionEle.dataset.value;
-  //set the display to match the option
   selectEle.innerHTML = optionEle.innerHTML;
   selectEle.title = "";
   // Ensure dependent fields reflect this change
@@ -1575,7 +1642,6 @@ function startKeybindRecording(elementId) {
   element.querySelector(".keybind-display").textContent =
     "Press key combination... (Backspace/Delete to clear)";
 
-  // Reset sequence
   keybindSequence = [];
 
   // Add event listeners for key recording
@@ -1695,7 +1761,6 @@ function stopKeybindRecording() {
   currentKeybindElement = null;
   keybindSequence = [];
 
-  // Remove event listeners
   document.removeEventListener("keydown", handleKeybindKeyDown);
   document.removeEventListener("keyup", handleKeybindKeyUp);
   document.removeEventListener("click", handleKeybindClickOutside);
@@ -1717,12 +1782,10 @@ function handleKeybindKeyDown(event) {
     return;
   }
 
-  // Add to sequence if not already present
   if (!keybindSequence.includes(keyName)) {
     keybindSequence.push(keyName);
   }
 
-  // Update display
   const displayText = sortKeybindKeys(keybindSequence).join(" + ");
   currentKeybindElement.querySelector(".keybind-display").textContent =
     displayText;
@@ -1774,7 +1837,6 @@ let translateX = 0;
 let translateY = 0;
 
 function initializeImageZoom() {
-  // Create zoom modal if it doesn't exist
   if (!zoomModal) {
     zoomModal = document.createElement("div");
     zoomModal.id = "zoom-modal";
@@ -1920,7 +1982,6 @@ function openZoomModal(imageSrc) {
   zoomModal.style.display = "block";
   document.body.style.overflow = "hidden";
 
-  // Reset transform origin to center
   zoomedImage.style.transformOrigin = "center center";
 }
 
@@ -1943,7 +2004,6 @@ function zoomImageAtMouse(factor, clientX, clientY) {
   const mouseOffsetX = clientX - containerCenterX;
   const mouseOffsetY = clientY - containerCenterY;
 
-  // Calculate new zoom level
   const newZoomLevel = zoomLevel * factor;
   const clampedZoom = Math.max(0.5, Math.min(newZoomLevel, 5));
 

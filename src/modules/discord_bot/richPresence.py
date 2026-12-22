@@ -189,7 +189,6 @@ class RichPresenceManager:
             return False
         
         try:
-            # Build presence payload
             payload = {
                 "state": activity_data["state"],
                 "details": activity_data["details"],
@@ -198,7 +197,6 @@ class RichPresenceManager:
                 "start": self.start_time,
             }
             
-            # Add small image if available
             if activity_data["small_image"]:
                 payload["small_image"] = activity_data["small_image"]
                 payload["small_text"] = activity_data["small_text"]
@@ -214,14 +212,12 @@ class RichPresenceManager:
         """Background thread to monitor status and update RPC"""
         while self.running:
             try:
-                # Check if enabled
                 if not self.enabled:
                     if self.connected:
                         self.disconnect()
                     time.sleep(2)
                     continue
                 
-                # Try to connect if not connected
                 if not self.connected:
                     self.connect()
                     time.sleep(2)
@@ -240,13 +236,12 @@ class RichPresenceManager:
                 else:
                     current_status = self.status.value
                 
-                # Update if status changed
                 if current_status != self.last_activity:
                     activity_data = self.parse_activity(current_status)
                     if self.update_presence(activity_data):
                         self.last_activity = current_status
                 
-                time.sleep(1)  # Check every second
+                time.sleep(1)
             except Exception:
                 # Silently handle any errors
                 time.sleep(2)
