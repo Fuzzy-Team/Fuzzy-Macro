@@ -796,6 +796,14 @@ def getPatterns():
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
                 }
             )
+        scripts = {pattern["name"]: pattern for pattern in patterns}
+        for name, script in PATTERN_SCRIPTS.items():
+            if script in scripts:
+                patterns = [pattern for pattern in patterns if pattern["name"] != name]
+                patterns.append({
+                    **scripts[script], **pattern_metadata[name], "name": name, "value": name,
+                    "supported_fields": sorted(PATTERN_FIELDS[name]),
+                })
     except Exception:
         # folder may not exist yet
         pass
@@ -818,7 +826,7 @@ def getDefaultPatterns():
     return [
         pattern
         for pattern in getPatterns()
-        if (pattern["name"].lower(), pattern["type"].lower()) in default_patterns
+        if (PATTERN_SCRIPTS.get(pattern["name"], pattern["name"]).lower(), pattern["type"].lower()) in default_patterns
     ]
 
 

@@ -1,4 +1,4 @@
-"""Decisions for the Red AI gather pattern.
+"""Decisions for the Red AI and White AI gather patterns.
 
 Token AI walks to the best token on screen. A red hive earns more from Precise Bee's targets, so Red AI
 plans around them:
@@ -14,6 +14,12 @@ So it fills all three while Precision is missing or about to run out, takes only
 every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
 stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
 detections and does the walking; nothing here touches the screen or the keyboard.
+
+White AI runs the same plan. A white hive uses Precise Bee too, but has no Scorching Star or Flame Heat, so the
+pattern file never reports a star or a full bag for it. It adds Vector Bee's Triangulate: the token opens a
+triangle between the spot it lay on, the bee and the player, which collects everything inside after 3 seconds,
+and more for each mark it covers. So after taking one while a mark is up, it walks to the mark's far side and
+stays where the triangle covers it. The bee's corner can't be seen, so only the other two are planned.
 
 Positions are tiles from where the gather started: x to the right, y away from the camera.
 """
@@ -84,6 +90,9 @@ PRECISION_SECONDS = 60.0
 PRECISION_HOLD = 30.0       # fill a new set this long after the last one, so one missed set doesn't lose the stacks
 STAR_GRACE = 5.0            # the buff bar is read about once a second, but not during a run of targets
 BAG_HIT_SECONDS = 10.0
+
+TRIANGLE_TOKENS = ("Triangulate Token", "Duped Triangulate Token")
+TRIANGLE_SECONDS = 3.0
 
 Goal = namedtuple("Goal", "kind name x y")
 
@@ -687,6 +696,10 @@ class RedBrain:
             self.taken.append((goal.name, goal.x, goal.y, now))
             self.tokens = [t for t in self.tokens
                            if t["name"] != goal.name or distance((t["x"], t["y"]), (goal.x, goal.y)) >= SAME_TARGET]
+            if self.triangles and goal.name in TRIANGLE_TOKENS:
+                self.triangle = self._open_triangle((goal.x, goal.y), now)
+        elif goal.kind == "stretch" and self.triangle:
+            self.triangle["reached"] = True
 
     # --- buffs ---
 
@@ -809,6 +822,8 @@ class RedBrain:
             beside = inside and distance(spot, (mark["x"], mark["y"])) <= MARK_REACH[mark["name"]]
             if not (beside or self._in_leash(token)) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
+            if self.triangle and _point_to_segment(self.triangle["mark"], self.triangle["start"], spot) > 1:
+                continue    # going there would pull the triangle off the mark
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
             if mode == "star":

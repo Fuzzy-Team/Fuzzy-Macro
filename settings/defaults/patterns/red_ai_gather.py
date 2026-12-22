@@ -1,12 +1,12 @@
 """
-Pattern: Red AI
-Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
+Pattern: Red AI and White AI
+Description: Plays Precise Bee's targets for a red or white hive. It fills all three to keep Precision up, takes only the
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
 Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
 Width and size: How far from the start it goes for tokens. Targets and Precise Marks are followed across the
 whole field.
 
-Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are in modules/misc/red_ai.py.
+Uses the same token and sprinkler models as General AI. The decisions are in modules/misc/red_ai.py.
 """
 
 import math
@@ -58,6 +58,8 @@ STAND_ON_TARGETS = agc.coerce_bool(globals().get("pattern_stand_on_targets"), Fa
 TOKEN_ORDER = tuple(agc.preferred_token_weights(globals().get("pattern_preferred_tokens"), {}))
 # the token lists never turn targets or marks off here
 IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), set()) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
+WHITE = globals().get("pattern_hive_color") == "white"
+NAME = "white_ai_gather" if WHITE else "red_ai_gather"
 _DEBUG_LOG_TIMES = {}
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
@@ -68,7 +70,7 @@ FIELD = red_ai.field_bounds(
 
 
 def _debug_log(message, min_interval=0.0, key=None):
-    agc.debug_log("red_ai_gather", message, DEBUG_MODE, min_interval=min_interval, key=key, log_times=_DEBUG_LOG_TIMES)
+    agc.debug_log(NAME, message, DEBUG_MODE, min_interval=min_interval, key=key, log_times=_DEBUG_LOG_TIMES)
 
 
 def _runtime_state():
@@ -92,7 +94,7 @@ def onGatherEnd():
 
 def _initialise_runtime():
     return agc.initialise_token_runtime(
-        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, "red_ai_gather", _debug_log
+        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, NAME, _debug_log
     )
 
 
@@ -200,9 +202,9 @@ def _read_precision(runtime, strip):
 def _read_buffs(runtime):
     strip = cv2.cvtColor(self.buffDetector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
     precision = _read_precision(runtime, strip)
-    star = red_ai.star_running(strip, self.robloxWindow.multi)
+    star = not WHITE and red_ai.star_running(strip, self.robloxWindow.multi)
     convert_at = BACKPACK_LIMIT if BACKPACK_LIMIT <= CONVERT_BEFORE_LIMIT else BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
-    bag_full = self.getBackpack() >= convert_at
+    bag_full = not WHITE and self.getBackpack() >= convert_at
     with agc.scan_lock_for(runtime):
         runtime["red_brain"].read_buffs(time.monotonic(), precision, star, bag_full)
 
@@ -413,7 +415,7 @@ if not runtime.get("ready"):
 warmup_only = agc.coerce_bool(globals().get("pattern_ai_warmup_only"), False)
 
 if not runtime.get("ready"):
-    print(f"[red_ai_gather] {runtime.get('error', 'initialisation failed')}")
+    print(f"[{NAME}] {runtime.get('error', 'initialisation failed')}")
     if not warmup_only:
         _fallback_pattern()
 elif not warmup_only:
@@ -443,5 +445,5 @@ elif not warmup_only:
     except Exception as exc:
         runtime["ready"] = False
         runtime["error"] = str(exc)
-        print(f"[red_ai_gather] runtime error: {exc}")
+        print(f"[{NAME}] runtime error: {exc}")
         _fallback_pattern()

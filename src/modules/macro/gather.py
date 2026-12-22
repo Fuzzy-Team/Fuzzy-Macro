@@ -8,7 +8,8 @@ from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
-    pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
+    ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
+    HeldCondition,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
 from modules.submacros import patternSync
@@ -332,14 +333,12 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern in ("fuzzy_ai_gather", "red_ai_gather"):
+        if pattern in AI_TOKEN_ORDERS:
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
-                if isSproutGather and pattern == "fuzzy_ai_gather":
-                    self._fuzzy_ai_gather_state = {}
-                elif isSproutGather and pattern == "red_ai_gather":
-                    self._red_ai_gather_state = {}
+                if isSproutGather:
+                    setattr(self, ai_state_name(pattern), {})
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace)
             except InterruptRequested:
@@ -647,7 +646,7 @@ class GatherMixin:
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
-            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
+            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with General AI", "light green", route_category="activities")
         else:
             self.logger.webhook(f"Gathering: {field.title()}", f"Limit: {gatherTimeLimit} - {fieldSetting['shape']} - Backpack: {backpackLimitLabel}{gooStatus}", "light green", route_category="gathering")
 

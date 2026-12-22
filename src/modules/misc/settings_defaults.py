@@ -906,6 +906,18 @@ DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
     for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
 }
+# Patterns that run another pattern's file under their own name.
+PATTERN_SCRIPTS = {
+    BLUE_AI_GATHER_PATTERN: FUZZY_AI_GATHER_PATTERN,
+    WHITE_AI_GATHER_PATTERN: RED_AI_GATHER_PATTERN,
+}
+# AI patterns that pick up tokens, and which of a field's saved token orders each one uses.
+AI_TOKEN_ORDERS = {
+    FUZZY_AI_GATHER_PATTERN: "all",
+    BLUE_AI_GATHER_PATTERN: "all",
+    RED_AI_GATHER_PATTERN: "red",
+    WHITE_AI_GATHER_PATTERN: "white",
+}
 
 
 def glitter_slot(settings, key="glitter_slot"):

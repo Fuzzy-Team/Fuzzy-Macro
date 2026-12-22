@@ -467,7 +467,7 @@ function updateGatherPatternUI() {
   const field = getSelectedGatherField();
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
-  const picksTokens = pattern === "fuzzy_ai_gather" || pattern === "red_ai_gather";
+  const picksTokens = pattern in AI_TOKEN_ORDERS;
   const isHiveHubGather = pattern === "hive_hub" || field === "hive hub";
 
   if (fuzzySection) {

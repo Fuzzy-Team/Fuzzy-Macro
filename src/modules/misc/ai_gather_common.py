@@ -1,4 +1,4 @@
-"""Shared helpers for the BloomsAI, Fuzzy AI Gather and Red AI patterns."""
+"""Shared helpers for the AI gather patterns."""
 
 from __future__ import annotations
 
@@ -1900,7 +1900,7 @@ def require_coreml_or_raise():
     return ct
 
 
-# --- Helpers shared by the AI gather patterns (BloomsAI, Fuzzy AI Gather, Red AI) ---
+# --- Helpers shared by the AI gather patterns ---
 
 
 def common_pattern_settings(

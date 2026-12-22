@@ -7,7 +7,6 @@ from modules.controls.sleep import paused_seconds
 from modules.quest_planning import FIELDS
 
 
-AI_PATTERNS = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
 FALLBACK_PATTERN = "e_lol"
 # Keys are lowercase filenames without extensions. Unlisted patterns work everywhere.
 PATTERN_FIELDS = {
@@ -29,6 +28,11 @@ PATTERN_FIELDS = {
 def pattern_supports_field(pattern, field):
     fields = PATTERN_FIELDS.get(str(pattern).lower())
     return fields is None or str(field).lower().replace("_", " ") in fields
+
+
+def ai_state_name(pattern):
+    """The macro attribute an AI pattern's file keeps its state in. Its global has the same name in capitals."""
+    return f"_{PATTERN_SCRIPTS.get(pattern, pattern)}_state"
 
 
 PATTERN_SIZES = {"xs": 0.25, "s": 0.5, "m": 1, "l": 1.5, "xl": 2}
@@ -239,15 +243,10 @@ class GatherPatternRunner:
         self._alert(failed_pattern, str(error))
 
     def _ai_runtime_error(self, namespace, owner):
-        if self.active_pattern not in AI_PATTERNS:
+        if self.active_pattern not in DEFAULT_AI_PATTERN_PRESETS:
             return ""
-        state_names = {
-            "fuzzy_ai_gather": ("_FUZZY_AI_GATHER_STATE", "_fuzzy_ai_gather_state"),
-            "red_ai_gather": ("_RED_AI_GATHER_STATE", "_red_ai_gather_state"),
-            "blooms_ai": ("_BLOOMS_AI_STATE", "_blooms_ai_state"),
-        }
-        global_name, attribute_name = state_names[self.active_pattern]
-        state = namespace.get(global_name)
+        attribute_name = ai_state_name(self.active_pattern)
+        state = namespace.get(attribute_name.upper())
         if not isinstance(state, dict) and owner is not None:
             state = getattr(owner, attribute_name, {})
         if not isinstance(state, dict) or state.get("ready"):
@@ -259,4 +258,4 @@ class GatherPatternRunner:
         name = os.path.basename(str(pattern))
         if name != pattern or name in ("", ".", ".."):
             raise ValueError("invalid pattern name")
-        return os.path.join(directory, f"{name}.py")
+        return os.path.join(directory, f"{PATTERN_SCRIPTS.get(name, name)}.py")

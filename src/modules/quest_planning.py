@@ -321,7 +321,7 @@ def quest_gather_settings(objective, field, settings, field_settings):
             resolved[setting] = int(value) if value.isdigit() else value
     resolved["infinite_gather"] = False
     resolved["plant_sprout"] = False
-    if resolved["shape"] in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
+    if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"):
         resolved["start_location"] = "center"
         resolved["shift_lock"] = False
     return resolved
