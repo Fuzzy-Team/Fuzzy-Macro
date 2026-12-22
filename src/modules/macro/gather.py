@@ -231,7 +231,7 @@ class GatherMixin:
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
         defaults = FUZZY_AI_RUNTIME_DEFAULTS
-        ranking = settingsManager.loadFuzzyAITokenRanking(field)
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",

@@ -115,6 +115,63 @@ TOKEN_HIVES = {
 }
 
 
+# tokens with no duped copy
+SINGLE_TOKENS = (
+    "Activated Target",
+    "Bloom",
+    "Coconut",
+    "ComboCoconut",
+    "Falling Star",
+    "Festive Mark Station",
+    "Fully Collected Target",
+    "Honey Mark Station",
+    "Pollen Mark Station",
+    "Precise Mark Station",
+    "Precise Mark Target",
+    "Smiley",
+    "TennisBall",
+    "Unactivated Target",
+)
+
+_BEAR_MORPHS = tuple(f"{bear} Bear Morph" for bear in ("Black", "Brown", "Mother", "Panda", "Polar", "Science"))
+_MARKS = ("Honey Mark Token", "Pollen Mark Token", "Festive Mark Token")
+_MARK_SIGNS = ("Honey Mark Station", "Pollen Mark Station", "Festive Mark Station")
+_LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawberry", "Sunflower Seed", "Treat")
+
+# starting order for each hive colour, chased first to last; anything else starts off
+HIVE_PRESETS = {
+    "red": (
+        "Token Link", "Unactivated Target", "Target Practice Token",
+        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste",
+        "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel", "Triangulate Token", "Mark Surge Token", "Rage Token",
+        "Bomb", "Festive Gift Token", *_MARKS, "Red Boost",
+    ),
+    "blue": (
+        "Token Link",
+        "Blue Boost", "Inflate Balloons", *_BEAR_MORPHS, "Summon Frog Token", "Tabby Love", "Surprise Party",
+        "Melody", "Inspire Token", "Haste", "Baby Love",
+        "Bomb", "Blue Bomb Sync", "Festive Gift Token",
+        *_MARKS, "Fuzz Bombs Token", *_LOOT,
+    ),
+    "white": (
+        "Token Link",
+        "Unactivated Target", "Target Practice Token", *_BEAR_MORPHS,
+        "Focus", "Melody", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
+        "Triangulate Token", "Mark Surge Token", "Gumdrop Barrage", "Scratch", "Bomb",
+        *_MARKS, *_MARK_SIGNS, "Fuzz Bombs Token", "Festive Gift Token",
+    ),
+}
+
+
+def preset_ranking(color):
+    preferred = HIVE_PRESETS[color]
+    every = SINGLE_TOKENS + DUPEABLE_TOKENS + tuple(f"Duped {name}" for name in DUPEABLE_TOKENS)
+    return {
+        "preferred_tokens": ",".join(preferred),
+        "ignored_tokens": ",".join(name for name in every if name not in preferred),
+    }
+
+
 def hives_for_token(name):
     if name.startswith("Duped "):
         return DUPED_HIVES

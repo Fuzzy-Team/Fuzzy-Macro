@@ -169,5 +169,8 @@ document.addEventListener("change", (event) => {
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.(".token-colors button");
   if (!button) return;
-  showTokenHive(button.closest(".token-dialog").querySelector(".token-list"), button.dataset.hive);
+  const list = button.closest(".token-dialog").querySelector(".token-list");
+  // AI Gathering swaps in that colour's own order, sprouts only filter
+  if (list.switchHive) list.switchHive(button.dataset.hive);
+  else showTokenHive(list, button.dataset.hive);
 });

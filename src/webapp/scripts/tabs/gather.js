@@ -254,13 +254,9 @@ function parseFuzzyAITokenList(value) {
     .filter(Boolean);
 }
 
-function getFuzzyAITokenState() {
-  const preferred = parseFuzzyAITokenList(
-    document.getElementById("fuzzy_ai_preferred_tokens")?.value || ""
-  );
-  const ignored = new Set(
-    parseFuzzyAITokenList(document.getElementById("fuzzy_ai_ignored_tokens")?.value || "")
-  );
+function getFuzzyAITokenState(ranking) {
+  const preferred = parseFuzzyAITokenList(ranking?.preferred_tokens);
+  const ignored = new Set(parseFuzzyAITokenList(ranking?.ignored_tokens));
   const tokenNames = fuzzyAITokenNames;
   const ordered = [];
   preferred.forEach((token) => {
@@ -277,10 +273,26 @@ function getFuzzyAITokenState() {
   }));
 }
 
-async function renderFuzzyAITokenList(color) {
-  const container = document.getElementById("fuzzy-ai-token-list");
-  if (!container) return;
-  await renderTokenRows(container, "fuzzy", getFuzzyAITokenState(), { ...TOKEN_GROUPS, ...LOOT_GROUP }, color);
+// each hive colour has its own order; edits are kept here until Save or Cancel
+let fuzzyAITokenDrafts = {};
+
+async function showFuzzyAITokenColor(color) {
+  const list = document.getElementById("fuzzy-ai-token-list");
+  if (!list) return;
+  const hive = HIVE_NAMES[color] ? color : "all";
+  const shown = fuzzyAITokenDrafts[list.dataset.hive];
+  if (shown) shown.tokens = readTokenRows(list);
+
+  const draft = fuzzyAITokenDrafts[hive];
+  const fieldName = getSelectedGatherField();
+  const ranking = !draft && fieldName
+    ? await eel.loadFuzzyAITokenRanking(fieldName, hive)()
+    : null;
+  await renderTokenRows(list, "fuzzy", draft ? draft.tokens : getFuzzyAITokenState(ranking), { ...TOKEN_GROUPS, ...LOOT_GROUP }, hive);
+  if (!draft) {
+    const tokens = readTokenRows(list);
+    fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
+  }
 }
 
 function getFuzzyAITokenDragAfterElement(container, y) {
@@ -307,32 +319,29 @@ function renderFuzzyAITokenListFromRows() {
 
 async function saveFuzzyAITokenPopup() {
   const list = document.getElementById("fuzzy-ai-token-list");
-  const tokens = readTokenRows(list);
-  const preferred = tokens.filter((token) => token.enabled).map((token) => token.name);
-  const ignored = tokens.filter((token) => !token.enabled).map((token) => token.name);
-
-  const fieldDropdown = document.getElementById("field");
-  const fieldName = fieldDropdown ? getDropdownValue(fieldDropdown) : "";
+  const fieldName = getSelectedGatherField();
   if (!fieldName) return;
+  fuzzyAITokenDrafts[list.dataset.hive].tokens = readTokenRows(list);
 
-  await eel.saveFuzzyAITokenRanking(fieldName, {
-    preferred_tokens: preferred.join(","),
-    ignored_tokens: ignored.join(","),
-  })();
+  // only changed orders are saved, so an untouched colour stays on its preset
+  for (const [hive, { tokens, saved }] of Object.entries(fuzzyAITokenDrafts)) {
+    if (JSON.stringify(tokens) === saved) continue;
+    const names = (enabled) => tokens.filter((token) => token.enabled === enabled).map((token) => token.name).join(",");
+    await eel.saveFuzzyAITokenRanking(fieldName, {
+      preferred_tokens: names(true),
+      ignored_tokens: names(false),
+    }, hive)();
+  }
   await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive)();
 }
 
 async function openFuzzyAITokenPopup() {
-  const fieldDropdown = document.getElementById("field");
-  const fieldName = fieldDropdown ? getDropdownValue(fieldDropdown) : "";
-  if (fieldName) {
-    const ranking = await eel.loadFuzzyAITokenRanking(fieldName)();
-    const preferredInput = document.getElementById("fuzzy_ai_preferred_tokens");
-    const ignoredInput = document.getElementById("fuzzy_ai_ignored_tokens");
-    if (preferredInput) preferredInput.value = ranking.preferred_tokens || "";
-    if (ignoredInput) ignoredInput.value = ranking.ignored_tokens || "";
-  }
-  await renderFuzzyAITokenList((await loadAllSettings()).ai_token_hive_color);
+  const list = document.getElementById("fuzzy-ai-token-list");
+  if (!list) return;
+  fuzzyAITokenDrafts = {};
+  delete list.dataset.hive;
+  list.switchHive = showFuzzyAITokenColor;
+  await showFuzzyAITokenColor((await loadAllSettings()).ai_token_hive_color);
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "flex";
 }

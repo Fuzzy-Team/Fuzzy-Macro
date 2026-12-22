@@ -1288,12 +1288,12 @@ def getTokenHiveColors():
     return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
 
 @eel.expose
-def loadFuzzyAITokenRanking(field_name):
-    return settingsManager.loadFuzzyAITokenRanking(field_name)
+def loadFuzzyAITokenRanking(field_name, color="all"):
+    return settingsManager.loadFuzzyAITokenRanking(field_name, color)
 
 @eel.expose
-def saveFuzzyAITokenRanking(field_name, ranking):
-    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking)
+def saveFuzzyAITokenRanking(field_name, ranking, color="all"):
+    return settingsManager.saveFuzzyAITokenRanking(field_name, ranking, color)
 
 
 @eel.expose
