@@ -105,7 +105,7 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
     def taps():
         posted.clear()
         quartz.CGEventPost(0, 'event')
-        pynput_keyboard._darwin.CGEventPost(0, 'event')
+        getattr(pynput_keyboard._darwin, 'CGEventPost', quartz.CGEventPost)(0, 'event')
         return posted
 
     install(CGEventPost=system_post)
@@ -120,28 +120,56 @@ def test_macos_background_account_posts_input_to_its_own_session(monkeypatch):
     install(CGEventPost=system_post)
     assert taps() == [1, 1]
     install()  # pynput 1.7.6 has no CGEventPost of its own
+    assert not hasattr(pynput_keyboard._darwin, 'CGEventPost')
     assert taps() == [1, 1]
+    mouse_darwin = SimpleNamespace(CGEventPost=system_post)
+    monkeypatch.setitem(sys.modules, 'pynput.mouse._darwin', mouse_darwin)
+    install()
+    assert mouse_darwin.CGEventPost is quartz.CGEventPost
 
 
 def test_macos_link_retries_stop_at_the_deadline_or_when_cancelled():
     from types import SimpleNamespace
 
-    clock, timeouts = [0], []
+    clock, timeouts, sleeps = [0], [], []
+    launched = [True]
+    results = [False]
 
-    def open_with(link, timeout):
+    def open_with(link, timeout=30):
         timeouts.append(timeout)
         clock[0] += 9.5
-        return False
+        return results[0]
 
     open_deeplink = _app_manager_function(
-        'openDeeplink', startRobloxBesideOtherAccount=lambda: True, openWith=open_with,
-        time=SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
+        'openDeeplink', startRobloxBesideOtherAccount=lambda: launched[0], openWith=open_with,
+        time=SimpleNamespace(monotonic=lambda: clock[0],
+                             sleep=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s))),
     )
     open_deeplink('roblox://')
     assert timeouts == [20, 9.5] and clock[0] == 20
+    # Cancelling after a failed attempt exits immediately without sleeping, and a second attempt
+    # during the same registration window keeps retrying until the original deadline.
     timeouts.clear()
+    sleeps.clear()
     open_deeplink('roblox://', cancelled=lambda: bool(timeouts))
-    assert timeouts == [20]
+    assert timeouts == [20] and sleeps == []
+    launched[0] = False
+    timeouts.clear()
+    results[0] = True
+    open_deeplink('roblox://')
+    assert timeouts == [10.5]
+    # Once open succeeds, the next call goes straight to the normal non-retrying openWith(link).
+    timeouts.clear()
+    open_deeplink('roblox://')
+    assert timeouts == [30]
+    # A second attempt just before the deadline still gets long enough for open to finish.
+    launched[0], results[0] = True, False
+    open_deeplink('roblox://', cancelled=lambda: len(timeouts) > 1)
+    launched[0], results[0] = False, True
+    timeouts.clear()
+    clock[0] += 10.25
+    open_deeplink('roblox://')
+    assert timeouts == [5]
 
 
 def test_macos_starts_roblox_directly_only_beside_another_account():

@@ -58,9 +58,14 @@ def useSessionEventTap():
     from an account running in the background (Screen Sharing, RmacDP) input would go to the wrong desktop.
     pyautogui, pynput and the macro's own events all post through CGEventPost, so pick the tap there. The
     account is checked for every event because it can move to the background while the macro runs."""
+    import sys
     import Quartz
-    from pynput.keyboard import _darwin  # newer versions bind the function when imported, so it needs its own switch
-    if getattr(_darwin, "CGEventPost", Quartz.CGEventPost) is Quartz.CGEventPost and hasattr(Quartz.CGEventPost, "hidAllowed"):
+    from pynput.keyboard import _darwin as kb_darwin  # newer versions bind the function when imported, so it needs its own switch
+    mouse_darwin = sys.modules.get("pynput.mouse._darwin")
+    targets = [module for module in (kb_darwin, mouse_darwin) if module is not None and hasattr(module, "CGEventPost")]
+    if hasattr(Quartz.CGEventPost, "hidAllowed"):
+        for module in targets:
+            module.CGEventPost = Quartz.CGEventPost
         return  # mouse.py and keyboard.py both call this
     preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
     systemPost = Quartz.CGEventPost
@@ -72,7 +77,9 @@ def useSessionEventTap():
         systemPost(tap, event)
 
     post.hidAllowed = preflight is None or preflight()
-    Quartz.CGEventPost = _darwin.CGEventPost = post
+    Quartz.CGEventPost = post
+    for module in targets:
+        module.CGEventPost = post
 
 def missingPermissions():
     """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
@@ -166,13 +173,27 @@ def isAppFocusedMac(app="Roblox"):
 
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
-    if not startRobloxBesideOtherAccount():
+    started = startRobloxBesideOtherAccount()
+    now = time.monotonic()
+    if started:
+        # Keep retrying for the rest of this window even if a cancel starts a second attempt before registration finishes.
+        openDeeplink._retryUntil = now + 20
+    deadline = getattr(openDeeplink, "_retryUntil", 0.0)
+    if now >= deadline:
         openWith(link)
         return
     #open keeps failing until the new Roblox has registered with macOS
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and not cancelled():
-        if openWith(link, timeout=deadline - time.monotonic()):
+    while True:
+        if cancelled():
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        # A link sent just before the deadline still needs a few seconds for open to finish.
+        if openWith(link, timeout=max(5, remaining)):
+            openDeeplink._retryUntil = 0.0
+            return
+        if cancelled():
             return
         time.sleep(min(1, max(0, deadline - time.monotonic())))
 

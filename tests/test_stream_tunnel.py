@@ -111,6 +111,15 @@ def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_mo
     third.streaming, third.cfToken = True, "launch-token"
     assert not third.ensureServer()  # every port answers, but none is its own
     assert not third.streaming and third.cfToken is None
+    # start() also marks the launch done and failed immediately without spawning cloudflared when no port can be bound
+    spawned = []
+    monkeypatch.setattr(third, "_run_cloudflared", lambda *args: spawned.append(args))
+    third.cloudflaredPath = "cloudflared"
+    launch = third.start()
+    assert launch.done.is_set() and launch.failed and not third.streaming and third.serverThread is None and spawned == []
+    third.cloudflaredPath = None
+    launch = third.start()
+    assert launch.done.is_set() and launch.failed and not third.streaming and third.serverThread is None
 
 
 def test_screen_key_stays_in_the_link(monkeypatch, stream_module):

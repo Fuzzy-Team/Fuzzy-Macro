@@ -437,6 +437,13 @@ class RejoinMixin:
             clientAlreadyOpen = appManager.isAppOpen("roblox")
             appManager.openDeeplink(deeplink, cancelled=lambda: is_stopped() or (
                 joinPS and self.skipServer is not None and self.skipServer.value == 1))
+            if is_stopped():
+                return self._finish_rejoin(False)
+            if joinPS and self.skipServer is not None and self.skipServer.value == 1:
+                self.skipServer.value = 0
+                invalidServerLinks.add(psLink)
+                self.logger.webhook("", "Private-server join skipped by Discord command; trying the next configured server", "orange")
+                continue
             sprinklerImg = self.adjustImage("./images/menu", "sprinkler")
             loadStartTime = time.time()
             # A deeplink is asynchronous, so ignore the old join-error dialog

@@ -1103,8 +1103,11 @@ class cloudflaredStream:
         self._terminateProc(oldProc)
 
         self._startServerThread()
-        if self.serverThread:
-            print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
+        if not self.serverThread:
+            launch.failed = True
+            launch.done.set()
+            return launch
+        print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:
