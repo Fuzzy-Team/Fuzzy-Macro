@@ -3537,3 +3537,8 @@ select:focus {
   align-items: center;
   gap: 8px;
 }
+
+/* a picked hive colour already says which tokens these are */
+.token-list:not([data-hive="all"]) .token-hive {
+  display: none;
+}

@@ -56,7 +56,7 @@ async function renderTokenRows(list, kind, state, groups, color) {
             : tokenIcon(entry.members[0].name)}
           <span class="token-name">${entry.label}</span>
           ${entry.grouped ? `<span class="token-kinds">${entry.members.length} kinds</span>` : ""}
-          ${hives.map((hive) => `<span class="token-hive" data-hive="${hive}">${HIVE_NAMES[hive]}</span>`).join("")}
+          ${(hives.length < Object.keys(HIVE_NAMES).length ? hives : []).map((hive) => `<span class="token-hive" data-hive="${hive}">${HIVE_NAMES[hive]}</span>`).join("")}
         </label>
         <div class="token-moves">
           <button type="button" class="${kind}-ai-token-up token-up token-move">Up</button>
