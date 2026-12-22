@@ -6,9 +6,10 @@ from modules.misc import hive_colors, settingsManager
 GATHER_JS = Path(__file__).parents[1] / "src/webapp/scripts/tabs/gather.js"
 
 
-def test_all_leaves_ignore_list_alone():
+def test_bloom_is_always_ignored():
     assert hive_colors.ignored_for_hive("Bloom", "all") == "Bloom"
-    assert hive_colors.ignored_for_hive("", None) == ""
+    assert hive_colors.ignored_for_hive("", None) == "Bloom"
+    assert "Bloom" in hive_colors.ignored_for_hive("Haste", "red").split(",")
 
 
 def test_red_hive_drops_blue_tokens():

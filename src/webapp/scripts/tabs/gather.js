@@ -257,7 +257,8 @@ function parseFuzzyAITokenList(value) {
 function getFuzzyAITokenState(ranking) {
   const preferred = parseFuzzyAITokenList(ranking?.preferred_tokens);
   const ignored = new Set(parseFuzzyAITokenList(ranking?.ignored_tokens));
-  const tokenNames = fuzzyAITokenNames;
+  // Blooms AI collects blooms, so AI Gathering never does
+  const tokenNames = fuzzyAITokenNames.filter((token) => token !== "Bloom");
   const ordered = [];
   preferred.forEach((token) => {
     if (tokenNames.includes(token) && !ordered.includes(token)) {

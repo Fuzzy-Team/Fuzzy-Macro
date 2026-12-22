@@ -189,9 +189,8 @@ def other_hive_tokens(color):
 
 
 def ignored_for_hive(ignored_tokens, color):
-    """Add other colours' tokens to a comma separated ignore list."""
-    hidden = other_hive_tokens(color)
-    if not hidden:
-        return ignored_tokens
+    """Add Bloom and other colours' tokens to a comma separated ignore list."""
+    # Blooms AI collects blooms, so AI Gathering never does
+    hidden = ["Bloom"] + other_hive_tokens(color)
     names = [name.strip() for name in str(ignored_tokens or "").split(",") if name.strip()]
     return ",".join(names + [name for name in hidden if name not in names])
