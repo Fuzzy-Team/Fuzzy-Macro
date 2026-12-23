@@ -49,6 +49,7 @@ STACK_READ_INTERVAL = 4.0   # reading the number of Precision stacks takes about
 LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), 0.3)
 BACKPACK_LIMIT = agc.coerce_float(globals().get("pattern_backpack_limit"), 100.0)
+STAND_ON_TARGETS = agc.coerce_bool(globals().get("pattern_stand_on_targets"), False)
 TOKEN_ORDER = tuple(agc.preferred_token_weights(globals().get("pattern_preferred_tokens"), {}))
 # the token lists never turn targets or marks off here
 IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), set()) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
@@ -342,7 +343,7 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
             runtime["red_goal"] = None

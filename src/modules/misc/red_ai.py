@@ -7,7 +7,8 @@ plans around them:
 - Hitting all three adds a stack of Precision and picks up every ability token.
 - Hitting only the far (violet) target drops a Precise Mark, which boosts crits while the player stands in it.
 - Every target left alone becomes a Red Boost token, and Red Boost charges Scorching Star.
-- The bee then shoots the hit targets. Standing on one spends Flame Heat to convert the bag.
+- The bee then shoots the hit targets. Standing on one picks up every ability token and spends Flame Heat to convert
+  the bag. Red AI does that when the bag is nearly full, or after every practice when the setting for it is on.
 
 So it fills all three while Precision is missing or about to run out, takes only the far one otherwise, finishes
 every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
@@ -375,9 +376,10 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
-        may be in, because a set is spread over the whole field. Without it they keep to the leash too."""
+        may be in, because a set is spread over the whole field. Without it they keep to the leash too.
+        stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
         self.leash = leash
@@ -395,6 +397,7 @@ class RedBrain:
         self.star_seen = -math.inf
         self.speed = math.inf       # tiles a second
         self.bag_full_since = None
+        self.stand_on_hits = stand_on_hits
 
     # --- what is on the field ---
 
@@ -562,13 +565,23 @@ class RedBrain:
             goal = self._shot_goal(position)
             if goal:
                 return goal
-        return self._target_goal(position, now, mode, current) or self._token_goal(position, now, mode, current) \
-            or self._stay_goal(position, now)
+        return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
+            or self._token_goal(position, now, mode, current) or self._stay_goal(position, now)
 
-    def _shot_goal(self, position):
-        hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t)]
+    def _shot_goal(self, position, wanted=lambda _target: True):
+        hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t) and wanted(t)]
         nearest = min(hit, key=lambda t: distance((t["x"], t["y"]), position), default=None)
         return Goal("shot", "", nearest["x"], nearest["y"]) if nearest else None
+
+    def _last_shot_goal(self, position, now, mode):
+        """With stand_on_hits, the closest hit target the bee hasn't shot yet. Being shot there picks up every ability
+        token, so this comes before the tokens."""
+        if not self.stand_on_hits or mode == "star":
+            return None
+        dangers = self.obstacles(now)
+        return self._shot_goal(position, lambda t: (
+            now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS
+            and all(distance((t["x"], t["y"]), d) >= CLEAR_DISTANCE for d in dangers)))
 
     def _target_goal(self, position, now, mode, current):
         targets = self.open_targets()

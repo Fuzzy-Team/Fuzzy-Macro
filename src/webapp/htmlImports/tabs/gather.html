@@ -135,6 +135,27 @@
         `
       );
 
+      const redAIContainer = document.createElement("div");
+      redAIContainer.id = "red-ai-section";
+      redAIContainer.style.display = "none";
+      parentElement.appendChild(redAIContainer);
+      buildStandardContainer(
+        redAIContainer,
+        "Red AI",
+        "",
+        [
+          {
+            id: "red_ai_stand_on_targets",
+            title: "Stand on Hit Targets",
+            desc: "After each Target Practice, stand on a target you already hit until the bee shoots it. This collects every ability token, but uses up your Flame Heat to convert pollen. When off, this only happens when the backpack is almost full. Never happens during Scorching Star.",
+            type: {
+              name: "checkbox",
+              triggerFunction: triggerFunction,
+            },
+          },
+        ]
+      );
+
       const pineDupeContainer = document.createElement("div");
       pineDupeContainer.id = "pine-dupe-section";
       pineDupeContainer.style.display = "none";

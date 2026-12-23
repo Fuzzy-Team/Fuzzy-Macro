@@ -263,6 +263,7 @@ class GatherMixin:
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
             "pattern_backpack_limit": fieldSetting.get("backpack", 100),
+            "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(

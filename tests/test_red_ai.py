@@ -188,6 +188,21 @@ def test_full_bag_stands_on_a_hit_target_but_never_during_a_star():
     assert b.mode(20) == "marks"     # nothing shot the bag empty, so carry on
 
 
+def test_standing_on_a_hit_target_after_a_practice_is_optional():
+    def after_a_hit(on, now=1.0, seen=(), **buffs):
+        b = RedBrain(RED_ORDER, {"Focus"}, leash=8, stand_on_hits=on)
+        b.read_buffs(0, (10, 60), buffs.get("star", False), False)
+        b.speed = 7
+        b.observe([(HIT, 3, 0), ("Token Link", -2, 0), *seen], 0)
+        return b.choose((0, 0), now)
+    assert after_a_hit(False).kind == "token"
+    assert after_a_hit(True) == Goal("shot", "", 3, 0)
+    assert after_a_hit(True, seen=[(FAR, 0, 4)]).kind == "target"       # the rest of the practice comes first
+    assert after_a_hit(True, star=True).kind == "token"                 # a star needs the Flame Heat
+    assert after_a_hit(True, now=2.8).kind == "token"                   # too late to get there
+    assert after_a_hit(True, seen=[(NEAR, 3, 1.05)]).kind == "target"   # that set was started, so it's finished
+
+
 def test_star_stays_close():
     b = brain(star=True)
     b.observe([(NEAR, 6, 0), ("Token Link", 0, 6)], 1)
@@ -579,10 +594,11 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
     delays = []
     for _gather in range(2):
         variables = {"self": macro, "math": math, "size": 1, "sizeword": "m", "width": 3,
-                     "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d"}
+                     "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d", "pattern_stand_on_targets": True}
         exec(code, variables)
         runtime = macro._red_ai_gather_state
         assert (runtime["ready"], runtime["error"]) == (True, "")
+        assert runtime["red_brain"].stand_on_hits
         delays.append(runtime["red_delay"])
         variables["onGatherEnd"]()
     assert held and len(scans) == 2

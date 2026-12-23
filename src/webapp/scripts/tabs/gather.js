@@ -30,6 +30,7 @@ const gatherFieldProperties = [
   "goo",
   "goo_interval",
   "pine_dupe_detection",
+  "red_ai_stand_on_targets",
 ];
 let activeGatherFieldData = {};
 
@@ -458,6 +459,10 @@ function updateGatherPatternUI() {
 
   if (fuzzySection) {
     fuzzySection.style.display = picksTokens ? "block" : "none";
+  }
+  const redAISection = document.getElementById("red-ai-section");
+  if (redAISection) {
+    redAISection.style.display = pattern === "red_ai_gather" ? "block" : "none";
   }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {
