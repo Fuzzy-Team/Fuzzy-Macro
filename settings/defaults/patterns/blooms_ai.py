@@ -2,7 +2,7 @@
 Pattern: BloomsAI
 Description: Finds blooms, waits for them to pop, then sweeps around them to collect petals.
 Best for: Petal-focused gathering using bloom detection.
-Width: Expands the leash radius and target clustering range.
+Width: Expands the leash radius and the idle patrol square.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
 Requirements:
@@ -249,13 +249,12 @@ def _record_debug_frame(runtime, frame, detections, target):
     if not agc.prepare_recording(runtime, frame, "blooms_ai", RECORD_VIDEO, RECORD_VIDEO_FPS, _debug_log):
         return
 
-    bloom_detections = _bloom_detections(detections)
     now = time.time()
     overlay = agc.recording_overlay_base(
         runtime, target, TARGET_SPRINKLER_LABEL, FIELD_DRIFT_COMPENSATION, USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION
     )
     overlay.update({
-        "detections": bloom_detections,
+        "detections": list(detections),
         "raw_detection_count": len(detections),
         "bloom_mode": runtime.get("bloom_mode", "patrol"),
         "active_bloom": dict(runtime.get("active_bloom", {})) if isinstance(runtime.get("active_bloom"), dict) else None,
@@ -358,7 +357,7 @@ def _scan_tokens_once(runtime):
         postprocess_elapsed, scoring_elapsed, total_elapsed,
     )
     _record_debug_frame(runtime, frame, detections, target)
-    agc.publish_live_overlay(runtime, LIVE_OVERLAY, _bloom_detections(detections), target, LABELS_BLOOMS, IGNORED_TOKENS)
+    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_BLOOMS, IGNORED_TOKENS)
 
     # Discard only scans a walk touched: one already running when the scan started,
     # one running at publish, or one whose revision changed. An anchor correction
@@ -461,16 +460,20 @@ def _find_best_token(runtime, detections):
     candidates = []
     visible_blooms = []
     rejected = []
+    def record_rejected(item):
+        if len(rejected) < 8:
+            rejected.append(item)
+
     for box, class_id, confidence in detections:
         token_name = LABELS_BLOOMS.get(class_id)
         if not token_name:
-            rejected.append({"class_id": class_id, "reason": "unknown", "confidence": confidence})
+            record_rejected({"class_id": class_id, "reason": "unknown", "confidence": confidence})
             continue
         if token_name != BLOOM_LABEL:
-            rejected.append({"name": token_name, "reason": "not_bloom", "confidence": confidence})
+            record_rejected({"name": token_name, "reason": "not_bloom", "confidence": confidence})
             continue
         if confidence < BLOOM_MIN_CONFIDENCE:
-            rejected.append({"name": token_name, "reason": "low_confidence", "confidence": confidence})
+            record_rejected({"name": token_name, "reason": "low_confidence", "confidence": confidence})
             continue
 
         x1, y1, x2, y2 = box
@@ -492,10 +495,10 @@ def _find_best_token(runtime, detections):
         })
 
         if distance < MIN_TOKEN_DISTANCE:
-            rejected.append({"name": token_name, "reason": "too_close", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
+            record_rejected({"name": token_name, "reason": "too_close", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
             continue
         if distance > metrics["max_consider"]:
-            rejected.append({"name": token_name, "reason": "too_far", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
+            record_rejected({"name": token_name, "reason": "too_far", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
             continue
 
         future_dist = _leash_distance(future_x - field_center_x, future_y - field_center_y)
@@ -503,7 +506,7 @@ def _find_best_token(runtime, detections):
         # A field-bounded leash already holds back a fifth of the field for that.
         edge_margin = 0.0 if metrics["field_bounded"] else min(BLOOM_EDGE_MARGIN, 0.2 * metrics["hard_leash"])
         if future_dist > metrics["hard_leash"] - edge_margin:
-            rejected.append({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
+            record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
         proximity = 1.0 / (0.3 + distance) ** metrics["proximity_exp"]
         home_bonus = 1.0 / (0.25 + future_dist) ** 0.2
@@ -528,15 +531,15 @@ def _find_best_token(runtime, detections):
 
     if not candidates:
         runtime["last_candidate_count"] = 0
-        runtime["last_rejected_tokens"] = rejected[:8]
+        runtime["last_rejected_tokens"] = rejected
         runtime["latest_bloom_candidates"] = visible_blooms
         return None
 
-    candidates.sort(key=lambda item: item["score"], reverse=True)
+    best_candidate = max(candidates, key=lambda item: item["score"])
     runtime["last_candidate_count"] = len(candidates)
-    runtime["last_rejected_tokens"] = rejected[:8]
+    runtime["last_rejected_tokens"] = rejected
     runtime["latest_bloom_candidates"] = visible_blooms
-    return candidates[0]
+    return best_candidate
 
 
 def _execute_movement(tx, ty):

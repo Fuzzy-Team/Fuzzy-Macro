@@ -198,7 +198,7 @@ class LiveGatherReport:
             x + window_width / 2.0 + self.REFERENCE_CAPTURE_LEFT_OFFSET
         )
         capture_y = self._round_coord(y + self.roblox_window.yOffset)
-        img = mssScreenshot(capture_x, capture_y, capture_w, capture_h).convert("RGBA")
+        img = mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
         image_scale_x = img.width / float(capture_w)
         image_scale_y = img.height / float(capture_h)
         honey = self._crop_hud_card(

@@ -4,14 +4,19 @@ import mss
 import json
 import threading
 import subprocess
+import tempfile
 import time
 import re
 import os
 import gc
 import shutil
+import socket
 import sys
+import hmac
+import secrets
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
 
 
@@ -40,11 +45,28 @@ class _TunnelLaunch:
         self.superseded = False
 
 
+class _StreamServer(ThreadingHTTPServer):
+    # Lets a restart take its port back at once. On Windows it would also let two servers share a port.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class cloudflaredStream:
     def __init__(self):
+        # The server and tunnel are up. videoEnabled says whether the screen is also
+        # shared; the interactive report keeps them up with the video off.
         self.streaming = False
+        self.videoEnabled = True
+        # time.monotonic() until which a report-only tunnel stays up (0 = none requested)
+        self.reportUntil = 0.0
         self.serverThread = None
         self.publicURL = None
+        # Set when the last stream_url.txt write failed, so a later enable retries it.
+        self.url_file_dirty = False
+        # The screen stream needs this key in every link; the report does not, so
+        # a report link cannot open the video. It is not a cookie, because browsers send
+        # those to every port on this computer. It changes whenever the
+        # tunnel is retired or the video is stopped.
+        self.videoKey = secrets.token_urlsafe(16)
         self.cfProc = None
         self.cfToken = None
         # The latest launch, so a bind failure can report the launch that
@@ -60,6 +82,8 @@ class cloudflaredStream:
         self.restart_count = 0
         
         self.frame_buffer = None
+        self._frame_chunk = None
+        self._frame_id = 0
         self.frame_lock = threading.Lock()
         # Every /video_feed viewer waits on this same condition, so the capture thread's
         # wakeup is broadcast instead of being consumed (and cleared) by one viewer.
@@ -74,6 +98,8 @@ class cloudflaredStream:
         self.current_fps = 0
         
         self.resolution = 1.0
+        self.max_resolution = 1.0
+        self.last_quality_change = 0
         self.jpeg_quality = 60 
         self.adaptive_quality = True
 
@@ -186,7 +212,7 @@ class cloudflaredStream:
                             if (errorCount > 3) {
                                 console.log("Stream error detected, reconnecting...");
                                 setTimeout(() => {
-                                    img.src = "/video_feed?t=" + new Date().getTime();
+                                    img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                                     errorCount = 0;
                                 }, 1000);
                             }
@@ -194,7 +220,7 @@ class cloudflaredStream:
                         
                         // Check stream health periodically
                         setInterval(() => {
-                            fetch('/fps')
+                            fetch('/fps?k=%%KEY%%')
                                 .then(response => response.json())
                                 .then(data => {
                                     fpsCounter.textContent = data.fps.toFixed(1);
@@ -234,7 +260,7 @@ class cloudflaredStream:
                     }
 
                     function loadCooldowns() {
-                        fetch('/cooldowns')
+                        fetch('/cooldowns?k=%%KEY%%')
                             .then(response => response.json())
                             .then(data => {
                                 const now = Date.now();
@@ -252,7 +278,7 @@ class cloudflaredStream:
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
                             if (img) {
-                                img.src = "/video_feed?t=" + new Date().getTime();
+                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                             }
                         });
                     }
@@ -269,24 +295,24 @@ class cloudflaredStream:
         </body>
         </html>
         """
-        self.HTML_STREAMING = """<img src="/video_feed" alt="Live Stream">
+        self.HTML_STREAMING = """<img src="/video_feed?k=%%KEY%%" alt="Live Stream">
                     <div class="stats">FPS: <span id="fps-counter">0.0</span></div>"""
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
 
-        #enable garbage collection
+        # Keep default GC thresholds; aggressive (700, 10, 5) caused periodic stalls while streaming.
         gc.enable()
-        gc.set_threshold(700, 10, 5)
 
         #get the cloudflared path
         paths = [
+            os.path.join(os.path.dirname(sys.executable), "cloudflared"),
             shutil.which("cloudflared"),
             "/opt/homebrew/bin/cloudflared",
             "/usr/local/Homebrew/bin/cloudflared",
             "/usr/local/bin/cloudflared"
         ]
         if sys.platform == "win32":
-            paths = [shutil.which("cloudflared")] + [
+            paths = [os.path.join(os.path.dirname(sys.executable), "cloudflared.exe"), shutil.which("cloudflared")] + [
                 os.path.join(os.environ.get(var, ""), folder, "cloudflared.exe")
                 for var, folder in (("LOCALAPPDATA", "cloudflared"), ("ProgramFiles", "cloudflared"), ("ProgramFiles(x86)", "cloudflared"))
             ]
@@ -296,11 +322,18 @@ class cloudflaredStream:
                 break
         else:
             self.cloudflaredPath = None
+        # A URL file left by a crash or force-kill must not be served by Discord.
+        self._clearStreamURLFile()
 
-    def index(self):
+    @property
+    def videoActive(self):
+        return self.streaming and self.videoEnabled
+
+    def index(self, videoKey):
         return (self.HTML_PAGE
-                .replace("%%VIDEO%%", self.HTML_STREAMING if self.streaming else self.HTML_STOPPED)
-                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.streaming else ""))
+                .replace("%%VIDEO%%", self.HTML_STREAMING if self.videoActive else self.HTML_STOPPED)
+                .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else "")
+                .replace("%%KEY%%", videoKey))
 
     def cooldowns(self):
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
@@ -331,32 +364,43 @@ class cloudflaredStream:
         if self.adaptive_quality and len(fps_history) >= 30:
             self._adjust_quality()
     
+    _qualityLock = threading.Lock()
+
     def _adjust_quality(self):
+        with self._qualityLock:  # every viewer has its own thread
+            # Runs for every frame, so give each change time to show in the frame rate before the next one.
+            now = time.monotonic()
+            if now - self.last_quality_change < 2:
+                return
+            self.last_quality_change = now
 
-        if self.current_fps < 30:
-            if self.jpeg_quality > 40:
-                self.jpeg_quality -= 5
-                
-            elif self.resolution > 0.5:
-                self.resolution -= 0.1
+            if self.current_fps < 30:
+                if self.jpeg_quality > 40:
+                    self.jpeg_quality -= 5
 
-        elif self.current_fps > 55:
-            if self.resolution < 1.0:
-                self.resolution += 0.1
-                self.resolution = min(1.0, self.resolution)
-            elif self.jpeg_quality < 80:
-                self.jpeg_quality += 5
-    
-    def _generate_frames_with_restart(self):
+                elif self.resolution > 0.5:
+                    self.resolution = max(0.5, self.resolution - 0.1)
+
+            elif self.current_fps > 55:
+                if self.resolution < self.max_resolution:
+                    self.resolution = min(self.max_resolution, self.resolution + 0.1)
+                elif self.jpeg_quality < 80:
+                    self.jpeg_quality += 5
+
+    def _generate_frames_with_restart(self, videoKey=None):
         max_restarts = 5
         restart_count = 0
         with self.viewers_lock:
+            if videoKey is None:
+                videoKey = self.videoKey
+            if videoKey != self.videoKey:
+                return
             self.viewers += 1
         try:
-            # generateFrames only returns once streaming stops; only errors count as restarts
-            while self.streaming and restart_count < max_restarts:
+            # A paused viewer must not resume on a different video session.
+            while self.videoActive and videoKey == self.videoKey and restart_count < max_restarts:
                 try:
-                    yield from self.generateFrames()
+                    yield from self.generateFrames(videoKey)
                 except Exception as e:
                     print(f"Frame generation error: {e}. Restarting capture...")
                     time.sleep(0.5)  # Brief pause before restart
@@ -365,54 +409,100 @@ class cloudflaredStream:
         finally:
             # runs when the viewer disconnects and the server closes this generator
             with self.viewers_lock:
-                self.viewers -= 1
+                if videoKey == self.videoKey:
+                    self.viewers -= 1
 
         print("Max restarts reached or streaming stopped.")
 
-    def start_capture_thread(self):
+    def start_capture_thread(self, videoKey=None):
         # under the lock so a viewer arriving while the thread exits still gets a new one
         with self.viewers_lock:
+            if videoKey is None:
+                videoKey = self.videoKey
+            if not self.videoActive or videoKey != self.videoKey:
+                return
             if self.capture_thread is None or not self.capture_thread.is_alive():
-                self.capture_thread = threading.Thread(target=self._capture_screen, daemon=True)
+                self.capture_thread = threading.Thread(target=self._capture_screen, args=(videoKey,), daemon=True)
                 self.capture_thread.start()
                 print("Capture thread started")
     
-    def _capture_screen(self):
+    def _encode_jpeg(self, screen, encode_param):
+        try:
+            ret, buffer = cv2.imencode('.jpg', screen, encode_param)
+        except cv2.error:
+            ret, buffer = False, None
+        if not ret and screen.ndim == 3 and screen.shape[2] == 4:
+            # Some OpenCV builds reject 4-channel BGRA input without raising.
+            try:
+                ret, buffer = cv2.imencode('.jpg', screen[:, :, :3], encode_param)
+            except cv2.error:
+                return False, None
+        return ret, buffer
+
+    def _capture_screen(self, videoKey=None):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
-        from modules.screen import virtual_display
+        from modules.screen import screen_stream, virtual_display
+        if videoKey is None:
+            videoKey = self.videoKey
         last_error = None
         with mss.mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
-            
-            while self.streaming:
+            encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
+
+            while self.streaming and self.videoEnabled:
                 iteration_start = time.monotonic()
                 with self.viewers_lock:
+                    if videoKey != self.videoKey:
+                        return
                     if self.viewers == 0:
                         # nobody is watching; the next viewer starts a new thread
                         self.capture_thread = None
+                        with self.frame_condition:
+                            self.frame_buffer = None
+                            self._frame_chunk = None
                         break
                 try:
                     if virtual_display.active():
                         x, y = virtual_display.origin()
                         width, height = virtual_display.size()
                         monitor = {"left": x, "top": y, "width": width, "height": height}
-                    screen = np.array(sct.grab(monitor), dtype=np.uint8)
-                    
+                    screen = None
+                    if not virtual_display.active():
+                        screen = screen_stream.grab_without_notifications(
+                            monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+                    if screen is None:
+                        screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
+
                     #resolution scaling if needed
                     if self.resolution < 1.0:
                         h, w = screen.shape[:2]
                         new_h, new_w = int(h * self.resolution), int(w * self.resolution)
                         screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
-                    
-                    #drop alpha channel
-                    screen = screen[:, :, :3]
 
+                    # Encode BGRA directly once per frame and share the immutable multipart chunk.
+                    encode_param[1] = int(self.jpeg_quality)
+                    ret, buffer = self._encode_jpeg(screen, encode_param)
                     with self.frame_condition:
-                        self.frame_buffer = screen
-                        self.frame_condition.notify_all()
+                        # A slow grab or encode can outlive a stop and even a restart.
+                        if videoKey != self.videoKey:
+                            return
+                        if ret:
+                            frame_bytes = buffer.tobytes()
+                            self.frame_buffer = frame_bytes
+                            self._frame_chunk = (
+                                b'--frame\r\n'
+                                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n'
+                            )
+                            self._frame_id += 1
+                            self.frame_condition.notify_all()
+                        else:
+                            # On a failed encode, clear the slot so no viewer gets the previous frame as live.
+                            self.frame_buffer = None
+                            self._frame_chunk = None
+                            self.frame_condition.notify_all()
                     last_error = None
-                        
+
                 except virtual_display.DisplayError as e:
                     msg = str(e)
                     # "no verified game area" is normal while rejoining; a real helper
@@ -424,90 +514,101 @@ class cloudflaredStream:
                     continue
                 except Exception as e:
                     print(f"Capture error: {e}")
-                
+
                 # no point capturing faster than frames are sent
                 time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
 
-    def generateFrames(self):
-        self.start_capture_thread()
-        
+    def generateFrames(self, videoKey=None):
+        if videoKey is None:
+            videoKey = self.videoKey
+        self.start_capture_thread(videoKey)
+
         #timing variables
         frame_interval = 1.0 / self.target_fps
-        frames_since_gc = 0
-        
-        #JPEG encoding parameters
-        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
-        
+
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.
-        last_frame_time = 0
+        last_frame_time = None
         last_frame_obj = None
+        last_frame_id = -1
         fps_history = deque(maxlen=60)
-        
-        while self.streaming:
-            current_time = time.time()
-            elapsed = current_time - last_frame_time
-            
-            if elapsed < frame_interval:
-                sleep_time = frame_interval - elapsed
-                if sleep_time > 0.001:
-                    time.sleep(sleep_time - 0.001)  #slightly less to account for processing
-                continue
-            
-            #get the latest frame if this viewer has not sent it yet
+
+        while self.videoActive:
+            if last_frame_time is not None:
+                elapsed = time.monotonic() - last_frame_time
+                if elapsed < frame_interval:
+                    time.sleep(frame_interval - elapsed)
+                    continue
+
+            #get the latest JPEG if this viewer has not sent it yet
             with self.frame_condition:
-                frame = self.frame_buffer
-                if frame is None or frame is last_frame_obj:
+                if videoKey != self.videoKey:
+                    return
+                frame_data = self.frame_buffer
+                frame_chunk = self._frame_chunk
+                frame_id = self._frame_id
+                if frame_data is None:
                     # Block (rather than poll) until the capture thread publishes a frame.
                     # Waiting on the shared condition wakes every viewer, so no viewer can
                     # clear the signal out from under the others.
                     self.frame_condition.wait(timeout=0.5)
                     continue
-                
-                last_frame_obj = frame
-                frame = frame.copy()
-            
+                if frame_chunk is not None:
+                    if frame_id == last_frame_id:
+                        self.frame_condition.wait(timeout=0.5)
+                        continue
+                    last_frame_id = frame_id
+                    last_frame_obj = frame_data
+                else:
+                    if frame_data is last_frame_obj:
+                        self.frame_condition.wait(timeout=0.5)
+                        continue
+                    last_frame_obj = frame_data
+                    frame_chunk = (
+                        b'--frame\r\n'
+                        b'Content-Type: image/jpeg\r\n\r\n' + frame_data + b'\r\n'
+                    )
+
             try:
                 #update timing and counters
-                last_frame_time = time.time()
+                last_frame_time = time.monotonic()
                 self.frame_count += 1
-                frames_since_gc += 1
-                
+
                 #update FPS for /stats from this viewer's own frame history
                 self.update_fps(fps_history)
-                
-                #apply quality changes to this frame
-                encode_param[1] = int(self.jpeg_quality)
-                
-                #encode frame
-                ret, buffer = cv2.imencode('.jpg', frame, encode_param)
-                
-                if not ret:
-                    continue
-                
-                #yield frame
-                frame_data = buffer.tobytes()
-                yield (b'--frame\r\n'
-                       b'Content-Type: image/jpeg\r\n\r\n' + frame_data + b'\r\n')
-                
-                frame = None
-                buffer = None
-                frame_data = None
-                
-                #garbage collection
-                if frames_since_gc >= 180:
-                    gc.collect()
-                    frames_since_gc = 0
-                
+
+                yield frame_chunk
+
             except Exception as e:
                 print(f"Frame processing error: {e}")
-                # Force cleanup
-                gc.collect()
                 time.sleep(0.1)
-            
-            time.sleep(0.0001)
 
-    def _run_server(self):
+    # Another macOS account or instance can already be serving its own stream, so take the first free port.
+    PORTS = range(8081, 8091)
+    port = PORTS[0]
+
+    # The GUI and the app can both start the server; without this each could take a port.
+    _serverLock = threading.Lock()
+
+    def _startServerThread(self):
+        """Take a port and serve on it unless already serving; serverThread is None afterwards if every port is in use."""
+        with self._serverLock:
+            if self.serverThread and self.serverThread.is_alive():
+                return
+            server = None
+            for port in self.PORTS:
+                try:
+                    server = _StreamServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+                except OSError:
+                    continue
+                self.port = port
+                break
+            thread = self.serverThread = threading.Thread(target=self._run_server, args=(server,), daemon=True)
+            thread.start()
+            if server is None:
+                thread.join()  # let it cancel this start before a tunnel can open to another instance's port
+
+    def _run_server(self, server):
         stream = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -515,19 +616,62 @@ class cloudflaredStream:
                 self.send_response(status)
                 self.send_header("Content-Type", contentType)
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _holdsKey(self):
+                """Whether the link has the screen-stream key."""
+                self.videoKey = stream.videoKey
+                inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
+                return hmac.compare_digest(inLink.encode(), self.videoKey.encode())
+
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
+                if path != "/report" and not path.startswith("/report/"):
+                    # Everything outside the report is the screen stream.
+                    if not self._holdsKey():
+                        self._send(403, "text/plain", b"Forbidden")
+                        return
                 if path == "/":
-                    self._send(200, "text/html; charset=utf-8", stream.index().encode("utf-8"))
+                    self._send(200, "text/html; charset=utf-8", stream.index(self.videoKey).encode("utf-8"))
                 elif path == "/fps":
                     self._send(200, "application/json", json.dumps({"fps": stream.current_fps}).encode())
                 elif path == "/cooldowns":
                     self._send(200, "application/json", json.dumps(stream.cooldowns()).encode())
+                elif path == "/report":
+                    from modules.reports.interactive_page import PAGE
+                    self._send(200, "text/html; charset=utf-8", PAGE.encode("utf-8"))
+                elif path == "/report/data":
+                    from modules.reports.interactive import buildReportPayload
+                    try:
+                        self._send(200, "application/json", json.dumps(buildReportPayload()).encode())
+                    except Exception as error:
+                        print(f"Interactive report data failed: {error}")
+                        self._send(500, "application/json", b'{"error": "report data unavailable"}')
+                elif path == "/report/statistics":
+                    from modules.reports.statistics import payload
+                    self._send(200, "application/json", json.dumps(payload()).encode())
+                elif path == "/report/history":
+                    from modules.reports.interactive import listHistory
+                    self._send(200, "application/json", json.dumps(listHistory()).encode())
+                elif path.startswith("/report/history/"):
+                    from modules.reports.interactive import loadEntry
+                    entry = loadEntry(path[len("/report/history/"):])
+                    if entry is None:
+                        self._send(404, "application/json", b'{"error": "not found"}')
+                    else:
+                        self._send(200, "application/json", json.dumps(entry).encode())
+                elif path.startswith("/report/icon/"):
+                    from modules.reports.interactive import iconPath
+                    icon = iconPath(path[len("/report/icon/"):])
+                    if icon:
+                        with open(icon, "rb") as f:
+                            self._send(200, "image/png", f.read())
+                    else:
+                        self._send(404, "text/plain", b"Not found")
                 elif path == "/video_feed":
-                    if not stream.streaming:
+                    if not stream.videoActive:
                         self.send_response(204)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
@@ -538,7 +682,7 @@ class cloudflaredStream:
                     self.send_header("Cache-Control", "no-cache")
                     self.end_headers()
                     try:
-                        for chunk in stream._generate_frames_with_restart():
+                        for chunk in stream._generate_frames_with_restart(self.videoKey):
                             self.wfile.write(chunk)
                     except (BrokenPipeError, ConnectionResetError):
                         pass  # viewer closed the page
@@ -549,9 +693,12 @@ class cloudflaredStream:
                 pass
 
         try:
-            ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+            if server is None:
+                raise OSError(f"ports {self.PORTS[0]} to {self.PORTS[-1]} are in use")
+            server.RequestHandlerClass = Handler
+            server.serve_forever()
         except OSError as error:
-            # A server that cannot bind (another instance or app already owns 8081)
+            # A server that cannot bind (another instance or app already owns the port)
             # must not leave the stream advertised as running. The tunnel would
             # publish a URL with nothing behind it, and every later start would
             # short-circuit on the stale streaming flag instead of retrying.
@@ -718,9 +865,26 @@ class cloudflaredStream:
         kind is "parse" for cloudflared's transient quick Tunnel ID parse error,
         "exit" when the process ended without publishing a URL.
         """
+        # Give the quick tunnel an empty config of its own. Without --config,
+        # cloudflared reads ~/.cloudflared/config.yml or the system config, whose
+        # ingress rules can answer this tunnel with their own 404 or service.
+        configFd, configPath = tempfile.mkstemp(prefix="fuzzy-tunnel-", suffix=".yml")
+        try:
+            with os.fdopen(configFd, "w", encoding="utf-8") as configFile:
+                configFile.write("{}\n")
+            return self._runCloudflaredAttemptWithConfig(token, configPath)
+        finally:
+            try:
+                os.remove(configPath)
+            except OSError:
+                pass
+
+    def _runCloudflaredAttemptWithConfig(self, token, configPath):
+        """Run one attempt with its own empty config; the caller removes the file."""
         print("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
-            [self.cloudflaredPath, "tunnel", "--url", "http://localhost:8081"],
+            [self.cloudflaredPath, "tunnel", "--config", configPath,
+             "--url", f"http://127.0.0.1:{self.port}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -742,7 +906,6 @@ class cloudflaredStream:
             return ("stopped", None)
 
         #extract the cloudflare link
-        # keep reading after the URL is found so cloudflared never blocks on a full pipe
         # Keep the last non-URL lines so a tunnel that dies without a URL can
         # still show why, instead of leaving "Check terminal" pointing at nothing.
         tail = deque(maxlen=20)
@@ -781,9 +944,9 @@ class cloudflaredStream:
                             or self.cfProc is not proc or self.publicURL):
                         continue
                     self.publicURL = url
-                    self._writeStreamURLFile(url)
+                    streamURL = self._syncStreamURLFile()
                 publishedURL = url
-                print("Cloudflare URL:", url)
+                print("Cloudflare URL:", streamURL)
         finally:
             # Every exit path retires the local child, so cloudflared is never left
             # running without a reader.
@@ -856,14 +1019,46 @@ class cloudflaredStream:
             except subprocess.TimeoutExpired:
                 pass
 
+    @property
+    def streamURL(self):
+        """The public link that opens the screen stream; publicURL alone opens only the report."""
+        if not self.publicURL:
+            return None
+        return f"{self.publicURL}/?k={self.videoKey}"
+
+    def _retireVideoLocked(self):
+        # Retire the frame and its producer together. A new start can land while
+        # the old capture is still blocked in grab() or being joined.
+        with self.viewers_lock, self.frame_condition:
+            self.videoKey = secrets.token_urlsafe(16)
+            self.viewers = 0
+            self.capture_thread = None
+            self.frame_buffer = None
+            self._frame_chunk = None
+            self.frame_condition.notify_all()
+
     def _retireTunnelLocked(self):
         """Invalidate the current tunnel; the caller reaps the returned proc outside _cfLock."""
         self.cfToken = None
         self.publicURL = None
+        self._retireVideoLocked()
         proc = self.cfProc
         self.cfProc = None
         self._clearStreamURLFile()
         return proc
+
+    def _syncStreamURLFile(self):
+        """Write the current link: a video link only while video is on, else the report link.
+
+        The caller holds _cfLock so a stop or start cannot change the link between
+        the check and the write.
+        """
+        if not self.publicURL:
+            self._clearStreamURLFile()
+            return None
+        url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
+        self.url_file_dirty = not self._writeStreamURLFile(url)
+        return url
 
     def _writeStreamURLFile(self, url):
         try:
@@ -872,6 +1067,8 @@ class cloudflaredStream:
                 f.write(url)
         except OSError as e:
             print(f"Failed to write stream URL to file: {e}")
+            return False
+        return True
 
     def _clearStreamURLFile(self):
         try:
@@ -881,12 +1078,28 @@ class cloudflaredStream:
         except Exception as e:
             print(f"Failed to remove stream URL file: {e}")
 
-    def start(self, resolution=1.0):
-        """Start the server and a tunnel; returns this start's _TunnelLaunch."""
-        self.resolution = resolution
+    def retryStreamURLSync(self):
+        """Retry a failed URL file write so the next enable repairs the served link."""
+        with self._cfLock:
+            if self.url_file_dirty:
+                self._syncStreamURLFile()
+
+    def start(self, resolution=1.0, video=True):
+        """Start the server and a tunnel; returns this start's _TunnelLaunch.
+
+        video=False brings them up for the interactive report alone.
+        """
+        self.resolution = self.max_resolution = resolution
         # Restore the default quality alongside the resolution.
         self.jpeg_quality = 60
         with self._cfLock:
+            if video and self.streaming and not self.videoEnabled and self._launch is not None:
+                # A report tunnel is already up: share the screen on the same URL.
+                self.videoEnabled = True
+                self.restart_count = 0
+                self._syncStreamURLFile()
+                return self._launch
+            self.videoEnabled = video
             # This start replaces the previous launch's claim on the stream, so a
             # waiter still watching it must not report that launch's failure.
             if self._launch is not None:
@@ -906,11 +1119,12 @@ class cloudflaredStream:
             self._launch = launch
         self._terminateProc(oldProc)
 
-        #start the server thread if not already running
-        if not self.serverThread or not self.serverThread.is_alive():
-            self.serverThread = threading.Thread(target=self._run_server, daemon=True)
-            self.serverThread.start()
-            print(f"Stream started on http://localhost:8081 (Target: {self.target_fps} FPS)")
+        self._startServerThread()
+        if not self.serverThread:
+            launch.failed = True
+            launch.done.set()
+            return launch
+        print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         #start the Cloudflare tunnel, replacing any earlier one
         if not self.cloudflaredPath:
@@ -926,35 +1140,71 @@ class cloudflaredStream:
         threading.Thread(target=self._run_cloudflared, args=(token, launch), daemon=True).start()
         return launch
 
+    # How long a tunnel opened only for the report stays up after the last request for it.
+    REPORT_TUNNEL_SECONDS = 60 * 60
+
+    def startReport(self):
+        """Keep the server and a tunnel up for the interactive report, with or without video."""
+        self.reportUntil = time.monotonic() + self.REPORT_TUNNEL_SECONDS
+        if self.streaming:
+            return self._launch
+        return self.start(video=False)
+
+    def ensureServer(self):
+        """Serve the report on this computer only; returns whether the server is answering."""
+        self._startServerThread()
+        if not self.serverThread:
+            return False  # anything answering on the port belongs to another instance
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    return True
+            except OSError:
+                time.sleep(0.1)
+        return False
+
+    def expireReport(self):
+        """Close a tunnel that only the report was using once its time is up."""
+        if self.streaming and not self.videoEnabled and time.monotonic() > self.reportUntil:
+            self.stop()
+
+    def stopVideo(self):
+        """Stop sharing the screen; a report tunnel that is still wanted stays up."""
+        self._stop(keepReport=True)
+
     def stop(self):
+        self._stop(keepReport=False)
+
+    def _stop(self, keepReport):
         with self._cfLock:
             was_streaming = self.streaming
-            # A deliberate stop silences the waiter of a launch that already gave
-            # up: the state it would report on was retired on purpose.
-            if self._launch is not None:
-                self._launch.superseded = True
-            # Flip the flag and retire this tunnel under the same lock as the
-            # launch/publication path. A newer start() landing during the capture
-            # join below owns a different token/proc and must survive this stop.
-            self.streaming = False
-            proc = self._retireTunnelLocked()
-        # Wake parked /video_feed generators before announcing the stop, so they exit
-        # at once instead of printing their ending line in a delayed burst.
-        with self.frame_condition:
-            self.frame_condition.notify_all()
+            thread = self.capture_thread
+            keepReport = keepReport and self.streaming and time.monotonic() < self.reportUntil
+            if keepReport:
+                if not self.videoEnabled:
+                    return
+                self.videoEnabled = False
+                # Links shared for the video stop working; the report link is unaffected.
+                self._retireVideoLocked()
+                self._syncStreamURLFile()
+            else:
+                self.reportUntil = 0.0
+                # A deliberate stop silences the waiter of a launch that already gave
+                # up: the state it would report on was retired on purpose.
+                if self._launch is not None:
+                    self._launch.superseded = True
+                # Flip the flag and retire this tunnel under the same lock as the
+                # launch/publication path. A newer start() landing during the capture
+                # join below owns a different token/proc and must survive this stop.
+                self.streaming = False
+                proc = self._retireTunnelLocked()
 
-        if was_streaming:
-            print("Stream stopped.")
-        
-        #stop the capture thread
-        # read once: the thread clears capture_thread itself when the last viewer leaves
-        thread = self.capture_thread
         if thread and thread.is_alive():
             thread.join(timeout=1.0)
-        
-        self._terminateProc(proc)
-        
-        #clear frame buffer
-        with self.frame_condition:
-            self.frame_buffer = None
-            self.frame_condition.notify_all()
+        if keepReport:
+            print("Stream video stopped; the report link stays up.")
+        else:
+            if was_streaming:
+                print("Stream stopped.")
+            self._terminateProc(proc)

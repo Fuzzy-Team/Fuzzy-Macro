@@ -1,8 +1,10 @@
 import os
 import sys
+import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+# path files run by runPath use time and sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
     HIVE_HUB_PLACE_ID,
@@ -10,7 +12,9 @@ from modules.macro.game_data import (
     REJOIN_COLOR_TOLERANCE,
     hiveHubStartLocationOffsets,
 )
-from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
+# Custom paths run with this module's globals.
+from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color  # noqa: F401
+from modules.screen.screenshot import mssScreenshotNP
 
 FAST_PLANTER_PATHS = False
 
@@ -21,14 +25,10 @@ class NavigationMixin:
     def runPath(self, name, fileMustExist = True):
         ws = self.setdat["movespeed"]  # read by path files
         path = f"../paths/{name}"
-        #try running a automator workflow
-        #if it doesnt exist, run the .py file instead
-
         if sys.platform == "darwin" and os.path.exists(path+".workflow"):
             os.system(f"/usr/bin/automator {path}.workflow")
         else:
             pyPath = f"{path}.py"
-            #ensure that path exists
             if not fileMustExist and not os.path.isfile(pyPath): return
             # A path may set result when its caller needs a success value.
             namespace = locals()
@@ -236,15 +236,26 @@ class NavigationMixin:
                 percent_threshold = REJOIN_COLOR_PERCENT
                 color_tolerance = REJOIN_COLOR_TOLERANCE
                 sample_colors = get_sample_colors()
+                if not sample_colors:
+                    return None
+                arr = mssScreenshotNP(
+                    int(self.robloxWindow.mx),
+                    int(self.robloxWindow.my),
+                    int(self.robloxWindow.mw),
+                    int(self.robloxWindow.mh),
+                )
+                if arr is None or arr.ndim != 3 or arr.shape[2] < 3:
+                    return None
+                rgb = arr[..., :3][..., ::-1]
+                small = rgb[::max(1, rgb.shape[0] // 120), ::max(1, rgb.shape[1] // 120), :].astype(np.int32)
+                total = small.shape[0] * small.shape[1]
+                if not total:
+                    return None
+                tol2 = int(color_tolerance) * int(color_tolerance)
                 for col in sample_colors:
-                    pct = percent_pixels_similar_to_color(
-                        self.robloxWindow.mx,
-                        self.robloxWindow.my,
-                        self.robloxWindow.mw,
-                        self.robloxWindow.mh,
-                        col,
-                        tolerance=color_tolerance,
-                    )
+                    delta = small - np.array(col, dtype=np.int32)
+                    dist2 = np.sum(delta * delta, axis=2, dtype=np.int64)
+                    pct = float(np.sum(dist2 <= tol2)) / float(total)
                     if pct >= percent_threshold:
                         return col
             except Exception:
@@ -266,6 +277,8 @@ class NavigationMixin:
         first_attempt_color = None
         for i in range(max_attempts):
             self.walkToRamp()
+            #one more second toward the ramp so the jump lands on it
+            self.keyboard.walk("d", 1)
             #jump onto the ramp and keep walking right until the cannon prompt shows
             try:
                 self.keyboard.keyDown("d", False)
@@ -278,6 +291,7 @@ class NavigationMixin:
                 self.keyboard.keyUp("w", False)
                 foundCannon = False
                 startTime = time.time()
+                lastJump = startTime
                 while time.time() - startTime < 20:
                     pauseStart = time.time()
                     wasPaused = self.run is not None and self.run.value == 6
@@ -285,10 +299,18 @@ class NavigationMixin:
                         return False
                     if wasPaused:
                         startTime += time.time() - pauseStart
+                        lastJump = time.time()
                         self.keyboard.keyDown("d", False)
                     if self.isBesideEImage("cannon"):
                         foundCannon = True
                         break
+                    #the prompt shows about 2 seconds after a jump that landed on the ramp. Without it the jump
+                    #missed and the character is pressed against the ramp, so jump again
+                    if time.time() - lastJump > 3:
+                        self.keyboard.keyDown("space", False)
+                        time.sleep(0.1)
+                        self.keyboard.keyUp("space", False)
+                        lastJump = time.time()
             finally:
                 for key in ("space", "w", "d"):
                     self.keyboard.keyUp(key, False)

@@ -5,11 +5,14 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
+set "FUZZY_AFTER_INSTALL="
+if /i "%~1"=="--after-install" set "FUZZY_AFTER_INSTALL=1"
 
 if not exist "%PYTHON_EXE%" (
     echo Virtual environment not found. Installing dependencies first...
     call "%PROJECT_ROOT%install_dependencies.bat" --no-launch
     if errorlevel 1 exit /b 1
+    set "FUZZY_AFTER_INSTALL=1"
 )
 
 :: Screen reading and game input need administrator rights, so relaunch elevated. The path goes through an
@@ -17,7 +20,7 @@ if not exist "%PYTHON_EXE%" (
 fltmc >nul 2>&1
 if not errorlevel 1 goto :elevated
 set "FUZZY_LAUNCHER=%~f0"
-powershell -NoProfile -Command "Start-Process -FilePath $env:FUZZY_LAUNCHER -WorkingDirectory $env:PROJECT_ROOT -Verb RunAs" >nul 2>&1
+powershell -NoProfile -Command "$p = @{ FilePath = $env:FUZZY_LAUNCHER; WorkingDirectory = $env:PROJECT_ROOT; Verb = 'RunAs' }; if ($env:FUZZY_AFTER_INSTALL) { $p.ArgumentList = '--after-install' }; Start-Process @p" >nul 2>&1
 if errorlevel 1 (
     echo Fuzzy Macro needs administrator access. Run this again and choose Yes at the prompt.
     pause
@@ -26,11 +29,8 @@ if errorlevel 1 (
 exit /b 0
 
 :elevated
-:: Let dependency updates finish before stopping the old process tree.
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -like '*install_dependencies.bat*' -and $_.CommandLine -match '--no-launch(?:\s|$)' } | ForEach-Object { Write-Host 'Waiting for dependency installation to finish...'; Wait-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }"
-
-:: Stop only a Fuzzy Macro already running from this virtual environment, with its macro, bot and manager processes (/T).
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match 'main\.py' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F }" >nul 2>&1
+:: Let dependency updates finish before stopping the old process tree from this virtual environment (/T).
+powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process; $waited = $false; $procs | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -match '(?:^|[\s\\\x22])install_dependencies\.bat\x22?\s+--no-launch\x22?\s*$' } | ForEach-Object { $waited = $true; Write-Host 'Waiting for dependency installation to finish...'; Wait-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }; if ($waited) { $procs = Get-CimInstance Win32_Process }; $procs | Where-Object { $_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '^\s*(?:\x22[^\x22]+\x22|\S+)\s+\x22?main\.py\x22?\s*$' } | ForEach-Object { $null = taskkill /PID $_.ProcessId /T /F 2>$null }"
 
 :: Force Python to use certifi for SSL (fixes Discord/aiohttp)
 if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%VENV_PATH%\Lib\site-packages\certifi\cacert.pem"

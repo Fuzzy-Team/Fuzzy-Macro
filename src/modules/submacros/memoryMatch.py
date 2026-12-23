@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import os
 import random
 from typing import Dict, List, Tuple, Set, Optional
@@ -34,7 +35,7 @@ class MemoryMatch:
         "default": (4, 4)
     }
     MAX_WAIT_TIME = 3.0
-    TILE_FLIP_DELAY = 0.2
+    TILE_LOOK_GAP = 0.3
     CLICK_DELAY = 0.3
     MOVE_DELAY = 0.2
     TURN_DELAY = 0.8
@@ -51,9 +52,10 @@ class MemoryMatch:
         # Buckets of seen tile hashes for the current memory match game.
         # Each entry is a tuple: (ImageHash, [indices_where_seen])
         self.seen_buckets = []
-        # Optional templates for identifying selected reward types.
-        self.reward_templates_by_type = self._load_reward_templates()
+        # Optional templates for identifying selected reward types (loaded lazily per mode).
+        self.reward_templates_by_type = {}
         self.reward_templates = {}
+        self._prepared_template_cache = OrderedDict()
         # Whether the last attempt count came from OCR or the DEFAULT_ATTEMPTS fallback.
         self.used_default_attempts = False
 
@@ -67,25 +69,35 @@ class MemoryMatch:
             return
         mouse.click()
 
-    def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
-        """Wait for a tile to flip over, compensating for lag."""
+    def _wait_for_tile_flip_with_image(self, x: int, y: int) -> Tuple[ImageHash, Optional[Image.Image]]:
+        """Wait for a tile to flip over and hold still, returning both its hash and accepted image."""
         start_time = time.time()
         tile_hash = self.blank_tile_hash
+        previous = None
         while not is_stopped() and time.time() - start_time < self.MAX_WAIT_TIME:
             paused_before = paused_seconds()
             if wait_while_paused():
                 break
-            tile_hash = self._screenshot_tile(x, y)
-            if not self._are_images_similar(tile_hash, self.blank_tile_hash):
-                time.sleep(self.TILE_FLIP_DELAY)
-                if is_stopped():
-                    break
-                tile_hash = self._screenshot_tile(x, y)
-                break
+            tile_image = self._capture_tile(x, y)
+            tile_hash = average_hash(tile_image)
+            if self._are_images_similar(tile_hash, self.blank_tile_hash):
+                previous = None
+                time.sleep(0.05)
+            elif previous is not None and self._are_images_similar(tile_hash, previous):
+                return tile_hash, tile_image
+            else:
+                previous = tile_hash
+                time.sleep(self.TILE_LOOK_GAP)
             # Time spent paused is not spent waiting for the flip, so it doesn't count against MAX_WAIT_TIME.
             start_time += paused_seconds() - paused_before
+        # A timeout can leave a blank or mid-flip image. Take a fresh look for reward classification.
+        return tile_hash, None
+
+    def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
+        """Wait for a tile to flip over and hold still. A face is trusted only when two looks TILE_LOOK_GAP apart agree, since one look can catch it mid-flip or mid-lag."""
+        tile_hash, _ = self._wait_for_tile_flip_with_image(x, y)
         return tile_hash
-    
+
     def _are_images_similar(self, img1: ImageHash, img2: ImageHash) -> bool:
         """Check if two image hashes are similar."""
         return img1 - img2 < 2
@@ -101,16 +113,18 @@ class MemoryMatch:
         screenshot = self._capture_tile(x, y)
         return average_hash(screenshot)
 
-    def _load_reward_templates(self) -> Dict[str, Dict[str, List[np.ndarray]]]:
+    def _load_reward_templates(self, mm_type: Optional[str] = None) -> Dict[str, Dict[str, List[np.ndarray]]]:
         """Load reward icon templates used to identify preferred rewards."""
         templates_by_type = {}
         if not os.path.isdir(REWARD_TEMPLATE_DIR):
             return templates_by_type
-        for mm_type in sorted(os.listdir(REWARD_TEMPLATE_DIR)):
-            type_dir = os.path.join(REWARD_TEMPLATE_DIR, mm_type)
+        for name in sorted(os.listdir(REWARD_TEMPLATE_DIR)):
+            if mm_type is not None and name != mm_type:
+                continue
+            type_dir = os.path.join(REWARD_TEMPLATE_DIR, name)
             if not os.path.isdir(type_dir):
                 continue
-            templates_by_type[mm_type] = {}
+            templates_by_type[name] = {}
             for filename in sorted(os.listdir(type_dir)):
                 reward, ext = os.path.splitext(filename)
                 if ext.lower() != ".webp":
@@ -123,8 +137,14 @@ class MemoryMatch:
                         print(f"[MM] Failed to load reward template '{reward}': {e}")
                     continue
                 if template is not None and template.size:
-                    templates_by_type[mm_type][reward] = [template]
+                    templates_by_type[name][reward] = [template]
         return templates_by_type
+
+    def _get_reward_templates(self, mm_type: str) -> Dict[str, List[np.ndarray]]:
+        if mm_type not in self.reward_templates_by_type:
+            loaded = self._load_reward_templates(mm_type)
+            self.reward_templates_by_type[mm_type] = loaded.get(mm_type, {})
+        return self.reward_templates_by_type[mm_type]
 
     def _normalize_mm_type(self, mm_type: str) -> str:
         """Normalize memory match type names to generated reward data buckets."""
@@ -162,32 +182,46 @@ class MemoryMatch:
             return best_reward
         return None
 
-    def _template_score(self, tile_bgr: np.ndarray, template: np.ndarray) -> float:
-        """Return the best template-match score for a template inside a tile."""
+    def _prepare_template_variants(self, template: np.ndarray) -> List[Tuple[int, int, np.ndarray]]:
+        key = (id(template), template.shape, template.dtype.str)
+        cached = self._prepared_template_cache.get(key)
+        if cached is not None and cached[0] is template:
+            self._prepared_template_cache.move_to_end(key)
+            return cached[1]
         if len(template.shape) == 2:
-            template_bgr = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
             template_gray = template
         elif template.shape[2] == 4:
             alpha = template[:, :, 3]
             coords = cv2.findNonZero(alpha)
+            cropped = template
             if coords is not None:
                 x, y, w, h = cv2.boundingRect(coords)
-                template = template[y:y + h, x:x + w]
-            template_bgr = cv2.cvtColor(template, cv2.COLOR_BGRA2BGR)
+                cropped = template[y:y + h, x:x + w]
+            template_bgr = cv2.cvtColor(cropped, cv2.COLOR_BGRA2BGR)
             template_gray = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY)
         else:
-            template_bgr = template
-            template_gray = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY)
-        tile_gray = cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
-
-        best = 0.0
-        max_h, max_w = tile_gray.shape[:2]
+            template_gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+        variants = []
         for target_h in (16, 20, 24, 28, 32):
             scale = target_h / template_gray.shape[0]
             target_w = int(template_gray.shape[1] * scale)
-            if target_w < 8 or target_h < 8 or target_w > max_w or target_h > max_h:
+            if target_w < 8 or target_h < 8:
                 continue
             resized = cv2.resize(template_gray, (target_w, target_h), interpolation=cv2.INTER_AREA)
+            variants.append((target_w, target_h, resized))
+        while len(self._prepared_template_cache) >= 256:
+            self._prepared_template_cache.popitem(last=False)
+        self._prepared_template_cache[key] = (template, variants)
+        return variants
+
+    def _template_score(self, tile_bgr: np.ndarray, template: np.ndarray) -> float:
+        """Return the best template-match score for a template inside a tile."""
+        tile_gray = cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
+        best = 0.0
+        max_h, max_w = tile_gray.shape[:2]
+        for target_w, target_h, resized in self._prepare_template_variants(template):
+            if target_w > max_w or target_h > max_h:
+                continue
             res = cv2.matchTemplate(tile_gray, resized, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, _ = cv2.minMaxLoc(res)
             if np.isfinite(max_val):
@@ -198,10 +232,8 @@ class MemoryMatch:
         """Get grid coordinates, size, and offsets based on memory match type."""
         mm_type_lower = mm_type.lower()
         
-        # Get grid size
         grid_size = self.GRID_SIZES.get(mm_type_lower, self.GRID_SIZES["default"])
         
-        # Get offsets
         offset_x, offset_y = self.GRID_OFFSETS.get(mm_type_lower, self.GRID_OFFSETS["default"])
         
         # Calculate grid coordinates
@@ -215,7 +247,6 @@ class MemoryMatch:
                 y = middle_y - 200 + 80 * j
                 grid_coords.append((x, y))
         
-        # Randomize the grid positions
         random.shuffle(grid_coords)
         
         return grid_coords, grid_size, (offset_x, offset_y)
@@ -254,9 +285,8 @@ class MemoryMatch:
         Returns True when the board finished (the result was seen or the board was
         confirmed closed), False when it was left open.
         """
-        # Get grid configuration
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
-        self.reward_templates = self.reward_templates_by_type.get(self._normalize_mm_type(mm_type), {})
+        self.reward_templates = self._get_reward_templates(self._normalize_mm_type(mm_type))
         # Reset seen buckets for this memory match game
         self.seen_buckets = []
         preferred_rewards = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
@@ -394,7 +424,7 @@ class MemoryMatch:
                 break
 
         finished = won or finished
-        if not is_stopped():
+        if not finished and not is_stopped():
             finished = self._wait_for_winnings_text() or finished
         # A win whose result text was missed still closes the board, and the caller
         # logged "Completed" for it before this returned a bool. Only a board that
@@ -519,12 +549,10 @@ class MemoryMatch:
                 return None, None
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
             
-            tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return None, None
+            tile_hash, tile_image = self._wait_for_tile_flip_with_image(x, y)
+            if is_stopped():
+                return None, None
+            if tile_image is None:
                 tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
@@ -605,12 +633,10 @@ class MemoryMatch:
                 return 0
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
 
-            tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return 0
+            tile_hash, tile_image = self._wait_for_tile_flip_with_image(x, y)
+            if is_stopped():
+                return 0
+            if tile_image is None:
                 tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
@@ -693,7 +719,6 @@ class MemoryMatch:
         if self.debug:
             print(f"[MM] Created new hash-bucket for index {index}")
 
-    # Reference-image support removed: operating in hash-only mode
 
     def _normalize_reward_name(self, reward: str) -> str:
         return str(reward).strip().lower().replace("_", " ")

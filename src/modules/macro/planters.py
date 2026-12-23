@@ -6,8 +6,9 @@ import threading
 from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import planterGrowthData
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.macro.game_data import planterFullGrowSeconds
+from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -51,8 +52,6 @@ class PlanterMixin:
             return False
         if is_stopped():
             return False
-        if afterCannon:
-            afterCannon()
         self.logger.webhook("", f"Travelling: {planter.title()} Planter ({field.title()}), {method.title()}", "light blue")
         if direct:
             self.walkDirectToField(field)
@@ -60,6 +59,9 @@ class PlanterMixin:
             return False
         if is_stopped():
             return False
+        #the search can't run during the walk: its screen reads slow the camera turns and the route drifts
+        if afterCannon:
+            afterCannon()
         #move from center of field to planter spot
         finalKey = None
         path = f"../paths/planters/{field}.py"
@@ -191,8 +193,8 @@ class PlanterMixin:
             # about this placement.
             blueTextBeforePlacement = self.blueTextScreen()
 
-            # Search the inventory while walking to the field, but only once the cannon is
-            # done: the reset and cannon walk can't share the screen with an open inventory.
+            # Search the inventory once the player has reached the field, during the walk to
+            # the planter spot; the reset, cannon and field walk can't share the screen with it.
             def startInventorySearch():
                 nonlocal findPlanterInventoryThread
                 findPlanterInventoryThread = threading.Thread(target=self.findPlanterInInventory, args=(name, stopInventorySearch))
@@ -246,7 +248,7 @@ class PlanterMixin:
                     time.sleep(cooldown_seconds)
                     continue
                 else:
-                    # Final attempt failed — give up immediately.
+                    # Final attempt failed: unless the planter is already placed here, give up.
                     if recoverAlreadyPlacedPlanterState():
                         self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
                         updateHourlyTime()
@@ -311,7 +313,6 @@ class PlanterMixin:
                 placedPlanter = recoverAlreadyPlacedPlanterState()
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
-                #use glitter
                 if glitter and not is_stopped():
                     self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
                 updateHourlyTime()
@@ -352,8 +353,6 @@ class PlanterMixin:
         def getPlanterLocation():
             screen = mssScreenshotNP(self.robloxWindow.mx,self.robloxWindow.my,self.robloxWindow.mw,self.robloxWindow.mh)
             screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-            # #screen = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            #screen = cv2.imread("b.png")
             point = findColorObjectRGB(screen, (134, 213, 112), kernel=kernel, variance=2, draw=False)
             if not point:
                 point = findColorObjectRGB(screen, (31, 231, 68), kernel=kernel, variance=2)
@@ -377,7 +376,7 @@ class PlanterMixin:
         
         x,y = location
 
-        #move towards saturator
+        #move towards the planter
         if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
             return
         try:
@@ -398,7 +397,7 @@ class PlanterMixin:
             while hmove or vmove:
                 if is_stopped():
                     return False
-                #check if reached saturator
+                #check if reached the planter
                 if (hmove == "a" and x >= winLeft) or (hmove == "d" and x <= winRight):
                     keyboard.keyUp(hmove, False)
                     hmove = ""
@@ -413,7 +412,6 @@ class PlanterMixin:
                     print("give up")
                     keyboard.releaseMovement()
                     break
-                #update planter location
                 location = getPlanterLocation()
                 if location:
                     x,y = location
@@ -426,7 +424,6 @@ class PlanterMixin:
                         if is_stopped():
                             return False
                         location = getPlanterLocation()
-                        #planter found
                         if location:
                             #move towards planter
                             if hmove:
@@ -471,6 +468,15 @@ class PlanterMixin:
 
         # normalize planter name for inventory lookup
         name = planter.lower().replace(" ", "").replace("-", "")
+        harvestCounted = False
+        harvestTried = False
+
+        def countHarvest():
+            # once per collect, even when the planter check goes back for another look
+            nonlocal harvestCounted
+            if not harvestCounted:
+                harvestCounted = True
+                statistics.record("planter_harvests", 1)
 
         for attempt in range(attempts):
             if is_stopped():
@@ -490,6 +496,9 @@ class PlanterMixin:
                     if is_stopped():
                         updateHourlyTime()
                         return False
+                    # an earlier look pressed harvest and couldn't confirm it
+                    if harvestTried:
+                        countHarvest()
                     self.logger.webhook("", f"{planter.title()} not found in field, but found in inventory. Marking as collected.", "orange", "screen")
                     return finishCollected()
                 self.logger.webhook("", f"Unable to find Planter: {planter.title()}", "red", "screen")
@@ -497,7 +506,6 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 self.reset()
-                # if this was the last attempt, update time and return False
                 if attempt == attempts - 1:
                     updateHourlyTime()
                     return False
@@ -509,10 +517,15 @@ class PlanterMixin:
                 return False
             self.keyboard.press("e")
             self.clickYes()
+            harvestTried = True
             if is_stopped():
                 updateHourlyTime()
                 return False
-            if not self.confirmPlanterHarvest(planter):
+            # paper planters have no known harvest message, so only the inventory can prove theirs
+            harvested = self.confirmPlanterHarvest(planter)
+            if harvested and name != "paper":
+                countHarvest()
+            if not harvested:
                 if is_stopped():
                     updateHourlyTime()
                     return False
@@ -531,6 +544,7 @@ class PlanterMixin:
                         updateHourlyTime()
                         return False
                     continue
+                countHarvest()
                 self.logger.webhook("", f"Found {planter.title()} in inventory after harvest", "bright green", "screen")
             self.logger.webhook("", f"Looting: {planter.title()} planter", "bright green", "screen", ping_category="ping_conversion_events")
             if collect_loot_enabled:
@@ -561,6 +575,7 @@ class PlanterMixin:
                 return False
             if self.planterCoords is not None:
                 # found the planter in inventory — success
+                countHarvest()
                 self.logger.webhook("", f"Found {planter.title()} in inventory after collect", "bright green", "screen", ping_category="ping_conversion_events")
                 return finishCollected()
 
@@ -612,12 +627,7 @@ class PlanterMixin:
             return
         
         if self.setdat["manual_planters_collect_full"]:
-            baseGrowthTime, bonusFields, fieldGrowthBonus = planterGrowthData[planter]
-            bonusTime = 0
-            if self.glitterUsedOnPlanter: bonusTime += 0.25
-            if field in bonusFields: bonusTime += fieldGrowthBonus
-            planterGrowthTime = (baseGrowthTime/(1+bonusTime))
-
+            planterGrowthTime = planterFullGrowSeconds(planter, field, self.glitterUsedOnPlanter)
         else:
             planterGrowthTime = self.setdat["manual_planters_collect_every"]*60*60 
         

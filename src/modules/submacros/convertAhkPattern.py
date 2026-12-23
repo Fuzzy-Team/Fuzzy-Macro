@@ -328,10 +328,8 @@ def ahkPatternToPython(ahk):
      
         return False
     
-    #set to lowercase
     ahk = ahk.lower()
     
-    #do replacements
     for k, v in generalReplace.items():
         ahk = ahk.replace(k,v)
 
@@ -342,9 +340,8 @@ def ahkPatternToPython(ahk):
     ahk = re.sub(r'\bdir(\d*)\b', r'direc\1', ahk)
 
     #convert into lines
-    #comments and identations
+    #strip indentation (comments were turned into # above and are kept)
     ahkCleaned = [x.split(";")[0].strip() for x in ahk.split("\n")]
-    #remove empty lines
     ahkCleaned = [x for x in ahkCleaned if x]
     #auto indent
     #remove single close brackets
@@ -483,7 +480,7 @@ def ahkPatternToPython(ahk):
                 openB = lineCopy.find("{")
                 closeB = lineCopy.find("}", openB + 1) if openB != -1 else -1
                 if openB == -1 or closeB == -1:
-                    identation = leading_spaces = len(e) - len(e.lstrip())
+                    identation = len(e) - len(e.lstrip())
                     out[i] = e.replace(line, "\n{}".format(identation*"\t").join(cmds))
                     break
                 add = lineCopy[openB:closeB+1]
@@ -493,9 +490,7 @@ def ahkPatternToPython(ahk):
                     continue
                 #remove whitespace between quotations
                 add = re.sub(r'"\s*([^"]*?)\s*"', r'"\1"', add)
-                #split into parameters
                 args = add.split(" ")
-                #get key
                 key = args[0]
                 #check if variable 
                 if (key[0] == '"' and key[-1] == '"') or (key[0] == '%' and key[-1] == '%'):
@@ -624,5 +619,4 @@ loop reps {
 	
 }
 '''
-#print(ahkPatternToPython(test))
 

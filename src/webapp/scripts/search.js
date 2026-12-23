@@ -12,15 +12,22 @@ const SEARCH_RESULT_LIMIT = 30;
 const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
 
 //where a row lives: its main tab, the sub-tab inside it, and the section heading above it
-function searchRowPath(row) {
+function searchRowPath(row, subTabCache) {
   const content = row.closest(".content");
   const mainTab = content && document.getElementById(content.id.replace("-placeholder", "-tab"));
   const panel = row.closest(".sub-tab-panel");
-  const subTab =
-    panel &&
-    Array.from(content.querySelectorAll('[class*="-tab-item"]')).find(
-      (item) => item.id === panel.id.replace(/-tab$/, "") || item.id === `setting-${panel.id}`
+  let subTab = null;
+  if (panel && content) {
+    let tabItems = subTabCache?.get(content);
+    if (!tabItems) {
+      tabItems = Array.from(content.querySelectorAll('[class*="-tab-item"]'));
+      subTabCache?.set(content, tabItems);
+    }
+    const panelBase = panel.id.replace(/-tab$/, "");
+    subTab = tabItems.find(
+      (item) => item.id === panelBase || item.id === `setting-${panel.id}`
     );
+  }
   const section = row.closest(".standard-container")?.querySelector("h2");
   return {
     content,
@@ -42,6 +49,8 @@ function searchRowHidden(row, panel, content) {
 function searchSettings(query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const joinedWords = words.join(" ");
+  const subTabCache = new Map();
   const results = [];
   for (const label of document.querySelectorAll(".content label:not(.checkbox-container)")) {
     const title = label.textContent.trim();
@@ -61,14 +70,14 @@ function searchSettings(query) {
     if (!row.matches?.(SEARCH_CONTROLS) && !row.querySelector(SEARCH_CONTROLS)) continue;
     if (hasDescription && row.querySelectorAll("label + p").length !== 1) continue;
     const description = hasDescription ? next.textContent.trim() : "";
-    const path = searchRowPath(row);
+    const path = searchRowPath(row, subTabCache);
     const lowerTitle = title.toLowerCase();
     const lowerPlace = path.names.join(" ").toLowerCase();
     const haystack = `${lowerTitle} ${lowerPlace} ${description.toLowerCase()}`;
     if (!words.every((word) => haystack.includes(word))) continue;
     if (searchRowHidden(row, path.panel, path.content)) continue;
     // title matches first, then matches that need the section or tab name, then description matches
-    const rank = lowerTitle.includes(words.join(" ")) ? 0 : words.every((w) => lowerTitle.includes(w)) ? 1 : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w)) ? 2 : 3;
+    const rank = lowerTitle.includes(joinedWords) ? 0 : words.every((w) => lowerTitle.includes(w)) ? 1 : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w)) ? 2 : 3;
     results.push({ row, title, path, rank, order: results.length });
   }
   return results.sort((a, b) => a.rank - b.rank || a.order - b.order).slice(0, SEARCH_RESULT_LIMIT);
@@ -100,6 +109,11 @@ function showSearchResult({ row, path }) {
   let results = [];
   let active = -1;
 
+  //Command on macOS, Control everywhere else (the Windows key is Meta there and shouldn't count)
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  input.placeholder = `Search settings… ${isMac ? "⌘K" : "Ctrl+K"}`;
+  input.setAttribute("aria-keyshortcuts", isMac ? "Meta+K" : "Control+K");
+
   const setActive = (index) => {
     active = index;
     Array.from(list.children).forEach((item, i) => item.classList.toggle("active", i === index));
@@ -126,13 +140,16 @@ function showSearchResult({ row, path }) {
 
   const render = () => {
     results = searchSettings(input.value);
-    list.replaceChildren();
-    if (!input.value.trim()) return close();
+    if (!input.value.trim()) {
+      list.replaceChildren();
+      return close();
+    }
+    const fragment = document.createDocumentFragment();
     if (!results.length) {
       const none = document.createElement("li");
       none.className = "settings-search-empty";
       none.textContent = "No settings found";
-      list.append(none);
+      fragment.appendChild(none);
     }
     results.forEach((result, i) => {
       const item = document.createElement("li");
@@ -150,8 +167,9 @@ function showSearchResult({ row, path }) {
         event.preventDefault();
         choose(i);
       });
-      list.append(item);
+      fragment.appendChild(item);
     });
+    list.replaceChildren(fragment);
     // the list floats over the page, so it can't be clipped by the sidebar
     const box = input.getBoundingClientRect();
     const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
@@ -184,11 +202,12 @@ function showSearchResult({ row, path }) {
     }
   });
 
-  // Cmd+K / Ctrl+K from anywhere, except while a keybind is being recorded
+  // Cmd+K on macOS, Ctrl+K elsewhere, from anywhere except while a keybind is being recorded
   document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "k" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
     if (typeof keybindRecording !== "undefined" && keybindRecording) return;
     event.preventDefault();
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => getComputedStyle(el).display !== "none")) return;
     input.focus();
     input.select();
     render();

@@ -5,8 +5,59 @@ import time
 import urllib.request
 
 from modules.misc import settingsManager
+from modules.submacros import patternSync
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+
+# Main-account buff states the host can send to Fuzzy alts as `?buff <state> on|off`, and the hotbar
+# "Use When" value that waits for each one.
+ALT_BUFF_STATE_USE_WHEN = {"main_gummyball": "gummyball", "main_boost": "boost"}
+# The host repeats an active state this often. An alt drops a state it has not heard about for the TTL,
+# so a paused, crashed or stopped host never leaves a state stuck on.
+ALT_BUFF_STATE_HEARTBEAT = 30
+ALT_BUFF_STATE_TTL = 90
+ALT_BUFF_STATES_FILE = "alt_buff_states.txt"
+
+
+def _fresh(at, now):
+    return isinstance(at, (int, float)) and 0 <= now - at <= ALT_BUFF_STATE_TTL
+
+
+def _load_alt_buff_states():
+    """The saved {profile: {state: last time the host said it was on}}. The bot and the macro share it by profile name."""
+    try:
+        seen = settingsManager.loadUserLiteral(ALT_BUFF_STATES_FILE)
+    except Exception:
+        return {}
+    return seen if isinstance(seen, dict) else {}
+
+
+def record_alt_buff_state(state, active):
+    """Alt side: remember, for the current profile, when the host last said `state` was active."""
+    if state not in ALT_BUFF_STATE_USE_WHEN.values():
+        return
+    settingsManager.loadCurrentProfile()
+    profile = settingsManager.getCurrentProfile()
+    now = time.time()
+    seen = _load_alt_buff_states()
+    # Drop every stale entry, so profiles that were deleted or renamed don't pile up
+    seen = {name: {s: at for s, at in states.items() if _fresh(at, now)} for name, states in seen.items() if isinstance(states, dict)}
+    mine = seen.setdefault(profile, {})
+    if active:
+        mine[state] = now
+    else:
+        mine.pop(state, None)
+    settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, {name: states for name, states in seen.items() if states})
+
+
+def active_alt_buff_states():
+    """Alt side: the host buff states the current profile heard about within the TTL. Another profile's states are never included."""
+    settingsManager.loadCurrentProfile()
+    states = _load_alt_buff_states().get(settingsManager.getCurrentProfile())
+    if not isinstance(states, dict):
+        return set()
+    now = time.time()
+    return {state for state, at in states.items() if _fresh(at, now)}
 
 ALT_NUMBERS = (1, 2, 3)
 # The fixed hold a command block leaves between ?set and ?start, and the part of a restart after a cancelled
@@ -56,7 +107,7 @@ def enabled_alt_webhooks(settings):
 
 
 class TadAltSync:
-    """Synchronize Discord-remote-controlled TAD alt macros with field boosts."""
+    """Synchronize Discord-remote-controlled alt macros with field boosts."""
 
     def __init__(self, settings, logger=None, use_glitter=None):
         self.settings = settings
@@ -65,6 +116,8 @@ class TadAltSync:
         self._generation = 0
         self.current_field = None  # boosted field the alts were last sent to; None once they are back on the default field
         self._lock = threading.Lock()
+        self._buff_lock = threading.Lock()
+        self._buff_states = {}  # state -> (last sent value, time it was sent)
         self._stop_init_pending = False
         self._manual_sends = set()
         self._manual_stopped = {}  # url -> alt number of a normal-mode manual send that has sent ?stop
@@ -170,6 +223,55 @@ class TadAltSync:
                 failures.append(number)
         return failures
 
+    def _buff_state_webhooks(self):
+        """Where buff states go: the alt sync webhooks, and the field alt webhook when this is the main."""
+        webhooks = self._enabled_webhooks()
+        url = str(self.settings.get("field_alt_webhook", "") or "").strip()
+        if self.settings.get("account_role") == "main" and url and url not in [u for _, u in webhooks]:
+            webhooks.append(("field alts", url))
+        return webhooks
+
+    def buff_states_enabled(self):
+        return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._buff_state_webhooks())
+
+    def sync_buff_states(self, states):
+        """Tell the alts which buffs are active on the host. `states` holds only states that were actually read.
+
+        Sends a state when it changes and repeats an active one every ALT_BUFF_STATE_HEARTBEAT seconds. Only Fuzzy
+        alts (Alt Mode, or field alts of a main) understand `?buff`, so this is off unless the user turns it on.
+        """
+        if not self.buff_states_enabled():
+            return
+        now = time.monotonic()
+        webhooks = self._buff_state_webhooks()
+        if not self._buff_lock.acquire(blocking=False):
+            return  # an earlier send is still waiting on a webhook
+        try:
+            for state, active in states.items():
+                if state not in ALT_BUFF_STATE_USE_WHEN.values():
+                    continue
+                active = bool(active)
+                last = self._buff_states.get(state)
+                if last is None and not active:
+                    continue  # never announced as on, so the alts already treat it as off
+                if last is not None and last[0] == active and not (active and now - last[1] >= ALT_BUFF_STATE_HEARTBEAT):
+                    continue
+                # A missed "on" is repeated by the heartbeat and a missed "off" ends at the alt's TTL.
+                self._send_all(webhooks, f"?buff {state} {'on' if active else 'off'}")
+                self._buff_states[state] = (active, now)
+        finally:
+            self._buff_lock.release()
+
+    def clear_buff_states(self):
+        """Tell the alts every host buff state is off, e.g. when the host stops."""
+        if not self.buff_states_enabled():
+            return
+        webhooks = self._buff_state_webhooks()
+        with self._buff_lock:
+            for state in ALT_BUFF_STATE_USE_WHEN.values():
+                self._send_all(webhooks, f"?buff {state} off")
+            self._buff_states.clear()
+
     def _log(self, title, description, color):
         if self.logger is not None:
             self.logger.webhook(title, description, color, route_category="boosts")
@@ -215,14 +317,14 @@ class TadAltSync:
     def _restart_after_abort(self, webhooks, restart_delay, stopped_at):
         """Start alts that a cancelled manual send left stopped. The normal block sends ?start at
         tad_alt_restart_delay + START_HOLD_SECONDS after ?stop, and the alt ignores ?start until its own stop
-        cleanup has set run.value = 3 (discordBot.py:850-856), so wait out the rest of that same span. The cancel
+        cleanup has set run.value = 3 (discordBot.py's action == "start" handler), so wait out the rest of that same span. The cancel
         already won, so a newer generation must not cut this wait short."""
         remaining = restart_delay + START_HOLD_SECONDS - (time.monotonic() - stopped_at)
         if remaining > 0:
             time.sleep(remaining)
         failures = self._send_all(webhooks, "?start")
         if failures:
-            self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
     def restart_after_cancel(self, webhooks, restart_delay=None):
         """Start alts a cancelled Stop restart left stopped, without sending them to a field.
@@ -274,7 +376,7 @@ class TadAltSync:
                         time.sleep(remaining)
                 failures = self._send_all(targets, "?start")
             if failures:
-                self._log("TAD Alt Sync", f"Could not restart TAD alt(s): {', '.join(map(str, failures))}", "red")
+                self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
         threading.Thread(target=start, name="tad-alt-sync-recover", daemon=True).start()
 
@@ -294,7 +396,10 @@ class TadAltSync:
                 webhooks = self._unheld(webhooks, held_since)
                 if not webhooks:
                     return None
-            mode = str(self.settings.get("macro_mode", "normal") or "normal").strip().lower()
+            if manual_alt is None:
+                # these alts start their patterns together; a manual send has nobody to wait for
+                patternSync.arm(self.settings, field, len(webhooks))
+            mode =str(self.settings.get("macro_mode", "normal") or "normal").strip().lower()
             restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
             stopped_at = None
             restart_stopped = False
@@ -365,6 +470,8 @@ class TadAltSync:
             generation = self._generation
         webhooks = self._enabled_webhooks()
         if not webhooks:
+            # Only field alts to tell: nothing to start, but their buff states still end with the host
+            threading.Thread(target=self.clear_buff_states, name="tad-alt-sync-clear-buffs", daemon=True).start()
             with self._lock:
                 if generation == self._generation:
                     self._stop_init_pending = False
@@ -389,17 +496,18 @@ class TadAltSync:
 
     def _initialize_alts(self, webhooks, default_field, generation):
         try:
+            self.clear_buff_states()
             failures = self._change_field(
                 webhooks, default_field, apply_default_settings=True, generation=generation
             )
             if failures is None:
                 return
             if failures:
-                self._log("TAD Alt Sync", f"Could not initialize TAD alt(s): {', '.join(map(str, failures))}", "red")
+                self._log("Alt Sync", f"Could not initialize alt(s): {', '.join(map(str, failures))}", "red")
             else:
-                self._log("TAD Alt Sync", f"TAD alt(s) started in {default_field.title()}", "bright green")
+                self._log("Alt Sync", f"Alt(s) started in {default_field.title()}", "bright green")
         except Exception:
-            self._log("TAD Alt Sync", "Could not initialize TAD alt(s)", "red")
+            self._log("Alt Sync", "Could not initialize alt(s)", "red")
         finally:
             with self._lock:
                 if generation == self._generation:
@@ -414,7 +522,7 @@ class TadAltSync:
             return f"Unknown field: {field or 'none'}"
         webhooks = [entry for entry in self._enabled_webhooks() if entry[0] == number]
         if not webhooks:
-            return f"Alt {number} is off, has no webhook, or TAD Alt Sync is off."
+            return f"Alt {number} is off, has no webhook, or Alt Sync is off."
         held_at = time.time()
         manual_token = None
         with self._lock:
@@ -426,7 +534,7 @@ class TadAltSync:
             if manual_token is not None:
                 with self._lock:
                     self._manual_sends.discard(manual_token)
-            return f"Could not save the TAD alt {number} hold, so nothing was sent."
+            return f"Could not save the alt {number} hold, so nothing was sent."
         try:
             threading.Thread(target=self._send_to_field, args=(webhooks, field, held_at, generation, manual_token), name="tad-alt-sync-send", daemon=True).start()
         except RuntimeError:
@@ -452,9 +560,9 @@ class TadAltSync:
             self._write_status({number: {"manual_at": 0}}, expected={number: manual_held_at})
             return
         if failures:
-            self._log("TAD Alt Sync", f"Could not send TAD alt {number} to {field.title()}", "red")
+            self._log("Alt Sync", f"Could not send alt {number} to {field.title()}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt {number} sent to {field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt {number} sent to {field.title()}", "bright green")
 
     def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0):
         webhooks = self._enabled_webhooks()
@@ -472,9 +580,9 @@ class TadAltSync:
         if failures is None:
             return False
         if failures:
-            self._log("TAD Alt Sync", f"Could not update TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not update alt(s): {', '.join(map(str, failures))}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt(s) moved to {field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt(s) moved to {field.title()}", "bright green")
 
         duration = max(0, float(self.settings.get("tad_alt_boost_duration", 900) or 0))
         if extend_with_glitter is None:
@@ -506,12 +614,12 @@ class TadAltSync:
                     self.use_glitter(glitter_slot)
                     glitter_used = True
                     self._log(
-                        "TAD Alt Sync",
+                        "Alt Sync",
                         f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
                         "bright green",
                     )
                 except Exception:
-                    self._log("TAD Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
+                    self._log("Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
             if not self._wait_for_command_delay(duration + lead if glitter_used else lead, generation):
                 return
         elif not self._wait_for_command_delay(duration + max(0, extension_duration), generation):
@@ -532,9 +640,9 @@ class TadAltSync:
         if failures is None:
             return
         if failures:
-            self._log("TAD Alt Sync", f"Could not restore TAD alt(s): {', '.join(map(str, failures))}", "red")
+            self._log("Alt Sync", f"Could not restore alt(s): {', '.join(map(str, failures))}", "red")
         else:
-            self._log("TAD Alt Sync", f"TAD alt(s) returned to {default_field.title()}", "bright green")
+            self._log("Alt Sync", f"Alt(s) returned to {default_field.title()}", "bright green")
 
 
 # Account roles. The main posts these messages to the field alt webhook, and each

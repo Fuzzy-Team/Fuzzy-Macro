@@ -1,25 +1,28 @@
 from modules.misc.imageManipulation import average_hash
 import math
-import pyautogui as pag
 import re
+from difflib import SequenceMatcher
 import sys
 import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.gather_session import gather_entries
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
-from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.macro.game_data import (
     blenderItems,
     fieldBoosterData,
     fieldTripFields,
     mergedCollectData,
     startLocationDimensions,
+    stickerNames,
     windShrineDonationItems,
 )
-from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen
+from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen, locateTransparentImagesOnScreen
 from modules.screen.screenshot import mssScreenshot
 
 
@@ -31,7 +34,39 @@ fieldBoosterCandidateFields = {
 }
 
 
+#fields fireflies land in at night, leaving Moon Charms for whoever touches them
+FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
+
+
+def keptStickerIn(text, keptLetters):
+    """The kept sticker a question names, or empty. Every known name is compared and only the one explaining the most
+    of the text counts, so keeping Scooper doesn't keep Super-Scooper. A long name matches through a one-letter OCR slip.
+    text and keptLetters are lowercase letters only."""
+    best, bestNames = (0, 0), []
+    for name in (name for group in stickerNames.values() for name in group):
+        letters = re.sub(r"[^a-z]", "", name.lower())
+        matcher = SequenceMatcher(None, autojunk=False)
+        matcher.set_seq2(letters)
+        for i in range(max(1, len(text)-len(letters)+1)):
+            matcher.set_seq1(text[i:i+len(letters)])
+            if matcher.quick_ratio() < 0.9 or matcher.ratio() < 0.9:
+                continue
+            score = (sum(block.size for block in matcher.get_matching_blocks()), matcher.ratio())
+            if score > best:
+                best, bestNames = score, [(name, letters)]
+            elif score == best and (name, letters) not in bestNames:
+                bestNames.append((name, letters))
+    return next((name for name, letters in bestNames if letters in keptLetters), "")
+
+
 class CollectiblesMixin:
+    def fireflyField(self, field):
+        """With Fireflies on and night detected, the first firefly field in the gather list to gather in
+        instead of `field`. None when `field` already is one, or the list has none."""
+        if not (self.setdat.get("fireflies", False) and self.night) or field in FIREFLY_FIELDS:
+            return None
+        return next((name for name, _ in gather_entries(self.setdat, self.fieldSettings) if name in FIREFLY_FIELDS), None)
+
     def collectWindShrine(self, reached):
         displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
@@ -301,6 +336,8 @@ class CollectiblesMixin:
             try:
                 self.reset(convert=False)
                 self.collect("ant_pass_dispenser")
+            except InterruptRequested:
+                raise
             except Exception:
                 self.logger.webhook("", "Failed to collect ant pass","red", "screen", ping_category="ping_critical_errors")
             else:
@@ -319,6 +356,9 @@ class CollectiblesMixin:
             self.placeSprinkler()
             if is_stopped():
                 return False
+            # Clicks and holds land where the cursor is. Put it back in the game first: on the
+            # virtual display it can be on the real screen, and a held click there never reaches Roblox.
+            self.moveMouseToDefault()
             mouse.click()
             time.sleep(1)
             self.keyboard.walk("s",1.5)
@@ -371,7 +411,9 @@ class CollectiblesMixin:
                         self.reset(convert=False)
                         return False
                     if wasPaused:
-                        # a pause was waited out: hold left click again once the checks above pass
+                        # a pause was waited out: hold left click again once the checks above pass.
+                        # The cursor may have been moved while paused, so put it back in the game first.
+                        self.moveMouseToDefault()
                         mouse.mouseDown()
                     time.sleep(0.25)
             finally:
@@ -381,6 +423,9 @@ class CollectiblesMixin:
         return False
 
     def hasStickerStackRespawned(self):
+        # An unreadable or unanswered dialog retries in 15 minutes without overwriting the saved buff duration.
+        if time.time() < getattr(self, "stickerStackRetryAt", 0):
+            return False
         with open(settingsManager.ensureUserFile("sticker_stack.txt"), "r") as f:
             stickerStackCD = int(f.read())
         return self.hasRespawned("sticker_stack", stickerStackCD)
@@ -391,7 +436,7 @@ class CollectiblesMixin:
         for _ in range(2):
             if is_stopped():
                 return
-            self.logger.webhook("",f"Travelling: Sticker Printer","light blue")
+            self.logger.webhook("","Travelling: Sticker Printer","light blue")
             if not self.travelViaCannon("Sticker Printer"):
                 return
             if is_stopped():
@@ -407,7 +452,7 @@ class CollectiblesMixin:
                 reached = self.isBesideE(["inspect", "stick", "print"])
                 if reached: break
             if reached: break
-            self.logger.webhook("", f"Failed to reach sticker printer", "orange", "screen")
+            self.logger.webhook("", "Failed to reach sticker printer", "orange", "screen")
             self.reset(convert=False)
         else: return
 
@@ -431,7 +476,7 @@ class CollectiblesMixin:
         time.sleep(1)
         confirmImg = self.adjustImage("./images/menu", "confirm")
         if not locateImageOnScreen(confirmImg, self.robloxWindow.mx+(self.robloxWindow.mw//2+150), self.robloxWindow.my+(4*self.robloxWindow.mh//10+160), 120, 60, 0.7):
-            self.logger.webhook(f"", "Sticker printer on cooldown", "orange", "screen")
+            self.logger.webhook("", "Sticker printer on cooldown", "orange", "screen")
             self.keyboard.press("e")
             self.saveTiming("sticker_printer")
             return
@@ -444,7 +489,6 @@ class CollectiblesMixin:
         time.sleep(0.1)
         mouse.click()
         time.sleep(0.2)
-        #click yes
         if is_stopped():
             return
         if not self.clickYes(detect=True):
@@ -454,16 +498,15 @@ class CollectiblesMixin:
             self.logger.webhook("", f"No {egg} eggs left, Sticker Printer has been disabled", "red", "screen", ping_category="ping_critical_errors")
             self.updateGUI.value = 1
             self.setdat["sticker_printer"] = False
-            settingsManager.saveProfileSetting(f"sticker_printer", False)
+            settingsManager.saveProfileSetting("sticker_printer", False)
             self.keyboard.press("e")
             return
         #wait for sticker to generate
         time.sleep(7)
         if is_stopped():
             return
-        self.logger.webhook(f"", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
+        self.logger.webhook("", "Claimed sticker", "bright green", "sticker", ping_category="ping_sticker_events")
         self.saveTiming("sticker_printer")
-        #close the inventory
         time.sleep(1)
         self.toggleInventory("close")
 
@@ -520,8 +563,7 @@ class CollectiblesMixin:
                     if cd:
                         cooldownFormat = timedelta(seconds=cd)
                         self.logger.webhook("", f"Honey Storm is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
-                        self.saveTiming(objective)
-                        self.collectCooldowns[objective] = cd
+                        self.saveTiming(objective, remaining=cd)
                         return
                 # Execute honey storm actions
                 if is_stopped():
@@ -549,7 +591,7 @@ class CollectiblesMixin:
                 # The storm drops Honey Tokens, which the default token lists ignore. Allow them for this
                 # gather only, on top of the user's Clover token lists.
                 honeyTokens = ["Honey Token", "Duped Honey Token"]
-                ranking = settingsManager.loadFuzzyAITokenRanking("clover")
+                ranking = settingsManager.loadFuzzyAITokenRanking("clover", self.setdat.get("ai_token_hive_color"))
                 ignored = [t for t in ranking["ignored_tokens"].split(",") if t.strip() not in honeyTokens]
                 self.gather("clover", {
                     "shape": "fuzzy_ai_gather",
@@ -564,10 +606,10 @@ class CollectiblesMixin:
                     "mins": 1,
                     "fuzzy_ai_preferred_tokens": ",".join(honeyTokens + [ranking["preferred_tokens"]]),
                     "fuzzy_ai_ignored_tokens": ",".join(ignored),
+                    "fuzzy_ai_allow_tokens": honeyTokens,
                 })
                 return
-            # Some collects (memory_match variants, sticker_stack) don't have
-            # a path file — allow missing files and continue to per-objective handling.
+            # Tolerate a missing path file and continue to per-objective handling.
             self.runPath(f"collect/{objective}", fileMustExist=False)
             if is_stopped():
                 updateHourlyTime()
@@ -591,7 +633,7 @@ class CollectiblesMixin:
         
         if not reached: 
             updateHourlyTime()
-            return #player failed to reach objective
+            return
         if objective == "robo_pass_dispenser":
             reachedText = str(reached).lower()
             if (
@@ -622,17 +664,17 @@ class CollectiblesMixin:
                 if cd:
                     cooldownFormat = timedelta(seconds=cd)
                     self.logger.webhook("", f"{displayName} is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
-                    self.saveTiming(objective)
-                    self.collectCooldowns[objective] = cd
+                    self.saveTiming(objective, remaining=cd)
                     updateHourlyTime()
                     return
         #player has reached, get cooldown info
         #check if on cooldown
         cooldownSeconds = objectiveData[2]
-        returnVal = None #a return value
+        remaining = None
+        returnVal = None
         if "(" in reached and ":" in reached:
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
-            if cd: cooldownSeconds = cd
+            if cd: cooldownSeconds = remaining = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)
             self.logger.webhook("", f"{displayName} is on cooldown ({cooldownFormat} remaining)", "orange", "screen")
         else: #not on cooldown
@@ -649,7 +691,6 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
-            #memory match
             if "memory_match" in objective:
                 if objective == "memory_match":
                     mmType = "normal"
@@ -680,11 +721,15 @@ class CollectiblesMixin:
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
+                    self.fieldBoost = (boostedField, time.time())
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())
+                        if str(self.setdat.get("field_alt_webhook", "") or "").strip():
+                            patternSync.arm(self.setdat, boostedField, int(self.setdat.get("pattern_sync_field_alts", 3) or 0))
                         broadcast_to_field_alts(self.setdat, f"{GO_TO}{boostedField}{GO_TO_END}")
                     else:
+                        self.mainBoost = None #the field alts are sent back, so no boost is being followed
                         broadcast_to_field_alts(self.setdat, REVERT_DISLIKED)
                     extendFieldBooster = self.setdat.get("field_booster_glitter_extend_enabled", False)
                     #on a thread because moving the alts waits over 10s, which would waste the start of the
@@ -702,6 +747,7 @@ class CollectiblesMixin:
                     if extendFieldBooster:
                         self.scheduleFieldBoosterGlitterExtension()
                 else:
+                    self.mainBoost = None
                     broadcast_to_field_alts(self.setdat, REVERT_UNSEEN)
                     self.tadAltSync.initialize_alts()
                 if is_stopped():
@@ -717,11 +763,9 @@ class CollectiblesMixin:
                     updateHourlyTime()
                     return
             elif objective == "wind_shrine":
-                detectedCooldown = self.collectWindShrine(reached)
-                if detectedCooldown is None:
+                if self.collectWindShrine(reached) is None:
                     updateHourlyTime()
                     return
-                cooldownSeconds = detectedCooldown
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
@@ -729,8 +773,7 @@ class CollectiblesMixin:
         if is_stopped():
             updateHourlyTime()
             return
-        self.saveTiming(objective)
-        self.collectCooldowns[objective] = cooldownSeconds
+        self.saveTiming(objective, remaining=remaining)
         updateHourlyTime()
         return returnVal
 
@@ -822,7 +865,7 @@ class CollectiblesMixin:
             # item already names the next slot; only advance when that saved
             # slot cannot be crafted (a fresh reset stores slot 1 here).
             if not canCraftSlot(itemNo):
-                itemNo = getNextItem() #get the first item
+                itemNo = getNextItem() #advance to the next craftable slot
             if not itemNo and blenderData["collectTime"] <= 0: #no items available and no craft to collect
                 blenderData["item"] = itemNo
                 blenderData["collectTime"] = -1
@@ -911,7 +954,6 @@ class CollectiblesMixin:
 
         def cancelCraft():
             self.logger.webhook("", "Unable to detect remaining crafting time, ending craft", "orange", "screen")
-            #mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-120), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+120)
             clickOnBlenderElement(*res[1])
 
         if res:
@@ -999,9 +1041,8 @@ class CollectiblesMixin:
                     mouse.click()
                     sleep(0.03)
                 quantity2Img = quantityScreenshot()
-                if quantity2Img == quantity1Img: #check if screenshots are similar
+                if quantity2Img == quantity1Img:
                     break
-                #update the quantity
                 quantity1Img = quantity2Img
             quantity = ''.join([x[1][0] for x in ocr.ocrRead(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 23*2))])
             quantity = ''.join([x for x in quantity if x.isdigit()])
@@ -1041,10 +1082,47 @@ class CollectiblesMixin:
             updateHourlyTime()
             return
         self.logger.webhook("", f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}", "bright green", "screen", ping_category="ping_conversion_events")
-        #store the data
         saveBlenderData()
         self.closeBlenderGUI()
         return True
+
+    def stickerOnKeepList(self, isHiveSkin=False):
+        """After a sticker is clicked, read its "Add X Sticker?" question once the dialog's No button shows.
+        Returns the kept name it names, or "unreadable question" when the dialog or its text isn't read, so anything
+        unclear is answered No. Empty means it may be stacked. An empty keep list skips the check."""
+        kept = self.setdat.get("sticker_stack_keep") or []
+        if isinstance(kept, str):
+            kept = kept.split(",")
+        keptLetters = {re.sub(r"[^a-z]", "", name.lower()) for name in kept} - {""}
+        if not keptLetters:
+            return ""
+        w = self.robloxWindow
+        text = ""
+        for _ in range(3):
+            time.sleep(0.5)
+            if is_stopped():
+                return ""
+            if not self.stickerNoButton():
+                continue
+            screen = mssScreenshot(w.mx+w.mw//2-290, w.my+w.mh//2-180, 580, 360)
+            text = re.sub(r"[^a-z]", "", ''.join([x[1][0] for x in ocr.ocrRead(screen)]).lower())
+            if "sticker" in text or (isHiveSkin and "skin" in text):
+                break
+        else:
+            return "unreadable question"
+        return keptStickerIn(text, keptLetters)
+
+    def stickerNoButton(self):
+        """Window position of the sticker question's No button, or None when it isn't showing."""
+        w = self.robloxWindow
+        bx = int(w.mx+w.mw//2-300)
+        by = int(w.my+w.mh*0.35)
+        bh = max(1, int(w.mh*0.45))
+        res = locateImageOnScreen(self.adjustImage("./images/menu", "no"), bx, by, 650, bh, 0.8)
+        if not res:
+            return None
+        x, y = [j//w.multi for j in res[1]]
+        return bx+x, by+y
 
     def claimStickerStack(self):
         time.sleep(1)
@@ -1068,7 +1146,9 @@ class CollectiblesMixin:
                     times.append(15*60 + 10*int(stickerDigits))
                 ocrRes.pop(0)
             if ocrRes and ":" in ocrRes[0]: #direct
-                times.append(self.cdTextToSecs(ocrRes[0], True, 0))
+                shownTime = self.cdTextToSecs(ocrRes[0], True, 0)
+                if shownTime: #0 means it could not be read
+                    times.append(shownTime)
             if times:
                 finalTime = max(times)
             else:
@@ -1079,25 +1159,67 @@ class CollectiblesMixin:
         #use sticker
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
-            hiveSticker = self.adjustImage("images/sticker_stack", "hivesticker")
-            stickerLoc = locateTransparentImageOnScreen(regularSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if self.setdat["hive_skin"] and stickerLoc is None: #cant find regular sticker, use hive skin
-                stickerLoc = locateTransparentImageOnScreen(hiveSticker, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
-            if stickerLoc: #found a available sticker
-                xr, yr = [j//self.robloxWindow.multi for j in stickerLoc[1]]
+            batches = [(regularSticker, False)]
+            keptNames = self.setdat.get("sticker_stack_keep") or []
+            if isinstance(keptNames, str):
+                keptNames = keptNames.split(",")
+            keptNames = {name.strip().lower() for name in keptNames}
+            #only look for hive skins when at least one of them may be stacked
+            if any(name.lower() not in keptNames for name in stickerNames["Hive Skins"]):
+                batches.append((self.adjustImage("images/sticker_stack", "hivesticker"), True))
+            keptReason = ""
+            tried = []
+            truncated = False
+            for template, isHiveSkin in batches:
+                stickers = locateTransparentImagesOnScreen(template, self.robloxWindow.mx+(x), self.robloxWindow.my+(y), 550, 220, 0.7)
+                if len(stickers) > 24:
+                    truncated = True
+                for _, stickerLoc in stickers[:24]: #best match first; a sticker on the keep list is answered No and the next one is tried
+                    xr, yr = [j//self.robloxWindow.multi for j in stickerLoc]
+                    if any(abs(xr - tx) < 15 and abs(yr - ty) < 15 for tx, ty in tried):
+                        continue
+                    tried.append((xr, yr))
 
+                    if is_stopped():
+                        return False
+                    mouse.moveTo(self.robloxWindow.mx+(x+xr), self.robloxWindow.my+(y+yr))
+                    time.sleep(0.1)
+                    mouse.moveBy(3,-3)
+                    time.sleep(0.2)
+                    mouse.click()
+                    kept = self.stickerOnKeepList(isHiveSkin=isHiveSkin)
+                    if is_stopped():
+                        return False
+                    if not kept:
+                        stickerUsed = True
+                        break
+                    answered = self.clickNo()
+                    if is_stopped():
+                        return False
+                    if answered:
+                        self.logger.webhook("", f"Sticker Stack: answered No ({kept})", "orange", "screen")
+                    else:
+                        self.logger.webhook("", f"Sticker Stack: could not click No ({kept})", "orange", "screen")
+                    time.sleep(0.5)
+                    if kept == "unreadable question" or not answered:
+                        if is_stopped():
+                            return False
+                        #leave Sticker Stack on and try again in 15 minutes rather than guess which sticker this is
+                        self.keyboard.press("e")
+                        self.stickerStackRetryAt = time.time() + 15*60
+                        return False
+                    keptReason = kept
+                if stickerUsed:
+                    break
+            if not stickerUsed and not "/" in self.setdat["sticker_stack_item"]:
                 if is_stopped():
                     return False
-                mouse.moveTo(self.robloxWindow.mx+(x+xr), self.robloxWindow.my+(y+yr))
-                time.sleep(0.1)
-                mouse.moveBy(3,-3)
-                time.sleep(0.2)
-                mouse.click()
-                stickerUsed = True
-            elif not "/" in self.setdat["sticker_stack_item"]:
-                if is_stopped():
+                if truncated:
+                    self.logger.webhook("", "Sticker Stack: too many kept stickers matched to find a stackable one, retrying in 15 minutes", "orange", "screen")
+                    self.keyboard.press("e")
+                    self.stickerStackRetryAt = time.time() + 15*60
                     return False
-                self.logger.webhook("", "No Stickers left to stack, Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
+                self.logger.webhook("", "No Stickers left to stack" + (f" except the ones you keep ({keptReason})" if keptReason else "") + ", Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
                 self.updateGUI.value = 1
                 self.setdat["sticker_stack"] = False
                 settingsManager.saveProfileSetting("sticker_stack", False)
@@ -1121,14 +1243,7 @@ class CollectiblesMixin:
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
-        else: #4 yes/no popups, either cub/hive skin
-            if not self.setdat["hive_skin"] and not self.setdat["cub_skin"]: #do not use cub and hive stickers
-                if is_stopped():
-                    return False
-                self.logger.webhook("", "A hive/cub sticker has been wrongly selected, aborting", "red", "screen", ping_category="ping_critical_errors")
-                self.keyboard.press("e")
-                return False
-        
+
         if "ticket" in self.setdat["sticker_stack_item"] and not yesPopup: #if no popup appears, ran out of tickets
             if is_stopped():
                 return False
@@ -1154,6 +1269,7 @@ class CollectiblesMixin:
         if is_stopped():
             return False
         self.keyboard.press("e")
+        self.stickerStackRetryAt = 0
         settingsManager.saveUserText("sticker_stack.txt", str(finalTime))
         return True
 

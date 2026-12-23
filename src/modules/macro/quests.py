@@ -240,6 +240,9 @@ class QuestMixin:
             # Leave these rows alone for a while instead of travelling again on the next pass.
             for objective in rows:
                 self.questItemShort[objective["id"]] = time.time()
+            if not is_stopped():
+                self.logger.webhook("", "Could not reach the Hive Hub; returning to the main game", "red", "screen")
+                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             return
         outOfBeans = False
         # A long row (hundreds of beans) must not keep the macro in the hub for hours.
@@ -522,7 +525,7 @@ class QuestMixin:
             screenshotHeight,
         )
 
-    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True):
+    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -768,7 +771,7 @@ class QuestMixin:
                 })
             return panels
 
-        def extractQuestObjectiveChunks(screen, questTitleYPos):
+        def extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True):
             screenBgr = cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)
             screenCropped = screenBgr[questTitleYPos:, :]
 
@@ -839,6 +842,9 @@ class QuestMixin:
                 parseScreen = screenCropped[:sectionEnd, :]
             parseScreen = parseScreen[:findLogEnd(parseScreen), :]
 
+            if not readChunks:
+                return titleScreen, displayScreen, parseScreen, [], bool(sectionEnd)
+
             screenGray = cv2.cvtColor(parseScreen, cv2.COLOR_BGR2GRAY)
             img = cv2.inRange(screenGray, 0, 50)
             img = cv2.GaussianBlur(img, (5, 5), 0)
@@ -876,7 +882,6 @@ class QuestMixin:
             raise Exception(f"Unknown Quest Giver: {questGiver}")
         
         def screenshotQuest(screenshotHeight, mode = "gray"):
-            #Take a screenshot of the quest page
             mode = mode.lower()
             if mode == "rgba":
                 screenshotFunction = mssScreenshotPillowRGBA
@@ -894,7 +899,14 @@ class QuestMixin:
             bestMatch = None
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
             observations = []
-            for bbox, (text, _conf) in ocr.ocrRead(screen):
+            cacheKey = id(screen)
+            if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
+                ocrResults = ocrCache[cacheKey]
+            else:
+                ocrResults = list(ocr.ocrRead(screen))
+                if ocrCache is not None and not manageQuestUi:
+                    ocrCache[cacheKey] = ocrResults
+            for bbox, (text, _conf) in ocrResults:
                 line = self.convertCyrillic(text.lower().strip())
                 if not line:
                     continue
@@ -1053,7 +1065,7 @@ class QuestMixin:
             res = None
             matchedTemplate = None
             for scale, template, label in questGiverTemplates:
-                res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 250 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 5 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
+                res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 300 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 7 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
                 if res:
                     matchedTemplate = template
                     break
@@ -1130,7 +1142,7 @@ class QuestMixin:
         
         if questGiver == "brown bear":
             titleObjectives = parseBrownBearTitleObjectives(questTitle)
-            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos)
+            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
 
             def rowsCutOff():
                 fullRows = [panel for panel in detectObjectivePanels(parseScreen)
@@ -1157,9 +1169,10 @@ class QuestMixin:
                     self.questMenuStep += 1
                     self.questGiverSteps[questGiver] = self.questMenuStep
                 screen, questTitleYPos = scrolledScreen, scrolledMatch[2]
-                titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos)
+                titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
             if not manageQuestUi and rowsCutOff():
                 return None  # the captured screens never showed all the rows; the caller reads this giver on its own
+            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True)
             incompleteObjectives = []
             completedObjectives = []
             observedStatuses = {}
@@ -1365,7 +1378,6 @@ class QuestMixin:
         lower = np.array([c - cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
-        #create a mask for the target color
         cropMask = cv2.inRange(screen, lower, upper)
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
@@ -1386,7 +1398,6 @@ class QuestMixin:
                 endIndex = i
                 break
         
-        #crop
         if endIndex:
             screen = screen[endIndex:, :]
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
@@ -1396,42 +1407,6 @@ class QuestMixin:
         screen = screen[:min(screen.shape[0], maxObjectiveScanHeight), :]
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
-
-        #convert to grayscale
-        screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
-        img = cv2.inRange(screenGray, 0, 50)
-        img = cv2.GaussianBlur(img, (5, 5), 0)
-        #dilute the image so that texts can be merged into chunks
-        kernelSize = 10 if self.robloxWindow.isRetina else 7
-        kernel = np.ones((kernelSize, kernelSize), np.uint8) 
-        img = cv2.dilate(img, kernel, iterations=1)
-
-        contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-        #filter out the contour sizes
-        minArea = 4000*self.robloxWindow.multi       #too small = noise
-        maxArea = 40000*self.robloxWindow.multi     #too big = background or large UI elements
-        maxHeight = 75*self.robloxWindow.multi       #cap height to filter out title bar
-
-        indexedContours = []
-        for contour in contours:
-            x, y, w, h = cv2.boundingRect(contour)
-            indexedContours.append((y, contour))
-        indexedContours.sort(key=lambda item: item[0])
-
-        objectiveTextChunks = []
-        for _, contour in indexedContours:
-            x, y, w, h = cv2.boundingRect(contour)
-            area = w*h
-            if area < minArea or area > maxArea or h > maxHeight:
-                continue
-            textImg = Image.fromarray(screen[y:y+h, x:x+w])
-            textChunk = []
-            for line in ocr.ocrRead(textImg):
-                textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
-            textChunk = ''.join(textChunk)
-            if textChunk:
-                objectiveTextChunks.append(textChunk)
 
         completedObjectives = []
         incompleteObjectives = []
@@ -1486,12 +1461,13 @@ class QuestMixin:
                     return
                 mouse.scroll(-1, True)
                 time.sleep(0.06)
-                if not listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA")):
+                scrolledScreen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                if not listEnd.moved(scrolledScreen):
                     if listEnd.ended:
                         return
                     continue
                 self.questMenuStep += 1
-                yield screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                yield scrolledScreen
 
         def notchHeight(before, after):
             """How far one scroll notch moved the list: the offset that lines the two screens up."""
@@ -1590,9 +1566,11 @@ class QuestMixin:
                 objectiveData = objectives[panelRow].split("_") if panelRow is not None else []
                 if objectiveData and objectiveData[0] == "feed":
                     amount = 0
-                    if "/" in textChunk:
-                        split = textChunk.split("/")[1].replace(",", "").replace(".", "")
-                        amount = int(split) if split.isdigit() else 0
+                    #"99/100" feeds the 1 left, not the total
+                    progress = re.search(r"([\d,.]*)\s*/\s*([\d,.]+)", textChunk)
+                    if progress:
+                        done, total = (int(re.sub(r"\D", "", part) or 0) for part in progress.groups())
+                        amount = total - done if 0 < done < total else total
                     if not amount:
                         words = textChunk.split(" ")
                         for word in words:
@@ -1624,20 +1602,48 @@ class QuestMixin:
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
         else:
-            i = 0
-            for _, contour in indexedContours:
+            screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
+            img = cv2.inRange(screenGray, 0, 50)
+            img = cv2.GaussianBlur(img, (5, 5), 0)
+            kernelSize = 10 if self.robloxWindow.isRetina else 7
+            kernel = np.ones((kernelSize, kernelSize), np.uint8)
+            img = cv2.dilate(img, kernel, iterations=1)
+
+            contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+            minArea = 4000*self.robloxWindow.multi
+            maxArea = 40000*self.robloxWindow.multi
+            maxHeight = 75*self.robloxWindow.multi
+
+            indexedContours = []
+            for contour in contours:
                 x, y, w, h = cv2.boundingRect(contour)
-                #check if contour meets size requirements
+                indexedContours.append((y, x, w, h))
+            indexedContours.sort(key=lambda item: item[0])
+
+            contourReadings = []
+            objectiveTextChunks = []
+            for y, x, w, h in indexedContours:
                 area = w*h
                 if area < minArea or area > maxArea or h > maxHeight:
-                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1) #draw a yellow bounding box
+                    contourReadings.append((x, y, w, h, None, None))
                     continue
-                textImg =  Image.fromarray(screen[y:y+h, x:x+w])
-                textChunk = []
-                for line in ocr.ocrRead(textImg):
-                    textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
-                completionText = ' '.join(textChunk)
-                textChunk = ''.join(textChunk)
+                textImg = Image.fromarray(screen[y:y+h, x:x+w])
+                textParts = [
+                    self.convertCyrillic(line[1][0].strip().lower())
+                    for line in ocr.ocrRead(textImg)
+                ]
+                completionText = ' '.join(textParts)
+                textChunk = ''.join(textParts)
+                if textChunk:
+                    objectiveTextChunks.append(textChunk)
+                contourReadings.append((x, y, w, h, completionText, textChunk))
+
+            i = 0
+            for x, y, w, h, completionText, textChunk in contourReadings:
+                if completionText is None:
+                    cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1)
+                    continue
                 if logDetection:
                     print(textChunk)
 
@@ -1863,7 +1869,7 @@ class QuestMixin:
         if is_stopped():
             return False
         #player submitted a quest, then get a new one
-        if True: #submitQuest:
+        if True:
             sleep(1)
             if is_stopped(): return
             self.keyboard.press("e")

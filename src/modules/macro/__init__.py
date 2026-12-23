@@ -8,6 +8,16 @@ from modules.macro.game_data import (
     regularMobTypesInFields,
 )
 
+__all__ = [
+    "allPlanters",
+    "autoPlanterRankings",
+    "collectData",
+    "fieldBoosterData",
+    "nectarFields",
+    "nectarNames",
+    "regularMobTypesInFields",
+]
+
 
 def __getattr__(name):
     # The macro class loads on first use, so the GUI can import light submodules

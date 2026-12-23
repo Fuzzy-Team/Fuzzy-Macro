@@ -58,7 +58,7 @@ def loadOcrEngine():
 
         if lib is None:
             try:
-                import skimage.io
+                import skimage.io  # noqa: F401
             except ImportError:
                 # easyocr imports skimage.io only to read image files, and the macro passes it arrays.
                 # scikit-image isn't installed below macOS 10.15 (its wheels bundle a libomp that
@@ -104,7 +104,6 @@ def loadOcrEngine():
 
 
 def paddleBounding(b):
-    #convert all values to int and unpack
     x1,y1,x2,y2 = [int(x) for x in b]
     return ([x1,y1],[x2,y1],[x2,y2],[x1,y2])
 
@@ -273,8 +272,8 @@ def ocrEasy(img):
     return [[(x[0]), (x[1], x[2])] for x in result]
 
 #read the blue notification text in the bottom right of the screen
-def readBlueText(region=None):
-    cap = mssScreenshot(*(region or (mw*3//4, mh//3*2, mw//4, mh//3)))
+def readBlueText():
+    cap = mssScreenshot(mw*3//4, mh//3*2, mw//4,mh//3)
     result = ocrFunc(cap)
     try:
         result = sorted(result, key = lambda x: (min(point[1] for point in x[0]), min(point[0] for point in x[0])))
