@@ -473,13 +473,13 @@ function showGatherPatternOptions(currentShape) {
     hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
   const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
   const supportsField = (pattern) =>
-    pattern.supported_fields == null || pattern.supported_fields.includes(field);
+    showDisabledGatherPatterns || pattern.supported_fields == null || pattern.supported_fields.includes(field);
   setDropdownData("shape", gatherPatterns
     .filter((pattern) => !isHidden(pattern) &&
-      (supportsField(pattern) || showDisabledGatherPatterns || pattern.value.toLowerCase() === current))
+      (supportsField(pattern) || pattern.value.toLowerCase() === current))
     .map((pattern) => supportsField(pattern) ? pattern : {
       ...pattern,
-      label: `${pattern.label || pattern.name} (${showDisabledGatherPatterns ? "not made for this field" : "unavailable here; uses e_lol"})`,
+      label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
     }));
 }
 
