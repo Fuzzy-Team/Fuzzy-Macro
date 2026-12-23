@@ -1298,6 +1298,10 @@ select:focus {
   width: 16px;
 }
 
+.gather-preview-legend .later {
+  opacity: 0.5;
+}
+
 .gather-preview-legend .walked {
   background: #24542b;
 }

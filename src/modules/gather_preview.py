@@ -270,7 +270,9 @@ def buildPreview(field, fieldSetting, setdat, patternsDir):
     setdat = setdat if isinstance(setdat, dict) else {}
     dims = startLocationDimensions.get(field)
     result = {"field": field, "map": None, "half": None, "start": [0, 0], "sprinklers": [], "path": [], "seconds": 0,
-              "pattern": str(fieldSetting.get("shape", "")), "note": "", "studsPerFlower": STUDS_PER_FLOWER}
+              "pattern": str(fieldSetting.get("shape", "")), "note": "", "studsPerFlower": STUDS_PER_FLOWER,
+              #the gather walks back to the sprinkler after every loop
+              "driftCompensation": bool(fieldSetting.get("field_drift_compensation", False))}
     fieldMap = landingFieldMap(field, fieldFaceNorthKeys.get(field))
     if not dims or not dims[0] or not fieldMap:
         result["note"] = "This field has no map to preview."

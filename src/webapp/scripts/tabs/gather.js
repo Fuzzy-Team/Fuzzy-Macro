@@ -467,7 +467,7 @@ function updateGatherPatternUI() {
 }
 
 /*
-Field preview: the field with its walls, the sprinklers and one loop of the pattern, in studs from the
+Field preview: the field with its walls, the sprinklers and the pattern's path, in studs from the
 field center (x right, y up, as the camera faces on landing). The macro works out the field and the pattern's
 moves; the camera turn, the walls and the drag are applied here so the map can follow the pointer.
 */
@@ -479,13 +479,15 @@ const GATHER_PREVIEW_STEP = 0.5; //flowers per arrow key press and drag snap
 const GATHER_PREVIEW_TILE = 4; //studs per flower tile on the map
 const GATHER_PREVIEW_KNOB = 40; //pixels from the character to the facing knob
 const GATHER_PREVIEW_WALL = 5; //studs thick the walls are drawn
+const GATHER_PREVIEW_LOOPS = 30; //loops to try before calling a path one that never settles
+const GATHER_PREVIEW_DRIFT_LOOPS = 5; //loops drawn of a path that never settles
 const GATHER_PREVIEW_COMPASS = 30; //pixels from the compass's center to its rim
 const GATHER_PREVIEW_COLORS = {
   ground: "#2c4a2b", groundDark: "#264126", soil: "#1f3a20",
   tile: "#3d8a42", tileAlt: "#388140", walked: "#24542b", walkedAlt: "#215028",
   white: "#f3f5ec", red: "#ea4b35", blue: "#4a6df0", pollen: "#ffd24a",
   wall: "#2f6fe0",
-  path: "#ffd24a", casing: "rgba(12, 28, 14, 0.75)", sprinkler: "#62dcea",
+  path: "#ffd24a", later: "rgba(255, 210, 74, 0.5)", casing: "rgba(12, 28, 14, 0.75)", sprinkler: "#62dcea",
   shirt: "#f3f5ec", hair: "#4a3527", pack: "#b9452f", outline: "#14240f",
 };
 
@@ -567,40 +569,84 @@ function gatherPreviewBounds({ width, height, walls }) {
   return { minX: -limit("left", width / 2), maxX: limit("right", width / 2), minY: -limit("bottom", height / 2), maxY: limit("top", height / 2) };
 }
 
-function gatherPreviewInside([x, y], { minX, maxX, minY, maxY }) {
-  return [Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y))];
+function gatherPreviewSolidAt(x, y, solids) {
+  return solids.find(([left, bottom, right, top]) => x > left && x < right && y > bottom && y < top);
 }
 
-//the pattern's moves from the gather start, turned with the camera. The player slides along a wall instead of passing it
-function gatherPreviewWalk(preview) {
-  const bounds = gatherPreviewBounds(preview.map);
+//the nearest place the player can stand
+function gatherPreviewInside([x, y], map) {
+  const { minX, maxX, minY, maxY } = gatherPreviewBounds(map);
+  const here = [Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y))];
+  const solid = gatherPreviewSolidAt(...here, map.solids);
+  if (!solid) return here;
+  const [left, bottom, right, top] = solid;
+  return [[left, here[1]], [right, here[1]], [here[0], bottom], [here[0], top]]
+    .filter(([px, py]) => px >= minX && px <= maxX && py >= minY && py <= maxY)
+    .sort((p, q) => Math.hypot(p[0] - here[0], p[1] - here[1]) - Math.hypot(q[0] - here[0], q[1] - here[1]))[0];
+}
+
+//one loop of the pattern from here, turned with the camera. The player slides along a wall instead of passing it
+function gatherPreviewLoop(path, here, map) {
+  const { minX, maxX, minY, maxY } = gatherPreviewBounds(map);
   const angle = gatherPreviewTurns() * Math.PI / 4, cos = Math.cos(angle), sin = Math.sin(angle);
-  let here = gatherPreviewInside(preview.start, bounds);
+  let [x, y] = here;
   const points = [here];
   let blocked = false;
-  for (let i = 1; i < preview.path.length; i++) {
-    const mx = preview.path[i][0] - preview.path[i - 1][0], my = preview.path[i][1] - preview.path[i - 1][1];
+  for (let i = 1; i < path.length; i++) {
+    const mx = path[i][0] - path[i - 1][0], my = path[i][1] - path[i - 1][1];
     const dx = mx * cos - my * sin, dy = mx * sin + my * cos;
-    const from = here;
-    //where along this move each wall is reached, so the path bends there
-    const hits = [[dx, from[0], bounds.minX, bounds.maxX], [dy, from[1], bounds.minY, bounds.maxY]]
-      .filter(([d]) => Math.abs(d) > 1e-6)
-      .map(([d, at, min, max]) => ((d > 0 ? max : min) - at) / d)
-      .filter((t) => t < 1 - 1e-6);
-    if (hits.length) blocked = true;
-    for (const t of [...hits.filter((t) => t > 1e-6).sort((a, b) => a - b), 1]) {
-      here = gatherPreviewInside([from[0] + dx * t, from[1] + dy * t], bounds);
-      points.push(here);
+    //half a stud at a time, adding a point wherever a wall bends the move
+    const steps = Math.ceil(Math.hypot(dx, dy) * 2);
+    let sliding = null;
+    for (let k = 0; k < steps; k++) {
+      let nx = Math.max(minX, Math.min(maxX, x + dx / steps));
+      if (gatherPreviewSolidAt(nx, y, map.solids)) nx = x;
+      let ny = Math.max(minY, Math.min(maxY, y + dy / steps));
+      if (gatherPreviewSolidAt(nx, ny, map.solids)) ny = y;
+      const stopped = [Math.abs(nx - x - dx / steps) > 1e-6, Math.abs(ny - y - dy / steps) > 1e-6];
+      if (sliding && (stopped[0] !== sliding[0] || stopped[1] !== sliding[1])) points.push([x, y]);
+      if (stopped[0] || stopped[1]) blocked = true;
+      sliding = stopped;
+      x = nx;
+      y = ny;
     }
+    points.push([x, y]);
   }
   return { points, blocked };
+}
+
+//the gather repeats the pattern from wherever the last loop ended, so a path that ends off its start moves over until a wall lines
+//it up. Returns the first loop, the later loops worth drawing, and how far a path that never lines up moves each loop
+function gatherPreviewWalk(preview) {
+  const first = gatherPreviewLoop(preview.path, gatherPreviewInside(preview.start, preview.map), preview.map);
+  const result = { ...first, later: [], drift: null };
+  if (preview.driftCompensation || !preview.path.length) return result;
+  const loops = [first];
+  const ends = (points) => [points[0], points[points.length - 1]];
+  const moved = ([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  while (loops.length < GATHER_PREVIEW_LOOPS) {
+    const last = loops[loops.length - 1].points;
+    if (moved(ends(last)) < 0.5) break;
+    loops.push(gatherPreviewLoop(preview.path, last[last.length - 1], preview.map));
+  }
+  const last = loops[loops.length - 1];
+  const [from, to] = ends(last.points);
+  if (moved([from, to]) >= 0.5) {
+    result.drift = [to[0] - from[0], to[1] - from[1]];
+    result.later = loops.slice(1, GATHER_PREVIEW_DRIFT_LOOPS);
+  } else if (loops.length > 1) {
+    result.later = [last];
+  }
+  result.blocked = [first, ...result.later].some((loop) => loop.blocked);
+  result.later = result.later.map((loop) => loop.points);
+  return result;
 }
 
 //screen transform fitting the field and its walls. The path can run off the map, so the map keeps its size while settings change
 function gatherPreviewLayout(canvas, preview) {
   const { width: fieldWidth, height: fieldHeight, walls } = preview.map;
   const width = canvas.clientWidth;
-  const [sx, sy] = gatherPreviewInside(preview.start, gatherPreviewBounds(preview.map));
+  const [sx, sy] = gatherPreviewInside(preview.start, preview.map);
   const wall = (side) => (side in walls ? Math.max(0, walls[side]) + GATHER_PREVIEW_WALL : 0);
   const fitInto = (roomWidth, roomHeight) => {
     //the arrow ahead of the character needs room at every edge of the field, and an offset can put them outside it
@@ -658,7 +704,7 @@ function drawGatherPreviewFlower(g, x, y, size, color) {
   g.fill();
 }
 
-function drawGatherPreviewField(g, layout, map, points) {
+function drawGatherPreviewField(g, layout, map, loops) {
   const { X, Y, scale } = layout;
   const colors = GATHER_PREVIEW_COLORS;
   const left = -map.width / 2, top = map.height / 2;
@@ -685,10 +731,12 @@ function drawGatherPreviewField(g, layout, map, points) {
       walked.add(Math.floor((x + ox - left) / GATHER_PREVIEW_TILE) + "," + Math.floor((top - y - oy) / GATHER_PREVIEW_TILE));
     }
   };
-  for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1], points[i]];
-    const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) || 1;
-    for (let k = 0; k <= steps; k++) step(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps);
+  for (const points of loops) {
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) || 1;
+      for (let k = 0; k <= steps; k++) step(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps);
+    }
   }
 
   //the bed, then its tiles and flowers
@@ -715,7 +763,7 @@ function drawGatherPreviewField(g, layout, map, points) {
   }
 }
 
-//a blue bar along each wall. The player stops at its inner edge
+//a blue bar along each wall and a block for anything else solid. The player stops at the edge
 function drawGatherPreviewWalls(g, layout, map) {
   const { X, Y, scale } = layout;
   const { minX, maxX, minY, maxY } = gatherPreviewBounds(map);
@@ -728,6 +776,19 @@ function drawGatherPreviewWalls(g, layout, map) {
   if ("right" in map.walls) g.fillRect(right - thick, top, thick, bottom - top);
   if ("top" in map.walls) g.fillRect(left, top, right - left, thick);
   if ("bottom" in map.walls) g.fillRect(left, bottom - thick, right - left, thick);
+  for (const [west, south, east, north] of map.solids) g.fillRect(X(west), Y(north), (east - west) * scale, (north - south) * scale);
+}
+
+//the loops after the first, without arrows so the first one stands out
+function drawGatherPreviewLater(g, { X, Y }, loops) {
+  g.lineJoin = g.lineCap = "round";
+  g.strokeStyle = GATHER_PREVIEW_COLORS.later;
+  g.lineWidth = 2;
+  for (const points of loops) {
+    g.beginPath();
+    points.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
+    g.stroke();
+  }
 }
 
 function drawGatherPreviewPath(g, { X, Y }, points) {
@@ -932,9 +993,9 @@ function drawGatherPreview() {
   const g = canvas.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const bounds = gatherPreviewBounds(map);
-  const { points, blocked } = gatherPreviewWalk(preview);
-  drawGatherPreviewField(g, layout, map, points);
+  const { points, later, blocked, drift } = gatherPreviewWalk(preview);
+  drawGatherPreviewField(g, layout, map, [points, ...later]);
+  drawGatherPreviewLater(g, layout, later);
   drawGatherPreviewWalls(g, layout, map);
   drawGatherPreviewPath(g, layout, points);
 
@@ -953,7 +1014,7 @@ function drawGatherPreview() {
     g.stroke();
   }
   for (const spot of preview.sprinklers) {
-    const [x, y] = gatherPreviewInside(spot, bounds);
+    const [x, y] = gatherPreviewInside(spot, map);
     drawGatherPreviewSprinkler(g, X(x), Y(y), Math.hypot(X(x) - X(px), Y(y) - Y(py)) < 8 ? 18 : 9);
   }
   drawGatherPreviewPlayer(g, X(px), Y(py));
@@ -972,12 +1033,14 @@ function drawGatherPreview() {
   const hasPath = points.length > 1;
   let covers = "", onField = "";
   if (hasPath) {
-    const [minX, maxX] = gatherPreviewRange(points.map((p) => p[0]));
-    const [minY, maxY] = gatherPreviewRange(points.map((p) => p[1]));
+    //the loop the gather keeps repeating, which is the first one unless a wall lines it up somewhere else
+    const repeated = drift || !later.length ? points : later[0];
+    const [minX, maxX] = gatherPreviewRange(repeated.map((p) => p[0]));
+    const [minY, maxY] = gatherPreviewRange(repeated.map((p) => p[1]));
     covers = `${flowers(maxX - minX)} × ${flowers(maxY - minY)} flowers`;
     let inside = 0, total = 0;
-    for (let i = 1; i < points.length; i++) {
-      const [a, b] = [points[i - 1], points[i]];
+    for (let i = 1; i < repeated.length; i++) {
+      const [a, b] = [repeated[i - 1], repeated[i]];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.ceil(length) || 1;
       for (let k = 0; k < steps; k++) {
         const t = (k + 0.5) / steps;
@@ -993,7 +1056,13 @@ function drawGatherPreview() {
   show("gather-preview-loop", hasPath ? `${preview.seconds} s at ${preview.movespeed} move speed` : "");
   show("gather-preview-covers", covers);
   show("gather-preview-on-field", onField);
-  note.textContent = [preview.note, blocked && "A wall stops part of this path."].filter(Boolean).join(" ");
+  let driftNote = "";
+  if (drift) {
+    const ways = [[drift[0], "left", "right"], [drift[1], "down", "up"]].filter(([studs]) => flowers(Math.abs(studs)));
+    const by = ways.map(([studs, back, forward], i) => `${flowers(Math.abs(studs))}${i ? "" : " flowers"} ${studs < 0 ? back : forward}`).join(" and ");
+    if (by) driftNote = `Each loop shifts ${by}, so the path drifts away unless something this map doesn't show stops it.`;
+  }
+  note.textContent = [preview.note, blocked && "A wall stops part of this path.", driftNote].filter(Boolean).join(" ");
   note.hidden = !note.textContent;
   const hivesText = { top: "ahead of", bottom: "behind", left: "to the left of", right: "to the right of" }[map.hives];
   canvas.setAttribute("aria-label", `Map of the ${preview.field} field as you land, with the hives ${hivesText} you. Facing: ${facing}. Sprinkler offset: ${offset}.${hasPath ? ` The path covers ${covers}, with ${onField} on the field.` : ""}`);
@@ -1047,7 +1116,7 @@ function setupGatherPreview() {
     if (!gatherPreview?.map) return null;
     const [x, y] = pointerAt(event);
     const { X, Y } = gatherPreviewLayout(canvas, gatherPreview);
-    const start = gatherPreviewInside(gatherPreview.start, gatherPreviewBounds(gatherPreview.map));
+    const start = gatherPreviewInside(gatherPreview.start, gatherPreview.map);
     const dx = x - X(start[0]), dy = y - Y(start[1]);
     const [kx, ky] = gatherPreviewKnob();
     if (Math.hypot(dx - kx, dy - ky) <= 15) return "turn";
@@ -1060,7 +1129,7 @@ function setupGatherPreview() {
     canvas.focus();
     canvas.setPointerCapture(event.pointerId);
     const layout = gatherPreviewLayout(canvas, gatherPreview);
-    const start = gatherPreviewInside(gatherPreview.start, gatherPreviewBounds(gatherPreview.map));
+    const start = gatherPreviewInside(gatherPreview.start, gatherPreview.map);
     const [x, y] = layout.toField(...pointerAt(event));
     gatherPreviewDrag = {
       handle,

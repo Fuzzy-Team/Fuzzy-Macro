@@ -31,9 +31,11 @@ def test_start_location_matches_the_gather_walk():
 
 
 def test_field_map_is_turned_to_how_the_player_lands():
-    # Sunflower lands facing west: the near wall is ahead, the far one to the right and the hives to the left
+    # Sunflower lands facing west: the near wall is ahead, the far one to the right, the hives to the left
+    # and the rock past the upper left corner
     assert preview(field="sunflower")["map"] == {
-        "width": 132, "height": 80, "walls": {"right": 41, "top": 3.5}, "flowers": [0.7, 0.15, 0.15], "hives": "left"}
+        "width": 132, "height": 80, "walls": {"right": 41, "top": 3.5}, "solids": [[-90, 24, -66, 49]],
+        "flowers": [0.7, 0.15, 0.15], "hives": "left"}
     assert preview(field="pine tree")["map"]["hives"] == "bottom"
     assert preview(field="dandelion")["map"]["hives"] == "right"
     assert preview(field="clover")["map"]["hives"] == "top"

@@ -92,6 +92,12 @@ FIELD_MAPS = {
     "coconut": (120, 84, {"bottom": 5, "left": 0, "right": 0}, (0.9, 0.1, 0)),
 }
 
+#rocks and other solid things the player can't walk through, as (west, south, east, north) studs from the field center
+FIELD_SOLIDS = {
+    #the rock that closes the south-west corner, which corner patterns push against
+    "sunflower": [(-49, -90, -24, -66)],
+}
+
 #counterclockwise, so turning the map a quarter left moves each side on by one
 MAP_SIDES = ("top", "left", "bottom", "right")
 
@@ -105,5 +111,10 @@ def landingFieldMap(field, faceNorthKeys):
     turned = {side: MAP_SIDES[(i + quarterTurns) % 4] for i, side in enumerate(MAP_SIDES)}
     if quarterTurns % 2:
         width, height = height, width
-    return {"width": width, "height": height, "walls": {turned[side]: studs for side, studs in walls.items()},
+    solids = []
+    for left, bottom, right, top in FIELD_SOLIDS.get(field, []):
+        for _ in range(quarterTurns % 4):
+            left, bottom, right, top = -top, left, -bottom, right
+        solids.append([left, bottom, right, top])
+    return {"width": width, "height": height, "walls": {turned[side]: studs for side, studs in walls.items()}, "solids": solids,
             "flowers": list(flowers), "hives": turned["bottom"]}
