@@ -9,7 +9,6 @@ import pytest
 
 from modules.controls import sleep
 from modules.reports import statistics
-from modules.reports.hourly import HourlyReport
 
 NOON = datetime(2026, 5, 10, 12).timestamp()
 
@@ -47,23 +46,6 @@ def clock(monkeypatch):
 
 def saved(path):
     return json.loads(path.read_text())
-
-
-def test_report_stats_are_recorded_once_and_survive_the_hourly_reset(statisticsFile, clock, tmp_path, monkeypatch):
-    monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
-    report = HourlyReport()
-    report.addHourlyStat("bosses", 1)
-    report.addHourlyStat("honey_per_min", 5000)
-    report.addHourlyStat("vic_defeats", 1)
-    clock.advance(60)
-    report.addHourlyStat("gathering_time", 60)
-    report.resetHourlyStats()
-    report.addHourlyStat("disconnects", 1)
-    report.saveHourlyReportData()
-    statistics.flush()
-
-    assert saved(statisticsFile)["days"] == {"2026-05-10": {"bosses": 1, "gathering_time": 60, "disconnects": 1}}
-    assert saved(statisticsFile)["session"]["totals"] == {"bosses": 1, "gathering_time": 60, "disconnects": 1}
 
 
 def test_durations_wait_for_the_next_write_and_counts_do_not(statisticsFile, clock):

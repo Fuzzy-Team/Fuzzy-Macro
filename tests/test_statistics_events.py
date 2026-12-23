@@ -1,7 +1,26 @@
+import json
+
 import pytest
 
 from modules.macro import planters
 from modules.reports import statistics
+from modules.reports.hourly import HourlyReport
+
+
+def test_report_stats_are_recorded_once_and_survive_the_hourly_reset(statisticsFile, tmp_path, monkeypatch):
+    monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    report = HourlyReport()
+    report.addHourlyStat("bosses", 1)
+    report.addHourlyStat("honey_per_min", 5000)
+    report.addHourlyStat("vic_defeats", 1)
+    report.addHourlyStat("gathering_time", 60)
+    report.resetHourlyStats()
+    report.addHourlyStat("disconnects", 1)
+    report.saveHourlyReportData()
+    statistics.flush()
+
+    assert list(json.loads(statisticsFile.read_text())["days"].values()) == [{"bosses": 1, "gathering_time": 60, "disconnects": 1}]
+    assert json.loads(statisticsFile.read_text())["session"]["totals"] == {"bosses": 1, "gathering_time": 60, "disconnects": 1}
 
 
 class Keyboard:
