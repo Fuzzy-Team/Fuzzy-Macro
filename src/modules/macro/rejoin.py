@@ -1,4 +1,5 @@
 from modules.screen import virtual_display
+import os
 import re
 import random
 import sys
@@ -12,6 +13,7 @@ import modules.screen.ocr as ocr
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
+from modules.macro import server_list
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
     LOADING_SCREEN_PERCENT,
@@ -134,6 +136,8 @@ class RejoinMixin:
         return links
 
     def _hopTitle(self):
+        if os.environ.get("FUZZY_SERVER_HOP"):
+            return "Server Hop"
         return "Night Hop" if self.setdat.get("macro_mode") == "night" else "Vic Hop"
 
     def _publicServerDeeplink(self, placeId):
@@ -149,10 +153,7 @@ class RejoinMixin:
         if not self._publicServerIds or self._publicJoinAttempts >= 15:
             self._publicServerIds = []
             try:
-                response = requests.get(
-                    f"https://games.roblox.com/v1/games/{placeId}/servers/0?sortOrder=1&excludeFullGames=true&limit=100",
-                    timeout=10,
-                )
+                response = server_list.requestServerPage(placeId)
                 response.raise_for_status()
                 rows = response.json()["data"]
                 self._publicServerIds = list(dict.fromkeys(
@@ -328,14 +329,16 @@ class RejoinMixin:
         self.clear_task_status()
         return result
 
-    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True):
+    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
+        """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join."""
+        self.lastJoinLoaded = False
         try:
-            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback)
+            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId)
         except BaseException:
             self._finish_rejoin(False)
             raise
 
-    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback):
+    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId=None):
         if self.skipServer is not None:
             self.skipServer.value = 0
         self.canDetectNight = False
@@ -385,6 +388,8 @@ class RejoinMixin:
         attempts = [server for server in privateServerLinks for _ in range(privateAttempts)]
         if allowPublicFallback or not privateServerLinks:
             attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
+        if serverId:
+            attempts = [("public", "")]
         firstPublicAttempt = privateAttemptBudget
         invalidServerLinks = set()
         shareLinkSkipped = False
@@ -430,6 +435,11 @@ class RejoinMixin:
                     self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open the Hive Hub. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
                     continue
                 privateLinkTried = True
+            elif serverId:
+                deeplink = f"roblox://placeId={placeId}&gameInstanceId={serverId}"
+                # don't send the link while paused
+                if self.checkPauseAndWait():
+                    return self._finish_rejoin(False)
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
             if is_stopped():
@@ -732,6 +742,7 @@ class RejoinMixin:
             # Match the normal-join path: once the client has loaded, make sure
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
+            self.lastJoinLoaded = True
 
             self.startDetect()
             if nightOnly:

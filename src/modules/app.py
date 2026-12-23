@@ -2,6 +2,7 @@ import atexit
 import ctypes
 import eel
 import gevent
+import json
 import multiprocessing
 import pyautogui as pag
 import signal
@@ -788,7 +789,9 @@ def runApp(macroTarget):
 
         if run_value == 1:
             # Taken first so a start that fails below can't leave the request for the next start.
-            nightHopRun = gui.takeNightHopRequest()
+            # Server Hop runs as a night hop with options, so it shares that mode's behaviour.
+            serverHopRun = gui.takeServerHopRequest()
+            nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
             disconnectDetected = False
             missingPerms = missingPermissions()
             if missingPerms:
@@ -853,13 +856,17 @@ def runApp(macroTarget):
                 os.environ["FUZZY_NIGHT_HOP"] = "1"
             else:
                 os.environ.pop("FUZZY_NIGHT_HOP", None)
+            if serverHopRun:
+                os.environ["FUZZY_SERVER_HOP"] = json.dumps(serverHopRun)
+            else:
+                os.environ.pop("FUZZY_SERVER_HOP", None)
             macroProc = startMacroProcess()
             macroProcStartedAt = time.time()
             nextRestartAt = 0.0
             crashRestartCount = 0
 
             macro_version = settingsManager.getMacroVersion()
-            macro_mode = "night" if nightHopRun else str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
+            macro_mode = "server_hop" if serverHopRun else "night" if nightHopRun else str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
             mode_names = {
                 "normal": "Normal Mode",
                 "alt": "Alt Mode",
@@ -870,6 +877,7 @@ def runApp(macroTarget):
                 "resources": "Resources Mode",
                 "vic": "Vic Hop Mode",
                 "night": "Night Hop",
+                "server_hop": "Server Hop",
             }
             start_details = [
                 f"Fuzzy Macro v{macro_version}",

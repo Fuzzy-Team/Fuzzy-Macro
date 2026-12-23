@@ -2781,3 +2781,83 @@ select:focus {
     color: var(--text-dim);
   }
 }
+
+/* Server Hop tool */
+.server-hop-actions,
+.server-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.server-list-toolbar .purple-button {
+  margin-top: 0;
+}
+
+.server-hop-actions .purple-button:disabled,
+.server-list-toolbar .purple-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.standard-container .server-hop-message {
+  margin-top: 0.75rem;
+}
+
+.standard-container .server-hop-option {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  margin-top: 0.75rem;
+}
+
+.server-hop-option input[type="number"] {
+  width: 4.5rem;
+}
+
+.server-hop-option small {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.server-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.server-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+/* one hexagon per hive in the server, filled when taken */
+.server-hives {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.server-hives i {
+  width: 0.7rem;
+  height: 0.8rem;
+  background: var(--border);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.server-hives i.taken {
+  background: var(--primary);
+}
+
+.server-detail {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}

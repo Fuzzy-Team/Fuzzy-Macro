@@ -7,6 +7,7 @@ from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
+import modules.macro.server_list as serverList
 from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
@@ -716,10 +717,53 @@ def takeNightHopRequest():
 def getNightHopStatus():
     return {"running": (_night_hop_requested or _night_hop_active) and getRunState() != 3}
 
+# The Server Hop tool works the same way: its options wait here until the macro starts.
+_server_browser = serverList.ServerBrowser()
+_server_hop_request = None
+_server_hop_run = None
+
+@eel.expose
+def refreshServerList(order, more=False):
+    _server_browser.refresh(order, bool(more))
+    return getServerHopState(order)
+
+@eel.expose
+def getServerHopState(order):
+    state = _server_browser.state(order)
+    # run.value, not the displayed state, which lags a Start by a tick
+    busy = run.value != 3
+    current = _server_hop_request or _server_hop_run
+    hopping = bool(current) and busy
+    progress = serverList.HopHistory().run
+    # a run that was stopped by hand leaves its last step behind, so only a finished one keeps its message
+    shown = current and progress.get("id") == current["run"] and (hopping or progress.get("done"))
+    state.update(
+        hopping=hopping,
+        paused=hopping and run.value == 6,
+        macroRunning=busy and not hopping,
+        progress=progress.get("message", "") if shown else "",
+    )
+    return state
+
+@eel.expose
+def startServerHopTool(order):
+    global _server_hop_request
+    if run.value != 3:
+        return {"ok": False, "message": "The macro is running. Stop it before hopping."}
+    if not isAnyToolRunning():
+        _server_hop_request = serverList.hopOptions(settingsManager.loadAllSettings(), order)
+    return start()
+
+def takeServerHopRequest():
+    global _server_hop_request, _server_hop_run
+    _server_hop_run, _server_hop_request = _server_hop_request, None
+    return _server_hop_run
+
 @eel.expose
 def stop():
-    global _night_hop_requested
+    global _night_hop_requested, _server_hop_request
     _night_hop_requested = False
+    _server_hop_request = None
     try:
         stopAllTools()
     except Exception:

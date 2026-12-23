@@ -1,7 +1,13 @@
 from datetime import datetime, timedelta
+import json
+import os
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.macro.server_list import HopHistory, ServerList, ServerListError
 from modules.macro.vicious_sense import SenseFight
+
+SERVER_HOP_STAY_SECONDS = 15  # time to look around before the next hop when not waiting for night
+SERVER_HOP_MAX_FAILURES = 5
 
 
 class ViciousMixin:
@@ -612,6 +618,8 @@ class ViciousMixin:
 
     def nightHop(self):
         """Join one public server; stop the macro there if it is night."""
+        if os.environ.get("FUZZY_SERVER_HOP"):
+            return self.serverHop(json.loads(os.environ["FUZZY_SERVER_HOP"]))
         if self.checkPauseAndWait():
             return
         if self.rejoin(rejoinMsg="Night Hop", usePrivateServer=False, nightOnly=True, claimHive=False):
@@ -620,6 +628,79 @@ class ViciousMixin:
             self.logger.webhookQueue.wait(15)
             if self.run is not None:
                 self.run.value = 0
+
+    def serverHop(self, options):
+        """Tools tab Server Hop: join one emptiest or fullest public server per call, up to the hop limit."""
+        if self.checkPauseAndWait():
+            return
+        if not hasattr(self, "_serverHopList"):
+            self._serverHopList = ServerList()
+            self._serverHopFailures = 0
+        history = HopHistory()
+        # saved, so a restart after a disconnect keeps counting against the same limit
+        hops = history.hops(options["run"])
+        limit, stopAtNight = options["limit"], options["stopAtNight"]
+
+        def finish(message, color="orange", ping=None):
+            history.setProgress(options["run"], hops, message, done=True)
+            self.logger.webhook("Server Hop", message, color, "screen", ping_category=ping)
+            # Stopping ends this process, so give the queued message time to send first.
+            self.logger.webhookQueue.wait(15)
+            if self.run is not None:
+                self.run.value = 0
+
+        def failed(reason, wait):
+            self._serverHopFailures += 1
+            if self._serverHopFailures >= SERVER_HOP_MAX_FAILURES:
+                finish(f"Gave up after {SERVER_HOP_MAX_FAILURES} failures in a row. {reason}", "red")
+                return
+            history.setProgress(options["run"], hops, reason)
+            self.logger.webhook("Server Hop", reason, "orange")
+            self._serverHopWait(wait)
+
+        if hops >= limit:
+            finish(f"Reached the limit of {limit} hops")
+            return
+        history.setProgress(options["run"], hops, f"Joining server {hops + 1} of {limit}")
+        try:
+            target = self._serverHopList.findTarget(options["order"], history.excluded())
+        except ServerListError as error:
+            failed(str(error), max(error.retryAfter, 15))
+            return
+        if target is None:
+            finish("No other public server with room to hop to")
+            return
+        serverId = target["id"]
+        message = f"Server Hop: {target['playing']}/{target['maxPlayers']} players"
+        joined = self.rejoin(rejoinMsg=message, usePrivateServer=False, claimHive=False, nightOnly=stopAtNight, serverId=serverId)
+        if is_stopped():
+            return
+        if not self.lastJoinLoaded:
+            history.markFailed(serverId)
+            failed("Couldn't join that server, trying another", 2)
+            return
+        self._serverHopFailures = 0
+        hops += 1
+        history.markVisited(serverId)
+        if stopAtNight and joined:
+            finish("Found a night server", "bright green", "ping_night")
+        elif hops >= limit:
+            if stopAtNight:
+                finish(f"No night server in {hops} hops")
+            else:
+                finish("Hopped to a new server" if limit == 1 else f"Finished {hops} hops", "bright green")
+        else:
+            history.setProgress(options["run"], hops, f"Joined {hops} of {limit} servers")
+            if not stopAtNight:
+                self._serverHopWait(SERVER_HOP_STAY_SECONDS)
+
+    def _serverHopWait(self, seconds):
+        until = time.time() + seconds
+        while time.time() < until:
+            # sleep() returns early on stop without telling the caller, so check is_stopped() to end the wait.
+            if self.checkPauseAndWait() or is_stopped():
+                return
+            sleep(min(1, max(0, until - time.time())))
 
     def stingerHunt(self, forced_convert_balloon=False):
         if not self.vicFields:

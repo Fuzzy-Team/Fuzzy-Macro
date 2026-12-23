@@ -1417,6 +1417,114 @@ async function stopNightHopTool() {
   await refreshNightHopStatus();
 }
 
+let serverListRequested = false;
+let serverListKey = "";
+
+function serverListOrder() {
+  return document.getElementById("server-list-order").value;
+}
+
+function renderServerList(servers) {
+  const key = JSON.stringify(servers);
+  if (key === serverListKey) return;
+  serverListKey = key;
+  const rows = servers.map((server) => {
+    const row = document.createElement("li");
+    const hives = document.createElement("span");
+    hives.className = "server-hives";
+    hives.setAttribute("aria-hidden", "true");
+    for (let slot = 0; slot < server.maxPlayers; slot++) {
+      const hive = document.createElement("i");
+      if (slot < server.playing) hive.className = "taken";
+      hives.appendChild(hive);
+    }
+    const players = document.createElement("span");
+    players.textContent = `${server.playing} of ${server.maxPlayers} players`;
+    const detail = document.createElement("span");
+    detail.className = "server-detail";
+    const notes = { failed: "Couldn't join", visited: "Visited" };
+    detail.textContent = [notes[server.note], server.ping === null ? "" : `${Math.round(server.ping)} ms`]
+      .filter(Boolean)
+      .join(", ");
+    row.append(hives, players, detail);
+    return row;
+  });
+  document.getElementById("server-list").replaceChildren(...rows);
+}
+
+function renderServerHopState(state) {
+  const busy = state.hopping || state.macroRunning;
+  document.getElementById("server-hop-warning").style.display = state.macroRunning ? "" : "none";
+  for (const id of ["server-hop-emptiest", "server-hop-fullest"]) {
+    const button = document.getElementById(id);
+    button.style.display = state.hopping ? "none" : "";
+    button.disabled = busy;
+  }
+  document.getElementById("server-hop-stop").style.display = state.hopping ? "" : "none";
+  const message = document.getElementById("server-hop-message");
+  if (state.paused) message.textContent = "Paused. Resume to keep hopping.";
+  else if (state.hopping) message.textContent = state.progress || "Starting";
+  else if (state.progress) message.textContent = state.progress;
+  else if (message.dataset.hopping === "true") message.textContent = "Stopped";
+  message.dataset.hopping = String(state.hopping);
+
+  renderServerList(state.servers);
+  document.getElementById("server-list-refresh").disabled = state.loading;
+  document.getElementById("server-list-more").style.display = state.hasMore ? "" : "none";
+  document.getElementById("server-list-more").disabled = state.loading;
+  let status = "";
+  if (state.loading) status = "Loading servers";
+  else if (state.error) status = state.retryIn ? `${state.error}. Try again in ${state.retryIn}s.` : `${state.error}.`;
+  else if (state.age === null) status = "Press Refresh to load servers.";
+  else if (!state.servers.length) status = "No public servers with room were listed. Refresh in a moment.";
+  else status = `${state.servers.length} servers, updated ${state.age}s ago`;
+  document.getElementById("server-list-status").textContent = status;
+}
+
+async function refreshServerHopStatus() {
+  if (!window.eel || typeof eel.getServerHopState !== "function") return;
+  const keep = document.getElementById("server_hop_keep_hopping").checked;
+  document.getElementById("server-hop-keep-options").style.display = keep ? "" : "none";
+  try {
+    const order = serverListOrder();
+    const state = serverListRequested
+      ? await eel.getServerHopState(order)()
+      : await eel.refreshServerList(order)();
+    serverListRequested = true;
+    if (order === serverListOrder()) renderServerHopState(state);
+  } catch (error) {
+    console.error("Failed to read Server Hop status:", error);
+  }
+}
+
+async function refreshServerListTool(more = false) {
+  renderServerHopState(await eel.refreshServerList(serverListOrder(), more)());
+}
+
+function onServerListOrderChange() {
+  refreshServerListTool();
+}
+
+async function saveServerHopOption(element) {
+  if (element.id === "server_hop_limit") {
+    element.value = Math.min(100, Math.max(1, parseInt(element.value, 10) || 10));
+  }
+  const value = element.type === "checkbox" ? element.checked : Number(element.value);
+  await eel.saveGeneralSetting(element.id, value)();
+  await refreshServerHopStatus();
+}
+
+async function startServerHopTool(order) {
+  const result = await eel.startServerHopTool(order)();
+  await refreshServerHopStatus();
+  if (!result.ok) document.getElementById("server-hop-message").textContent = result.message;
+}
+
+async function stopServerHopTool() {
+  await eel.stop()();
+  await refreshServerHopStatus();
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -1428,6 +1536,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-alarms-tab", refreshAlarmStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-night-hop-tab", refreshNightHopStatus],
+  ["tools-server-hop-tab", refreshServerHopStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
   ["tools-mutation-rolling-tab", refreshMutationRollingStatus],
 ];
