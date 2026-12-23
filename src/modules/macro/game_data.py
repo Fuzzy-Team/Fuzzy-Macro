@@ -256,19 +256,20 @@ SPROUT_FIELD_TOKEN_PRIORITY = {
     "pepper": ["Strawberry"],
 }
 
+# loot first; Token Link only links ability tokens, so it comes after
 SPROUT_BASE_TOKEN_PRIORITY = [
-    "Token Link",
-    "Coconut",
-    "Pineapple",
-    "Blueberry",
-    "Strawberry",
+    "Festive Blessing Token",
+    "Beesmas Cheer Token",
+    "Treat",
     "Sunflower Seed",
+    "Pineapple",
+    "Strawberry",
+    "Blueberry",
     "Jelly Bean",
     "Snowflake",
-    "Beesmas Cheer Token",
-    "Festive Blessing Token",
-    "Treat",
+    "Coconut",
     "Honey Token",
+    "Token Link",
 ]
 
 #a list of keys to press to face north after running the cannon_to_field path

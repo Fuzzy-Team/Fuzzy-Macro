@@ -3,6 +3,7 @@ import threading
 import traceback
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.misc import hive_colors
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
@@ -230,7 +231,7 @@ class GatherMixin:
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
         defaults = FUZZY_AI_RUNTIME_DEFAULTS
-        ranking = settingsManager.loadFuzzyAITokenRanking(field)
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -269,7 +270,11 @@ class GatherMixin:
             ),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
-            "pattern_ignored_tokens": fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
+            "pattern_ignored_tokens": hive_colors.ignored_for_hive(
+                fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
+                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
+            ),
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
@@ -340,7 +345,7 @@ class GatherMixin:
         preloadedAIGatherNameSpace = None
         if pattern == "fuzzy_ai_gather":
             try:
-                aiPatternVariables = self.aiGatherPatternVariables(field, fieldSetting, isSproutGather)
+                aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
