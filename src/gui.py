@@ -1800,7 +1800,7 @@ def updateGUI():
     eel.loadInputs(settings)
     eel.loadTasks()
     try:
-        eel.refreshCurrentTabContent()()
+        eel.refreshCurrentTabContent(settingsManager.getCurrentProfile())()
     except Exception:
         pass
 

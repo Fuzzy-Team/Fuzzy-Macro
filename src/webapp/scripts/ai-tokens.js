@@ -19,6 +19,34 @@ const NOT_TOKENS = [
 
 const HIVE_NAMES = { red: "Red", blue: "Blue", white: "White" };
 
+// Backend refreshes also run for hive slot and planter updates, which must keep drafts.
+async function invalidateAITokenPopups(profile) {
+  const sprout = typeof sproutAITokenOwner !== "undefined" && sproutAITokenOwner;
+  const gather = typeof fuzzyAITokenOwner !== "undefined" && fuzzyAITokenOwner;
+  if (!sprout && !gather) return;
+  // A caller without a profile may get its reply after a popup has been reopened.
+  if (!profile) {
+    try {
+      profile = await eel.getCurrentProfile()();
+    } catch (error) {
+      console.error("Could not check the token settings profile:", error);
+      return;
+    }
+  }
+  if (sprout && sprout === sproutAITokenOwner && sprout.profile !== profile) closeSproutAITokenPopup();
+  if (gather && gather === fuzzyAITokenOwner && gather.profile !== profile) closeFuzzyAITokenPopup(true);
+}
+
+async function loadAITokenSettings(owner) {
+  owner.profile = await eel.getCurrentProfile()();
+  const settings = await loadAllSettings();
+  // Don't pair one profile's lists with another profile's name.
+  if (!owner.profile || owner.profile !== (await eel.getCurrentProfile()())) {
+    throw new Error("Profile changed while loading token settings");
+  }
+  return settings;
+}
+
 function tokenHiveList(name, hives) {
   if (name.startsWith("Duped ")) return hives.duped;
   return hives.tokens[name] || Object.keys(HIVE_NAMES);

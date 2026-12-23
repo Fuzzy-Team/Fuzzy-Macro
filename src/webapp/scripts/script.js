@@ -321,9 +321,10 @@ function syncMemoryMatchBoardRewardTiles() {
   });
 }
 
-// Refresh the currently visible tab content after backend-triggered profile swaps
-window.refreshCurrentTabContent = async function () {
+// Backend refreshes include both profile swaps and changes to the current profile.
+window.refreshCurrentTabContent = async function (profile) {
   try {
+    if (typeof invalidateAITokenPopups === "function") await invalidateAITokenPopups(profile);
     // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
     if (typeof restoreAlarms === "function") {
       await restoreAlarms();

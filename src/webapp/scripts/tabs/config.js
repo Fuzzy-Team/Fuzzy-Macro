@@ -565,8 +565,28 @@ let pendingDuplicateSource = "";
 let pendingDeleteProfile = "";
 let profileLastFocus = null;
 let profileModalSubmitting = false;
+let activeProfileModal = null;
+const profileModalInertEls = [];
 let loadedProfilesCache = [];
 let loadedCurrentProfile = "";
+
+function setProfileModalInert(modal) {
+  activeProfileModal = modal;
+  for (let node = modal; node !== document.body && node.parentElement; node = node.parentElement) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling === node || sibling.inert || sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE") continue;
+      sibling.inert = true;
+      profileModalInertEls.push(sibling);
+    }
+  }
+}
+
+function clearProfileModalInert(modal) {
+  if (activeProfileModal !== modal) return;
+  for (const el of profileModalInertEls) el.inert = false;
+  profileModalInertEls.length = 0;
+  activeProfileModal = null;
+}
 
 function updateProfileNameHint(inputEl, hintEl) {
   if (!inputEl || !hintEl) return;
@@ -706,7 +726,15 @@ function renderProfileListRows() {
   });
 }
 
-// Tab and Shift+Tab stay inside an open profile dialog
+// The startup update can cover a profile control without taking keyboard focus.
+function focusCoveringUpdate() {
+  const update = document.getElementById("update-notification-modal");
+  if (!update || update.inert) return false;
+  if (update.contains(document.activeElement)) return true;
+  update.querySelector("input, button")?.focus();
+  return update.contains(document.activeElement);
+}
+
 function trapProfileModalFocus(modal) {
   if (!modal || modal.dataset.focusTrap === "true") return;
   modal.dataset.focusTrap = "true";
@@ -714,17 +742,48 @@ function trapProfileModalFocus(modal) {
   modal.addEventListener("mousedown", (e) => {
     if (e.target === modal) e.preventDefault();
   });
-  modal.addEventListener("keydown", (e) => {
-    if (e.key !== "Tab") return;
+}
+
+// Listen on document so Tab and Escape still work if focus falls back to the body.
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || !["Tab", "Escape", "Enter", " "].includes(e.key)) return;
+  if (e.key !== "Tab" && (e.isComposing || e.keyCode === 229)) return;
+  const modal = activeProfileModal;
+  const scope = modal || document.getElementById("profiles");
+  const fallback = e.target === document || e.target === document.body || e.target === document.documentElement;
+  if (!fallback && !scope?.contains(e.target)) return;
+  if (focusCoveringUpdate()) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  if (!modal) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (modal.id === "duplicate-profile-modal") hideDuplicateModal();
+    else if (modal.id === "import-profile-modal") hideImportModal();
+    else if (modal.id === "delete-profile-modal") hideDeleteModal();
+  } else if (e.key === "Tab") {
     e.preventDefault();
     const items = Array.from(modal.querySelectorAll("input, button"));
     const index = items.indexOf(document.activeElement);
     const next = e.shiftKey ? (index < 0 ? items.length : index) - 1 : index + 1;
     items[(next + items.length) % items.length]?.focus();
-  });
+  }
+}, true); // Intercept a covered input's Enter before its submit handler runs.
+
+function handleProfileNameKeydown(e, submit) {
+  if (e.key !== "Enter") return;
+  // script.js would cancel Enter and blur the textbox even for IME keyCode 229.
+  e.stopPropagation();
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  if (!e.repeat) submit();
 }
 
 function setupProfileControls() {
+  // Native Shift+Tab from the update can land back on a covered row or dialog button.
+  document.getElementById("profiles")?.addEventListener("focusin", focusCoveringUpdate);
   ["duplicate-profile-modal", "import-profile-modal", "delete-profile-modal"].forEach((id) =>
     trapProfileModalFocus(document.getElementById(id))
   );
@@ -737,13 +796,7 @@ function setupProfileControls() {
       newInput.classList.remove("is-invalid");
       updateProfileNameHint(newInput, newHint);
     });
-    // script.js cancels Enter in settings textboxes and drops their focus, so handle it here
-    newInput.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) createNewProfile();
-    });
+    newInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, createNewProfile));
   }
 
   const filterInput = document.getElementById("profile-filter-input");
@@ -761,13 +814,7 @@ function setupProfileControls() {
       clearProfileModalError("duplicate-modal-error");
       updateProfileNameHint(dupInput, dupHint);
     });
-    dupInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation(); // keep focus here, so Escape still closes the dialog
-        confirmDuplicateProfile();
-      }
-    });
+    dupInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, confirmDuplicateProfile));
   }
 
   const importInput = document.getElementById("modal-profile-name");
@@ -779,13 +826,7 @@ function setupProfileControls() {
       clearProfileModalError("import-modal-error");
       updateProfileNameHint(importInput, importHint);
     });
-    importInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        confirmImportProfile();
-      }
-    });
+    importInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, confirmImportProfile));
   }
 
   const dupModal = document.getElementById("duplicate-profile-modal");
@@ -793,12 +834,6 @@ function setupProfileControls() {
     dupModal.dataset.bound = "true";
     dupModal.addEventListener("click", (e) => {
       if (e.target === dupModal) hideDuplicateModal();
-    });
-    dupModal.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideDuplicateModal();
-      }
     });
   }
 
@@ -808,12 +843,6 @@ function setupProfileControls() {
     importModal.addEventListener("click", (e) => {
       if (e.target === importModal) hideImportModal();
     });
-    importModal.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideImportModal();
-      }
-    });
   }
 
   const deleteModal = document.getElementById("delete-profile-modal");
@@ -821,12 +850,6 @@ function setupProfileControls() {
     deleteModal.dataset.bound = "true";
     deleteModal.addEventListener("click", (e) => {
       if (e.target === deleteModal) hideDeleteModal();
-    });
-    deleteModal.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideDeleteModal();
-      }
     });
   }
 }
@@ -876,7 +899,7 @@ async function switchToProfile(profileName) {
       showProfileStatus("profile-status-banner", message, "success");
 
       // Fully refresh GUI like a page reload
-      await refreshAllSettings();
+      await refreshAllSettings(profileName);
 
       await loadProfileList();
     } else {
@@ -887,8 +910,9 @@ async function switchToProfile(profileName) {
   }
 }
 
-async function refreshAllSettings() {
+async function refreshAllSettings(profile) {
   try {
+    if (typeof invalidateAITokenPopups === "function") await invalidateAITokenPopups(profile);
     // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
     if (typeof restoreAlarms === "function") {
       await restoreAlarms();
@@ -1006,6 +1030,7 @@ async function updateDiscordCommandStyleText() {
 }
 
 async function createNewProfile() {
+  if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
   const nameInput = document.getElementById("new-profile-name");
   const hintEl = document.getElementById("new-profile-name-hint");
   const name = (nameInput?.value || "").trim();
@@ -1016,7 +1041,6 @@ async function createNewProfile() {
     return;
   }
 
-  if (profileModalSubmitting) return;
   profileModalSubmitting = true;
   try {
     const [success, message] = await eel.createProfile(name)();
@@ -1037,6 +1061,7 @@ async function createNewProfile() {
 }
 
 function openDeleteModal(profileName) {
+  if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
   pendingDeleteProfile = profileName;
   profileLastFocus = document.activeElement;
   const modal = document.getElementById("delete-profile-modal");
@@ -1046,6 +1071,7 @@ function openDeleteModal(profileName) {
 
   target.textContent = profileName;
   modal.style.display = "flex";
+  setProfileModalInert(modal);
   requestAnimationFrame(() => cancelBtn?.focus());
 }
 
@@ -1054,6 +1080,7 @@ function hideDeleteModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("delete-profile-modal");
   if (modal) modal.style.display = "none";
+  clearProfileModalInert(modal);
   pendingDeleteProfile = "";
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
@@ -1086,6 +1113,7 @@ async function confirmDeleteProfile() {
 }
 
 function openDuplicateModal(sourceName) {
+  if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
   pendingDuplicateSource = sourceName;
   profileLastFocus = document.activeElement;
   const modal = document.getElementById("duplicate-profile-modal");
@@ -1100,6 +1128,7 @@ function openDuplicateModal(sourceName) {
   clearProfileModalError("duplicate-modal-error");
   updateProfileNameHint(input, hint);
   modal.style.display = "flex";
+  setProfileModalInert(modal);
   requestAnimationFrame(() => {
     input.focus();
     input.select();
@@ -1112,6 +1141,7 @@ function hideDuplicateModal(restoreFocus = true) {
   const input = document.getElementById("duplicate-new-name");
   const hint = document.getElementById("duplicate-name-hint");
   if (modal) modal.style.display = "none";
+  clearProfileModalInert(modal);
   if (input) {
     input.value = "";
     input.classList.remove("is-invalid");
@@ -1187,6 +1217,14 @@ async function exportProfile(profileName) {
 }
 
 function showImportModal(fileName) {
+  if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) {
+    const fileInput = document.getElementById("import-profile-file");
+    if (fileInput) {
+      fileInput.value = "";
+      delete fileInput.dataset.selectedFile;
+    }
+    return;
+  }
   profileLastFocus = document.activeElement;
   const modal = document.getElementById("import-profile-modal");
   const selectedFileSpan = document.getElementById("modal-selected-file");
@@ -1202,6 +1240,7 @@ function showImportModal(fileName) {
   clearProfileModalError("import-modal-error");
   updateProfileNameHint(profileNameInput, hint);
   modal.style.display = "flex";
+  setProfileModalInert(modal);
 
   requestAnimationFrame(() => {
     profileNameInput.focus();
@@ -1217,6 +1256,7 @@ function hideImportModal(restoreFocus = true) {
   const hint = document.getElementById("import-name-hint");
 
   if (modal) modal.style.display = "none";
+  clearProfileModalInert(modal);
   if (profileNameInput) {
     profileNameInput.classList.remove("is-invalid");
   }
