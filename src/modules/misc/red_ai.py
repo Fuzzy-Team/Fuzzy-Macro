@@ -60,6 +60,7 @@ MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
 HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
+SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a missed one, for a single frame
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
@@ -385,7 +386,7 @@ class RedBrain:
         self.leash = leash
         self.field = field
         self.version = 0
-        self.targets = []   # {kind, far, x, y, born, seen, spotted, walked, counted, started}
+        self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
         self.marks = []     # {name, x, y, seen}
         self.tokens = []    # {name, x, y, seen}
         self.taken = []     # tokens just walked over: (name, x, y, time)
@@ -426,7 +427,7 @@ class RedBrain:
         self._mark_started_sets()
         self._count_full_set(now)
         gone = [t for t in self.targets if now - t["seen"] > TARGET_MEMORY]
-        if any(t["walked"] is None for t in gone):
+        if any(t["walked"] is None and self._sure(t) for t in gone):
             self.hits.clear()   # one was left, so that set gives no Precision
         self.targets = [t for t in self.targets if t not in gone]
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
@@ -445,16 +446,17 @@ class RedBrain:
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
         if not near:
             self.targets.append({"kind": kind, "far": kind == "far", "x": x, "y": y, "born": now, "seen": now, "spotted": now,
-                                 "walked": now if kind == "hit" else None, "counted": False, "started": False})
+                                 "sightings": 1, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
-        target.update(x=x, y=y, seen=now, spotted=now)
+        target.update(x=x, y=y, seen=now, spotted=now, sightings=target["sightings"] + 1)
         if kind == "hit":
-            target["kind"] = "hit"
+            target.update(kind="hit", missed=0)
             target["walked"] = now if target["walked"] is None else target["walked"]
         elif target["walked"] is not None and now - target["walked"] > HIT_CONFIRM:
-            # still not hit: walk over it again
-            target.update(kind=kind, walked=None, counted=False)
+            target["missed"] += 1
+            if target["missed"] >= SURE_SIGHTINGS:      # still not hit: walk over it again
+                target.update(kind=kind, walked=None, counted=False, missed=0)
         elif target["kind"] == "near" and kind == "far":
             target["kind"] = "far"
         if kind == "far":
@@ -478,7 +480,7 @@ class RedBrain:
                     self.hits.append(target["walked"])
         while self.hits and now - self.hits[0] > SET_SECONDS:
             self.hits.popleft()
-        if len(self.hits) >= 3 and not self.open_targets():
+        if len(self.hits) >= 3 and not any(self._sure(t) for t in self.open_targets()):
             self.hits.clear()
             if now - self.precision_at > PRECISION_SECONDS:
                 self.stacks = 0
@@ -487,6 +489,10 @@ class RedBrain:
 
     def open_targets(self):
         return [t for t in self.targets if t["walked"] is None and self._in_field(t)]
+
+    @staticmethod
+    def _sure(target):
+        return target["sightings"] >= SURE_SIGHTINGS
 
     def _in_leash(self, item):
         return math.hypot(item["x"], item["y"]) <= self.leash
@@ -594,6 +600,8 @@ class RedBrain:
         # one that is gone before the player gets there only costs the others
         targets = [t for t in targets
                    if now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS]
+        # one seen only once may be flames, so it doesn't pull the player off the others
+        targets = [t for t in targets if self._sure(t)] or targets
         if not targets:
             return None
         # a walk to the far one still picks up near ones that turn up or become wanted on the way

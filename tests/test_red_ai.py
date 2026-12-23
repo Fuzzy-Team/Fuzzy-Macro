@@ -165,7 +165,20 @@ def test_a_target_still_shown_as_not_hit_is_walked_again():
     b.observe([SET[0]], 0.2)
     assert not b.open_targets()
     b.observe([SET[0]], 0.8)
+    assert not b.open_targets()     # flames can make a hit target look missed for one frame
+    b.observe([SET[0]], 0.9)
     assert len(b.open_targets()) == 1
+
+
+def test_a_target_seen_for_one_frame_does_not_pull_the_player_off_the_set():
+    b = brain(precision=False)
+    b.observe(SET, 0)
+    b.observe([*SET, (NEAR, -0.5, -0.5)], 0.1)
+    goal = b.choose((0, 0), 0.1)
+    assert (goal.x, goal.y) in [spot[1:] for spot in SET]
+    b.observe([*SET, (NEAR, -0.5, -0.5)], 0.2)
+    goal = b.choose((0, 0), 0.2)
+    assert (goal.x, goal.y) == (-0.5, -0.5)
 
 
 def test_a_target_survives_frames_that_miss_it():
