@@ -97,3 +97,11 @@ def test_a_harvest_found_on_the_second_look_is_counted(monkeypatch):
     collector.goToPlanter = goToPlanter
     collector.collectPlanter("red clay", "clover", returnToHive=False)
     assert statistics.payload()["session"]["totals"]["planter_harvests"] == 1
+
+
+def test_every_report_theme_has_a_bug_run_color():
+    from modules.reports.interactive import _themeColors
+    from modules.reports.theme import THEMES
+
+    assert all("bug_run" in palette for palette in THEMES.values())
+    assert _themeColors({}).get("bug", "").startswith("#")
