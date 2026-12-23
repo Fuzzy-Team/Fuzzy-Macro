@@ -99,6 +99,9 @@ PINE_TAP_INTERVAL = 14.98 * 60
 # a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
 # GitHub each time the macro starts, so turning Beesmas on or off needs no macro update.
 BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
+# Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
+BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",
+                              "lid_art", "candles", "winter_memory_match"})
 
 
 class EventDetectionMixin:
@@ -106,15 +109,27 @@ class EventDetectionMixin:
         """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
         off when the file can't be read."""
         self.beesmas = bool(self.setdat.get("beesmas_override", False))
+        self.beesmasKnownOff = False
         if self.beesmas:
             return
         try:
             response = requests.get(BEESMAS_URL, timeout=5,
                                     headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
             response.raise_for_status()
-            self.beesmas = response.text.strip().lower() == "true"
+            answer = response.text.strip().lower()
+            self.beesmas = answer == "true"
+            self.beesmasKnownOff = answer == "false"
         except Exception as error:
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
+
+    def beesmasSkips(self, item):
+        """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
+        if item not in BEESMAS_COLLECTS or not self.beesmasKnownOff:
+            return False
+        if not self.beesmasSkipNoted:
+            self.beesmasSkipNoted = True
+            self.logger.webhook("", "Beesmas is off, so its collect tasks are skipped. Turn on Force Beesmas On in Config if it is running", "orange")
+        return True
 
     #TODO:
     # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering

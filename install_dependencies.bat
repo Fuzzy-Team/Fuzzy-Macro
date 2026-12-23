@@ -42,13 +42,26 @@ if errorlevel 1 goto :failed
 if not errorlevel 1 "%PYTHON_EXE%" -I -c "import cv2; cv2.matchTemplate; cv2.dnn.readNetFromONNX" >nul 2>&1
 if errorlevel 1 "%PYTHON_EXE%" -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
 if errorlevel 1 goto :failed
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+
+:: onnxruntime-directml runs the AI models on the graphics card and still has the CPU provider for text reading.
+:: It shares its files with the CPU-only package, so removing that one breaks it. Remove both, then install it again.
+"%PYTHON_EXE%" -m pip show onnxruntime >nul 2>&1
+if errorlevel 1 goto :onnx_clean
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime onnxruntime-directml
+if errorlevel 1 goto :failed
+:onnx_clean
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime-directml pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
 "%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
 if not errorlevel 1 goto :onnx_ok
 call :install_vc_runtime
+"%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
+if not errorlevel 1 goto :onnx_ok
+:: The graphics card version can't load on this PC. Text reading and the AI models still work on the CPU.
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 onnxruntime
 "%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
 if errorlevel 1 (
     echo Text reading needs the Microsoft Visual C++ Redistributable. Install it from

@@ -1,0 +1,175 @@
+"""Turn a Natro Macro settings file (settings/nm_config.ini) into a Fuzzy profile.
+
+Only what has a clear Fuzzy counterpart is carried over: the three gather fields and their
+patterns, collectibles, boosters, mobs, quests, the hive slot and move speed. Everything else
+keeps Fuzzy's defaults. Webhooks, bot tokens and server links are never read: the profile
+import drops them anyway, so they are pasted into Fuzzy by hand.
+"""
+import configparser
+import copy
+import os
+
+from modules.misc import settings_defaults
+
+# Natro's on/off keys and the Fuzzy profile setting each one turns on or off.
+TOGGLES = {
+    "BlueberryDisCheck": "blueberry_dispenser",
+    "StrawberryDisCheck": "strawberry_dispenser",
+    "CoconutDisCheck": "coconut_dispenser",
+    "GlueDisCheck": "glue_dispenser",
+    "HoneyDisCheck": "honey_dispenser",
+    "TreatDisCheck": "treat_dispenser",
+    "RoyalJellyDisCheck": "royal_jelly_dispenser",
+    "RoboPassCheck": "robo_pass_dispenser",
+    "AntPassCheck": "ant_pass_dispenser",
+    "ClockCheck": "wealth_clock",
+    "CandlesCheck": "candles",
+    "FeastCheck": "feast",
+    "HoneystormCheck": "honeystorm",
+    "LidArtCheck": "lid_art",
+    "SamovarCheck": "samovar",
+    "StockingsCheck": "stockings",
+    "WreathCheck": "wreath",
+    "GingerbreadCheck": "gingerbread",
+    "SnowMachineCheck": "snow_machine",
+    "GummyBeaconCheck": "gummy_beacon",
+    "StickerPrinterCheck": "sticker_printer",
+    "StickerStackCheck": "sticker_stack",
+    "BlenderCheck": "blender_enable",
+    "NormalMemoryMatchCheck": "memory_match",
+    "MegaMemoryMatchCheck": "mega_memory_match",
+    "ExtremeMemoryMatchCheck": "extreme_memory_match",
+    "WinterMemoryMatchCheck": "winter_memory_match",
+    "MondoBuffCheck": "mondo_buff",
+    "StingerCheck": "stinger_hunt",
+    "StingerSpiderCheck": "stinger_spider",
+    "StingerCactusCheck": "stinger_cactus",
+    "StingerRoseCheck": "stinger_rose",
+    "StingerMountainTopCheck": "stinger_mountain_top",
+    "StingerPepperCheck": "stinger_pepper",
+    "CocoCrabCheck": "coconut_crab",
+    "KingBeetleCheck": "king_beetle",
+    "TunnelBearCheck": "tunnel_bear",
+    "StumpSnailCheck": "stump_snail",
+    "BugrunLadybugsCheck": "ladybug",
+    "BugrunRhinoBeetlesCheck": "rhinobeetle",
+    "PolarQuestCheck": "polar_bear_quest",
+    "BrownQuestCheck": "brown_bear_quest",
+    "BlackQuestCheck": "black_bear_quest",
+    "HoneyQuestCheck": "honey_bee_quest",
+    "BuckoQuestCheck": "bucko_bee_quest",
+    "RileyQuestCheck": "riley_bee_quest",
+}
+
+BOOSTERS = {"blue": "blue_booster", "red": "red_booster", "mountain": "mountain_booster"}
+# Natro calls the middle of the far and near edges Upper and Lower
+START_LOCATIONS = {"upper": "top", "lower": "bottom"}
+FIELD_COUNT = 3
+
+
+def _patterns():
+    folder = os.path.join(os.path.dirname(__file__), "..", "..", "..", "settings", "defaults", "patterns")
+    try:
+        return {name[:-3].lower() for name in os.listdir(folder) if name.endswith(".py")}
+    except OSError:
+        return set()
+
+
+def _read(text):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str  # Natro's keys are CamelCase
+    parser.read_string(text)
+    values = {}
+    for section in parser.sections():
+        values.update(parser[section])
+    return values
+
+
+def _on(value):
+    return str(value).strip() == "1"
+
+
+def _number(value, default):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return int(number) if number.is_integer() else number
+
+
+def looks_like_natro(text):
+    return "[Gather]" in text and "FieldName1" in text
+
+
+def convert(text):
+    """Returns (import_data, notes): a profile in the shape importProfileContent takes, and what could not be carried over."""
+    natro = _read(text)
+    settings = copy.deepcopy(settings_defaults.DEFAULT_PROFILE_SETTINGS)
+    general = copy.deepcopy(settings_defaults.DEFAULT_GENERAL_SETTINGS)
+    fields = copy.deepcopy(settings_defaults.DEFAULT_FIELDS)
+    notes = []
+
+    for key, setting in TOGGLES.items():
+        if key in natro and setting in settings:
+            settings[setting] = _on(natro[key])
+    if natro.get("AntPassAction", "").lower() == "challenge" and _on(natro.get("AntPassCheck")):
+        settings["ant_challenge"] = True
+    stackItem = natro.get("StickerStackItem", "").lower()
+    items = [item for item in ("sticker", "ticket") if item in stackItem]
+    if items:
+        settings["sticker_stack_item"] = "/".join(items)
+    egg = natro.get("StickerPrinterEgg", "").strip().lower()
+    if egg:
+        settings["sticker_printer_egg"] = egg
+    for slot in range(1, 4):
+        booster = BOOSTERS.get(natro.get(f"FieldBooster{slot}", "").strip().lower())
+        if booster:
+            settings[booster] = True
+    if natro.get("ConvertBalloon", "").strip().lower() in ("gather", "always", "never"):
+        settings["convert_balloon"] = {"gather": "every gather"}.get(natro["ConvertBalloon"].strip().lower(), natro["ConvertBalloon"].strip().lower())
+
+    slot = _number(natro.get("HiveSlot"), None)
+    if slot in range(1, 7):
+        general["hive_number"] = general["preferred_hive_slot"] = slot
+    speed = _number(natro.get("MoveSpeedNum"), None)
+    if speed:
+        general["movespeed"] = speed
+
+    patterns = _patterns()
+    names = list(settings["fields"])
+    enabled = [False] * len(names)
+    for number in range(1, FIELD_COUNT + 1):
+        name = natro.get(f"FieldName{number}", "None").strip().lower()
+        if not name or name == "none":
+            continue
+        if name not in fields:
+            notes.append(f"Field {number}: Fuzzy has no field called '{name}'")
+            continue
+        entry = fields[name]
+        pattern = natro.get(f"FieldPattern{number}", "").strip().lower()
+        if pattern in patterns:
+            entry["shape"] = pattern
+        elif pattern:
+            notes.append(f"Field {number}: pattern '{natro[f'FieldPattern{number}']}' isn't in Fuzzy, kept '{entry['shape']}'")
+        entry["size"] = natro.get(f"FieldPatternSize{number}", entry["size"]).strip().lower() or entry["size"]
+        entry["width"] = _number(natro.get(f"FieldPatternReps{number}"), entry["width"])
+        entry["invert_lr"] = _on(natro.get(f"FieldPatternInvertLR{number}"))
+        entry["invert_fb"] = _on(natro.get(f"FieldPatternInvertFB{number}"))
+        entry["turn"] = natro.get(f"FieldRotateDirection{number}", "none").strip().lower() or "none"
+        entry["turn_times"] = _number(natro.get(f"FieldRotateTimes{number}"), entry["turn_times"])
+        entry["mins"] = _number(natro.get(f"FieldUntilMins{number}"), entry["mins"])
+        entry["backpack"] = _number(natro.get(f"FieldUntilPack{number}"), entry["backpack"])
+        entry["return"] = natro.get(f"FieldReturnType{number}", entry["return"]).strip().lower() or entry["return"]
+        location = natro.get(f"FieldSprinklerLoc{number}", entry["start_location"]).strip().lower()
+        entry["start_location"] = START_LOCATIONS.get(location, location)
+        entry["distance"] = _number(natro.get(f"FieldSprinklerDist{number}"), entry["distance"])
+        entry["field_drift_compensation"] = _on(natro.get(f"FieldDriftCheck{number}"))
+        index = number - 1
+        names[index] = name
+        enabled[index] = True
+    settings["fields"], settings["fields_enabled"] = names, enabled
+    # each gather slot keeps its own copy of its field's settings
+    settings["fields_settings"] = [copy.deepcopy(fields[name]) for name in names]
+    if not any(enabled):
+        notes.append("No gather field was set in Natro")
+    return {"profile_name": "natro", "settings": settings, "fields": fields, "generalsettings": general}, notes

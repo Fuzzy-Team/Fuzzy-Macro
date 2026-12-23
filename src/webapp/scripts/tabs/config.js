@@ -964,6 +964,9 @@ async function refreshAllSettings(profile) {
     }
 
     // SSA Roller settings are profile data outside loadInputs; refresh its form too.
+    if (typeof restoreToolInputs === "function") {
+      await restoreToolInputs();
+    }
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
@@ -1233,7 +1236,7 @@ function showImportModal(fileName) {
 
   if (!modal || !selectedFileSpan || !profileNameInput) return;
 
-  const baseName = fileName.replace(/\.json$/i, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+  const baseName = fileName.replace(/\.(json|ini)$/i, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
   selectedFileSpan.textContent = fileName;
   profileNameInput.value = baseName || "imported_profile";
   profileNameInput.classList.remove("is-invalid");
@@ -1295,8 +1298,12 @@ async function confirmImportProfile() {
   profileModalSubmitting = true;
 
   try {
-    const fileContent = await file.text();
-    const [success, message] = await eel.importProfileContent(fileContent, profileName)();
+    // Windows can save .ini files as UTF-16, which file.text() can't read
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8";
+    const fileContent = new TextDecoder(encoding).decode(bytes);
+    const importer = file.name.toLowerCase().endsWith(".ini") ? eel.importNatroConfig : eel.importProfileContent;
+    const [success, message] = await importer(fileContent, profileName)();
 
     if (success) {
       hideImportModal(false);

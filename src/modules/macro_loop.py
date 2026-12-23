@@ -1096,7 +1096,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
-                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)):
+                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
                         if macro.hasStickerStackRespawned():
@@ -1563,7 +1563,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Regular collect items
                 if collectName in macroModule.collectData:
-                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
+                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and not macro.beesmasSkips(collectName) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
                         if collectName == "wreath" and not isBackpackReadyForWreath():
                             macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                             return False
@@ -2555,7 +2555,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Fallback to old order if no priority order is set
             #collect
             for k, _ in macroModule.collectData.items():
-                if macro.setdat[k] and macro.hasRespawned(k, macro.collectCooldowns[k]):
+                if macro.setdat[k] and not macro.beesmasSkips(k) and macro.hasRespawned(k, macro.collectCooldowns[k]):
                     if k == "wreath" and not isBackpackReadyForWreath():
                         macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                         continue

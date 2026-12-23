@@ -459,11 +459,45 @@ async function refreshToolStopHotkey() {
 }
 
 function onAutoClickerIntervalChange() {
-  getAutoClickerInterval();
+  saveToolInput("autoclicker_interval_ms", getAutoClickerInterval());
 }
 
 function onAutoClickerStartDelayChange() {
-  getAutoClickerStartDelay();
+  saveToolInput("autoclicker_start_delay_seconds", getAutoClickerStartDelay());
+}
+
+// Setting name of each Auto Clicker and Auto Gifted Basic Bee input, by element id
+const TOOL_INPUT_SETTINGS = {
+  autoclicker_interval_ms: "autoclicker_interval_ms",
+  autoclicker_start_delay_seconds: "autoclicker_start_delay_seconds",
+  "auto-gifted-basic-bee-delay": "auto_gifted_basic_bee_delay",
+  "auto-gifted-basic-bee-pause-gifted-other": "auto_gifted_basic_bee_pause_gifted_other",
+  "auto-gifted-basic-bee-pause-legendary": "auto_gifted_basic_bee_pause_legendary",
+  "auto-gifted-basic-bee-pause-mythic": "auto_gifted_basic_bee_pause_mythic",
+};
+
+function saveToolInput(id, value) {
+  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
+  eel.saveProfileSetting(TOOL_INPUT_SETTINGS[id], value)().catch((error) => {
+    console.error(`Failed to save ${id}:`, error);
+  });
+}
+
+async function restoreToolInputs() {
+  if (!document.getElementById("autoclicker_interval_ms")) return;
+  let saved;
+  try {
+    saved = await loadAllSettings();
+  } catch (error) {
+    console.error("Failed to load the tool settings:", error);
+    return;
+  }
+  Object.entries(TOOL_INPUT_SETTINGS).forEach(([id, setting]) => {
+    const input = document.getElementById(id);
+    if (!input || saved[setting] === undefined) return;
+    if (input.type === "checkbox") input.checked = !!saved[setting];
+    else input.value = saved[setting];
+  });
 }
 
 function renderAutoClickerStatus(status) {
@@ -692,9 +726,13 @@ async function stopAutoGiftedBasicBeeTool() {
 
 function initializeAutoGiftedBasicBeeTool() {
   const delayInput = document.getElementById("auto-gifted-basic-bee-delay");
-  if (delayInput && !delayInput.value) {
-    delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+  if (delayInput) {
+    if (!delayInput.value) delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+    delayInput.addEventListener("change", () => saveToolInput(delayInput.id, getAutoGiftedBasicBeeDelay()));
   }
+  document.querySelectorAll("[id^='auto-gifted-basic-bee-pause-']").forEach((box) => {
+    box.addEventListener("change", () => saveToolInput(box.id, box.checked));
+  });
 
   refreshAutoGiftedBasicBeeStatus();
 }
@@ -1540,6 +1578,7 @@ async function loadTools() {
   initializeBondTreatCalculator();
   initializeTicketPriceCalculator();
   initializeAutoGiftedBasicBeeTool();
+  restoreToolInputs();
   initializeSsaRollerTool();
   initializeMutationRollingTool();
   initializeHotbarBuffTool();

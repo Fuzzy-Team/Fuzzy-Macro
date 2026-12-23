@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+from modules.misc import roblox_launcher
 #A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
 #Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
 pag.FAILSAFE = False
@@ -416,9 +417,19 @@ def openAppWin(app="Roblox"):
     return user32.GetForegroundWindow() == hwnd
 
 def openDeeplinkWin(link, cancelled=None):
-    os.startfile(link)
+    roblox_launcher.open_link(link)
+
+def _robloxPaths():
+    paths = []
+    for pid in _robloxPids():
+        try:
+            paths.append(psutil.Process(pid).exe())
+        except psutil.Error:
+            pass
+    return paths
 
 def closeAppWin(app):
+    roblox_launcher.note_open_player(_robloxPaths())
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 

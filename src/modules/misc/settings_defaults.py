@@ -361,6 +361,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'hotbar_buff_tool_slot7_delay': 0,
  'hotbar_buff_tool_slot7_buff_conditions': [],
  'alarms': [],
+ 'autoclicker_interval_ms': 100,
+ 'autoclicker_start_delay_seconds': 3,
+ 'auto_gifted_basic_bee_delay': 3,
+ 'auto_gifted_basic_bee_pause_gifted_other': True,
+ 'auto_gifted_basic_bee_pause_legendary': False,
+ 'auto_gifted_basic_bee_pause_mythic': True,
  'ssa_roller_settings': {},
  'mutation_rolling_settings': {'mutations': [], 'rolls': 100, 'neon': False, 'neon_limit': 1},
  'convert_balloon_every': 30,
@@ -877,6 +883,8 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_planter_planter_of_plenty_field_coconut': True}
 
 DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
+ 'inference_backend': 'auto',
+ 'max_model_fps': 30,
  'ai_detection_overlay': False,
  'virtual_display_resolution': '1920x1080',
  'beesmas_override': False,
