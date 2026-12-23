@@ -57,6 +57,7 @@ TARGET_LIFE = 6.0           # a target the camera has moved off is kept this lon
 TARGET_SECONDS = 3.0        # a target is shot at most this long after it shows up, hit or not
 MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
+HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
@@ -269,6 +270,17 @@ def position_at(history, when, current):
     return points[0][1], points[0][2]
 
 
+def came_near(history, since, current):
+    """Whether the player has been within HIT_REACH of a spot since a time, as a function of the spot. history: the same
+    points position_at takes."""
+    been = [current]
+    for when, x, y in reversed(tuple(history)):
+        been.append((x, y))
+        if when < since:
+            break       # where the player still was at that time
+    return lambda x, y: any(distance(spot, (x, y)) <= HIT_REACH for spot in been)
+
+
 def walk_path(start, end):
     """The corner points of a walk: the diagonal first, then what is left of the longer axis."""
     dx, dy = end[0] - start[0], end[1] - start[1]
@@ -350,13 +362,20 @@ class RedBrain:
 
     # --- what is on the field ---
 
-    def observe(self, seen, now, in_view=None):
+    def observe(self, seen, now, in_view=None, was_near=None):
         """seen: (token label, x, y) for every detection in one frame, taken at now. in_view(x, y): whether the frame showed
-        that spot. A target there that wasn't detected is gone, one outside it may still be waiting."""
+        that spot. A target there that wasn't detected is gone, one outside it may still be waiting.
+        was_near(x, y): whether the player has just been at that spot. Only the player hits targets, so one that looks hit
+        anywhere else isn't."""
         self.version += 1
         for name, x, y in seen:
             if name in TARGET_KINDS:
-                self._see_target(TARGET_KINDS[name], x, y, now)
+                kind = TARGET_KINDS[name]
+                if kind == "hit" and was_near and not was_near(x, y):
+                    if name != "Fully Collected Target":
+                        continue        # green flashes and the circles under falling coconuts look like hit targets
+                    kind = "far"        # the violet one is nearly the same colour
+                self._see_target(kind, x, y, now)
             elif name in MARK_REACH:
                 self._remember(self.marks, name, x, y, now, SAME_TARGET)
             elif name not in self.ignored and not any(

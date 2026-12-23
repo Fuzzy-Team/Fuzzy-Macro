@@ -262,6 +262,27 @@ def test_a_frame_from_before_a_hit_or_pickup_does_not_undo_it():
     assert b.open_targets() and b.tokens
 
 
+def test_only_targets_the_player_has_been_at_can_be_hit():
+    # Rose, a tester's recording: a green flash covered a whole set, and the violet one was read as fully collected
+    b = brain(precision=False)
+    path = [(0.0, -6, 0), (1.0, 0, 3), (2.0, 0, 0)]
+    was_near = red_ai.came_near(path, 0.5, (0, 0))
+    assert was_near(0, 3.5) and was_near(1.5, 0) and not was_near(-3, 6)
+    assert was_near(-6, 0) and not red_ai.came_near(path, 1.5, (0, 0))(-6, 0)
+    near, far = (NEAR, 6, 4), (FAR, 6, -4)
+    b.observe([near, far, (NEAR, 0, 3)], 1.9, was_near=was_near)
+    b.observe([(HIT, 6, 4), (HIT, 6, -4), (HIT, 0, 3), (HIT, 5, -5)], 2, was_near=was_near)
+    assert sorted((t["x"], t["y"]) for t in b.open_targets()) == [(6, -4), (6, 4)]
+    assert len(b.targets) == 3          # nothing was made up at (5, -5)
+
+    b = brain(precision=False)
+    b.observe([("Fully Collected Target", 4, -5)], 2, was_near=was_near)
+    assert b.choose((0, 0), 2) == Goal("target", "far", 4, -5)
+    b = brain(precision=False)
+    b.observe([("Fully Collected Target", 0, 3)], 2, was_near=was_near)
+    assert not b.open_targets()
+
+
 def test_a_target_off_camera_is_remembered():
     b = brain(precision=False)
     b.observe([SET[0], SET[1]], 0)

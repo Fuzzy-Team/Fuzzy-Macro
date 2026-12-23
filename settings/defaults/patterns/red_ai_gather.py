@@ -143,6 +143,7 @@ def _scan_once(runtime):
              for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"], runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
     x, y = red_ai.position_at(runtime["red_path"], runtime["token_frame_time"], _position(runtime))
+    was_near = red_ai.came_near(runtime["red_path"], runtime["token_frame_time"] - red_ai.TARGET_LIFE, (x, y))
     seen = []
     for box, class_id, _confidence in detections:
         name = labels.get(class_id)
@@ -157,7 +158,7 @@ def _scan_once(runtime):
         # When the frame was taken, not now: a slow computer reads it seconds later, and it may still show what the
         # player has picked up or hit since.
         seen_at = time.monotonic() - (time.time() - runtime["token_frame_time"])
-        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y))
+        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y), was_near)
         runtime["latest_scan_time"] = time.time()
     agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
