@@ -171,31 +171,26 @@ function renderSproutAITokenList() {
     const container = document.getElementById("sprout-ai-token-list")
     if (!container) return
     const tokenState = getSproutAITokenState()
-    container.innerHTML = tokenState.map((token, index) => `
-        <div class="sprout-ai-token-row" data-token="${token.name}" draggable="true">
+    container.innerHTML = tokenState.map((token) => `
+        <div class="sprout-ai-token-row token-row" data-token="${token.name}" draggable="true">
             <label>
-                <span class="sprout-ai-token-drag-handle" title="Drag to reorder">::</span>
+                <span class="token-handle" title="Drag to reorder">⋮⋮</span>
+                <span class="token-rank"></span>
                 <input type="checkbox" class="sprout-ai-token-enabled" ${token.enabled ? "checked" : ""}>
-                <span>${index + 1}. ${token.name}</span>
+                ${tokenIcon(token.name)}
+                <span class="token-name">${token.name}</span>
             </label>
-            <div>
-                <button class="import-export-button sprout-ai-token-up" ${index === 0 ? "disabled" : ""}>Up</button>
-                <button class="import-export-button sprout-ai-token-down" ${index === tokenState.length - 1 ? "disabled" : ""}>Down</button>
+            <div class="token-moves">
+                <button type="button" class="sprout-ai-token-up token-up token-move">Up</button>
+                <button type="button" class="sprout-ai-token-down token-down token-move">Down</button>
             </div>
         </div>
     `).join("")
+    updateTokenList(container)
 }
 
 function refreshSproutAITokenRows() {
-    const rows = Array.from(document.querySelectorAll(".sprout-ai-token-row"))
-    rows.forEach((row, index) => {
-        const tokenLabel = row.querySelector("label span:last-child")
-        if (tokenLabel) tokenLabel.textContent = `${index + 1}. ${row.dataset.token}`
-        const upButton = row.querySelector(".sprout-ai-token-up")
-        const downButton = row.querySelector(".sprout-ai-token-down")
-        if (upButton) upButton.disabled = index === 0
-        if (downButton) downButton.disabled = index === rows.length - 1
-    })
+    updateTokenList(document.getElementById("sprout-ai-token-list"))
 }
 
 // the element a dragged row should go in front of, or null to go last
