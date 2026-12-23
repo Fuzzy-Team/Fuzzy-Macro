@@ -309,7 +309,7 @@ class GatherMixin:
             ),
             fatal_exceptions=(InterruptRequested,),
         )
-        if not pattern_supports_field(pattern, normalized_field):
+        if not self.setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, normalized_field):
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
