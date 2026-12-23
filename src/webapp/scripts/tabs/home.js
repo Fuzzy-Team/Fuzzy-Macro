@@ -164,13 +164,21 @@ function filterLogs() {
 }
 
 //returns a html string for the task
-function taskHTML(title, desc = "") {
+//taskId: its id in the task priority order; rows without one can't be moved or disabled
+//entry: which gather list entry the row is, when a field can have several
+function taskHTML(title, desc = "", taskId = "", entry = "") {
+  const name = escapeHtml(toTitleCase(taskId.replace(/^(gather|collect|kill|quest|badge)_/, "").replaceAll("_", " ")));
+  const controls = `
+        <div class="home-task-controls">
+            <span class="home-task-grip" role="button" tabindex="0" title="Drag to reorder" aria-label="Move ${name}. Use the up and down arrow keys.">⋮⋮</span>
+            <button type="button" class="home-task-remove" title="Disable ${name}" aria-label="Disable ${name}">&times;</button>
+        </div>`;
   const html = `
-    <div style="margin-top: 1rem;">
+    <div class="home-task"${taskId ? ` data-task-id="${escapeHtml(taskId)}" data-entry="${entry}" draggable="true"` : ""}>
         <div style="font-size: 1.1rem;">${title}</div>
         <div style="font-size: 0.9rem; color: #ADB5BD; display:flex; align-items:center;">${desc.includes("<img") ? desc : toTitleCase(desc)
     }</div>
-        <div style="background-color: #949393; height: 1px; width: 95%; margin-top: 0.4rem;"></div>
+        <div style="background-color: #949393; height: 1px; width: 95%; margin-top: 0.4rem;"></div>${taskId ? controls : ""}
     </div>
     `;
   return html;
@@ -222,10 +230,113 @@ let loadTasksPending = false;
 function setTaskListHTML(html) {
   const taskList = document.getElementById("task-list");
   if (!taskList) return;
+  // A drag or an unsaved edit is ahead of the settings; the list reloads once it finishes.
+  if (taskListEdits || taskList.querySelector(".home-task.dragging")) return;
   if (taskList === lastTaskListEl && html === lastTaskListOut) return;
+  const focused = taskList.contains(document.activeElement) ? document.activeElement : null;
+  const focusedRow = focused?.closest(".home-task");
   taskList.innerHTML = html;
   lastTaskListEl = taskList;
   lastTaskListOut = html;
+  if (focusedRow) {
+    homeTaskRows()
+      .find((row) => row.dataset.taskId === focusedRow.dataset.taskId && row.dataset.entry === focusedRow.dataset.entry)
+      ?.querySelector(`.${focused.className}`)
+      ?.focus({ preventScroll: true });
+  }
+}
+
+let taskListEdits = 0;
+let taskListEditQueue = Promise.resolve();
+
+function homeTaskRows() {
+  return Array.from(document.querySelectorAll("#task-list .home-task[data-task-id]"));
+}
+
+// Edits run one at a time, so quick clicks can't overwrite each other's saved list.
+function editTaskList(edit) {
+  taskListEdits += 1;
+  taskListEditQueue = taskListEditQueue.then(async () => {
+    try {
+      await edit(await loadAllSettings());
+    } catch (error) {
+      console.error("Could not update the task list:", error);
+    } finally {
+      taskListEdits -= 1;
+    }
+    if (!taskListEdits) await reloadEditedTaskList();
+  }).catch((error) => console.error("Could not reload the task list:", error));
+  return taskListEditQueue;
+}
+
+// The rows were changed by hand, so draw them again even if the settings match the last draw.
+async function reloadEditedTaskList() {
+  lastTaskListOut = null;
+  await loadTasks();
+}
+
+// Put a task directly above the enabled task now below it (or below the last one).
+// Tasks that aren't on Home keep their places.
+function moveTaskInOrder(order, taskId, homeIds) {
+  const rest = order.filter((id) => id !== taskId);
+  const position = homeIds.indexOf(taskId);
+  const next = homeIds.slice(position + 1).find((id) => rest.includes(id));
+  const previous = homeIds.slice(0, position).reverse().find((id) => rest.includes(id));
+  let index = rest.length;
+  if (next) index = rest.indexOf(next);
+  else if (previous) index = rest.lastIndexOf(previous) + 1;
+  rest.splice(index, 0, taskId);
+  return rest;
+}
+
+function saveHomeTaskMove(taskId) {
+  const homeIds = [...new Set(homeTaskRows().map((row) => row.dataset.taskId))];
+  return editTaskList(async (settings) => {
+    const saved = settings.task_priority_order || [];
+    const order = moveTaskInOrder(saved, taskId, homeIds);
+    if (order.join() === saved.join()) return;
+    if (!(await saveSettingValue("profile", "task_priority_order", order))) return;
+    // The Task Priority list saves the rows it shows, so it must match.
+    const priorityList = document.getElementById("task_priority_order");
+    if (priorityList) loadDragListOrder(priorityList, order, settings);
+  });
+}
+
+// Turn a task off the same way its own tab does.
+function disableHomeTask(taskId, entry) {
+  return editTaskList(async (settings) => {
+    let id = {
+      collect_sprouts: "sprouts_enable",
+      collect_sticker_sprout: "sticker_sprout_watch",
+      blender: "blender_enable",
+      planters: "planters_mode",
+      auto_field_boost: "Auto_Field_Boost",
+    }[taskId];
+    let value = taskId === "planters" ? 0 : false;
+    if (taskId.startsWith("gather_")) {
+      const field = taskId.replace("gather_", "").replace("_", " ");
+      id = "fields_enabled";
+      value = settings.fields_enabled.map(
+        (enabled, i) => enabled && !(settings.fields[i] === field && (entry === "" || Number(entry) === i))
+      );
+    } else if (/^(quest|badge)_/.test(taskId)) {
+      const [type] = taskId.split("_");
+      id = `${taskId.slice(type.length + 1)}_${type}`;
+    } else if (!id) {
+      id = taskId.replace(/^(collect|kill)_/, "");
+    }
+    if (!(await saveSettingValue("profile", id, value))) return;
+
+    // The other tabs load once, so update the inputs they already show.
+    if (id === "fields_enabled") {
+      const fieldEnable = document.getElementById("field_enable");
+      if (fieldEnable) fieldEnable.checked = Boolean(value[fieldNo - 1]);
+    } else {
+      loadInputs({ [id]: value });
+      if (id === "planters_mode" && document.getElementById(id)) changePlanterMode(false);
+    }
+    refreshPriorityHighlights({ ...settings, [id]: value });
+  });
 }
 
 async function loadTasks() {
@@ -315,7 +426,8 @@ async function renderTasksOnce(setdat) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
       out += taskHTML(
         `Gather ${gatherIndex}`,
-        `${fieldEmojis[fieldName.replaceAll(" ", "_")]} ${escapeHtml(fieldName)}`
+        `${fieldEmojis[fieldName.replaceAll(" ", "_")]} ${escapeHtml(fieldName)}`,
+        taskId
       );
       gatherIndex++;
     }
@@ -343,9 +455,18 @@ async function renderTasksOnce(setdat) {
       { key: "black_bear_quest", name: "Black Bear Quest", emoji: "🐻" },
     ];
 
+    // Quest givers run in priority order
+    const questOrder = setdat.task_priority_order || [];
+    for (const quest of questTasks) {
+      quest.id = `quest_${quest.key.replace("_quest", "")}`;
+      const position = questOrder.indexOf(quest.id);
+      quest.position = position < 0 ? questOrder.length : position;
+    }
+    questTasks.sort((a, b) => a.position - b.position);
+
     for (const quest of questTasks) {
       if (setdat[quest.key]) {
-        out += taskHTML(quest.name, `${quest.emoji} ${quest.name}`);
+        out += taskHTML(quest.name, `${quest.emoji} ${quest.name}`, quest.id);
       }
     }
 
@@ -383,15 +504,15 @@ async function renderTasksOnce(setdat) {
     for (const taskId of bugOnlyTasks) {
       if (taskId === "ant_challenge") {
         const emoji = killEmojis["ant_challenge"] || "";
-        out += taskHTML("Collect", `${emoji} Ant Challenge`);
+        out += taskHTML("Collect", `${emoji} Ant Challenge`, taskId);
       } else if (taskId === "stinger_hunt") {
         const emoji = killEmojis["stinger_hunt"] || "";
-        out += taskHTML("Kill", `${emoji} Stinger Hunt`);
+        out += taskHTML("Kill", `${emoji} Stinger Hunt`, taskId);
       } else {
         const mob = taskId.replace("kill_", "");
         const displayName = mob === "rhinobeetle" ? "rhino beetle" : mob;
         const emoji = killEmojis[mob] || "";
-        out += taskHTML("Kill", `${emoji} ${toTitleCase(displayName.replaceAll("_", " ") )}`);
+        out += taskHTML("Kill", `${emoji} ${toTitleCase(displayName.replaceAll("_", " ") )}`, taskId);
       }
     }
 
@@ -608,7 +729,8 @@ async function renderTasksOnce(setdat) {
 
   // Show all tasks in priority order, but expand gather tasks to show all instances from fields array
   if (priorityOrder && priorityOrder.length > 0) {
-    for (const taskId of priorityOrder) {
+    // A saved order can list a task more than once; it is one row here, as in Task Priority.
+    for (const taskId of new Set(priorityOrder)) {
       if (taskId.startsWith("gather_")) {
         // For gather tasks, show all instances of that field type from fields array
         const fieldName = taskId.replace("gather_", "").replace("_", " ");
@@ -617,7 +739,9 @@ async function renderTasksOnce(setdat) {
             const field = setdat.fields[i];
             out += taskHTML(
               `Gather ${i + 1}`,
-              `${fieldEmojis[field.replaceAll(" ", "_")]} ${escapeHtml(field)}`
+              `${fieldEmojis[field.replaceAll(" ", "_")]} ${escapeHtml(field)}`,
+              taskId,
+              i
             );
           }
         }
@@ -625,7 +749,7 @@ async function renderTasksOnce(setdat) {
         // For non-gather tasks, show them normally
         const taskInfo = getTaskDisplayInfo(taskId);
         if (taskInfo.enabled) {
-          out += taskHTML(taskInfo.title, taskInfo.desc);
+          out += taskHTML(taskInfo.title, taskInfo.desc, taskId);
         }
       }
     }
@@ -876,6 +1000,53 @@ $("#home-placeholder")
       });
     }
   }) //load home tab
+  .on("click", ".home-task-remove", (event) => {
+    const row = event.currentTarget.closest(".home-task");
+    const { taskId, entry } = row.dataset;
+    const rows = homeTaskRows();
+    const index = rows.indexOf(row);
+    (rows[index + 1] || rows[index - 1])?.querySelector(".home-task-remove").focus({ preventScroll: true });
+    row.remove();
+    disableHomeTask(taskId, entry);
+  })
+  .on("dragstart", ".home-task[data-task-id]", (event) => {
+    const { taskId } = event.currentTarget.dataset;
+    event.originalEvent.dataTransfer.effectAllowed = "move";
+    event.originalEvent.dataTransfer.setData("text/plain", taskId);
+    // Entries for the same field share one place in the order, so they move together.
+    const rows = homeTaskRows().filter((row) => row.dataset.taskId === taskId);
+    setTimeout(() => rows.forEach((row) => row.classList.add("dragging")));
+  })
+  .on("dragover", ".home-tasks", (event) => {
+    const rows = homeTaskRows().filter((row) => row.classList.contains("dragging"));
+    if (!rows.length) return;
+    event.preventDefault();
+    const list = document.getElementById("task-list");
+    const after = getDragAfterRowElement(list, event.originalEvent.clientY, ".home-task[data-task-id]:not(.dragging)");
+    rows.forEach((row) => list.insertBefore(row, after));
+  })
+  .on("drop", ".home-tasks", (event) => event.preventDefault())
+  .on("dragend", ".home-task[data-task-id]", (event) => {
+    homeTaskRows().forEach((row) => row.classList.remove("dragging"));
+    // dropped outside the list, or Esc: put everything back
+    if (event.originalEvent.dataTransfer.dropEffect === "none") reloadEditedTaskList();
+    else saveHomeTaskMove(event.currentTarget.dataset.taskId);
+  })
+  .on("keydown", ".home-task-grip", (event) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const { taskId } = event.currentTarget.closest(".home-task").dataset;
+    const rows = homeTaskRows();
+    const homeIds = [...new Set(rows.map((row) => row.dataset.taskId))];
+    const otherId = homeIds[homeIds.indexOf(taskId) + step];
+    if (!otherId) return;
+    const others = rows.filter((row) => row.dataset.taskId === otherId);
+    const before = step < 0 ? others[0] : others[others.length - 1].nextSibling;
+    rows.filter((row) => row.dataset.taskId === taskId).forEach((row) => row.parentElement.insertBefore(row, before));
+    event.currentTarget.focus();
+    saveHomeTaskMove(taskId);
+  })
   .on("click", "#clear-timers-btn", async (event) => {
     const btn = event.currentTarget;
     if (btn.classList.contains("active")) return;
