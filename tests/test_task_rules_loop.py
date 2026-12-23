@@ -220,6 +220,20 @@ def test_a_gather_is_saved_before_stop_can_end_the_process(monkeypatch, tmp_path
     assert saved == {"gather_rose": [1660.0]}  # a gather that ends is still one run, timed from its end
 
 
+def test_a_sprout_run_is_saved_before_the_task_ends(monkeypatch, tmp_path):
+    saved, on_disk_mid_run = {}, {}
+
+    def collectSprouts(self):
+        self.noteWork("gather")  # what planting the bean reports
+        on_disk_mid_run.update(deepcopy(saved))
+        return True
+
+    settings = _settings(["collect_sprouts"], {"collect_sprouts": {"per_hour": 5}}, sprouts_enable=True)
+    _run(monkeypatch, tmp_path, settings, stubs={"collectSprouts": collectSprouts}, saved=saved)
+    assert list(on_disk_mid_run) == ["collect_sprouts"]
+    assert len(saved["collect_sprouts"]) == 1
+
+
 @pytest.mark.parametrize("action", [INTERRUPT_SKIP, INTERRUPT_RESET])
 def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, action):
     saved, raised = {}, []
@@ -294,7 +308,7 @@ def test_a_booster_held_for_a_gather_still_asks_the_field_alts_to_prepare(monkey
 def test_a_sprout_run_counts_once_its_bean_is_planted(monkeypatch):
     from unittest import mock
 
-    from modules.macro import gather
+    import modules.macro.gather as gather
 
     events = []
 
