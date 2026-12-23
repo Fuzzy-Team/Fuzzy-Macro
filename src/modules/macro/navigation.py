@@ -140,6 +140,10 @@ class NavigationMixin:
         self.faceDirection(field, "north")
 
     def moveMouseToDefault(self):
+        # On macOS, touching the top of the screen can leave Roblox's fullscreen bar stuck open over the
+        # honey and pollen counters. Moving onto the bar and off again closes it.
+        if sys.platform == "darwin":
+            mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+10)
         mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+self.robloxWindow.yOffset+110)
 
     def setCameraPitch(self, target_pitch, current_pitch=0):
