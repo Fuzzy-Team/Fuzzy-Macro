@@ -207,6 +207,7 @@ function showSearchResult({ row, path }) {
     if (event.key.toLowerCase() !== "k" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
     if (typeof keybindRecording !== "undefined" && keybindRecording) return;
     event.preventDefault();
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => getComputedStyle(el).display !== "none")) return;
     input.focus();
     input.select();
     render();
