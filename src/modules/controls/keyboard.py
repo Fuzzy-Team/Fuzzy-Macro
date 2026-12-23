@@ -116,7 +116,7 @@ class keyboard:
             self._speed = self.hasteCompensation.getHaste()
             time.sleep(SPEED_POLL_SECONDS)
 
-    def _walkDistance(self, distance, until=None):
+    def _walkDistance(self, distance, until=None, on_pause=None):
         """Keep the held keys down until distance (studs) is covered. Every 10 ms it takes the
         latest movespeed and works out what is left, so a speed change mid-walk changes how long
         the rest takes. The walk runs until the distance is covered, however slow.
@@ -129,7 +129,14 @@ class keyboard:
             if stopped:
                 break
             if paused:
-                last += _pausePoint()
+                # The resume callback can keep keys released after the pause flag clears.
+                if on_pause is not None:
+                    on_pause(True)
+                try:
+                    last += _pausePoint()
+                finally:
+                    if on_pause is not None:
+                        on_pause(False)
                 continue
             if until and until():
                 return False
@@ -256,8 +263,8 @@ class keyboard:
         _holdFor(seconds)
 
     #walk n tiles (4 studs each) with the keys already held, less a 1/8 stud head start
-    def tileWait(self, n, hasteCap=0, until=None):
-        return self._walkDistance(n * 4 - 1 / 8, until)
+    def tileWait(self, n, hasteCap=0, until=None, *, on_pause=None):
+        return self._walkDistance(n * 4 - 1 / 8, until, on_pause)
 
     def tileWalk(self, key, tiles, applyHaste = True):
         if applyHaste:

@@ -275,11 +275,20 @@ def _annotate_recording_frame(runtime, frame):
     return annotated
 
 
+def _discard_stale_scan(runtime, stop_event):
+    with agc.scan_lock_for(runtime):
+        if not agc.scan_stopped(stop_event):
+            runtime.update(latest_target=None, latest_targets=[], locked_target=None, latest_detections=[])
+    return [], None
+
+
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
     screenshot_start = time.time()
     full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
+    if full_frame is None:
+        return _discard_stale_scan(runtime, stop_event)
     token_frame = agc.crop_rect(full_frame, runtime["token_crop"])
     screenshot_elapsed = time.time() - screenshot_start
     preprocess_start = time.time()
@@ -303,6 +312,8 @@ def _scan_tokens_once(runtime):
     # A scan that outlived its scanner being stopped must not store a target for the next gather.
     if agc.scan_stopped(stop_event):
         return detections, None
+    if agc.capture_stalled(runtime):
+        return _discard_stale_scan(runtime, stop_event)
     scoring_start = time.time()
     target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
     scoring_elapsed = time.time() - scoring_start
@@ -320,7 +331,8 @@ def _scan_tokens_once(runtime):
         if agc.scan_stopped(stop_event):
             return detections, target
         runtime["latest_detections"] = detections
-        runtime["latest_target"] = target
+        lineup = runtime.get("latest_targets")
+        runtime["latest_target"] = (dict(lineup[0]) if lineup else None) if target is not None else None
         runtime["latest_scan_time"] = now
 
     return detections, target
@@ -352,10 +364,18 @@ def _token_metrics():
     return metrics
 
 
+def _beyond_leash(metrics, future_dist, distance):
+    return future_dist > metrics["hard_leash"] and (
+        metrics["field_bounded"] or distance > LEASH_NEAR_TOKEN_ALLOWANCE
+    )
+
+
 def _find_best_token(runtime, detections):
     metrics = _token_metrics()
-    current_x = runtime["current_x"]
-    current_y = runtime["current_y"]
+    with agc.scan_lock_for(runtime):
+        history = runtime.get("_walk_history")
+        current_x, current_y = agc.pose_at(runtime, runtime.get("token_frame_time"))
+        base_shift = runtime.get("_anchor_shift", (0.0, 0.0))
     current_dist = math.hypot(current_x, current_y)
 
     candidates = []
@@ -385,9 +405,7 @@ def _find_best_token(runtime, detections):
         future_x = current_x + tx
         future_y = current_y + ty
         future_dist = math.hypot(future_x, future_y)
-        if future_dist > metrics["hard_leash"] and (
-            metrics["field_bounded"] or distance > LEASH_NEAR_TOKEN_ALLOWANCE
-        ):
+        if _beyond_leash(metrics, future_dist, distance):
             record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
 
@@ -428,7 +446,9 @@ def _find_best_token(runtime, detections):
     if not candidates:
         runtime["last_candidate_count"] = 0
         runtime["last_rejected_tokens"] = rejected
-        runtime["latest_targets"] = []
+        with agc.scan_lock_for(runtime):
+            if history is runtime.get("_walk_history"):
+                runtime["latest_targets"] = []
         return None
 
     cluster_radius = metrics["cluster_radius"]
@@ -447,7 +467,15 @@ def _find_best_token(runtime, detections):
     runtime["last_candidate_count"] = len(candidates)
     runtime["last_rejected_tokens"] = rejected
     ranked_candidates = heapq.nlargest(6, candidates, key=lambda item: (-item["priority_rank"], item["score"]))
-    runtime["latest_targets"] = [dict(candidate) for candidate in ranked_candidates]
+    with agc.scan_lock_for(runtime):
+        if history is not runtime.get("_walk_history") or agc.scan_stopped(runtime.get("scanner_stop_event")):
+            return None
+        cur_shift = runtime.get("_anchor_shift", (0.0, 0.0))
+        ddx = cur_shift[0] - base_shift[0]
+        ddy = cur_shift[1] - base_shift[1]
+        if ddx or ddy:
+            ranked_candidates = [agc.shift_target_dict(candidate, ddx, ddy) for candidate in ranked_candidates]
+        runtime["latest_targets"] = [dict(candidate) for candidate in ranked_candidates]
     return ranked_candidates[0]
 
 
@@ -640,6 +668,7 @@ def _select_movement_target(runtime):
 
 
 def _execute_planned_movement(runtime):
+    shift = runtime.get("_anchor_shift")
     target = _select_movement_target(runtime)
     if not target:
         return False
@@ -669,6 +698,12 @@ def _execute_planned_movement(runtime):
         agc.set_locked_target(runtime, next_target)
         target = next_target
 
+    # An anchor can move even a locked target past the boundary after scoring.
+    if shift != runtime.get("_anchor_shift") or _beyond_leash(
+        _token_metrics(), math.hypot(target["future_x"], target["future_y"]), math.hypot(remaining_x, remaining_y)
+    ):
+        agc.clear_locked_target(runtime)
+        return False
     _debug_log(
         f"moving toward planned target={target['name']} remaining=({remaining_x:.2f},{remaining_y:.2f}) score={target['score']:.2f}",
         min_interval=0.25,
@@ -677,16 +712,16 @@ def _execute_planned_movement(runtime):
     return _execute_movement_to_target(remaining_x, remaining_y)
 
 
-def _find_sprinkler_with_retry(runtime):
+def _find_sprinkler_with_retry(runtime, return_frame_time=False):
     for attempt in range(SPRINKLER_RESCAN_ATTEMPTS):
-        result = agc.find_sprinkler(runtime, **_sprinkler_kwargs())
+        result, frame_time = agc.find_sprinkler(runtime, return_frame_time=True, **_sprinkler_kwargs())
         if result:
             _debug_log(
                 f"sprinkler found on attempt {attempt + 1}: label={result[3]} confidence={result[4]:.2f} distance={result[2]:.2f}",
                 min_interval=1.0,
                 key="sprinkler_found",
             )
-            return result
+            return (result, frame_time) if return_frame_time else result
         _debug_log(
             f"sprinkler scan attempt {attempt + 1}/{SPRINKLER_RESCAN_ATTEMPTS} found no match",
             min_interval=1.0,
@@ -694,46 +729,65 @@ def _find_sprinkler_with_retry(runtime):
         )
         if attempt < SPRINKLER_RESCAN_ATTEMPTS - 1:
             time.sleep(SPRINKLER_RESCAN_DELAY)
-    return None
+    return (None, 0.0) if return_frame_time else None
 
 
-def _clear_targets(runtime):
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
-        runtime["latest_target"] = None
-        runtime["latest_targets"] = []
-        runtime["locked_target"] = None
-    else:
-        with scan_lock:
-            runtime["latest_target"] = None
-            runtime["latest_targets"] = []
-            runtime["locked_target"] = None
+def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
+    with agc.scan_lock_for(runtime):
+        if reset_spot is not None:
+            history = runtime["_walk_history"]
+            with history.lock:
+                # Don't undo a newer passive fix received during the return walk.
+                if frame_time >= history.last_anchor_frame:
+                    sx, sy = runtime.get("_anchor_shift", (0.0, 0.0))
+                    runtime["_anchor_shift"] = (
+                        sx + reset_spot[0] - runtime["current_x"],
+                        sy + reset_spot[1] - runtime["current_y"],
+                    )
+                    runtime["current_x"], runtime["current_y"] = reset_spot
+        runtime.update(latest_target=None, latest_targets=[], locked_target=None)
 
 
 def _recalibrate(runtime):
+    now = time.time()
+    failed_at = runtime.get("_recalibrate_failed_at", 0.0)
+    if failed_at and 0.0 <= (now - failed_at) < agc.RECALIBRATE_RETRY_BACKOFF_S:
+        return False
     _debug_log(
         f"recalibrating from pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f}) moves={runtime['movement_count']}",
         min_interval=1.0,
         key="recalibrate_start",
     )
-    result = _find_sprinkler_with_retry(runtime)
+    result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
     if not result:
+        runtime["_recalibrate_failed_at"] = time.time()
         _debug_log("recalibration failed: no sprinkler found", min_interval=1.0, key="recalibrate_failed")
         return False
 
+    runtime["_recalibrate_failed_at"] = 0.0
     tx, ty, distance, _label, _confidence = result[:5]
-    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty)
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+    walked_dx, walked_dy = agc.walk_displacement_since(runtime, frame_time)
+    tx -= walked_dx
+    ty -= walked_dy
+    if not (math.isfinite(tx) and math.isfinite(ty)):
+        return False
+    distance = math.hypot(tx, ty)
+    history = runtime["_walk_history"]
+    with history.lock:
+        if frame_time < history.last_anchor_frame:
+            return False
+        history.last_anchor_frame = frame_time
     if distance >= SPRINKLER_ARRIVAL_THRESHOLD:
         _debug_log(f"returning to sprinkler: move=({tx:.2f},{ty:.2f}) distance={distance:.2f}")
-        _execute_movement(tx, ty)
+        if not _execute_movement(tx, ty):
+            return False
 
-    runtime["current_x"] = spot_x
-    runtime["current_y"] = spot_y
+    _clear_targets(runtime, (spot_x, spot_y), frame_time)
     runtime["movement_count"] = 0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
-    _clear_targets(runtime)
-    _debug_log("recalibration complete; position reset to sprinkler")
+    _debug_log("recalibration complete")
     return True
 
 
@@ -925,6 +979,7 @@ else:
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
+        agc.enable_pose_tracking(runtime)
         agc.start_scanners(
             runtime, _scan_tokens_once, CONTINUOUS_SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log
         )
