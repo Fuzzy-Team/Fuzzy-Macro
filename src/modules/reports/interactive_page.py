@@ -132,6 +132,18 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
 .sidepane .sel { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
 .sidepane .sel select { flex: 1 1 auto; min-width: 0; }
 .sidepane .stat { margin: 0; color: var(--dim); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.seg.ranges { align-self: flex-start; flex-wrap: wrap; }
+[data-stat="gathering_time"] { background: #199e70; }
+[data-stat="converting_time"] { background: #d95926; }
+[data-stat="misc_time"] { background: #3987e5; }
+[data-stat="bug_run_time"] { background: #c98500; }
+#st-table th, #st-table td { text-align: right; padding: 8px 10px; }
+#st-table th:first-child { text-align: left; }
+.stchart { display: flex; justify-content: center; align-items: flex-end; gap: 2px; height: 230px; padding: 8px; background: var(--graph); border-radius: 8px; }
+.stcol { flex: 1 1 0; min-width: 0; max-width: 96px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.stcol:hover, .stcol:focus-visible { background: var(--outline); }
+.ststack { display: flex; flex-direction: column-reverse; gap: 1px; min-height: 0; border-radius: 3px 3px 0 0; overflow: hidden; }
+.stends { display: flex; justify-content: space-between; margin-top: 6px; color: var(--dim); font-size: .8rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -143,8 +155,9 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
       <button type="button" role="tab" id="tab-hourly" data-kind="hourly" aria-selected="true">Hourly</button>
       <button type="button" role="tab" id="tab-session" data-kind="session" aria-selected="false">Session</button>
       <button type="button" role="tab" id="tab-compare" data-kind="compare" aria-selected="false">Compare</button>
+      <button type="button" role="tab" id="tab-statistics" data-kind="statistics" aria-selected="false">Statistics</button>
     </div>
-    <div class="tools" role="group" aria-label="Zoom">
+    <div class="tools" role="group" aria-label="Zoom" id="zoom">
       <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
       <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button type="button" id="zreset" hidden>Reset Zoom</button>
@@ -193,6 +206,42 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
           <dl class="counts" id="counts"></dl>
         </section>
       </aside>
+    </div>
+  </div>
+
+  <div id="stats" class="col" hidden>
+    <div class="seg ranges" role="group" aria-label="Time range">
+      <button type="button" data-range="session" aria-pressed="false">This session</button>
+      <button type="button" data-range="today" aria-pressed="false">Today</button>
+      <button type="button" data-range="week" aria-pressed="true">Last 7 days</button>
+      <button type="button" data-range="month" aria-pressed="false">Last 30 days</button>
+      <button type="button" data-range="lifetime" aria-pressed="false">Lifetime</button>
+    </div>
+    <div id="st-empty" class="panel empty" hidden></div>
+    <div class="col" id="st-body" hidden>
+    <div class="layout">
+      <div class="col">
+        <section class="panel" id="st-chart-panel">
+          <header><h2>Time Recorded</h2><span class="note" id="st-scale"></span></header>
+          <div class="stchart" id="st-chart"></div>
+          <div class="stends"><span id="st-first"></span><span id="st-last"></span></div>
+        </section>
+      </div>
+      <aside class="col">
+        <section class="panel">
+          <header><h2>Time</h2><span class="note" id="st-total"></span></header>
+          <ul class="legend" id="st-legend"></ul>
+        </section>
+        <section class="panel">
+          <header><h2>Activity</h2></header>
+          <dl class="counts" id="st-counts"></dl>
+        </section>
+      </aside>
+    </div>
+    <section class="panel" id="st-days-panel">
+      <header><h2>Daily Totals</h2></header>
+      <div class="tablewrap"><table id="st-table"></table></div>
+    </section>
     </div>
   </div>
 
@@ -249,7 +298,7 @@ const NF = new Intl.NumberFormat(undefined, { notation: "compact", maximumFracti
 const fmt = (n) => NF.format(n || 0);
 const pct = (n) => Math.round(n) + "%";
 
-const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[location.hash] || "hourly";
+const kindFromHash = () => ({ "#session": "session", "#compare": "compare", "#statistics": "statistics" })[location.hash] || "hourly";
 let DATA = null, kind = kindFromHash();
 let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "", dataVersion = 0;
 const viewId = { hourly: "live", session: "live" };
@@ -263,7 +312,7 @@ try {
 } catch (e) {}
 
 function rep() {
-  if (!DATA || kind === "compare") return null;
+  if (!DATA || kind === "compare" || kind === "statistics") return null;
   if (viewId[kind] !== "live") return cmp.cache[viewId[kind]] || null;
   return DATA.hasData ? DATA.reports[kind] || null : null;
 }
@@ -653,16 +702,19 @@ function refreshSubs() {
 }
 function refresh() {
   if (!DATA) return;
-  const comparing = kind === "compare";
+  const comparing = kind === "compare", stats = kind === "statistics";
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
   renderPick();
   const r = rep();
   $("#compare").hidden = !comparing;
-  $("#empty").hidden = comparing || !!r;
+  $("#stats").hidden = !stats;
+  $("#zoom").hidden = stats;
+  $("#empty").hidden = comparing || stats || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
   $("#export").hidden = comparing || !r;
   if (comparing) { renderCompare(); draw(); return; }
+  if (stats) { $("#tip").hidden = true; renderStats(); return; }
   if (!r) return;
   renderStatic(); buildBuffs(); refreshSubs();
   draw();
@@ -689,9 +741,111 @@ async function load() {
     DATA = await res.json(); dataVersion++; fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
     loadHistory();
+    if (kind === "statistics") loadStats();
   } catch (e) { failed = true; }
   setStatus();
 }
+
+/* ---------- statistics ---------- */
+// stacking order of the columns, bottom first; the names match the Statistics tab in the app
+const ST_TIMES = [["gathering_time", "Gathering"], ["converting_time", "Converting"], ["misc_time", "Collecting and planters"], ["bug_run_time", "Bug runs and bosses"]];
+const ST_COUNTS = [["bosses", "Boss kills"], ["vicious_bees", "Vicious Bee kills"], ["bug_fights_won", "Bug fights won"], ["quests_completed", "Quests done"], ["planter_harvests", "Planters harvested"], ["disconnects", "Disconnects"]];
+let STATS = null, range = "week", statsShown = "";
+async function loadStats() {
+  try {
+    const res = await fetch("report/statistics", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const text = await res.text();
+    if (text === statsShown) return;
+    statsShown = text; STATS = JSON.parse(text);
+    if (kind === "statistics") renderStats();
+  } catch (e) { failed = true; setStatus(); }
+}
+const stSum = (list) => Object.fromEntries(ST_TIMES.concat(ST_COUNTS).map(([k]) => [k, list.reduce((n, x) => n + ((x && x[k]) || 0), 0)]));
+const stActive = (t) => ST_TIMES.reduce((n, [k]) => n + t[k], 0);
+const stAny = (t) => Object.values(t).some((v) => v > 0);
+// days are handled as UTC midnights, so daylight saving can't shift them
+const stDate = (day) => new Date(day + "T00:00:00Z");
+const stKey = (date) => date.toISOString().slice(0, 10);
+const stLabel = (day, month) => stDate(day).toLocaleDateString(undefined, month ? { month: "short", year: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
+function stView() {
+  if (range === "session") return { totals: stSum([STATS.session.totals]), columns: [], days: [] };
+  const recorded = Object.keys(STATS.days).sort(), count = { today: 1, week: 7, month: 30 }[range];
+  let first = recorded[0] || STATS.today;
+  if (count) { const d = stDate(STATS.today); d.setUTCDate(d.getUTCDate() - count + 1); first = stKey(d); }
+  const days = count ? recorded.filter((d) => d >= first && d <= STATS.today) : recorded;
+  const totals = stSum(days.map((d) => STATS.days[d]).concat(count ? [] : [STATS.older]));
+  const buckets = new Map(), byMonth = !count && stDate(STATS.today) - stDate(first) > 60 * 86400000;
+  if (range !== "today") {
+    for (const date = stDate(first); stKey(date) <= STATS.today; date.setUTCDate(date.getUTCDate() + 1)) {
+      const day = stKey(date), key = byMonth ? day.slice(0, 7) : day;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(STATS.days[day]);
+    }
+  }
+  const columns = [...buckets].map(([key, list]) => ({ label: stLabel(byMonth ? key + "-01" : key, byMonth), totals: stSum(list) }));
+  return { totals, columns, days: days.slice().reverse() };
+}
+function stMessage(view) {
+  if (STATS.newer) return "These statistics were saved by a newer version of the macro. Update to see them.";
+  if (STATS.unreadable) return "The statistics file couldn’t be read.";
+  if (stAny(view.totals)) return "";
+  if (!Object.keys(STATS.days).length && !stAny(stSum([STATS.older]))) return "Nothing recorded yet. Start the macro and totals appear here as it works.";
+  return "Nothing recorded " + { session: "in this session yet", today: "today", week: "in the last 7 days", month: "in the last 30 days", lifetime: "yet" }[range] + ".";
+}
+function renderStats() {
+  document.querySelectorAll("[data-range]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.range === range)));
+  if (!STATS) return;
+  const view = stView(), message = stMessage(view), totals = view.totals, active = stActive(totals);
+  $("#st-empty").textContent = message;
+  $("#st-empty").hidden = !message;
+  $("#st-body").hidden = !!message;
+  if (message) return;
+  $("#st-total").textContent = fmtDur(active);
+  $("#st-legend").innerHTML = ST_TIMES.map(([k, label]) => '<li><i data-stat="' + k + '"></i><div>' + label + '<div class="d">' + (active ? pct(totals[k] / active * 100) : "0%") + " · " + fmtDur(totals[k]) + "</div></div></li>").join("");
+  $("#st-counts").innerHTML = ST_COUNTS.map(([k, label]) => "<dt>" + label + "</dt><dd>" + totals[k].toLocaleString() + "</dd>").join("");
+  const max = Math.max(0, ...view.columns.map((c) => stActive(c.totals)));
+  $("#st-chart-panel").hidden = !max;
+  if (max) {
+    $("#st-scale").textContent = "Tallest column " + fmtDur(max);
+    $("#st-chart").replaceChildren(...view.columns.map((c) => {
+      const column = document.createElement("button"), stack = document.createElement("span");
+      column.type = "button"; column.className = "stcol"; stack.className = "ststack";
+      stack.style.height = stActive(c.totals) / max * 100 + "%";
+      const lines = ST_TIMES.filter(([k]) => c.totals[k]).map(([k, label]) => [label, fmtDur(c.totals[k])])
+        .concat(ST_COUNTS.filter(([k]) => c.totals[k]).map(([k, label]) => [label, c.totals[k].toLocaleString()]));
+      column.setAttribute("aria-label", c.label + ": " + (lines.map((x) => x.join(" ")).join(", ") || "nothing recorded"));
+      for (const [k] of ST_TIMES) {
+        if (!c.totals[k]) continue;
+        const part = document.createElement("span");
+        part.dataset.stat = k; part.style.flex = c.totals[k] + " 1 0";
+        stack.append(part);
+      }
+      column.append(stack);
+      const show = () => {
+        const tip = $("#tip"), box = column.getBoundingClientRect();
+        tip.innerHTML = '<div class="t">' + esc(c.label) + "</div>" + (lines.map((x) => '<div class="r"><span>' + x[0] + "</span><span>" + esc(x[1]) + "</span></div>").join("") || '<div class="r"><span>Nothing recorded</span></div>');
+        tip.hidden = false;
+        pointer = { x: box.right, y: box.top };
+        placeTip();
+      };
+      const hide = () => { $("#tip").hidden = true; };
+      column.addEventListener("pointerenter", show); column.addEventListener("focus", show);
+      column.addEventListener("pointerleave", hide); column.addEventListener("blur", hide);
+      return column;
+    }));
+    $("#st-first").textContent = view.columns[0].label;
+    $("#st-last").textContent = view.columns.length > 1 ? view.columns[view.columns.length - 1].label : "";
+  }
+  $("#st-days-panel").hidden = !view.days.length;
+  const names = ["Day"].concat(ST_TIMES.concat(ST_COUNTS).map((x) => x[1]));
+  $("#st-table").innerHTML = "<thead><tr>" + names.map((n) => '<th scope="col">' + n + "</th>").join("") + "</tr></thead><tbody>" +
+    view.days.map((day) => {
+      const t = stSum([STATS.days[day]]);
+      return '<tr><th scope="row">' + esc(stLabel(day)) + "</th>" + ST_TIMES.map(([k]) => "<td>" + fmtDur(t[k]) + "</td>").join("") + ST_COUNTS.map(([k]) => "<td>" + t[k] + "</td>").join("") + "</tr>";
+    }).join("") + "</tbody>";
+}
+document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { range = b.dataset.range; $("#tip").hidden = true; renderStats(); }));
 
 /* ---------- compare ---------- */
 const MAX_PICKS = 5;
@@ -899,7 +1053,7 @@ function pickOptions() {
 }
 function renderPick() {
   const box = $("#pick");
-  const opts = kind === "compare" || !DATA ? [] : pickOptions();
+  const opts = kind === "compare" || kind === "statistics" || !DATA ? [] : pickOptions();
   box.hidden = opts.length < 2;
   if (box.hidden) { if (kind !== "compare") viewId[kind] = "live"; return; }
   if (!opts.some((o) => o.id === viewId[kind])) viewId[kind] = "live";
@@ -1035,6 +1189,7 @@ function setKind(k) {
   if (k === kind) return;
   kind = k; zoom = null; hover = null;
   if (k === "compare") loadHistory();
+  if (k === "statistics") loadStats();
   history.replaceState(null, "", "#" + k);
   refresh();
 }
@@ -1042,6 +1197,7 @@ function setKind(k) {
 $("#tab-hourly").addEventListener("click", () => setKind("hourly"));
 $("#tab-session").addEventListener("click", () => setKind("session"));
 $("#tab-compare").addEventListener("click", () => setKind("compare"));
+$("#tab-statistics").addEventListener("click", () => setKind("statistics"));
 $("#zin").addEventListener("click", () => zoomBy(.5));
 $("#zout").addEventListener("click", () => zoomBy(2));
 $("#zreset").addEventListener("click", () => setZoom(null));
