@@ -8,6 +8,7 @@ import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.misc.planter_clock as planterClock
+import modules.macro.planter_plan as planterPlan
 from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
@@ -992,6 +993,27 @@ def getAutoPlanterData():
 @eel.expose
 def getPlanterHeldSeconds():
     return planterClock.heldSeconds()
+
+@eel.expose
+def getPlanterForecast():
+    reading = planterPlan.loadNectarReading()
+    if reading is None:
+        return None
+    try:
+        held = planterClock.heldSeconds()
+        now = time.time()
+        planters = [(name, field, due + held - now, gain)
+                    for name, field, due, gain in planterPlan.placedPlanters(settingsManager.loadSettings())]
+    except Exception as error:
+        print(f"Could not forecast nectar: {error}")
+        planters = []
+        now = time.time()
+    current, steps = planterPlan.forecast(reading, planters, now)
+    return {"readAgo": now - reading["time"], "now": current, "steps": steps}
+
+@eel.expose
+def getPlanterDrops():
+    return [{"id": drop, "name": name} for drop, (name, _) in planterBonusLoot.DROPS.items()]
 
 @eel.expose
 def getPlanterDropPlanters():

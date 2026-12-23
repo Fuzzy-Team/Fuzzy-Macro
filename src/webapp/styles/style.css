@@ -1997,6 +1997,84 @@ select:focus {
   border-radius: 8px;
 }
 
+.planter-plan-table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0.5rem 0.75rem;
+}
+
+.planter-plan-table th,
+.planter-forecast-table th {
+  text-align: left;
+  font-weight: 500;
+  vertical-align: top;
+}
+
+.planter-plan-table td {
+  vertical-align: top;
+}
+
+.planter-plan-input {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.planter-plan-input[hidden] {
+  display: none;
+}
+
+.planter-forecast-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.planter-forecast-table th,
+.planter-forecast-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.planter-forecast-table small {
+  display: block;
+  color: var(--text-dim);
+}
+
+.planter-forecast-table img {
+  height: 1.25rem;
+  vertical-align: middle;
+}
+
+.planter-drop-ranking {
+  padding-left: 1.5rem;
+}
+
+.planter-drop-ranking li span {
+  display: inline-block;
+  min-width: 11rem;
+}
+
+.planter-drop-ranking button {
+  margin: 0.2rem 0 0.2rem 0.35rem;
+  padding: 0.2rem 0.6rem;
+  background: var(--surface-dim);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.planter-drop-ranking button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.planter-drop-add {
+  max-width: 14rem;
+}
+
 /* Planter timers */
 #planter-timers-container {
   display: none;

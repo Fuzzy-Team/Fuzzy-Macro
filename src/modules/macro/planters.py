@@ -8,6 +8,7 @@ from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterFullGrowSeconds
+from modules.macro.planter_plan import scheduledHarvest
 from modules.misc.planter_clock import planterTime
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
@@ -612,6 +613,9 @@ class PlanterMixin:
         else:
             planterGrowthTime = self.setdat["manual_planters_collect_every"]*60*60 
         
+        scheduled = scheduledHarvest(self.setdat, slot)
+        if scheduled is not None:
+            planterGrowthTime = max(0, scheduled - planterTime())
         planterReady = time.strftime("%H:%M:%S", time.gmtime(planterGrowthTime))
         self.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
 

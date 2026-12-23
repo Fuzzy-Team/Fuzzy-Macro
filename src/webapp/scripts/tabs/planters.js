@@ -17,6 +17,8 @@ function changePlanterMode(save = true){
     Array.from(document.getElementsByClassName("planter-tab")).forEach(x => x.style.display="none")
     
     document.getElementById(`planters-${planterMode[ele.value]}`).style.display = "block"
+    document.getElementById("planters-plan").style.display = ele.value == 0 ? "none" : "block"
+    refreshPlanterForecast()
 }
 
 const planters = Object.keys(planterIcons)
@@ -175,6 +177,104 @@ async function updatePlanterDropToggles(settings, version = planterLoadVersion){
 async function savePlanterDropSetting(ele){
     await saveSetting(ele, 'profile')
     updatePlanterDropToggles(await loadAllSettings())
+}
+
+async function savePlanterPlanSetting(ele){
+    await saveSetting(ele, 'profile')
+    updatePlanterScheduleInputs()
+    refreshPlanterForecast()
+}
+
+//show only the input the slot's schedule uses
+function updatePlanterScheduleInputs(){
+    for (let slot = 1; slot <= 3; slot++){
+        const kind = document.getElementById(`planter_slot${slot}_schedule`).value
+        document.getElementById(`planter_slot${slot}_hours`).hidden = kind !== "timer"
+        document.getElementById(`planter_slot${slot}_times`).hidden = kind !== "clock"
+    }
+}
+
+function formatForecastTime(seconds){
+    if (seconds <= 0) return "Ready now"
+    const minutes = Math.ceil(seconds / 60)
+    const hours = Math.floor(minutes / 60)
+    return hours ? `In ${hours}h ${minutes % 60}m` : `In ${minutes}m`
+}
+
+async function refreshPlanterForecast(){
+    const box = document.getElementById("planter-forecast")
+    if (!box || document.getElementById("planters_mode").value == 0) return
+    const data = await eel.getPlanterForecast()()
+    if (!data){
+        box.innerHTML = "<p>No nectar reading yet. The macro takes one while it runs planters.</p>"
+        return
+    }
+    const title = text => text.replace(/_/g, " ").replace(/\b\w/g, letter => letter.toUpperCase())
+    const heads = data.steps.map(step =>
+        `<th scope="col">After ${title(step.planter)}<small>${title(step.field)}<br>${formatForecastTime(step.seconds)}</small></th>`).join("")
+    const rows = Object.keys(data.now).map(nectar => `<tr>
+        <th scope="row">${nectarArray[nectars.indexOf(nectar)] || title(nectar)}</th>
+        <td>${Math.round(data.now[nectar])}%</td>
+        ${data.steps.map(step => `<td>${Math.round(step.nectar[nectar])}%</td>`).join("")}
+    </tr>`).join("")
+    const minutesAgo = Math.floor(data.readAgo / 60)
+    box.innerHTML = `<table class="planter-forecast-table">
+            <tr><th></th><th scope="col">Now</th>${heads}</tr>${rows}
+        </table>
+        <p>Estimated from the nectar the macro read ${minutesAgo < 1 ? "just now" : `${minutesAgo} min ago`}. It assumes each planter is harvested on time.</p>`
+}
+setInterval(() => {
+    if (document.getElementById("planter-forecast")?.offsetParent) refreshPlanterForecast()
+}, 60000)
+
+let planterDrops = []
+let planterDropOrder = []
+
+function renderPlanterDropRanking(){
+    const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
+    planterDropOrder = planterDropOrder.filter(id => names[id])
+    document.getElementById("planter-drop-hint").textContent = planterDropOrder.length
+        ? "Bonus Loot only plants for the drops on this list, highest first."
+        : "Bonus Loot plants for every drop, ordered by the nectar you need. Add drops to choose and rank them."
+    document.getElementById("planter-drop-ranking").innerHTML = planterDropOrder.map((id, i) => `<li>
+        <span>${names[id]}</span>
+        <button type="button" aria-label="Move ${names[id]} up" onclick="movePlanterDrop(${i}, -1)" ${i ? "" : "disabled"}>&#8593;</button>
+        <button type="button" aria-label="Move ${names[id]} down" onclick="movePlanterDrop(${i}, 1)" ${i < planterDropOrder.length - 1 ? "" : "disabled"}>&#8595;</button>
+        <button type="button" aria-label="Remove ${names[id]}" onclick="removePlanterDrop(${i})">Remove</button>
+    </li>`).join("")
+    document.getElementById("planter-drop-add").innerHTML = `<option value="">Add a drop</option>` + planterDrops
+        .filter(drop => !planterDropOrder.includes(drop.id))
+        .map(drop => `<option value="${drop.id}">${drop.name}</option>`).join("")
+}
+
+async function savePlanterDropOrder(){
+    renderPlanterDropRanking()
+    await saveSettingValue("profile", "planter_drop_order", planterDropOrder)
+}
+
+function addPlanterDrop(id){
+    if (!id) return
+    planterDropOrder.push(id)
+    savePlanterDropOrder()
+}
+
+function movePlanterDrop(index, step){
+    const [id] = planterDropOrder.splice(index, 1)
+    planterDropOrder.splice(index + step, 0, id)
+    savePlanterDropOrder()
+}
+
+function removePlanterDrop(index){
+    planterDropOrder.splice(index, 1)
+    savePlanterDropOrder()
+}
+
+async function loadPlanterDropRanking(settings, version){
+    const drops = await eel.getPlanterDrops()()
+    if (version !== planterLoadVersion) return
+    planterDrops = drops
+    planterDropOrder = Array.isArray(settings.planter_drop_order) ? [...settings.planter_drop_order] : []
+    renderPlanterDropRanking()
 }
 
 function loadInputsWithDuplicateSelects(settings){
@@ -350,6 +450,8 @@ async function loadPlanters({ saveDefaults = true } = {}){
     loadPlanterHotbarSections(settings)
     loadInputsWithDuplicateSelects(settings)
     updatePlanterDropToggles(settings)
+    updatePlanterScheduleInputs()
+    loadPlanterDropRanking(settings, version)
     // Missing per-planter field settings default to allowed. Persist them together
     // without holding up the panel or retaining detached checkboxes across an await.
     const missingDefaults = {}

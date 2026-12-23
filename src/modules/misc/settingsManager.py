@@ -245,6 +245,8 @@ def ensureUserFile(filename):
         "auto_planters.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_AUTO_PLANTERS)),
         "planter_bonus_loot.json": lambda: _writeJsonFile(path, {}),
         "planter_clock.json": lambda: _writeJsonFile(path, {}),
+        "planter_schedule.json": lambda: _writeJsonFile(path, {}),
+        "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
         "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
@@ -1232,7 +1234,9 @@ def _isPlanterSettingKey(key):
         return True
 
     return (
-        key.startswith("auto_field_")
+        key.startswith("planter_slot")
+        or key in ("planter_rule_nectar", "planter_schedule_restart", "planter_drop_order")
+        or key.startswith("auto_field_")
         or key.startswith("auto_planter_")
         or key.startswith("planter_hotbar_")
     )
