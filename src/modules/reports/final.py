@@ -6,6 +6,9 @@ from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.buffs import BuffDetector
 from modules.reports.theme import resolveReportTheme
 
+# These never expire, so a "0" from the screen is a missed icon. For any other buff it can also mean the buff ended.
+PERMANENT_BUFFS = ("tabby_love", "polar_power")
+
 
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
@@ -225,7 +228,6 @@ class FinalReport:
 
     def generateFinalReport(self, setdat, stop_time=None):
         """Generate a comprehensive final report covering the entire macro session"""
-        # Load the saved data
         try:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
@@ -283,7 +285,8 @@ class FinalReport:
         # Always try to capture fresh buff values from the current screen.
         # The discord /hourlyreport command reads buffs but never saves them to disk,
         # so saved snapshot values may be stale or empty. Fall back to saved values
-        # only if the screen read fails (e.g. historical/offline report generation).
+        # only if the screen read fails (e.g. historical/offline report generation)
+        # or misses the icon of a permanent buff.
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
         try:
@@ -298,9 +301,13 @@ class FinalReport:
                     print(f"Could not create BuffDetector for screen read: {de}")
             if detector:
                 try:
-                    liveBuffQuantity = detector.getBuffsWithImage(sideBuffDetectorMap)
-                    self.hourlyReport.latestBuffQuantity = list(liveBuffQuantity)
-                    self.hourlyReport.latestBuffKeys = list(sideBuffDetectorMap.keys())
+                    liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
+                    savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
+                    for key in PERMANENT_BUFFS:
+                        if liveBuffs.get(key) == "0":
+                            liveBuffs[key] = savedBuffs.get(key, "0")
+                    self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
+                    self.hourlyReport.latestBuffKeys = list(liveBuffs)
                 except Exception as se:
                     print(f"Could not read buffs from screen: {se}")
         except Exception as e:
@@ -336,13 +343,11 @@ class FinalReport:
         normalizedHoneyPerMin = self._normalizeCumulativeHoneySeries(rawHoneyPerMin, baseline=startHoney)
         sourceStats["honey_per_min"] = normalizedHoneyPerMin
 
-        # Build per-second gain from the normalized cumulative timeline.
         honeyPerSec = self._buildHoneyPerSec(normalizedHoneyPerMin)
         
         # Calculate session statistics
         onlyValidHourlyHoney = [x for x in normalizedHoneyPerMin if x > 0] or normalizedHoneyPerMin.copy()
         
-        # Calculate total session honey and time
         sessionHoney = 0
         sessionTime = 0
         if onlyValidHourlyHoney and startHoney:
@@ -350,7 +355,6 @@ class FinalReport:
         
         sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, originalHoneySampleCount, stop_time)
         
-        # Calculate average honey per hour for the entire session
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
         # Calculate peak honey rate (filter out zeros for more accurate peak)
@@ -364,7 +368,6 @@ class FinalReport:
             hourlyReportStats["start_time"] = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         timeBreakdown = self._buildSessionTimeBreakdown(sourceStats, sessionTime)
         
-        # Add session summary stats
         sessionStats = {
             "total_session_time": sessionTime,
             "total_honey": sessionHoney,
@@ -406,13 +409,14 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
+        if self.drawer is not None:
+            self.drawer.releaseCanvas()
         self.drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
         # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
         self.drawer.sessionEndKnown = bool(stop_time)
 
-        # Draw the comprehensive final report
         try:
             canvas = self.drawer.drawFinalReport(
                 hourlyReportStats, sessionStats, honeyPerSec,
@@ -424,11 +428,13 @@ class FinalReport:
                 enabled_fields=enabled_fields,
                 field_patterns=field_patterns,
             )
-
-            saveReportCanvas(canvas, "finalReport.png")
+            try:
+                saveReportCanvas(canvas, "finalReport.png")
+            finally:
+                canvas = None
+                self.drawer.releaseCanvas()
             print("Final report saved successfully to finalReport.png")
 
-            # generate embed fields for session report
             if send_embed_text:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
                     hourlyReportStats, sessionTime, sessionHoney,

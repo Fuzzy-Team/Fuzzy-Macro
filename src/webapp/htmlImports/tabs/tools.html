@@ -6,7 +6,7 @@
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
-    <div id="tools-night-hop" class="tools-tab-item">Night Hop</div>
+    <div id="tools-server-hop" class="tools-tab-item">Server Hop</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
     <div id="tools-mutation-rolling" class="tools-tab-item">Mutation Rolling (BETA)</div>
   </div>
@@ -194,6 +194,7 @@
                 length: 8,
               })}
             </form>
+            ${buildHotbarBuffConditionsRow(`hotbar_buff_tool_slot${slot}_buff_conditions`)}
           </div>
         `;
       }
@@ -426,19 +427,53 @@
     </div>
   </div>
 
-  <div id="tools-night-hop-tab" class="sub-tab-panel">
+  <div id="tools-server-hop-tab" class="sub-tab-panel">
     <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Night Hop</h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        Joins public servers one after another and stops in the first one that is night. It doesn't claim a hive or hunt anything.
-        Roblox must be signed in, and the macro must be stopped before you start.
+      <h2>Server Hop</h2>
+      <p>
+        Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a night server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
+        Roblox must be signed in, and the macro must be stopped. A server can fill up before you get there, and the next one is tried.
       </p>
-      <div class="seperator"></div>
-      <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-        <button id="night-hop-start" class="purple-button" onclick="startNightHopTool()">Start</button>
-        <button id="night-hop-stop" class="purple-button" onclick="stopNightHopTool()" style="display:none;">Stop</button>
+      <div id="server-hop-warning" class="bond-calc-warning" role="status" style="display:none;">
+        The macro is running. Stop it before hopping, or the hop would pull it out of its server.
       </div>
-      <p id="night-hop-message" style="font-size:0.95rem; opacity:0.85; margin-top:1rem;">Ready</p>
+      <div class="seperator"></div>
+      <div class="server-hop-actions">
+        <button id="server-hop-emptiest" class="purple-button" onclick="startServerHopTool('emptiest')">Hop to emptiest</button>
+        <button id="server-hop-fullest" class="purple-button" onclick="startServerHopTool('fullest')">Hop to fullest</button>
+        <button id="server-hop-night" class="purple-button" onclick="startNightHopTool()">Find a night server</button>
+        <button id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;">Stop</button>
+      </div>
+      <p id="server-hop-message" class="server-hop-message" role="status">Ready</p>
+
+      <label class="server-hop-option">
+        <input type="checkbox" id="server_hop_keep_hopping" onchange="saveServerHopOption(this)" />
+        <span>Keep hopping<small>Waits 15 seconds in each server, then moves on until you press Stop or reach the limit. Pause holds it.</small></span>
+      </label>
+      <div id="server-hop-keep-options">
+        <label class="server-hop-option">
+          <input type="number" id="server_hop_limit" class="textbox" min="1" max="100" onchange="saveServerHopOption(this)" />
+          <span>Hop limit<small>The most servers to join in one run, up to 100.</small></span>
+        </label>
+        <label class="server-hop-option">
+          <input type="checkbox" id="server_hop_stop_at_night" onchange="saveServerHopOption(this)" />
+          <span>Stop at night<small>Checks the sky on arrival and stays in the first night server, without the 15 second wait.</small></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Public servers</h2>
+      <div class="server-list-toolbar">
+        <select id="server-list-order" class="textbox" aria-label="Sort servers" onchange="onServerListOrderChange()">
+          <option value="emptiest">Emptiest first</option>
+          <option value="fullest">Fullest with room first</option>
+        </select>
+        <button id="server-list-refresh" class="purple-button" onclick="refreshServerListTool()">Refresh</button>
+      </div>
+      <p id="server-list-status" class="server-hop-message" role="status"></p>
+      <ul id="server-list" class="server-list"></ul>
+      <button id="server-list-more" class="purple-button" onclick="refreshServerListTool(true)" style="display:none;">Load more</button>
     </div>
   </div>
 

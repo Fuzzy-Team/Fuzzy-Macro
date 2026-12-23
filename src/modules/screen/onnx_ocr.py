@@ -35,12 +35,13 @@ CONTRAST_THS = 0.1
 ADJUST_CONTRAST = 0.5
 
 _sessions = None
+_inputNames = None
 _sessionLock = threading.Lock()
 
 
 def load():
     """The detector and recognizer sessions, loaded on first use. Downloads the models if needed."""
-    global _sessions
+    global _sessions, _inputNames
     if _sessions is not None:
         return _sessions
     with _sessionLock:
@@ -49,15 +50,19 @@ def load():
             result = modelManager.ensure_missing_models(modelManager.TEXT_MODELS)
             if result["failures"]:
                 raise RuntimeError("Could not download the text reading models: {}".format(result["failures"]))
-            _sessions = tuple(
+            sessions = tuple(
                 onnxruntime.InferenceSession(os.path.join(modelManager.MODEL_DIR, name), providers=["CPUExecutionProvider"])
                 for name in modelManager.TEXT_MODELS  # detector, then recognizer
             )
+            _inputNames = tuple(session.get_inputs()[0].name for session in sessions)
+            _sessions = sessions
     return _sessions
 
 
-def _run(session, x):
-    return session.run(None, {session.get_inputs()[0].name: x})[0]
+def _run(session, x, input_name=None):
+    if input_name is None:
+        input_name = session.get_inputs()[0].name
+    return session.run(None, {input_name: x})[0]
 
 
 def _toColorAndGrey(image):
@@ -76,6 +81,11 @@ def _toColorAndGrey(image):
 
 # Detection
 
+_DETECTOR_MEAN = np.array([0.485 * 255.0, 0.456 * 255.0, 0.406 * 255.0], dtype=np.float32)
+_DETECTOR_STD = np.array([0.229 * 255.0, 0.224 * 255.0, 0.225 * 255.0], dtype=np.float32)
+_DETECTOR_PAD_VALUES = ((np.zeros(3, dtype=np.float32) - _DETECTOR_MEAN) / _DETECTOR_STD).astype(np.float32)
+
+
 def _detectorInput(image):
     """Scale the image so its long side is at most CANVAS_SIZE, pad it to multiples of 32 and
     normalise it. Returns the input and the scale used."""
@@ -83,11 +93,23 @@ def _detectorInput(image):
     ratio = min(CANVAS_SIZE, max(height, width)) / max(height, width)
     targetH, targetW = int(height * ratio), int(width * ratio)
     resized = cv2.resize(image, (targetW, targetH), interpolation=cv2.INTER_LINEAR)
-    canvas = np.zeros((targetH + (-targetH) % 32, targetW + (-targetW) % 32, image.shape[2]), dtype=np.float32)
-    canvas[:targetH, :targetW] = resized
-    canvas -= np.array([0.485 * 255.0, 0.456 * 255.0, 0.406 * 255.0], dtype=np.float32)
-    canvas /= np.array([0.229 * 255.0, 0.224 * 255.0, 0.225 * 255.0], dtype=np.float32)
-    return np.transpose(canvas, (2, 0, 1))[np.newaxis], ratio
+    padH = targetH + (-targetH) % 32
+    padW = targetW + (-targetW) % 32
+    channels = image.shape[2]
+    out = np.empty((1, channels, padH, padW), dtype=np.float32)
+    chw = out[0]
+    for c in range(channels):
+        plane = chw[c]
+        region = plane[:targetH, :targetW]
+        np.copyto(region, resized[:, :, c])
+        region -= _DETECTOR_MEAN[c]
+        region /= _DETECTOR_STD[c]
+        padVal = _DETECTOR_PAD_VALUES[c]
+        if padH != targetH:
+            plane[targetH:, :] = padVal
+        if padW != targetW:
+            plane[:targetH, targetW:] = padVal
+    return out, ratio
 
 
 def _wordBoxes(textmap, linkmap):
@@ -102,25 +124,36 @@ def _wordBoxes(textmap, linkmap):
         size = stats[k, cv2.CC_STAT_AREA]
         if size < 10:
             continue
-        if np.max(textmap[labels == k]) < TEXT_THRESHOLD:
-            continue
-        segmap = np.zeros(textmap.shape, dtype=np.uint8)
-        segmap[labels == k] = 255
-        segmap[np.logical_and(linkScore == 1, textScore == 0)] = 0
         x, y = stats[k, cv2.CC_STAT_LEFT], stats[k, cv2.CC_STAT_TOP]
         w, h = stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT]
+        # Restrict label/text scans to the component bounding box instead of O(K*W*H).
+        label_roi = labels[y:y + h, x:x + w]
+        text_roi = textmap[y:y + h, x:x + w]
+        component = label_roi == k
+        if not np.any(component) or np.max(text_roi[component]) < TEXT_THRESHOLD:
+            continue
         niter = int(math.sqrt(size * min(w, h) / (w * h)) * 2)
-        sx, ex, sy, ey = max(0, x - niter), min(mapW, x + w + niter + 1), max(0, y - niter), min(mapH, y + h + niter + 1)
+        sx, ex = max(0, x - niter), min(mapW, x + w + niter + 1)
+        sy, ey = max(0, y - niter), min(mapH, y + h + niter + 1)
+        segmap = np.zeros((ey - sy, ex - sx), dtype=np.uint8)
+        local = labels[sy:ey, sx:ex] == k
+        segmap[local] = 255
+        link_roi = linkScore[sy:ey, sx:ex]
+        text_score_roi = textScore[sy:ey, sx:ex]
+        segmap[np.logical_and(link_roi == 1, text_score_roi == 0)] = 0
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1 + niter, 1 + niter))
-        segmap[sy:ey, sx:ex] = cv2.dilate(segmap[sy:ey, sx:ex], kernel)
+        segmap = cv2.dilate(segmap, kernel)
 
-        points = np.roll(np.array(np.where(segmap != 0)), 1, axis=0).transpose().reshape(-1, 2)
+        ys, xs = np.where(segmap != 0)
+        if xs.size == 0:
+            continue
+        points = np.column_stack((xs + sx, ys + sy)).astype(np.float32)
         box = cv2.boxPoints(cv2.minAreaRect(points))
         # a nearly square box can come out as a diamond, so use the axis-aligned bounds instead
-        w, h = np.linalg.norm(box[0] - box[1]), np.linalg.norm(box[1] - box[2])
-        if abs(1 - max(w, h) / (min(w, h) + 1e-5)) <= 0.1:
-            l, r = min(points[:, 0]), max(points[:, 0])
-            t, b = min(points[:, 1]), max(points[:, 1])
+        side_w, side_h = np.linalg.norm(box[0] - box[1]), np.linalg.norm(box[1] - box[2])
+        if abs(1 - max(side_w, side_h) / (min(side_w, side_h) + 1e-5)) <= 0.1:
+            l, r = float(points[:, 0].min()), float(points[:, 0].max())
+            t, b = float(points[:, 1].min()), float(points[:, 1].max())
             box = np.array([[l, t], [r, t], [r, b], [l, b]], dtype=np.float32)
         boxes.append(np.roll(box, 4 - box.sum(axis=1).argmin(), 0))
     return boxes
@@ -128,11 +161,12 @@ def _wordBoxes(textmap, linkmap):
 
 def _detect(image):
     x, ratio = _detectorInput(image)
-    scores = _run(load()[0], x)[0]
+    detector, _recognizer = load()
+    scores = _run(detector, x, _inputNames[0] if _inputNames else None)[0]
     boxes = _wordBoxes(scores[:, :, 0], scores[:, :, 1])
     if not boxes:
         return []
-    # the score maps are half the input size; scale in double precision, then round to float32
+    # the score maps are half the input size
     boxes = (np.array(boxes) * (1 / ratio * 2)).astype(np.float32)
     return [box.astype(np.int32).reshape(-1) for box in boxes]
 
@@ -254,7 +288,8 @@ def _recognize(crop, inputWidth, raiseContrast=False):
     x[0, 0, :, :width] = pixels
     x[0, 0, :, width:] = pixels[:, width - 1:width]
 
-    logits = _run(load()[1], x)[0]
+    _detector, recognizer = load()
+    logits = _run(recognizer, x, _inputNames[1] if _inputNames else None)[0]
     probs = np.exp(logits - logits.max(axis=1, keepdims=True))
     probs /= probs.sum(axis=1, keepdims=True)
     probs /= probs.sum(axis=1, keepdims=True)  # normalised twice so confidences match earlier releases exactly

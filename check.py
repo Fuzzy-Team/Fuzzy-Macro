@@ -1,5 +1,6 @@
 """Check Fuzzy Macro without starting the app."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
@@ -8,9 +9,14 @@ ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
+    "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
+    "tests/test_patternSync.py",
     "tests/test_quest_planning.py",
+    "tests/test_server_hop.py",
     "tests/test_settingsManager.py",
+    "tests/test_statistics.py",
+    "tests/test_stream_tunnel.py",
 ]
 
 
@@ -23,13 +29,42 @@ def run(*command):
         sys.exit(error.returncode)
 
 
+def check_js_syntax(script):
+    return subprocess.run(["node", "--check", script], cwd=ROOT, capture_output=True)
+
+
+def write_output(stream, data):
+    # Preserve Node's UTF-8 diagnostics even when the Windows locale isn't UTF-8.
+    if isinstance(data, bytes):
+        if hasattr(stream, "buffer"):
+            stream.buffer.write(data)
+            return
+        data = data.decode("utf-8", errors="replace")
+    stream.write(data)
+
+
 def lint():
     # Paths and patterns rely on names injected at runtime.
     run(PYTHON, "-m", "ruff", "check", "--select", "F,E9,FA102",
         "--target-version", "py39", "src", ".github/scripts", "check.py")
     run(PYTHON, ".github/scripts/check_eel_bridge.py")
-    for script in sorted((ROOT / "src/webapp").rglob("*.js")):
-        run("node", "--check", script)
+    scripts = sorted((ROOT / "src/webapp").rglob("*.js"))
+    if scripts:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            try:
+                results = list(executor.map(check_js_syntax, scripts))
+            except FileNotFoundError:
+                sys.exit("Could not find node. Follow the setup steps in CONTRIBUTING.md.")
+        failed_code = 0
+        for result in results:
+            if result.stdout:
+                write_output(sys.stdout, result.stdout)
+            if result.stderr:
+                write_output(sys.stderr, result.stderr)
+            if result.returncode != 0 and failed_code == 0:
+                failed_code = result.returncode
+        if failed_code:
+            sys.exit(failed_code)
     run("shellcheck", "-S", "warning", "run_macro.command", "install_dependencies.command")
 
 

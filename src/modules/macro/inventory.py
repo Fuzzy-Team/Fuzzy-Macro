@@ -12,7 +12,7 @@ import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
-from modules.screen.imageSearch import locateImageOnScreen
+from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 
@@ -180,31 +180,11 @@ class InventoryMixin:
             return
         # Cleared only once every pause is done, so an interrupt mid-close still lets reset close the panel.
         self.questMenuOpen = False
-        '''
-        self.keyboard.press("\\")
-        #align with first buff
-        for _ in range(7):
-            self.keyboard.press("w")
-        for _ in range(20):
-            self.keyboard.press("a")
-        #open inventory
-        if sys.platform == "darwin":
-            for _ in range(5):
-                self.keyboard.press("w")
-                time.sleep(0.1)
-            self.keyboard.press("s")
-            self.keyboard.press("a")
-            time.sleep(0.1)
-            self.keyboard.press("enter")
-        else:
-            self.keyboard.press("s")
-            self.keyboard.press("enter")
-        '''
 
-    #scroll to an item in the inventory and return the x,y coordinates
     def getStringSimilarity(self, str1, str2):
         return SequenceMatcher(None, str1, str2).ratio()
 
+    #scroll to an item in the inventory and return the x,y coordinates
     def findItemInInventory(self, itemName, stop_event=None):
         with self.inventoryInteraction():
             result = self._findItemInInventory(itemName, stop_event=stop_event)
@@ -303,13 +283,10 @@ class InventoryMixin:
     def _findItemInInventory(self, itemName, stop_event=None):
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
-        #for retina, just a regular image search
-        #for built-in, a transparency search
         try:
             itemImg = self.adjustImage("./images/inventory", itemName)
         except FileNotFoundError:
             return self._findItemInInventoryByText(itemName, stop_event)
-        #itemImg = cv2.cvtColor(itemImg, cv2.COLOR_RGB2GRAY)
 
         itemNameLower = itemName.lower()
         itemOCRName = itemNameLower.replace("planter", "") #the name of the item used to check with the ocr to verify its correct
@@ -318,14 +295,12 @@ class InventoryMixin:
         itemW //= self.robloxWindow.multi
         itemH //= self.robloxWindow.multi
 
-        #open inventory
         self.toggleInventory("open")
         time.sleep(0.3)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
-        #scroll to top
         self._scrollInventoryToTop(stop_event=stop_event)
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
@@ -335,10 +310,27 @@ class InventoryMixin:
         prevHash = None
         unchanged = 0
         time.sleep(0.3)
-        for _ in range(180):
+        for step in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
-            max_val, max_loc = locateImageOnScreen(itemImg, self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180) or (0, None)
+            listHeight = self.robloxWindow.mh - 180
+            listCapture = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+90, 100, listHeight)
+            if step:
+                # Only reuse a complete 200-point strip at the capture display's scale.
+                scale = listCapture.shape[1] // 100
+                if listHeight >= 210 and scale in (1, 2) and listCapture.shape[:2] == (listHeight * scale, 100 * scale):
+                    hashCrop = listCapture[10 * scale:210 * scale, :]
+                else:
+                    hashCrop = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+100, 100, 200)
+                screen = cv2.cvtColor(hashCrop, cv2.COLOR_BGRA2RGB)
+                hash = average_hash(Image.fromarray(screen))
+                # A frame lagging behind a scroll can't end the scan above the item's row.
+                unchanged = unchanged + 1 if hash == prevHash else 0
+                if unchanged >= 3:
+                    break
+                prevHash = hash
+            listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
+            max_val, max_loc = locateImageInScreen(itemImg, listBGR) or (0, None)
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             #most likely the correct item, stop searching
@@ -355,17 +347,6 @@ class InventoryMixin:
                 return None
             mouse.scroll(-2, True)
             time.sleep(0.06)
-            if self.checkPauseAndWait(stop_event=stop_event):
-                return None
-
-            screen = cv2.cvtColor(mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+100, 100, 200), cv2.COLOR_BGRA2RGB)
-            hash = average_hash(Image.fromarray(screen))
-            #stop only once the list has held still for 3 screens in a row, so a frame
-            #that lags behind a scroll can't end the scan above the item's row
-            unchanged = unchanged + 1 if hash == prevHash else 0
-            if unchanged >= 3:
-                break
-            prevHash = hash
 
         if bestY is None:
             if not (self.run is not None and is_stopped()) and not (stop_event is not None and stop_event.is_set()):
@@ -443,6 +424,8 @@ class InventoryMixin:
             #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
             merged = self._mergeOCRBoxesByRow(boxes)
             def inMergedRow(bbox):
+                if len(bbox) < 4:
+                    return False
                 cy = sum(point[1] for point in bbox) / len(bbox)
                 return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
             boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
@@ -508,7 +491,6 @@ class InventoryMixin:
             self.clickYes()
             if self.checkPauseAndWait():
                 return False
-            #close inventory
             if closeInventoryAfter:
                 self.toggleInventory("close")
             return True

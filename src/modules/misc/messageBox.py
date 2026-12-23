@@ -25,7 +25,7 @@ def msgBox(title, text):
     subprocess.run(["osascript", "-e", script])
 
 def msgBoxOkCancel(title, text):
-    #message box with OK/Cancel buttons and callback functions
+    #OK/Cancel box; returns True when OK is pressed
     if sys.platform == "win32":
         return _windowsBox(title, text, MB_OKCANCEL) == IDOK
     

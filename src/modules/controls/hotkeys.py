@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -72,6 +73,28 @@ def normalize_key_name(key_name):
     if len(key_name) == 1:
         return key_name.upper()
     return key_name
+
+
+# Key codes of the numpad digits, which otherwise read the same as the number row
+if sys.platform == "win32":
+    NUMPAD_DIGITS = {0x60 + digit: f"Numpad{digit}" for digit in range(10)}
+elif sys.platform == "darwin":
+    NUMPAD_DIGITS = {82 + digit: f"Numpad{digit}" for digit in range(8)}
+    NUMPAD_DIGITS.update({91: "Numpad8", 92: "Numpad9"})
+else:
+    NUMPAD_DIGITS = {}
+
+
+def listener_key_name(key):
+    """The canonical name of a key from the pynput listener."""
+    char = getattr(key, "char", None)
+    if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
+        return NUMPAD_DIGITS[key.vk]
+    if sys.platform == "win32" and char and len(char) == 1 and 1 <= ord(char) <= 26:
+        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07). On macOS
+        # numpad Enter is \x03, which is not Ctrl+C.
+        char = chr(ord(char) + 64)
+    return normalize_key_name(char or str(key))
 
 
 def parse_keybind(keybind):
@@ -156,7 +179,7 @@ def watch_for_hotkeys(run):
                     last_stuck_key_reset = time.time()
 
                 settings = get_settings()
-                pressed_keys.add(normalize_key_name(getattr(key, "char", None) or str(key)))
+                pressed_keys.add(listener_key_name(key))
 
                 if gui_call("isKeybindRecording"):
                     return
@@ -167,8 +190,11 @@ def watch_for_hotkeys(run):
                     if run.value != 0:
                         release_inputs()
                         set_run_state(0, 0)
+                    run_value = 0
+                else:
+                    run_value = run.value
 
-                if run.value == 3 and keys_match_keybind(settings.get("start_keybind", "F1")):
+                if run_value == 3 and keys_match_keybind(settings.get("start_keybind", "F1")):
                     if gui_call("isAnyToolRunning"):
                         show_message("Tool Running", "Stop the running tool before starting the macro.")
                         return
@@ -178,7 +204,7 @@ def watch_for_hotkeys(run):
                     return
 
                 for setting, default, start_tool, title in TOOL_KEYBINDS:
-                    if run.value == 3 and keys_match_keybind(settings.get(setting, default)):
+                    if run_value == 3 and keys_match_keybind(settings.get(setting, default)):
                         if debounced(setting):
                             return
                         result = gui_call(start_tool)
@@ -195,22 +221,25 @@ def watch_for_hotkeys(run):
                         return
 
                 if keys_match_keybind(settings.get("pause_keybind", "F2")):
-                    if debounced("pause"):
+                    if debounced("pause") or run_value == 0:
                         return
-                    if run.value == 2:
+                    # A concurrent stop must not be overwritten by a stale pause or resume.
+                    if run.value != run_value:
+                        return
+                    if run_value == 2:
                         #pause first so a walk stops counting distance straight away
                         set_run_state(6, 6)
                         release_inputs()
-                    elif run.value == 6:
+                    elif run_value == 6:
                         run.value = 2
-                    elif run.value == 3:
+                    elif run_value == 3:
                         gui_call("toggleHotbarBuffPause")
             except Exception as e:
                 print(f"Error in on_press: {e}")
 
     def on_release(key):
         with key_lock:
-            pressed_keys.discard(normalize_key_name(getattr(key, "char", None) or str(key)))
+            pressed_keys.discard(listener_key_name(key))
 
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS

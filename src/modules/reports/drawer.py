@@ -63,7 +63,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.itemCardColor = t["item_card"]
         self.itemCardTopColor = t["item_card_top"]
 
-        # canvas width is fixed; height is dynamic (cropped to content at the end)
+        # initial width; each layout sets its own canvas size (card layout sizes the height to its content up front)
         self.canvasW = 5800
         self.sidebarWidth = 1650
         self.leftPadding = 150
@@ -78,6 +78,8 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.assetPath = "hourly_report/assets"
         #planter and nectar icons are the web app's copies
         self.iconPath = "webapp/assets/icons"
+        self.canvas = None
+        self.draw = None
 
     def normalizeUptimeBuffList(self, buffList):
         seen = set()
@@ -287,7 +289,12 @@ class HourlyReportDrawer(CardLayoutMixin):
     def _hourlyBuffValue(self, key, hourlyBuffList, buffQuantity, uptimeBuffsValues):
         idx = hourlyBuffList.index(key) if key in hourlyBuffList else -1
         value = buffQuantity[idx] if 0 <= idx < len(buffQuantity) else 0
-        return value or self._currentBuffValue(uptimeBuffsValues, key)
+        # The detector returns the stack as text, and "0" (buff not found) is truthy as text.
+        try:
+            found = float(value) > 0
+        except (TypeError, ValueError):
+            found = False
+        return value if found else self._currentBuffValue(uptimeBuffsValues, key)
 
     def _nectarLevels(self, nectarQuantity):
         return [int(nectarQuantity[i] if i < len(nectarQuantity) and nectarQuantity[i] else 0) for i in self.nectarOrder]
@@ -489,9 +496,6 @@ class HourlyReportDrawer(CardLayoutMixin):
                                         configuredHourlyBuffs, sessionStats)
         self.canvasW = 6000
         self.canvasSize = (6000, 5800)
-        self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
-        self.draw = ImageDraw.Draw(self.canvas)
-
         regions = {
             "honey/sec": (120, 120, 4080, 1080),
             "stats": (4320, 120, 1560, 5560),
@@ -506,77 +510,83 @@ class HourlyReportDrawer(CardLayoutMixin):
             "stats": (4420, 4440, 1360, 620),
             "info": (4420, 5160, 1360, 420),
         }
-        # Each card draws its own panel background, so only the backdrop behind the
-        # sidebar cards is painted here instead of layering the same panels twice.
-        self._drawPanel(regions["stats"], None)
-        timeLabels = self._elapsedTimeLabels(sessionTime) if reportTitle == "Session Report" else self._timeLabels()
+        self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
+        try:
+            self.draw = ImageDraw.Draw(self.canvas)
+            # Each card draws its own panel background, so only the backdrop behind the
+            # sidebar cards is painted here instead of layering the same panels twice.
+            self._drawPanel(regions["stats"], None)
+            timeLabels = self._elapsedTimeLabels(sessionTime) if reportTitle == "Session Report" else self._timeLabels()
 
-        self._drawPanel(regions["honey/sec"], "HONEY/SEC")
-        honeyGraph = (440, 250, 3600, 800)
-        self._drawGraphGrid(honeyGraph, xTicks=6, yTicks=4)
-        honeyData = honeyPerSec or [0]
-        maxHoney = max(max(honeyData), 1)
-        self._drawYAxisLabels(honeyGraph, [millify(maxHoney - maxHoney * i / 4, "report") for i in range(5)], 40)
-        self._drawAreaSeries(honeyGraph, honeyData, (254, 202, 64), maxY=maxHoney, alpha=125)
-        self._drawTimeLabels(honeyGraph, regions["honey/sec"][1] + regions["honey/sec"][3] - 85, timeLabels)
+            self._drawPanel(regions["honey/sec"], "HONEY/SEC")
+            honeyGraph = (440, 250, 3600, 800)
+            self._drawGraphGrid(honeyGraph, xTicks=6, yTicks=4)
+            honeyData = honeyPerSec or [0]
+            maxHoney = max(max(honeyData), 1)
+            self._drawYAxisLabels(honeyGraph, [millify(maxHoney - maxHoney * i / 4, "report") for i in range(5)], 40)
+            self._drawAreaSeries(honeyGraph, honeyData, (254, 202, 64), maxY=maxHoney, alpha=125)
+            self._drawTimeLabels(honeyGraph, regions["honey/sec"][1] + regions["honey/sec"][3] - 85, timeLabels)
 
-        self._drawPanel(regions["backpack"], "BACKPACK")
-        backpackGraph = (440, 1450, 3600, 860)
-        self._drawGraphGrid(backpackGraph, xTicks=6, yTicks=2)
-        self._drawYAxisLabels(backpackGraph, ["100%", "50%", "0%"], 40)
-        self._drawAreaSeries(backpackGraph, hourlyReportStats.get("backpack_per_min", [0]), (65, 255, 128), maxY=100, alpha=130)
-        self._drawTimeLabels(backpackGraph, regions["backpack"][1] + regions["backpack"][3] - 85, timeLabels)
+            self._drawPanel(regions["backpack"], "BACKPACK")
+            backpackGraph = (440, 1450, 3600, 860)
+            self._drawGraphGrid(backpackGraph, xTicks=6, yTicks=2)
+            self._drawYAxisLabels(backpackGraph, ["100%", "50%", "0%"], 40)
+            self._drawAreaSeries(backpackGraph, hourlyReportStats.get("backpack_per_min", [0]), (65, 255, 128), maxY=100, alpha=130)
+            self._drawTimeLabels(backpackGraph, regions["backpack"][1] + regions["backpack"][3] - 85, timeLabels)
 
-        uptimeList = self.normalizeUptimeBuffList(configuredUptimeBuffs)
-        self._drawUptimeRows(regions["buffs"], uptimeList, uptimeBuffsValues, buffGatherIntervals, reportTitle, timeLabels)
+            uptimeList = self.normalizeUptimeBuffList(configuredUptimeBuffs)
+            self._drawUptimeRows(regions["buffs"], uptimeList, uptimeBuffsValues, buffGatherIntervals, reportTitle, timeLabels)
 
-        totalBreakdown = max(1, sessionTime)
-        hourRows = self._activityRows(hourlyReportStats)
-        sessionSource = sessionStats or {}
-        sessionRows = self._activityRows(sessionSource, hourlyReportStats)
-        startHoney = sessionSource["start_honey"] if "start_honey" in sessionSource else hourlyReportStats.get("start_honey", 0)
-        sessionHoneyGraphData, sessionHoneyGraphLabels = self._sessionHoneySeries(sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels)
+            totalBreakdown = max(1, sessionTime)
+            hourRows = self._activityRows(hourlyReportStats)
+            sessionSource = sessionStats or {}
+            sessionRows = self._activityRows(sessionSource, hourlyReportStats)
+            startHoney = sessionSource["start_honey"] if "start_honey" in sessionSource else hourlyReportStats.get("start_honey", 0)
+            sessionHoneyGraphData, sessionHoneyGraphLabels = self._sessionHoneySeries(sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels)
 
-        firstCardTitle = "SESSION TOTAL" if reportTitle == "Session Report" else "LAST HOUR"
-        self._drawActivityCard(statRegions["lasthour"], firstCardTitle, hourRows, honeyData, timeLabels)
-        x, y, w, _ = statRegions["lasthour"]
-        topFont = self.getFont("bold", 60)
-        self.draw.text((x + 200, y + 96), "Honey Earned", font=topFont, fill=self.bodyColor)
-        # The trend arrow starts at x+995, so a wide amount ("850.00 B" is 268px at size 60)
-        # ran straight through it. Shrink only when the value actually needs the room.
-        hourHoney = millify(honeyThisHour, "report")
-        hourFont = self._fitText(hourHoney, 255, "bold", 60, 36)
-        self.draw.text((x + 720, y + 96), hourHoney, font=hourFont, fill=self.bodyColor)
-        # Compare with the hour before; history is newest first and this hour is saved after the report.
-        previousHourHoney = self._previousHourHoney() if reportTitle != "Session Report" else None
-        honeyUp = previousHourHoney is None or honeyThisHour >= previousHourHoney
-        if honeyUp:
-            self.draw.polygon([(x + 1020, y + 119), (x + 995, y + 161), (x + 1045, y + 161)], fill=(0, 255, 0))
-        else:
-            self.draw.polygon([(x + 995, y + 119), (x + 1045, y + 119), (x + 1020, y + 161)], fill=(255, 60, 60))
-        avg = max(0, sessionHoney / (totalBreakdown / 3600)) if totalBreakdown else 0
-        self.draw.text((x + 170, y + 180), "Hourly Average", font=topFont, fill=self.bodyColor)
-        self.draw.text((x + 720, y + 180), millify(avg, "report"), font=topFont, fill=self.bodyColor)
+            firstCardTitle = "SESSION TOTAL" if reportTitle == "Session Report" else "LAST HOUR"
+            self._drawActivityCard(statRegions["lasthour"], firstCardTitle, hourRows, honeyData, timeLabels)
+            x, y, w, _ = statRegions["lasthour"]
+            topFont = self.getFont("bold", 60)
+            self.draw.text((x + 200, y + 96), "Honey Earned", font=topFont, fill=self.bodyColor)
+            # The trend arrow starts at x+995, so a wide amount ("850.00 B" is 268px at size 60)
+            # ran straight through it. Shrink only when the value actually needs the room.
+            hourHoney = millify(honeyThisHour, "report")
+            hourFont = self._fitText(hourHoney, 255, "bold", 60, 36)
+            self.draw.text((x + 720, y + 96), hourHoney, font=hourFont, fill=self.bodyColor)
+            # Compare with the hour before; history is newest first and this hour is saved after the report.
+            previousHourHoney = self._previousHourHoney() if reportTitle != "Session Report" else None
+            honeyUp = previousHourHoney is None or honeyThisHour >= previousHourHoney
+            if honeyUp:
+                self.draw.polygon([(x + 1020, y + 119), (x + 995, y + 161), (x + 1045, y + 161)], fill=(0, 255, 0))
+            else:
+                self.draw.polygon([(x + 995, y + 119), (x + 1045, y + 119), (x + 1020, y + 161)], fill=(255, 60, 60))
+            avg = max(0, sessionHoney / (totalBreakdown / 3600)) if totalBreakdown else 0
+            self.draw.text((x + 170, y + 180), "Hourly Average", font=topFont, fill=self.bodyColor)
+            self.draw.text((x + 720, y + 180), millify(avg, "report"), font=topFont, fill=self.bodyColor)
 
-        self._drawActivityCard(statRegions["session"], "SESSION", sessionRows, sessionHoneyGraphData, sessionHoneyGraphLabels)
-        x, y, w, _ = statRegions["session"]
-        currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
-        sessionLines = [
-            ("Starting Honey", millify(startHoney, "report")),
-            ("Current Honey", millify(currentHoney, "report")),
-            ("Session Honey", millify(sessionHoney, "report")),
-            ("Session Time", formatHMS(sessionTime)),
-        ]
-        for i, (label, value) in enumerate(sessionLines):
-            yy = y + 96 + i * 84
-            self.draw.text((x + 210, yy), label, font=topFont, fill=self.bodyColor)
-            self.draw.text((x + 720, yy), value, font=topFont, fill=self.bodyColor)
+            self._drawActivityCard(statRegions["session"], "SESSION", sessionRows, sessionHoneyGraphData, sessionHoneyGraphLabels)
+            x, y, w, _ = statRegions["session"]
+            currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+            sessionLines = [
+                ("Starting Honey", millify(startHoney, "report")),
+                ("Current Honey", millify(currentHoney, "report")),
+                ("Session Honey", millify(sessionHoney, "report")),
+                ("Session Time", formatHMS(sessionTime)),
+            ]
+            for i, (label, value) in enumerate(sessionLines):
+                yy = y + 96 + i * 84
+                self.draw.text((x + 210, yy), label, font=topFont, fill=self.bodyColor)
+                self.draw.text((x + 720, yy), value, font=topFont, fill=self.bodyColor)
 
-        hourlyBuffList = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
-        self._drawLegacyBuffsCard(statRegions["buffs"], buffQuantity, hourlyBuffList, nectarQuantity, uptimeBuffsValues)
-        self._drawLegacyPlantersCard(statRegions["planters"], planterData)
-        self._drawLegacyStatsCard(statRegions["stats"], self._statsRows(hourlyReportStats, sessionSource, planterData))
-        self._drawLegacyInfoCard(statRegions["info"], reportTitle, sessionTime)
+            hourlyBuffList = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
+            self._drawLegacyBuffsCard(statRegions["buffs"], buffQuantity, hourlyBuffList, nectarQuantity, uptimeBuffsValues)
+            self._drawLegacyPlantersCard(statRegions["planters"], planterData)
+            self._drawLegacyStatsCard(statRegions["stats"], self._statsRows(hourlyReportStats, sessionSource, planterData))
+            self._drawLegacyInfoCard(statRegions["info"], reportTitle, sessionTime)
+        except BaseException:
+            self.releaseCanvas()
+            raise
         return self.canvas
 
 

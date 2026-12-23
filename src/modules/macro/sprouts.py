@@ -110,7 +110,15 @@ class SproutMixin:
         return match.group(1) if match else None
 
     def blueSproutMessageInfo(self):
-        text = self.readBlueText()
+        cached = getattr(self, "_lastBlueText", None)
+        if (
+            cached is not None
+            and cached[1] == getattr(self, "serverGeneration", 0)
+            and (time.monotonic() - cached[0]) < 0.35
+        ):
+            text = cached[2]
+        else:
+            text = self.readBlueText()
         if "sprout" not in text:
             return None
         rarity = self.extractPlantedSproutRarity(text)

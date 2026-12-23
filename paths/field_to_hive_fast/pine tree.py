@@ -1,6 +1,6 @@
 hiveSlot = int(self.setdat.get("hive_number", 3) or 3)
 
-# Camera angle adjustment (RotUp x11, RotDown x4)
+# Rotate right x11, left x4
 for _ in range(11):
     self.keyboard.press(".")
 time.sleep(0.1)

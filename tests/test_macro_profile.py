@@ -64,3 +64,16 @@ def test_profile_lock_can_be_reacquired_after_write(tmp_path):
         profile.write_text("field=clover")
     with fileLock(lock, timeout=1):
         assert profile.read_text() == "field=clover"
+
+
+@given(st.sampled_from([True, False]), st.sampled_from(["list", "text"]))
+def test_hive_skin_toggle_moves_into_the_sticker_keep_list(enabled, form):
+    """Use Hive Skins was removed: profiles that had it on must stop keeping hive skins."""
+    names = ["basic red hive skin", "wavy cyan hive skin", "bee cub skin"]
+    profile = {"hive_skin": enabled, "sticker_stack_keep": list(names) if form == "list" else ", ".join(names)}
+    changed, _ = _store()._migrate_hive_skin_toggle(profile, {}, {})
+    assert changed and "hive_skin" not in profile
+    if enabled:
+        assert profile["sticker_stack_keep"] == ["bee cub skin"]
+    else:
+        assert profile["sticker_stack_keep"] == (names if form == "list" else ", ".join(names))

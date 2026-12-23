@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
+from modules.reports import statistics
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
@@ -53,7 +54,7 @@ class MobMixin:
             if now.minute + now.second/60 >= MONDO_HOP_UNTIL:
                 return False    #too late; the main loop takes us back to the private server
             servers += 1
-            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False, keepOpen=True):
+            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False):
                 return True
         return False
 
@@ -62,7 +63,7 @@ class MobMixin:
         if self.setdat.get("macro_mode", "normal") == "vic" or not self._getRejoinServerLinks(True):
             self.mondoHopped = False
             return False
-        # Keep the hop state on a failed return, so the main loop retries it (macro_loop.py:431).
+        # Keep the hop state on a failed return so runTask() in macro_loop.py can retry mondoHopReturn().
         if not self.rejoin(rejoinMsg="Mondo hop: over, going back to the private server", allowPublicFallback=False):
             return False
         self.mondoHopped = False
@@ -71,7 +72,6 @@ class MobMixin:
     def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
-        #go to mondo buff
         if not self.travelViaCannon("Mondo Buff"):
             self.clear_task_status()
             return False
@@ -207,7 +207,6 @@ class MobMixin:
             self.logger.webhook("", f"Collecting for: {mondo_buff_wait_label} minutes", "yellow")
             # if collecting tokens produced by bees
             if self.setdat["mondo_collect_token"]:
-                # enable shiftlock
                 self.enableShiftLock()
                 while time.perf_counter() < end_time and not is_stopped():
                     self.keyboard.walk("a", 0.45)
@@ -266,7 +265,6 @@ class MobMixin:
         return True
 
     #to be used by the mob run walk paths
-    #returns true if there are mobs in the field to be killed (enabled + respawned)
     #returns a list of mobs that have respawned
     def getRespawnedMobs(self, field):
         mobs = regularMobTypesInFields[field]
@@ -286,7 +284,6 @@ class MobMixin:
             timingName = self.formatMobTimingName(m, field)
             if not timingName in timings:
                 continue
-            #check respawn
             if self.hasMobRespawned(m, field, timings[timingName]):
                 timings[timingName] = time.time()
                 if killed:
@@ -294,7 +291,7 @@ class MobMixin:
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob
-    #time limit of 20s
+    #time limit of 20/30/40s depending on bee count
     def mobRunAttackingBackground(self):
         st = time.time()
         pausedAtStart = paused_seconds()
@@ -324,7 +321,7 @@ class MobMixin:
         if is_stopped():
             self.mobRunStatus = "done"
 
-    #background thread to check if token link is collected or the macro runs out of time (max 15s)
+    #background thread to check if token link is collected or the macro runs out of time (max 20s)
     def mobRunLootingBackground(self):
         st = time.time()
         pausedAtStart = paused_seconds()
@@ -361,6 +358,7 @@ class MobMixin:
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,
             "fuzzy_ai_preferred_tokens": "", "fuzzy_ai_ignored_tokens": self.LOOT_IGNORED_TOKENS,
+            "fuzzy_ai_hive_color": "all",
         }
         runner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
@@ -484,7 +482,6 @@ class MobMixin:
                 if is_stopped():
                     self.mobRunStatus = "done"
                     break
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     self.mobRunStatus = "done"
@@ -517,6 +514,8 @@ class MobMixin:
             updateHourlyTime()
             self.clear_task_status()
             return
+        if self.mobRunStatus == "looting":  # the Defeated message was seen
+            statistics.record("bug_fights_won", 1)
         try:
             time.sleep(1.5)
         except InterruptRequested:
@@ -551,7 +550,6 @@ class MobMixin:
                 startFrontKey = "w"
 
             while True:
-                # Check if paused and wait
                 if self.checkPauseAndWait():
                     return  # Stop was requested
                 for _ in range(2):
@@ -783,6 +781,7 @@ class MobMixin:
             fightStart = cycleStart = time.time()
             def fightTimedOut():
                 return maxFightTime > 0 and time.time() - fightStart >= maxFightTime
+            nextVisionCheck = 0.0
             while keepOldData is None and not is_stopped():
                 backpackFull = False
                 if self.checkPauseAndWait():
@@ -797,6 +796,12 @@ class MobMixin:
                         self.clear_task_status()
                         return
                     fightStep()
+                    now = time.time()
+                    # A kill takes priority over leaving for a side task or timing out.
+                    sideTaskDue = sideTaskInterval > 0 and now - cycleStart >= sideTaskInterval
+                    if not useAIGather and now < nextVisionCheck and not sideTaskDue and not fightTimedOut():
+                        continue
+                    nextVisionCheck = now + 0.25
                     keepOldData = self.keepOldCheck()
                     if keepOldData is not None:
                         endFight()
@@ -1028,17 +1033,14 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 
@@ -1103,17 +1105,14 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                # Check if defeated
                 if self.blueTextImageSearch("defeated", screen=screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
                     break
-                # Check if died
                 if self.blueTextImageSearch("died", screen=screen):
                     self.died = True
                     break
-                # Continue movement
                 self.keyboard.walk("d", 0.25)
                 sleep(0.75)
 

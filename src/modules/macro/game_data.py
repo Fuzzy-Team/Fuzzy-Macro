@@ -256,19 +256,20 @@ SPROUT_FIELD_TOKEN_PRIORITY = {
     "pepper": ["Strawberry"],
 }
 
+# loot first; Token Link only links ability tokens, so it comes after
 SPROUT_BASE_TOKEN_PRIORITY = [
-    "Token Link",
-    "Coconut",
-    "Pineapple",
-    "Blueberry",
-    "Strawberry",
+    "Festive Blessing Token",
+    "Beesmas Cheer Token",
+    "Treat",
     "Sunflower Seed",
+    "Pineapple",
+    "Strawberry",
+    "Blueberry",
     "Jelly Bean",
     "Snowflake",
-    "Beesmas Cheer Token",
-    "Festive Blessing Token",
-    "Treat",
+    "Coconut",
     "Honey Token",
+    "Token Link",
 ]
 
 #a list of keys to press to face north after running the cannon_to_field path
@@ -371,8 +372,34 @@ nectarFields = {
   "invigorating": ["pepper", "mountain top", "clover", "cactus"]
 }
 allPlanters = ["paper", "ticket", "festive", "sticker", "plastic", "candy", "red_clay", "blue_clay", "tacky", "pesticide", "heat-treated", "hydroponic", "petal", "planter_of_plenty"]
+#every sticker, hive skin, cub skin and voucher by group, for the Sticker Stack keep list
+with open("./data/bss/stickers.json", "r") as f:
+    stickerNames = json.load(f)
+
 with open("./data/bss/auto_planter_ranking.json", "r") as f:
     autoPlanterRankings = json.load(f)
+
+
+def planterFullGrowSeconds(planter, field, glitter=False):
+    '''
+    Seconds for a planter to grow fully in a field. The per-field rankings scale colour bonuses by
+    how much of the field is that colour, so they are used when they list the pair.
+    '''
+    planter = str(planter).lower().replace("_", " ")
+    if planter == "heat treated":
+        planter = "heat-treated"
+    field = str(field).lower().replace("_", " ")
+    for ranking in autoPlanterRankings.get(field, []):
+        if ranking["name"] == planter:
+            growBonus = ranking["grow_bonus"]
+            baseSeconds = ranking["grow_time"] * growBonus * 3600
+            break
+    else:
+        baseSeconds, bonusFields, fieldBonus = planterGrowthData[planter]
+        growBonus = 1 + (fieldBonus if field in bonusFields else 0)
+    if glitter:
+        growBonus += 0.25
+    return baseSeconds / growBonus
 
 
 # Quest completer name mappings

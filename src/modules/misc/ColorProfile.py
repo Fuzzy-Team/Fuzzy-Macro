@@ -51,12 +51,10 @@ class DisplayColorProfile:
         if not uuid:
             raise Exception("Failed to get display UUID")
         
-        #check if profile file exists
         import os
         if not os.path.exists(profile_path):
             raise FileNotFoundError(f"Could not get profile path: {profile_path}")
         
-        #create profile URL
         profile_url = CoreFoundation.CFURLCreateFromFileSystemRepresentation(
             None,
             profile_path.encode('utf-8'),

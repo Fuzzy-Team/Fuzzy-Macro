@@ -66,7 +66,7 @@ def vicious_ground_is_night(bgr):
 
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import startLocationDimensions
-from modules.submacros.tadAltSync import REVERT_ENDING, broadcast_to_field_alts
+from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -116,27 +116,23 @@ class EventDetectionMixin:
         except Exception as error:
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
 
-    #thread to detect night
-    #night detection is done by converting the screenshot to hsv and checking the average brightness
     #TODO:
     # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering
     def detectNight(self):
 
         def isNightSky(bgr):
-            y = 30*self.robloxWindow.multi
-            #crop the image to only the area above buff
-            bgr = bgr[0:y, 180*self.robloxWindow.multi:int(self.robloxWindow.mw * self.robloxWindow.multi)]
             rows, cols = bgr.shape[:2]
             if rows <= 15 or cols <= 15:
                 return False
-            black = np.all(bgr == 0, axis=2).astype(np.uint8)
-            sums = cv2.integral(black)
-            windows = sums[15:rows, 15:cols] - sums[:rows-15, 15:cols] - sums[15:rows, :cols-15] + sums[:rows-15, :cols-15]
-            return bool((windows == 225).any())
-        
+            # Match original integral-image bounds, which exclude the last row and column.
+            black = cv2.inRange(bgr[:rows - 1, :cols - 1], (0, 0, 0), (0, 0, 0))
+            kernel = np.ones((15, 15), np.uint8)
+            windows = cv2.erode(black, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            return bool(windows[:rows - 15, :cols - 15].any())
+
         #detect the color of the grass in fields
         #useful when gathering
-        def isGrassNight(bgr):       
+        def isGrassNight(bgr, dayOffset, nightOffset):
             dayColors = [
                 [(47, 117, 57), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))], #ground
                 [(46, 117, 58), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))], #dande
@@ -151,34 +147,57 @@ class EventDetectionMixin:
                 [(17, 71, 28), cv2.getStructuringElement(cv2.MORPH_RECT, (6, 6))], #dande
             ]
 
-            bgr = bgr[0:bgr.shape[0]- (100*self.robloxWindow.multi)]
-            dayScreen = bgr[int(bgr.shape[0]*2/5):bgr.shape[0]]
+            dayScreen = bgr[dayOffset:]
+            nightScreen = bgr[nightOffset:]
             #detect day
             for color, kernel in dayColors:
                 if colorObjectPresent(dayScreen, color, variance=6, kernel=kernel):
                     return False
             #day not found, detect Night
-            nightScreen = bgr[int(bgr.shape[0]/2):bgr.shape[0]]
             for color, kernel in nightColors:
                 if colorObjectPresent(nightScreen, color, variance=6, kernel=kernel):
                     return True
-                
+
             return False
 
         def isNight():
-            screen = mssScreenshotNP(self.robloxWindow.mx,self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh)
-            bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-
+            win = self.robloxWindow
             if self.converting:
-                nightDetected = isNightSky(bgr)
+                skyW = int(win.mw - 180)
+                skyH = int(min(30, win.mh))
+                if skyW <= 0 or skyH <= 0:
+                    nightDetected = False
+                else:
+                    screen = mssScreenshotNP(win.mx + 180, win.my, skyW, skyH)
+                    # On mixed-scale displays the original pixel bounds need not lie in this logical crop.
+                    if screen.shape[:2] != (skyH * win.multi, skyW * win.multi):
+                        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
+                        screen = screen[:30 * win.multi, 180 * win.multi:int(win.mw * win.multi)]
+                    nightDetected = isNightSky(cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)) if screen.size else False
             else:
-                nightDetected = isGrassNight(bgr)
+                grassEnd = max(0, int(win.mh - 100))
+                grassStart = int(grassEnd * 2 / 5)
+                grassH = grassEnd - grassStart
+                if grassH <= 0 or win.mw <= 0:
+                    nightDetected = False
+                else:
+                    screen = mssScreenshotNP(win.mx, win.my + grassStart, win.mw, grassH)
+                    if screen.shape[:2] != (grassH * win.multi, win.mw * win.multi):
+                        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
+                        screen = screen[:screen.shape[0] - 100 * win.multi]
+                        grassStart = 0
+                    fullH = screen.shape[0] + grassStart * win.multi
+                    dayOffset = fullH * 2 // 5 - grassStart * win.multi
+                    nightOffset = fullH // 2 - grassStart * win.multi
+                    if screen.size:
+                        bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
+                        nightDetected = isGrassNight(bgr, dayOffset, nightOffset)
+                    else:
+                        nightDetected = False
 
-            #night detected
             if nightDetected:
                 self.nightDetectStreaks += 1
             else: 
-                #failed to detect night, reset streak counter
                 self.nightDetectStreaks = 0
 
             #detected night consecutively for 5 times or more
@@ -294,7 +313,8 @@ class EventDetectionMixin:
 
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
-        if not self.setdat.get("ping_gummyball", False) or self.status.value == "rejoining":
+        ping = self.setdat.get("ping_gummyball", False)
+        if self.status.value == "rejoining" or not (ping or self.tadAltSync.buff_states_enabled()):
             return
         level = self.detectGummyballLevel(self.captureBuffBand())
         now = time.time()
@@ -302,9 +322,21 @@ class EventDetectionMixin:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
-                self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+                if ping:
+                    self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
+
+    def syncAltBuffStates(self):
+        """Send the buff states the host has actually read to its Fuzzy alts. Skipped while rejoining, when nothing can be read."""
+        if self.status.value == "rejoining" or self.setdat.get("macro_mode", "normal") == "alt" or not self.tadAltSync.buff_states_enabled():
+            return
+        #a main's boost also counts while the field alts follow it (it lasts 15 minutes from the last message to them)
+        boosted = self.tadAltSync.current_field is not None or (
+            self.setdat.get("account_role") == "main" and self.mainBoost is not None and time.time() - self.mainBoost[1] < BOOST_OVER_SECONDS)
+        states = {"gummyball": self.gummyballLevel is not None, "boost": boosted}
+        #on a thread because a slow webhook can take 10s, which would stall the rest of the background tick
+        threading.Thread(target=self.tadAltSync.sync_buff_states, args=(states,), daemon=True).start()
 
     def detectGummyballLevel(self, screen):
         """Returns "9x", "8x" or None. 9x is checked first."""
@@ -315,12 +347,12 @@ class EventDetectionMixin:
         return None
 
     def scanBuffBarBoost(self):
-        """Move the TAD alts to a field boost that shows up on the buff bar, unless they are already on that field."""
+        """Move the alts to a field boost that shows up on the buff bar, unless they are already on that field."""
         color = str(self.setdat.get("tad_alt_buff_bar_boost", "off")).lower()
         if color not in BUFF_BAR_BOOST_FIELDS or not self.tadAltSync._enabled_webhooks() or self.status.value == "rejoining":
             return
         if self.setdat.get("macro_mode", "normal") == "alt":
-            return #alt instances don't drive the TAD alts, same as at start
+            return #alt instances don't drive the alts, same as at start
         if time.time() < self.buffBarBoostPausedUntil:
             return #the macro is claiming a booster and will move the alts itself
         screen = self.captureBuffBand()

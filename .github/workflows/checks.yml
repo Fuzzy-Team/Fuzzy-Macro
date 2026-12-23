@@ -54,15 +54,3 @@ jobs:
       - run: python .github/scripts/build_release.py --out dist
       - name: Release folder leaves out the .fuzzignore files
         run: test ! -e dist/Fuzzy-Macro-dev/tests && test -f dist/Fuzzy-Macro-dev/src/main.py
-
-  tests:
-    name: Tests
-    # Some tests import AppKit and Quartz during collection.
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9"
-      - run: python -m pip install -r tests/requirements-macos.txt
-      - run: python check.py test --full

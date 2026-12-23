@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fuzzy Macro Mini</title>
+  <link rel="stylesheet" href="styles/style.css" />
+  <link rel="stylesheet" href="styles/mini.css" />
+  <link rel="shortcut icon" type="image/x-icon" href="assets/general/icon.png" />
+  <script type="text/javascript" src="./scripts/themes.js"></script>
+</head>
+
+<body class="mini">
+  <main class="mini-panel">
+    <div class="mini-row">
+      <div class="mini-info">
+        <div class="mini-status" role="status" aria-live="polite">
+          <span id="mini-dot" class="mini-dot" aria-hidden="true"></span>
+          <span id="mini-state" class="mini-state">Connecting…</span>
+        </div>
+        <p id="mini-task" class="mini-task" translate="no"></p>
+      </div>
+      <div class="mini-controls">
+        <button type="button" id="mini-run-btn" class="purple-button mini-icon-btn" disabled></button>
+        <button type="button" id="mini-pause-btn" class="btn-cancel mini-icon-btn" hidden></button>
+      </div>
+    </div>
+    <p id="mini-message" class="mini-message" aria-live="polite"></p>
+
+    <section class="mini-section" aria-labelledby="mini-hotbar-title">
+      <div class="mini-row">
+        <div class="mini-info">
+          <h2 id="mini-hotbar-title">Hotbar Buff</h2>
+          <p id="mini-hotbar-state" class="mini-task">Off</p>
+        </div>
+        <div class="mini-controls">
+          <button type="button" id="mini-hotbar-btn" class="btn-cancel mini-icon-btn"></button>
+          <button type="button" id="mini-hotbar-pause-btn" class="btn-cancel mini-icon-btn" hidden></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="mini-alts" class="mini-section" aria-labelledby="mini-alts-title" hidden>
+      <h2 id="mini-alts-title">Send Alt to Field</h2>
+      <div class="mini-alt-row">
+        <select id="mini-alt-field" aria-label="Field to send the alt to"></select>
+        <div id="mini-alt-buttons" class="mini-alt-buttons"></div>
+      </div>
+      <p id="mini-alt-status" class="mini-task" aria-live="polite"></p>
+    </section>
+
+    <div class="mini-footer">
+      <label class="checkbox-container mini-on-top">
+        <input type="checkbox" id="mini-on-top" />
+        <span class="checkmark"></span>
+        Always on Top
+      </label>
+      <button type="button" id="mini-full-btn" class="mini-link-btn">Open Full Window</button>
+    </div>
+  </main>
+
+  <script type="text/javascript" src="/eel.js"></script>
+  <script src="./scripts/mini.js"></script>
+</body>
+
+</html>

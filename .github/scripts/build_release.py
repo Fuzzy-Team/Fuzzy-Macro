@@ -62,11 +62,15 @@ def main():
     # A leftover file from an earlier build would end up in the zip, so a failed cleanup must stop the build
     if os.path.lexists(folder):
         shutil.rmtree(folder)
+    created_dirs = set()
     for path in files:
         if os.path.islink(path):
             sys.exit(f"Refusing to ship symlink {path}")
         destination = os.path.join(folder, path)
-        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        parent_dir = os.path.dirname(destination)
+        if parent_dir not in created_dirs:
+            os.makedirs(parent_dir, exist_ok=True)
+            created_dirs.add(parent_dir)
         shutil.copy2(path, destination)
 
     archive = shutil.make_archive(folder, "zip", root_dir=args.out, base_dir=name)

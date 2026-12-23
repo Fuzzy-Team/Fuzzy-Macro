@@ -1,4 +1,5 @@
 from modules.screen import virtual_display
+import os
 import re
 import random
 import sys
@@ -12,6 +13,7 @@ import modules.screen.ocr as ocr
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
+from modules import server_list
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
     LOADING_SCREEN_PERCENT,
@@ -134,6 +136,8 @@ class RejoinMixin:
         return links
 
     def _hopTitle(self):
+        if os.environ.get("FUZZY_SERVER_HOP"):
+            return "Server Hop"
         return "Night Hop" if self.setdat.get("macro_mode") == "night" else "Vic Hop"
 
     def _publicServerDeeplink(self, placeId):
@@ -149,10 +153,7 @@ class RejoinMixin:
         if not self._publicServerIds or self._publicJoinAttempts >= 15:
             self._publicServerIds = []
             try:
-                response = requests.get(
-                    f"https://games.roblox.com/v1/games/{placeId}/servers/0?sortOrder=1&excludeFullGames=true&limit=100",
-                    timeout=10,
-                )
+                response = server_list.requestServerPage(placeId)
                 response.raise_for_status()
                 rows = response.json()["data"]
                 self._publicServerIds = list(dict.fromkeys(
@@ -328,14 +329,16 @@ class RejoinMixin:
         self.clear_task_status()
         return result
 
-    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, keepOpen = False, allowPublicFallback = True):
+    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
+        """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join."""
+        self.lastJoinLoaded = False
         try:
-            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback)
+            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId)
         except BaseException:
             self._finish_rejoin(False)
             raise
 
-    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, keepOpen, allowPublicFallback):
+    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId=None):
         if self.skipServer is not None:
             self.skipServer.value = 0
         self.canDetectNight = False
@@ -356,8 +359,8 @@ class RejoinMixin:
 
         # Loading the text engine can take most of a minute: Apple Vision runs its
         # self-test on the first read and waits up to 120 seconds for it, and Windows and
-        # older Intel Macs may download their text models. Done here, before Roblox is
-        # closed and before the load timeout starts. Left to the join loop's first read, it
+        # older Intel Macs may download their text models. Done here, before the deeplink is
+        # opened and before the load timeout starts. Left to the join loop's first read, it
         # uses up the load time limit and the loading screen passes unseen.
         if ocr.visionLevel is None:
             self.logger.webhook("", "Loading the text engine before rejoining", "dark brown")
@@ -368,17 +371,8 @@ class RejoinMixin:
         if is_stopped():
             return self._finish_rejoin(False)
 
-        # Hops teleport the running client with a deeplink instead of restarting it.
-        keepOpen = keepOpen or nightOnly
-        if not keepOpen and appManager.isAppOpen("roblox"):
-            self.logger.webhook("", "Closing Roblox before rejoining", "dark brown")
-            try:
-                appManager.closeApp("Roblox")
-            except RuntimeError as exc:
-                print(f"Could not close Roblox: {exc}")
-            time.sleep(3)
-            if is_stopped():
-                return self._finish_rejoin(False)
+        # Roblox stays open: the deeplink below teleports the running client, or launches Roblox
+        # when it is closed.
 
         # Retry each configured private server in failover order, then use a
         # public server. Skipping one link invalidates only that link, allowing
@@ -394,8 +388,12 @@ class RejoinMixin:
         attempts = [server for server in privateServerLinks for _ in range(privateAttempts)]
         if allowPublicFallback or not privateServerLinks:
             attempts.extend([("public", "")] * (5 if privateServerLinks else 10))
+        if serverId:
+            attempts = [("public", "")]
         firstPublicAttempt = privateAttemptBudget
         invalidServerLinks = set()
+        shareLinkSkipped = False
+        privateLinkTried = False
         launchedAttempts = 0
         privateLaunchedAttempts = 0
         for i, (serverKey, psLink) in enumerate(attempts):
@@ -413,7 +411,7 @@ class RejoinMixin:
                 privateLaunchedAttempts += 1
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
                 self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
-            elif privateServerLinks and i == firstPublicAttempt:
+            elif privateServerLinks and i == firstPublicAttempt and (privateLinkTried or not shareLinkSkipped):
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
             
             # A Roblox deeplink can teleport an already-running client and
@@ -428,12 +426,34 @@ class RejoinMixin:
                     invalidServerLinks.add(psLink)
                     self.logger.webhook("", f"Invalid {serverKey.replace('_', ' ')}; trying the next server.", "red", "screen", ping_category="ping_critical_errors")
                     continue
+                if placeId != str(MAIN_GAME_PLACE_ID) and deeplink.startswith("roblox://navigation/share_links"):
+                    # A share link always opens the main game, so the macro would gather there thinking it was in the Hive Hub.
+                    if self.skipServer is not None:
+                        self.skipServer.value = 0
+                    invalidServerLinks.add(psLink)
+                    shareLinkSkipped = True
+                    self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open the Hive Hub. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
+                    continue
+                privateLinkTried = True
+            elif serverId:
+                deeplink = f"roblox://placeId={placeId}&gameInstanceId={serverId}"
+                # don't send the link while paused
+                if self.checkPauseAndWait():
+                    return self._finish_rejoin(False)
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
             if is_stopped():
                 return self._finish_rejoin(False)
             clientAlreadyOpen = appManager.isAppOpen("roblox")
-            appManager.openDeeplink(deeplink)
+            appManager.openDeeplink(deeplink, cancelled=lambda: is_stopped() or (
+                joinPS and self.skipServer is not None and self.skipServer.value == 1))
+            if is_stopped():
+                return self._finish_rejoin(False)
+            if joinPS and self.skipServer is not None and self.skipServer.value == 1:
+                self.skipServer.value = 0
+                invalidServerLinks.add(psLink)
+                self.logger.webhook("", "Private-server join skipped by Discord command; trying the next configured server", "orange")
+                continue
             sprinklerImg = self.adjustImage("./images/menu", "sprinkler")
             loadStartTime = time.time()
             # A deeplink is asynchronous, so ignore the old join-error dialog
@@ -460,8 +480,9 @@ class RejoinMixin:
             watchedLoad = threading.Event()
             watchFinished = self._loadWatchFinished = threading.Event()
             threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
-            # Joins from a closed Roblox have taken up to 43 seconds on Windows.
-            loadTimeout = 60 if sys.platform == "win32" else 36
+            # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
+            # longer than 36 seconds.
+            loadTimeout = 90 if sys.platform == "win32" else 60
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
@@ -721,6 +742,7 @@ class RejoinMixin:
             # Match the normal-join path: once the client has loaded, make sure
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
+            self.lastJoinLoaded = True
 
             self.startDetect()
             if nightOnly:

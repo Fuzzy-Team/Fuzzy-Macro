@@ -8,10 +8,14 @@ import tempfile
 import threading
 import time
 from modules.misc import settingsManager
+from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
+    UPTIME_BUFF_COLORS,
+    UPTIME_BUFF_COLOR_VARIATIONS,
+    UPTIME_BUFF_MAX_VALUES,
     expandUptimeBuffDataKeys,
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,
@@ -83,8 +87,15 @@ def enabledFieldPatterns(setdat):
 def saveReportCanvas(canvas, path):
     w, h = canvas.size
     # Flatten to RGB so Discord/webhooks never composite leftover alpha.
-    canvas = canvas.convert("RGB").resize((int(w*1.2), int(h*1.2)))
-    canvas.save(path)
+    rgb = canvas.convert("RGB")
+    try:
+        resized = rgb.resize((int(w*1.2), int(h*1.2)))
+    finally:
+        rgb.close()
+    try:
+        resized.save(path)
+    finally:
+        resized.close()
 
 
 class HourlyReport():
@@ -108,63 +119,8 @@ class HourlyReport():
             "bearmorph6": ["top", True, False],
         }
 
-        # pixel-color detection for continuous uptime buffs
-        self.uptimeBuffsColors = {
-            "baby_love":    [0xff8de4f3, (5, 1)],
-            "haste":        [0xfff0f0f0, (5, 1)],
-            "melody":       [0xff242424, (3, 2)],
-            "focus":        [0xff22ff06, (5, 1)],
-            "bomb_combo":   [0xff272727, (5, 1)],
-            "balloon_aura": [0xfffafd38, (5, 1)],
-            "boost":        [0xff90ff8e, (5, 1)],
-            "blue_boost":   [0xff56a4e4, (4, 2)],
-            "red_boost":    [0xffe46156, (4, 2)],
-            "inspire":      [0xfff4ef14, (5, 1)],
-            # new buffs — colors for pixel detection (added to extend detection support)
-            "reindeerfetch":[0xffcc2c2c, (5, 1)],
-            "wealth_clock": [0xffe2ac35, (5, 1)],
-            "tide_blessing":[0xff91c2fd, (5, 1)],
-            "mondo":        [0xff80ff00, (5, 1)],
-            "blessing":     [0xffc8ca3c, (5, 1)],
-            "bloat":        [0xff4880cc, (4, 1)],
-            "honey_mark":   [0xffffd119, (5, 1)],
-            "pollen_mark":  [0xffffe994, (5, 1)],
-            "jb_share":     [0xfff9ccff, (5, 1)],
-            "festive_mark": [0xffc84335, (5, 1)],
-            "popstar":      [0xff0096ff, (5, 1)],
-            "scorching_star": [0xffff3400, (5, 1)],
-            "gummy_star":   [0xfff191ff, (5, 1)],
-            "guiding":      [0xffffff80, (5, 1)],
-        }
-        # The in-game buff icons are sampled from a very small strip, and their
-        # edge pixels vary with display scale, bloom, and background overlap.
-        # These tolerances are tuned from the checked-in samples/ screenshots.
-        self.uptimeBuffsColorVariations = {
-            "baby_love": 8,
-            "haste": 8,
-            "melody": 5,
-            "focus": 6,
-            "bomb_combo": 5,
-            "balloon_aura": 8,
-            "boost": 8,
-            "blue_boost": 8,
-            "red_boost": 8,
-            "inspire": 8,
-            "reindeerfetch": 8,
-            "wealth_clock": 10,
-            "tide_blessing": 10,
-            "mondo": 10,
-            "blessing": 10,
-            "bloat": 10,
-            "honey_mark": 8,
-            "pollen_mark": 8,
-            "jb_share": 8,
-            "festive_mark": 8,
-            "popstar": 8,
-            "scorching_star": 30,
-            "gummy_star": 30,
-            "guiding": 8,
-        }
+        self.uptimeBuffsColors = UPTIME_BUFF_COLORS
+        self.uptimeBuffsColorVariations = UPTIME_BUFF_COLOR_VARIATIONS
 
         self.buffDetector = buffDetector
         self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme)
@@ -239,6 +195,7 @@ class HourlyReport():
                 value = float(sampleValues.get(buffName, 0) or 0)
             except (TypeError, ValueError):
                 value = 0.0
+            value = min(value, float(UPTIME_BUFF_MAX_VALUES.get(buffName, value)))
             if value.is_integer():
                 value = int(value)
             if buffName not in self.uptimeBuffsValues:
@@ -272,11 +229,9 @@ class HourlyReport():
     def filterOutliers(self, values, threshold=3):
         nonZeroValues = [x for x in values if x]
         
-        # If no non-zero values or insufficient data, return original values
         if len(nonZeroValues) < 2:
             return values
         
-        # Calculate the mean and standard deviation
         mean = np.mean(nonZeroValues)
         std_dev = np.std(nonZeroValues)
 
@@ -284,10 +239,8 @@ class HourlyReport():
         if std_dev == 0:
             return values 
         
-        # Calculate Z-scores
         z_scores = [(x - mean) / std_dev for x in values]
         
-        # Filter out values with Z-scores greater than the threshold
         filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
         
         return filtered_values
@@ -424,9 +377,7 @@ class HourlyReport():
         self.latestBuffQuantity = list(buffQuantity)
         self.latestBuffKeys = list(self.hourBuffs.keys())
         self.latestNectarQuantity = list(nectarQuantity)
-        #mssScreenshot(save=True)
 
-        #get the hourly report data
 
         planterData = loadReportPlanterData(setdat)
 
@@ -445,11 +396,10 @@ class HourlyReport():
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
         honeyPerMin = FinalReport._buildHoneyPerSec(self.hourlyReportStats["honey_per_min"])
         
-        #calculate some stats
         if len(set(self.hourlyReportStats["honey_per_min"])) <= 1:
             onlyValidHourlyHoney = self.hourlyReportStats["honey_per_min"].copy()
         else:
-            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x] #removes all zeroes
+            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x]
         # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
         sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney) if startHoney else 0
@@ -486,6 +436,7 @@ class HourlyReport():
         card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
         # the Custom theme keeps its name while its colours change, so compare the colours too
         if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
+            self.hourlyReportDrawer.releaseCanvas()
             self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
@@ -498,7 +449,11 @@ class HourlyReport():
                                                           configuredUptimeBuffs=uptime_buffs,
                                                           configuredHourlyBuffs=hourly_buffs,
                                                           sessionStats=sessionStats)
-        saveReportCanvas(canvas, "hourlyReport.png")
+        try:
+            saveReportCanvas(canvas, "hourlyReport.png")
+        finally:
+            canvas = None
+            self.hourlyReportDrawer.releaseCanvas()
 
         # generate embed text fields (stored as attribute for caller to use)
         if send_embed_text:
@@ -581,6 +536,7 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
+        statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
             self._dirty = True
@@ -593,41 +549,62 @@ class HourlyReport():
         self.saveHourlyReportData()
     
     def saveHourlyReportData(self):
-        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         with self._saveLock:
+            started = time.time()
+            # A stat bump during fsync must stay dirty for the next checkpoint.
             self._dirty = False
-            self._lastSave = time.time()
-            # dumps snapshots the stats in one pass; no separate deep copy needed
-            data = pickle.dumps({
-                "hourlyReportStats": self.hourlyReportStats,
-                "sessionReportStats": self.sessionReportStats,
-                "vicLastSession": self.vicLastSession,
-                "vicCompletedTotals": self.vicCompletedTotals,
-                "uptimeBuffsValues": self.uptimeBuffsValues,
-                "buffGatherIntervals": self.buffGatherIntervals,
-                "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
-                "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
-                "sessionUptimeStride": self.sessionUptimeStride,
-                "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
-                "latestBuffQuantity": self.latestBuffQuantity,
-                "latestBuffKeys": self.latestBuffKeys,
-                "latestNectarQuantity": self.latestNectarQuantity,
-                "itemMonitorSnapshot": self.itemMonitorSnapshot,
-            })
-            tmpPath = None
             try:
-                with tempfile.NamedTemporaryFile("wb", dir=os.path.dirname(path), prefix="hourly-report-", suffix=".tmp", delete=False) as f:
-                    tmpPath = f.name
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmpPath, path)
-            finally:
-                if tmpPath and os.path.exists(tmpPath):
-                    os.unlink(tmpPath)
-    
+                self._writeHourlySnapshot()
+            except BaseException:
+                self._dirty = True
+                raise
+            self._lastSave = started
+
+    def _writeHourlySnapshot(self):
+        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+        # dumps snapshots the stats in one pass; no separate deep copy needed
+        data = pickle.dumps({
+            "hourlyReportStats": self.hourlyReportStats,
+            "sessionReportStats": self.sessionReportStats,
+            "vicLastSession": self.vicLastSession,
+            "vicCompletedTotals": self.vicCompletedTotals,
+            "uptimeBuffsValues": self.uptimeBuffsValues,
+            "buffGatherIntervals": self.buffGatherIntervals,
+            "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
+            "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
+            "sessionUptimeStride": self.sessionUptimeStride,
+            "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
+            "latestBuffQuantity": self.latestBuffQuantity,
+            "latestBuffKeys": self.latestBuffKeys,
+            "latestNectarQuantity": self.latestNectarQuantity,
+            "itemMonitorSnapshot": self.itemMonitorSnapshot,
+        })
+        # The interactive report uses mtime for session duration, even for identical snapshots.
+        directory = os.path.dirname(path)
+        options = dict(dir=directory, prefix="hourly-report-", suffix=".tmp", delete=False)
+        try:
+            tmp = tempfile.NamedTemporaryFile("wb", **options)
+        except FileNotFoundError:
+            os.makedirs(directory, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile("wb", **options)
+        try:
+            with tmp:
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        except BaseException:
+            try:
+                os.unlink(tmp.name)
+            except FileNotFoundError:
+                pass
+            raise
+
     def loadHourlyReportData(self, quarantine=True):
+        with self._saveLock:
+            self._loadHourlyReportData(quarantine)
+
+    def _loadHourlyReportData(self, quarantine):
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -642,15 +619,16 @@ class HourlyReport():
             self.vicLastSession = data.get("vicLastSession", {})
             self.vicCompletedTotals = data.get("vicCompletedTotals", {})
             self.hourlyReportStats = data["hourlyReportStats"]
-            self.sessionReportStats = data.get("sessionReportStats", self._defaultSessionReportStats())
+            self.sessionReportStats = data["sessionReportStats"] if "sessionReportStats" in data else self._defaultSessionReportStats()
             # Backfill stats added after older saves were written.
-            defaults = self._defaultSessionReportStats()
-            for key, value in defaults.items():
-                self.hourlyReportStats.setdefault(key, copy.deepcopy(value))
-                self.sessionReportStats.setdefault(key, copy.deepcopy(value))
-            self.uptimeBuffsValues = data.get("uptimeBuffsValues", self._defaultHourlyUptimeBuffs())
-            self.buffGatherIntervals = data.get("buffGatherIntervals", [0]*600)
-            self.sessionUptimeBuffsValues = data.get("sessionUptimeBuffsValues", self._defaultSessionUptimeBuffs())
+            for key, value in self._defaultSessionReportStats().items():
+                if key not in self.hourlyReportStats:
+                    self.hourlyReportStats[key] = copy.deepcopy(value)
+                if key not in self.sessionReportStats:
+                    self.sessionReportStats[key] = copy.deepcopy(value)
+            self.uptimeBuffsValues = data["uptimeBuffsValues"] if "uptimeBuffsValues" in data else self._defaultHourlyUptimeBuffs()
+            self.buffGatherIntervals = data["buffGatherIntervals"] if "buffGatherIntervals" in data else [0]*600
+            self.sessionUptimeBuffsValues = data["sessionUptimeBuffsValues"] if "sessionUptimeBuffsValues" in data else self._defaultSessionUptimeBuffs()
             self.sessionBuffGatherIntervals = data.get("sessionBuffGatherIntervals", [])
             self.sessionUptimeStride = data.get("sessionUptimeStride", 1)
             self.sessionUptimeSampleCount = data.get("sessionUptimeSampleCount", len(self.sessionBuffGatherIntervals))
@@ -658,6 +636,11 @@ class HourlyReport():
             self.latestBuffKeys = data.get("latestBuffKeys", [])
             self.latestNectarQuantity = data.get("latestNectarQuantity", [])
             self.itemMonitorSnapshot = data.get("itemMonitorSnapshot")
+            # older saves kept misread stacks above a buff's cap
+            for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
+                for key, cap in UPTIME_BUFF_MAX_VALUES.items():
+                    if key in series:
+                        series[key] = [min(value, cap) for value in series[key]]
         except Exception as exc:
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"

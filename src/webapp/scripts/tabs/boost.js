@@ -48,15 +48,24 @@ function updateBoostHotbarIcons() {
         const frame = document.querySelector(`#boost-slot-${slot} .boost-hotbar-slot-frame`)
         const icon = document.querySelector(`#boost-hotbar-slot-${slot}-panel .boost-hotbar-panel-icon`)
         if (!dropdown || !frame || !icon) continue
-        const item = boostHotbarItems.find((x) => x.value === getDropdownValue(dropdown))
-        const html = item ? `<img src="${item.icon}" alt="${item.name}">` : `<span class="boost-hotbar-slot-empty"></span>`
-        frame.innerHTML = html
-        icon.innerHTML = html
-        icon.classList.toggle("boost-hotbar-panel-icon-empty", !item)
-        document.getElementById(`boost-slot-${slot}`).title = item ? `Slot ${slot}: ${item.name}` : `Slot ${slot}`
+        const itemValue = getDropdownValue(dropdown)
+        const item = boostHotbarItems.find((x) => x.value === itemValue)
+        const nextKey = item ? item.value : ""
+        if (frame.dataset.itemValue !== nextKey) {
+            const html = item ? `<img src="${item.icon}" alt="${item.name}">` : `<span class="boost-hotbar-slot-empty"></span>`
+            frame.innerHTML = html
+            icon.innerHTML = html
+            frame.dataset.itemValue = nextKey
+            icon.classList.toggle("boost-hotbar-panel-icon-empty", !item)
+            const slotBtn = document.getElementById(`boost-slot-${slot}`)
+            if (slotBtn) slotBtn.title = item ? `Slot ${slot}: ${item.name}` : `Slot ${slot}`
+        }
         //the Field row only matters for In Field
         const fieldForm = document.getElementById(`hotbar${slot}_field`)?.closest("form")
-        if (fieldForm) fieldForm.style.display = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
+        if (fieldForm) {
+            const nextDisplay = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
+            if (fieldForm.style.display !== nextDisplay) fieldForm.style.display = nextDisplay
+        }
     }
 }
 
@@ -95,8 +104,11 @@ async function loadBoost(){
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
     const activeSlot = document.querySelector("#boost-hotbar-strip .boost-hotbar-slot.active")
     switchBoostHotbarSlot(activeSlot ? Number(activeSlot.id.replace("boost-slot-", "")) : 1)
+    //the sticker chips must exist before loadInputs ticks the saved ones
+    await buildStickerKeepList();
     const settings = await loadAllSettings();
     loadInputs(settings);
+    showKeptStickers();
     try {
         const patterns = await eel.getDefaultPatterns()();
         setDropdownData("tad_alt_gather_shape", patterns);
@@ -109,24 +121,37 @@ async function loadBoost(){
             if (dropdown) setDropdownValue(dropdown, settings[id] || "default");
         }
     } catch (error) {
-        console.error("Could not load TAD Alt patterns", error);
+        console.error("Could not load Alt Sync patterns", error);
     }
     const sendField = document.getElementById("tad_alt_send_field");
     if (sendField && getDropdownValue(sendField) === "none") setDropdownValue(sendField, "pine tree");
     refreshTadAltStatus();
-    clearInterval(tadAltStatusTimer);
-    tadAltStatusTimer = setInterval(refreshTadAltStatus, 3000);
+    if (!tadAltStatusTimer) tadAltStatusTimer = setInterval(refreshTadAltStatus, 3000);
 }
 
 let tadAltStatusTimer = null;
+let tadAltStatusInFlight = false;
+// tab.js registers switchTab on this parent first. The sidebar items may not exist yet.
+$("#tabs-placeholder").on("click", "#boost-tab", () => refreshTadAltStatus());
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshTadAltStatus();
+});
 const tadAltSendStarted = {}; //alt number -> when its Send was pressed, in seconds
+
+function isTadAltStatusVisible() {
+    if (document.hidden) return false;
+    const boostTab = document.getElementById("boost-tab");
+    if (boostTab && !boostTab.classList.contains("active")) return false;
+    const altTab = document.getElementById("boost-tad-alt-sync");
+    if (altTab && !altTab.classList.contains("active")) return false;
+    return true;
+}
 
 //Alts cannot answer over a webhook, so this shows what the host last sent: "sent" means Discord accepted the commands.
 async function refreshTadAltStatus() {
-    if (!document.getElementById("tad_alt_1_status")) {
-        clearInterval(tadAltStatusTimer);
-        return;
-    }
+    if (document.hidden || tadAltStatusInFlight || !document.getElementById("tad_alt_1_status")) return;
+    if (!Object.keys(tadAltSendStarted).length && !isTadAltStatusVisible()) return;
+    tadAltStatusInFlight = true;
     try {
         const status = await eel.getTadAltStatus()();
         for (const number of [1, 2, 3]) {
@@ -150,7 +175,9 @@ async function refreshTadAltStatus() {
                 : `Could not send ${field} at ${time}.`;
         }
     } catch (error) {
-        console.error("Could not read TAD Alt status", error);
+        console.error("Could not read Alt Sync status", error);
+    } finally {
+        tadAltStatusInFlight = false;
     }
 }
 
@@ -208,7 +235,7 @@ async function copyHostFieldSettingsToTadAlt(button) {
         loadInputs(copied);
         button.textContent = "Copied";
     } catch (error) {
-        console.error("Could not copy host field settings to TAD Alt", error);
+        console.error("Could not copy host field settings to Alt Sync", error);
         button.textContent = "Copy Failed";
     } finally {
         setTimeout(() => {
@@ -224,5 +251,8 @@ function clearAFBData(ele){
 }
 
 $("#boost-placeholder")
-.load("../htmlImports/tabs/boost.html", loadBoost) //load kill tab
-.on("click", ".boost-tab-item", (event) => switchBoostTab(event.currentTarget)) //navigate between tabs
+.load("../htmlImports/tabs/boost.html", loadBoost) //load boost tab
+.on("click", ".boost-tab-item", (event) => {
+    switchBoostTab(event.currentTarget)
+    if (event.currentTarget.id === "boost-tad-alt-sync") refreshTadAltStatus()
+}) //navigate between tabs

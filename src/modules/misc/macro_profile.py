@@ -152,7 +152,7 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -164,6 +164,8 @@ class MacroProfileStore:
         self._field_normalizer = field_normalizer
         self._lock = threading.RLock()
         self._read_cache = {}  # path -> (file stamp, parsed settings, warnings)
+        self._fields_norm_cache = {}  # path -> ((file stamp, normalizer), normalized fields, changed)
+        self._quest_objective_types_cache = None
 
     def initialize(self, profile):
         """Create missing files and run pending migrations, then return the profile like load()."""
@@ -235,12 +237,17 @@ class MacroProfileStore:
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
-        """Validate every change first, then save them."""
-        if not isinstance(changes, dict):
+        """Validate every change first, then save them.
+
+        changes can be a function that takes the profile settings and returns the changes. It runs
+        under the lock, so changes built from the current values can't undo another save."""
+        if not callable(changes) and not isinstance(changes, dict):
             raise MacroProfileValidationError("changes", "expected an object")
         with self._lock, self._file_lock(profile):
             profile_data, general_data, errors, _, _ = self._read_settings(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.GENERAL_FILE)
+            if callable(changes):
+                changes = changes(copy.deepcopy(profile_data))
             next_profile = copy.deepcopy(profile_data)
             next_general = copy.deepcopy(general_data)
             combined = {**next_profile, **next_general}
@@ -250,9 +257,10 @@ class MacroProfileStore:
                 owners[setting] = owner
                 (next_profile if owner == "profile" else next_general)[setting] = copy.deepcopy(value)
                 combined[setting] = copy.deepcopy(value)
+            validation_cache = {}
             for setting, value in changes.items():
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
-                self._validate(setting, value, defaults, combined)
+                self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
             profile_dir = self._profile_dir(profile)
             if next_profile != profile_data:
                 self._write_file(os.path.join(profile_dir, self.PROFILE_FILE), next_profile,
@@ -293,9 +301,32 @@ class MacroProfileStore:
     def _read_and_normalize(self, profile):
         """Read the profile and fill in defaults. Migrations run in initialize, not here."""
         profile_data, general_data, errors, changed, warnings = self._read_settings(profile)
-        fields_data = self._safe_read_fields(os.path.join(self._profile_dir(profile), self.FIELDS_FILE), errors)
-        fields_data, changed[self.FIELDS_FILE] = self._normalize_fields(fields_data)
+        fields_path = os.path.join(self._profile_dir(profile), self.FIELDS_FILE)
+        fields_data, changed[self.FIELDS_FILE] = self._read_and_normalize_fields(fields_path, errors)
         return profile_data, general_data, fields_data, errors, changed, warnings
+
+    def _read_and_normalize_fields(self, path, errors):
+        try:
+            stat = os.stat(path)
+        except FileNotFoundError:
+            stamp = None
+        except OSError as exc:
+            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
+            return self._normalize_fields(copy.deepcopy(self._field_defaults))
+        else:
+            stamp = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        cache_key = (stamp, self._field_normalizer)
+        cached = self._fields_norm_cache.get(path)
+        if cached is not None and cached[0] == cache_key:
+            return copy.deepcopy(cached[1]), cached[2]
+        try:
+            raw = self._read_fields_file(path) if stamp is not None else copy.deepcopy(self._field_defaults)
+        except Exception as exc:
+            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
+            return self._normalize_fields(copy.deepcopy(self._field_defaults))
+        normalized, changed = self._normalize_fields(raw)
+        self._fields_norm_cache[path] = (cache_key, copy.deepcopy(normalized), changed)
+        return normalized, changed
 
     def _read_settings(self, profile):
         """Read and normalize only the two settings files."""
@@ -326,15 +357,6 @@ class MacroProfileStore:
         except Exception as exc:
             errors[os.path.basename(path)] = f"{os.path.basename(path)}: {exc}"
             return copy.deepcopy(defaults)
-
-    def _safe_read_fields(self, path, errors):
-        if not os.path.exists(path):
-            return copy.deepcopy(self._field_defaults)
-        try:
-            return self._read_fields_file(path)
-        except Exception as exc:
-            errors[self.FIELDS_FILE] = f"{self.FIELDS_FILE}: {exc}"
-            return copy.deepcopy(self._field_defaults)
 
     @staticmethod
     def _read_fields_file(path):
@@ -408,7 +430,7 @@ class MacroProfileStore:
                     if key not in target or (target[key] == defaults[key] and moved != defaults[key]):
                         target[key] = moved
         # Field booster extending now uses the general glitter_slot. Keep the slot the user
-        # chose (0 finds Glitter in the inventory). TAD alts and AFB keep their own slots.
+        # chose (0 finds Glitter in the inventory). Alt Sync alts and AFB keep their own slots.
         for data in (profile_data, general_data):
             if "field_booster_glitter_slot" in data:
                 slot = data.pop("field_booster_glitter_slot")
@@ -482,6 +504,19 @@ class MacroProfileStore:
         profile_data["fields_settings"] = entries
         return entries != original, False
 
+    @staticmethod
+    def _migrate_hive_skin_toggle(profile_data, general_data, fields_data):
+        """The Use Hive Skins toggle became part of the Sticker Stack keep list, which keeps every
+        hive skin by default. Profiles that had it on stop keeping them."""
+        if "hive_skin" not in profile_data:
+            return False, False
+        if profile_data.pop("hive_skin") is True:
+            kept = profile_data.get("sticker_stack_keep") or []
+            if isinstance(kept, str):
+                kept = [name.strip() for name in kept.split(",") if name.strip()]
+            profile_data["sticker_stack_keep"] = [name for name in kept if not name.lower().endswith(" hive skin")]
+        return True, False
+
     def save_gather_entry(self, profile, index, field, settings):
         """Save one gather-list entry's settings. Refused if the entry is no longer in that field,
         so a stale page can't write over an entry that was moved or removed."""
@@ -499,6 +534,105 @@ class MacroProfileStore:
             profile_data["fields_settings"] = entries[:len(fields)]
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
                              changed=("fields_settings",))
+
+    def update_gather_entry(self, profile, index, field, updater, extend=False):
+        """Read, transform, and save one gather-list entry under lock so concurrent edits are kept.
+        extend=True adds the turned-off sunflower placeholder slots up to index in the same save, so a
+        failure refuses both and leaves nothing half-written."""
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise MacroProfileValidationError("fields", "invalid gather slot index")
+        with self._lock, self._file_lock(profile):
+            profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
+            self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
+            fields = profile_data.get("fields", [])
+            changed = ["fields_settings"]
+            if extend and index >= len(fields) and field == "sunflower":
+                size = index + 1
+                enabled = list(profile_data.get("fields_enabled") or [])
+                profile_data["fields"] = fields = list(fields) + ["sunflower"] * (size - len(fields))
+                if len(enabled) < size:
+                    profile_data["fields_enabled"] = enabled + [False] * (size - len(enabled))
+                    changed.append("fields_enabled")
+                changed.insert(0, "fields")
+            if index >= len(fields) or fields[index] != field:
+                raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
+            entries = list(profile_data.get("fields_settings") or [])
+            entries.extend({} for _ in range(len(fields) - len(entries)))
+            own = entries[index] if isinstance(entries[index], dict) else {}
+            existing = {**fields_data.get(field, {}), **own}
+            updated = updater(copy.deepcopy(existing))
+            if not isinstance(updated, dict):
+                raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
+            entries[index] = self._normalize_field(field, updated)
+            profile_data["fields_settings"] = entries[:len(fields)]
+            self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
+                             changed=tuple(changed))
+
+    def save_basic_gather_slot(
+        self,
+        profile,
+        index,
+        expected_field,
+        requested_field,
+        task_enabled,
+        shift_lock=None,
+        field_drift_compensation=None,
+        allow_extend=False,
+    ):
+        """Save the Basic gather form in one locked write after validating both profile and fields files."""
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise MacroProfileValidationError("fields", "invalid gather slot index")
+        with self._lock, self._file_lock(profile):
+            profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
+            self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
+            fields = list(profile_data.get("fields") or [])
+            if (not allow_extend and index >= len(fields)) or (
+                index < len(fields) and fields[index] != expected_field
+            ):
+                raise MacroProfileError(f"Gather {index + 1} is no longer {expected_field}")
+            if requested_field not in fields_data:
+                raise MacroProfileValidationError("fields", f"unknown field '{requested_field}'")
+
+            enabled = list(profile_data.get("fields_enabled") or [])
+            entries = list(profile_data.get("fields_settings") or [])
+            changed = ["fields_enabled"]
+            current_field = fields[index] if index < len(fields) else "sunflower"
+            size = max(len(fields), index + 1)
+            if len(fields) < size:
+                fields.extend(["sunflower"] * (size - len(fields)))
+                changed.append("fields")
+            if len(enabled) < size:
+                enabled.extend([False] * (size - len(enabled)))
+            if len(entries) < size:
+                entries.extend({} for _ in range(size - len(entries)))
+
+            enabled[index] = bool(task_enabled)
+            if requested_field != current_field:
+                fields[index] = requested_field
+                entries[index] = copy.deepcopy(fields_data[requested_field])
+                if "fields" not in changed:
+                    changed.append("fields")
+                changed.append("fields_settings")
+
+            if shift_lock is not None or field_drift_compensation is not None:
+                own = entries[index] if isinstance(entries[index], dict) else {}
+                updated = {**copy.deepcopy(fields_data[requested_field]), **copy.deepcopy(own)}
+                if shift_lock is not None:
+                    updated["shift_lock"] = bool(shift_lock)
+                if field_drift_compensation is not None:
+                    updated["field_drift_compensation"] = bool(field_drift_compensation)
+                entries[index] = self._normalize_field(requested_field, updated)
+                if "fields_settings" not in changed:
+                    changed.append("fields_settings")
+
+            profile_data["fields"] = fields
+            profile_data["fields_enabled"] = enabled[:len(fields)]
+            profile_data["fields_settings"] = entries[:len(fields)]
+            self._write_file(
+                os.path.join(self._profile_dir(profile), self.PROFILE_FILE),
+                profile_data,
+                changed=tuple(changed),
+            )
 
     @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):
@@ -547,10 +681,30 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "scope must be profile or general")
         return requested_scope
 
-    def _validate(self, setting, value, defaults, combined):
+    def _quest_objective_types(self, validation_cache=None):
+        if validation_cache is not None and "objective_types" in validation_cache:
+            return validation_cache["objective_types"]
+        from modules.quest_planning import QUEST_DATA_PATH, gather_objective_types, load_quest_catalog
+        try:
+            stat = os.stat(QUEST_DATA_PATH)
+            stamp = (QUEST_DATA_PATH, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        cached = self._quest_objective_types_cache
+        if stamp is not None and cached is not None and cached[0] == stamp:
+            types = cached[1]
+        else:
+            types = tuple(gather_objective_types(load_quest_catalog(QUEST_DATA_PATH)))
+            if stamp is not None:
+                self._quest_objective_types_cache = (stamp, types)
+        if validation_cache is not None:
+            validation_cache["objective_types"] = types
+        return types
+
+    def _validate(self, setting, value, defaults, combined, validation_cache=None):
         """Reject values that break a constraint. Types are not enforced: readers accept
         the formats the GUI saves (numeric strings, comma-separated lists, ...)."""
-        from modules.quest_planning import FIELDS, OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
+        from modules.quest_planning import FIELDS, OBJECTIVE_SETTING_CHOICES
 
         choices = {"quest_scheduling": ("quest giver priority", "optimize quest completion"),
                    "quest_progress_check_mode": ("interval", "every iteration")}
@@ -561,7 +715,7 @@ class MacroProfileStore:
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]
-            objective = next((item for item in gather_objective_types(load_quest_catalog())
+            objective = next((item for item in self._quest_objective_types(validation_cache)
                               if name.startswith(item["value"] + "_")), None)
             property_name = name[len(objective["value"]) + 1:] if objective else None
             if objective is None or (property_name not in ("field", "pattern", "mins", "backpack", "return")
@@ -628,7 +782,9 @@ class MacroProfileStore:
         if content and not content.endswith("\n"):
             content += "\n"
         stamp = self._atomic_write(path, content.encode("utf-8"))
-        if changed is not None and not fields:
+        if fields:
+            self._fields_norm_cache.pop(path, None)
+        elif changed is not None:
             self._remember_written(path, data, changed, stamp)
 
     def _remember_written(self, path, data, changed, stamp):

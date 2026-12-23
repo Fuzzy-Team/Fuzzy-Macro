@@ -10,14 +10,13 @@ import requests
 import zipfile
 import shutil
 import tempfile
-from io import BytesIO
 from modules.misc.messageBox import msgBox
 
 
 # These are shipped patterns whose implementation must stay in sync with the
 # bundled model manager.  They are not user-authored patterns, so always
 # replace them during an update instead of preserving an obsolete copy.
-PATTERN_OVERWRITE_EXCEPTIONS = {"blooms_ai.py", "fuzzy_ai_gather.py"}
+PATTERN_OVERWRITE_EXCEPTIONS = {"blooms_ai.py", "fuzzy_ai_gather.py", "red_ai_gather.py"}
 INSTALLED_FILES_MANIFEST = os.path.join("src", "data", "user", "installed_files.json")
 # Users add their own files next to the shipped ones in these folders. Only
 # remove a file here when a previous update installed it and it is unedited.
@@ -123,32 +122,52 @@ def _download_update_zip(zip_link, progress_callback, start_percent=35, end_perc
         total = int(req.headers.get("content-length", 0) or 0)
         downloaded = 0
         last_percent = start_percent - 1
-        data = BytesIO()
+        data = tempfile.TemporaryFile(prefix="fuzzy-update-zip-")
+        try:
+            for chunk in req.iter_content(chunk_size=1024 * 128):
+                if not chunk:
+                    continue
+                data.write(chunk)
+                downloaded += len(chunk)
+                if total:
+                    percent = start_percent + int((end_percent - start_percent) * downloaded / total)
+                    if percent != last_percent:
+                        _report_update_progress(progress_callback, percent, "Downloading update")
+                        last_percent = percent
 
-        for chunk in req.iter_content(chunk_size=1024 * 128):
-            if not chunk:
-                continue
-            data.write(chunk)
-            downloaded += len(chunk)
-            if total:
-                percent = start_percent + int((end_percent - start_percent) * downloaded / total)
-                if percent != last_percent:
-                    _report_update_progress(progress_callback, percent, "Downloading update")
-                    last_percent = percent
+            if not total:
+                _report_update_progress(progress_callback, end_percent, "Downloaded update")
 
-        if not total:
-            _report_update_progress(progress_callback, end_percent, "Downloaded update")
-
-        data.seek(0)
-        return zipfile.ZipFile(data)
+            data.seek(0)
+            return zipfile.ZipFile(data)
+        except BaseException:
+            data.close()
+            raise
     finally:
         req.close()
+
+
+def _close_zip(zipf):
+    if zipf is None:
+        return
+    fp = getattr(zipf, "fp", None)
+    try:
+        zipf.close()
+    finally:
+        # ZipFile(file_obj) sets _filePassed=1, so close() leaves the TemporaryFile open.
+        if fp is not None and not getattr(fp, "closed", True):
+            fp.close()
 
 
 def _extract_update_zip(zipf):
     """Extract into a fresh temp dir and return (temp_dir, release_folder)."""
     temp_dir = tempfile.mkdtemp(prefix="fuzzy-update-")
     try:
+        # extractall silently rewrites unsafe paths; don't install a renamed file.
+        for member in zipf.infolist():
+            name = member.filename.rstrip("/")
+            if "\\" in name or ":" in name or any(part in {"", ".", ".."} for part in name.split("/")):
+                raise ValueError(f"Unsafe update archive path: {member.filename}")
         zipf.extractall(temp_dir)
         entries = os.listdir(temp_dir)
         extracted = os.path.join(temp_dir, entries[0]) if len(entries) == 1 else None
@@ -197,10 +216,14 @@ def _build_installed_files_manifest(
     """Hash regular, unprotected, non-ignored files without following symlinks."""
     manifest = {}
     excluded_root = os.path.realpath(excluded_root) if excluded_root else None
+    compiled_rule_sets = tuple(_compile_ignore_rules(rules) for rules in ignore_rule_sets)
+    normalized_protected = tuple(
+        protected.replace(os.sep, "/").strip("/") for protected in protected_folders
+    )
 
     def skipped(relative_path, is_directory=False):
-        return _is_protected_path(relative_path, protected_folders) or any(
-            _is_gitignored(relative_path, rules, is_directory) for rules in ignore_rule_sets
+        return _is_protected_path(relative_path, normalized_protected) or any(
+            _is_gitignored(relative_path, rules, is_directory) for rules in compiled_rule_sets
         )
 
     def raise_walk_error(exc):
@@ -359,10 +382,10 @@ def _read_ignore_rules(extracted, destination=None):
     return release_rules, origin_rules
 
 
-def _is_gitignored(relative_path, rules, is_directory=False):
-    """Match root .gitignore file and directory patterns; the last matching rule wins."""
-    parts = relative_path.split("/")
-    ignored = False
+def _compile_ignore_rules(rules):
+    if isinstance(rules, tuple) and (not rules or isinstance(rules[0], tuple)):
+        return rules
+    compiled = []
     for rule in rules:
         negated = rule.startswith("!")
         if negated:
@@ -371,12 +394,31 @@ def _is_gitignored(relative_path, rules, is_directory=False):
         rule = rule.strip("/")
         if not rule:
             continue
-        candidates = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
-        if directory_only and not is_directory:
-            candidates = candidates[:-1]
-        if "/" not in rule:
-            candidates = [candidate.rsplit("/", 1)[-1] for candidate in candidates]
-        if any(fnmatch.fnmatchcase(candidate, rule) for candidate in candidates):
+        compiled.append((
+            negated,
+            directory_only,
+            "/" in rule,
+            re.compile(fnmatch.translate(rule)),
+        ))
+    return tuple(compiled)
+
+
+def _is_gitignored(relative_path, rules, is_directory=False):
+    """Match root .gitignore file and directory patterns; the last matching rule wins."""
+    parts = relative_path.split("/")
+    prefixes = []
+    acc = ""
+    for part in parts:
+        acc = f"{acc}/{part}" if acc else part
+        prefixes.append(acc)
+    dir_prefixes = prefixes if is_directory else prefixes[:-1]
+    ignored = False
+    for negated, directory_only, has_slash, matcher in _compile_ignore_rules(rules):
+        if has_slash:
+            candidates = dir_prefixes if directory_only else prefixes
+        else:
+            candidates = parts if (not directory_only or is_directory) else parts[:-1]
+        if any(matcher.match(candidate) for candidate in candidates):
             ignored = not negated
     return ignored
 
@@ -745,15 +787,16 @@ def _create_backup(destination, backup_path, protected_folders, protected_files)
         os.path.join("src", "data", "user", "fuzzy_ai_recordings"),
     })
     backup_abs = os.path.abspath(backup_path)
-    tmp_path = backup_path + ".tmp"
-    tmp_abs = os.path.abspath(tmp_path)
-
+    # A fixed .tmp path could already be a link to the very backup we need to preserve.
+    tmp = tempfile.NamedTemporaryFile(dir=os.path.dirname(backup_abs), prefix=".fuzzy-backup-", delete=False)
     try:
-        _write_backup_zip(destination, tmp_path, excluded_folders, protected_files, {backup_abs, tmp_abs})
-        os.replace(tmp_path, backup_path)
+        with tmp:
+            skip_abs = {backup_abs, backup_abs + ".tmp", tmp.name}
+            _write_backup_zip(destination, tmp, excluded_folders, protected_files, skip_abs)
+        os.replace(tmp.name, backup_path)
     except BaseException:
         try:
-            os.remove(tmp_path)
+            os.remove(tmp.name)
         except OSError:
             pass
         raise
@@ -763,39 +806,46 @@ def _raise_walk_error(error):
     raise error
 
 
+_PRECOMPRESSED_EXTENSIONS = frozenset({
+    ".7z", ".bz2", ".gif", ".gz", ".jpeg", ".jpg", ".mov", ".mp4",
+    ".png", ".webm", ".webp", ".whl", ".xz", ".zip",
+})
+
+
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    excluded_set = set(excluded_folders)
+    excluded_prefixes = tuple(p + os.sep for p in excluded_set)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for root, dirs, files in os.walk(destination, onerror=_raise_walk_error):
-            # skip the backup file itself and src extraction folders
             rel_root = os.path.relpath(root, destination)
-            if rel_root == ".":
-                rl = ""
-            else:
-                rl = rel_root
-            # Prune excluded trees before os.walk descends into them.
-            dirs[:] = [
-                d for d in dirs
-                if not any(
-                    (os.path.join(rl, d) if rl else d) == p
-                    or (os.path.join(rl, d) if rl else d).startswith(p + os.sep)
-                    for p in excluded_folders
-                )
-            ]
+            rl = "" if rel_root == "." else rel_root
+            if excluded_set:
+                next_dirs = []
+                for d in dirs:
+                    rel_dir = os.path.join(rl, d) if rl else d
+                    if rel_dir not in excluded_set and not rel_dir.startswith(excluded_prefixes):
+                        next_dirs.append(d)
+                dirs[:] = next_dirs
             for f in files:
                 if f in protected_files:
+                    continue
+                # An interrupted backup can leave a NamedTemporaryFile beside the final ZIP.
+                if not rl and re.fullmatch(r"\.fuzzy-backup-[a-z0-9_]{8}", f):
                     continue
                 absf = os.path.join(root, f)
                 arcname = os.path.join(rl, f) if rl else f
                 if os.path.abspath(absf) in skip_abs:
                     continue
-                # Sockets, pipes and broken symlinks have no content to back up; other stat errors fail the backup.
+                # Links can point outside the install or back into the backup itself.
                 try:
-                    mode = os.stat(absf).st_mode
+                    mode = os.lstat(absf).st_mode
                 except FileNotFoundError:
                     continue
                 if not stat.S_ISREG(mode):
                     continue
-                zf.write(absf, arcname)
+                ext = os.path.splitext(f)[1].lower()
+                compress_type = zipfile.ZIP_STORED if ext in _PRECOMPRESSED_EXTENSIONS else zipfile.ZIP_DEFLATED
+                zf.write(absf, arcname, compress_type=compress_type)
 
 
 # Mark that a backup exists and should be deleted after one full macro launch.
@@ -980,7 +1030,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
-    # download zip
+    zipf = None
     try:
         _report_update_progress(progress_callback, 35, f"Downloading v{remote_version}")
         zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
@@ -990,6 +1040,8 @@ def update(t="main", update_channel="stable", progress_callback=None):
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
         msgBox("Update failed", "Could not download or extract update zip.")
         return False
+    finally:
+        _close_zip(zipf)
 
     try:
         # merge files, overwriting existing, but skip protected folders
@@ -1099,16 +1151,20 @@ def update_from_commit(commit_hash, progress_callback=None):
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
 
-    # download zip for the commit
+    zipf = None
+    zip_comment = b""
     try:
         _report_update_progress(progress_callback, 35, f"Downloading {commit_hash}")
         zipf = _download_update_zip(remote_zip, progress_callback, 35, 65)
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
+        zip_comment = zipf.comment
     except Exception:
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
         msgBox("Update failed", "Could not download or extract update zip for the specified commit.")
         return False
+    finally:
+        _close_zip(zipf)
 
     try:
         try:
@@ -1155,7 +1211,7 @@ def update_from_commit(commit_hash, progress_callback=None):
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             with open(webapp_commit, "w") as fh:
                 # GitHub stores the commit SHA in the zip comment, which names what "latest" fetched.
-                fh.write((zipf.comment.decode("ascii", "ignore").strip() or commit_hash)[:7])
+                fh.write((zip_comment.decode("ascii", "ignore").strip() or commit_hash)[:7])
         except Exception:
             pass
         # Attempt to run install dependencies script (non-blocking). Fail silently.
@@ -1195,7 +1251,6 @@ def check_for_updates_silent(update_channel="stable"):
         except Exception:
             local_version = "0.0.0"
         
-        # Query GitHub releases API
         headers = {
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
@@ -1210,7 +1265,6 @@ def check_for_updates_silent(update_channel="stable"):
             return None
         remote_version = release["tag_name"].lstrip("v")
 
-        # Check if remote is newer
         is_newer = _is_remote_newer(local_version, remote_version)
         
         return {

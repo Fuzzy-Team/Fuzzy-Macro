@@ -11,7 +11,7 @@ PAGE = r"""<!doctype html>
 :root {
   --bg: #1b1715; --panel: #392c26; --outline: #48372f; --graph: #261e19; --grid: #50403b;
   --text: #dfdcda; --dim: #a69a92; --accent: #ab8062; --honey: #f4ba1b;
-  --gather: #a8f678; --convert: #fac541; --other: #8f969e;
+  --gather: #a8f678; --convert: #fac541; --bug: #cc6956; --other: #8f969e;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -132,6 +132,49 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
 .sidepane .sel { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
 .sidepane .sel select { flex: 1 1 auto; min-width: 0; }
 .sidepane .stat { margin: 0; color: var(--dim); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.seg.ranges { align-self: flex-start; flex-wrap: wrap; }
+canvas.st-main { height: 240px; }
+canvas.st-act { height: 170px; }
+.st-head-ctrl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.st-donutwrap { display: flex; align-items: center; gap: 16px; }
+.st-donutwrap canvas { width: 132px; height: 132px; flex: none; background: transparent; cursor: default; touch-action: auto; }
+.st-donutcol { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.st-donutcol canvas { width: 148px; height: 148px; flex: none; background: transparent; cursor: default; touch-action: auto; }
+.st-donutcol .st-leg { width: 100%; flex: none; }
+.st-leg { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 0; }
+.st-leg button, .st-leg-row {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 7px; margin: 0 -7px;
+  border: 0; background: transparent; border-radius: 7px; text-align: left;
+  color: var(--text); font-variant-numeric: tabular-nums; transition: background-color .15s, opacity .15s;
+}
+.st-leg button { width: calc(100% + 14px); cursor: pointer; }
+.st-leg button:hover { background: var(--outline); }
+.st-leg button[aria-pressed="false"] { opacity: .45; }
+.st-leg i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.st-leg .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-leg .val { color: var(--dim); font-size: .82rem; white-space: nowrap; text-align: right; }
+.st-leg .pct { color: var(--text); font-size: .82rem; font-weight: 600; min-width: 34px; text-align: right; white-space: nowrap; }
+.st-donutwrap .st-leg-row { margin: 0; padding: 4px 0; align-items: flex-start; }
+.st-donutwrap .st-leg i { margin-top: 5px; }
+.st-donutwrap .st-leg .d { color: var(--dim); font-size: .82rem; }
+.st-hbar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; background: var(--graph); margin: 2px 0 14px; }
+.st-hbar span { min-width: 3px; height: 100%; }
+.st-single-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 780px) { .st-single-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
+.st-single-grid .counts { grid-template-columns: repeat(2, minmax(0, 1fr) auto); gap: 10px 18px; }
+@media (max-width: 560px) { .st-single-grid .counts { grid-template-columns: 1fr auto; } .st-donutwrap { flex-direction: column; align-items: stretch; } .st-donutwrap canvas { align-self: center; } }
+.st-single-grid .st-donutwrap { gap: 24px; }
+.st-single-grid .st-donutwrap canvas { width: 152px; height: 152px; }
+.st-reset { border: 0; background: transparent; color: var(--accent); cursor: pointer; padding: 2px 6px; border-radius: 6px; font-size: .8rem; }
+.st-reset:hover { background: var(--outline); }
+.st-note { margin: 0; color: var(--dim); font-size: .8rem; line-height: 1.5; }
+#st-table th, #st-table td { text-align: right; padding: 7px 9px; font-size: .88rem; }
+#st-table thead th { padding: 7px 9px; font-weight: 600; color: var(--dim); }
+#st-table th:first-child { text-align: left; position: sticky; left: 0; background: var(--panel); z-index: 1; }
+#st-table tbody tr:hover th, #st-table tbody tr:hover td { background: rgba(255, 255, 255, .03); }
+#st-table tbody tr:hover th { background: color-mix(in srgb, var(--panel) 94%, var(--text)); }
+#st-table .z { color: var(--dim); opacity: .5; }
+#st-table .tot { font-weight: 600; color: var(--text); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -143,11 +186,16 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
       <button type="button" role="tab" id="tab-hourly" data-kind="hourly" aria-selected="true">Hourly</button>
       <button type="button" role="tab" id="tab-session" data-kind="session" aria-selected="false">Session</button>
       <button type="button" role="tab" id="tab-compare" data-kind="compare" aria-selected="false">Compare</button>
+      <button type="button" role="tab" id="tab-statistics" data-kind="statistics" aria-selected="false">Statistics</button>
     </div>
-    <div class="tools" role="group" aria-label="Zoom">
+    <div class="tools" role="group" aria-label="Zoom" id="zoom">
       <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
       <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button type="button" id="zreset" hidden>Reset Zoom</button>
+    </div>
+    <div class="tools" role="group" aria-label="Export" id="export">
+      <button type="button" id="x-csv" title="Save this report's numbers as a CSV file">Export CSV</button>
+      <button type="button" id="x-json" title="Save this report's numbers as a JSON file">Export JSON</button>
     </div>
     <div class="status" role="status"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
   </div>
@@ -189,6 +237,73 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
           <dl class="counts" id="counts"></dl>
         </section>
       </aside>
+    </div>
+  </div>
+
+  <div id="stats" class="col" hidden>
+    <div class="seg ranges" role="group" aria-label="Time range">
+      <button type="button" data-range="session" aria-pressed="false">This session</button>
+      <button type="button" data-range="today" aria-pressed="false">Today</button>
+      <button type="button" data-range="week" aria-pressed="true">Last 7 days</button>
+      <button type="button" data-range="month" aria-pressed="false">Last 30 days</button>
+      <button type="button" data-range="lifetime" aria-pressed="false">Lifetime</button>
+    </div>
+    <div id="st-empty" class="panel empty" hidden></div>
+    <div class="col" id="st-body" hidden>
+      <section class="tiles" aria-label="Summary" id="st-tiles"></section>
+      <div class="layout" id="st-multi-layout">
+        <div class="col">
+          <section class="panel" id="st-chart-panel">
+            <header>
+              <h2>Time Recorded</h2>
+              <div class="st-head-ctrl">
+                <span class="note" id="st-scale"></span>
+                <button type="button" class="st-reset" id="st-reset-filter" hidden>Show all</button>
+              </div>
+            </header>
+            <canvas class="st-main" id="st-time-canvas" tabindex="0" role="img" aria-label="Active time recorded by category"></canvas>
+          </section>
+          <section class="panel" id="st-act-panel">
+            <header>
+              <h2>Activity Over Time</h2>
+              <label class="note">Metric <select id="st-metric" aria-label="Activity metric"></select></label>
+            </header>
+            <canvas class="st-act" id="st-act-canvas" tabindex="0" role="img" aria-label="Selected activity count over time"></canvas>
+          </section>
+        </div>
+        <aside class="col">
+          <section class="panel" id="st-split-panel">
+            <header><h2>Time Split</h2><span class="note">Click to filter</span></header>
+            <div class="st-donutcol">
+              <canvas id="st-donut" role="img" aria-label="Share of time by activity"></canvas>
+              <ul class="st-leg" id="st-legend"></ul>
+            </div>
+          </section>
+          <section class="panel" id="st-counts-panel">
+            <header><h2>Activity</h2></header>
+            <dl class="counts" id="st-counts"></dl>
+          </section>
+        </aside>
+      </div>
+      <div class="st-single-grid" id="st-single-layout" hidden>
+        <section class="panel">
+          <header><h2>Time Split</h2><span class="note" id="st-single-total"></span></header>
+          <div class="st-hbar" id="st-hbar"></div>
+          <div class="st-donutwrap">
+            <canvas id="st-single-donut" role="img" aria-label="Share of time by activity"></canvas>
+            <ul class="st-leg" id="st-single-legend"></ul>
+          </div>
+        </section>
+        <section class="panel">
+          <header><h2>Activity</h2></header>
+          <dl class="counts" id="st-single-counts"></dl>
+        </section>
+      </div>
+      <section class="panel" id="st-days-panel">
+        <header><h2>Daily Totals</h2><span class="note" id="st-days-note"></span></header>
+        <div class="tablewrap"><table id="st-table"></table></div>
+      </section>
+      <p class="st-note">Totals are saved locally on this computer and start from when you updated. Anyone with your report link can see them. Paused time is left out; walking counts with its task; bugs killed isn’t shown.</p>
     </div>
   </div>
 
@@ -245,16 +360,21 @@ const NF = new Intl.NumberFormat(undefined, { notation: "compact", maximumFracti
 const fmt = (n) => NF.format(n || 0);
 const pct = (n) => Math.round(n) + "%";
 
-const kindFromHash = () => ({ "#session": "session", "#compare": "compare" })[location.hash] || "hourly";
+const kindFromHash = () => ({ "#session": "session", "#compare": "compare", "#statistics": "statistics" })[location.hash] || "hourly";
 let DATA = null, kind = kindFromHash();
-let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "";
+let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "", dataVersion = 0;
 const viewId = { hourly: "live", session: "live" };
+// A cookie, because the report's port can change between runs and localStorage is separate for each port.
 let hidden = new Set();
-try { hidden = new Set(JSON.parse(localStorage.getItem("fuzzyReportHidden") || "[]")); } catch (e) {}
-const saveHidden = () => { try { localStorage.setItem("fuzzyReportHidden", JSON.stringify([...hidden])); } catch (e) {} };
+const saveHidden = () => { document.cookie = "fuzzyReportHidden=" + encodeURIComponent(JSON.stringify([...hidden])) + "; Path=/report; Max-Age=31536000; SameSite=Lax"; };
+try {
+  const saved = document.cookie.match(/(?:^|; )fuzzyReportHidden=([^;]*)/);
+  hidden = new Set(JSON.parse(saved ? decodeURIComponent(saved[1]) : "[]"));
+  if (hidden.size) saveHidden();  // keeps it from expiring
+} catch (e) {}
 
 function rep() {
-  if (!DATA || kind === "compare") return null;
+  if (!DATA || kind === "compare" || kind === "statistics") return null;
   if (viewId[kind] !== "live") return cmp.cache[viewId[kind]] || null;
   return DATA.hasData ? DATA.reports[kind] || null : null;
 }
@@ -364,15 +484,17 @@ function runs(t0, step, arr, X, Y, stepped, v0, v1) {
   flush();
   return out;
 }
-function drawChart(ch) {
-  const r = rep(), th = C();
-  const ents = ch.type[0] !== "o" ? [] : ch.slot ? sideEntries().filter((e) => e.slot === ch.slot) : pickedEntries();
-  const [g, w, h] = prep(ch.canvas);
+function drawChartBase(ch, r, th, ents, sideAll, w, h, dpr, W, H, v0, v1, key) {
+  const base = ch.baseCanvas || (ch.baseCanvas = document.createElement("canvas"));
+  if (base.width !== W || base.height !== H) { base.width = W; base.height = H; }
+  const g = base.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
   const big = ch.type !== "buff";
   const L = big ? 54 : 2, R = big ? 10 : 2, T = big ? 10 : 4, B = big ? 24 : 2;
-  const pw = w - L - R, ph = h - T - B, [v0, v1] = view(ch);
+  const pw = w - L - R, ph = h - T - B;
   const X = (t) => L + (t - v0) / (v1 - v0) * pw;
-  ch.geo = { L, R, pw, v0, v1 };
   g.font = "11px system-ui, sans-serif";
   g.fillStyle = th.dim; g.strokeStyle = th.grid; g.lineWidth = 1;
 
@@ -387,7 +509,7 @@ function drawChart(ch) {
     ticks = [0, .25, .5, .75, 1].map((f) => [f * yMax, fmt(f * yMax)]);
   };
   if (ch.type === "honey") honeySets([{ h: r.honey, color: th.honey }]);
-  else if (ch.type === "ohoney") honeySets(ch.slot ? sideEntries().map((e) => ({ h: e.honey, color: e.color, skip: e.slot !== ch.slot })) : ents.map((e) => ({ h: e.honey, color: e.color })));
+  else if (ch.type === "ohoney") honeySets(ch.slot ? sideAll.map((e) => ({ h: e.honey, color: e.color, skip: e.slot !== ch.slot })) : ents.map((e) => ({ h: e.honey, color: e.color })));
   else if (ch.type === "bp") {
     yMax = 100; ticks = [[0, "0%"], [50, "50%"], [100, "100%"]];
     sets = [{ t0: r.backpack.t0, step: r.backpack.step, arr: r.backpack.values, color: "grad", stepped: false }];
@@ -434,6 +556,47 @@ function drawChart(ch) {
       area(g, run, Y(0), color, ch.type[0] === "o" && !ch.slot ? .1 : ch.type === "buff" && ch.row.series.length > 1 ? .3 : .25, big ? 2 : 1.25);
     }
   }
+  g.restore();
+  ch.geo = { L, R, pw, v0, v1 };
+  ch.overlay = { T, ph, yMax, big, sets, any };
+  ch.baseKey = key;
+  ch.baseRow = ch.row;
+  if (kind === "compare") ch.baseHistory = cmp.list;
+}
+function chartBaseKey(ch, th, w, h, dpr) {
+  // Check even on hover: a history response or a zoom can land before the queued frame.
+  const parts = [dataVersion, kind, viewId[kind], zoom, w, h, dpr, DATA.timeFormat, th.grid, th.dim, th.honey];
+  if (kind === "compare") {
+    parts.push(cmp.mode, cmp.scope, cmp.buff, ch.slot ? cmp.side : cmp.picks[cmp.scope]);
+  }
+  return JSON.stringify(parts);
+}
+function drawChart(ch) {
+  const c = ch.canvas, dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (W <= 0 || H <= 0) return;
+  const th = C(), key = chartBaseKey(ch, th, w, h, dpr);
+  if (ch.baseKey !== key || ch.baseRow !== ch.row || (kind === "compare" && ch.baseHistory !== cmp.list)) {
+    const sideAll = ch.slot ? sideEntries() : [];
+    const ents = kind !== "compare" ? [] : ch.slot ? sideAll.filter((e) => e.slot === ch.slot) : pickedEntries();
+    const [v0, v1] = view(ch);
+    drawChartBase(ch, rep(), th, ents, sideAll, w, h, dpr, W, H, v0, v1, key);
+  }
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext("2d");
+  // Blit the cached chart layer so hover/drag redraws never rebuild series geometry.
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.drawImage(ch.baseCanvas, 0, 0);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const geo = ch.geo, ov = ch.overlay;
+  if (!geo || !ov) return;
+  const { L, pw, v0, v1 } = geo;
+  const { T, ph, yMax, big, sets } = ov;
+  const X = (t) => L + (t - v0) / (v1 - v0) * pw;
+  const Y = (v) => T + ph - Math.min(1, Math.max(0, v / yMax)) * ph;
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
   if (drag) {
     const a = X(Math.min(drag.a, drag.b)), b = X(Math.max(drag.a, drag.b));
     g.fillStyle = th.accent; g.globalAlpha = .25; g.fillRect(a, T, b - a, ph); g.globalAlpha = 1;
@@ -449,7 +612,10 @@ function drawChart(ch) {
     }
   }
   g.restore();
-  if (!any && big) { g.fillStyle = th.dim; g.textAlign = "center"; g.fillText("Waiting for data…", L + pw / 2, T + ph / 2); }
+  if (!ov.any && big) {
+    g.font = "11px system-ui, sans-serif"; g.fillStyle = th.dim; g.textAlign = "center";
+    g.fillText("Waiting for data…", L + pw / 2, T + ph / 2);
+  }
 }
 function drawDonut() {
   const r = rep(), th = C(), s = r.split;
@@ -464,17 +630,21 @@ function drawDonut() {
     a += sweep;
   }
 }
-let queued = false;
-function draw() {
+let queued = false, pendingFull = false;
+function draw(overlayOnly) {
+  const only = overlayOnly === true;
+  if (!only) pendingFull = true;
   if (queued || !DATA) return;
   queued = true;
   requestAnimationFrame(() => {
+    const onlyOverlay = !pendingFull;
     queued = false;
+    pendingFull = false;
     if (!DATA) return;
     if (kind === "compare") { ocharts.filter((c) => !!c.slot === (cmp.mode === "side")).forEach(drawChart); updateReadouts(); return; }
     if (!rep()) return;
     for (const ch of charts) if (!ch.card || !ch.card.hidden) drawChart(ch);
-    drawDonut();
+    if (!onlyOverlay) drawDonut();
     updateReadouts();
   });
 }
@@ -594,15 +764,19 @@ function refreshSubs() {
 }
 function refresh() {
   if (!DATA) return;
-  const comparing = kind === "compare";
+  const comparing = kind === "compare", stats = kind === "statistics";
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.kind === kind)));
+  renderPick();
   const r = rep();
   $("#compare").hidden = !comparing;
-  $("#empty").hidden = comparing || !!r;
+  $("#stats").hidden = !stats;
+  $("#zoom").hidden = stats;
+  $("#empty").hidden = comparing || stats || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
-  renderPick();
+  $("#export").hidden = comparing || !r;
   if (comparing) { renderCompare(); draw(); return; }
+  if (stats) { renderStats(true); return; }
   if (!r) return;
   renderStatic(); buildBuffs(); refreshSubs();
   draw();
@@ -626,12 +800,490 @@ async function load() {
   try {
     const res = await fetch("report/data", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
-    DATA = await res.json(); fetchedAt = Date.now(); failed = false;
+    DATA = await res.json(); dataVersion++; fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
     loadHistory();
+    if (kind === "statistics") loadStats();
   } catch (e) { failed = true; }
   setStatus();
 }
+
+/* ---------- statistics ---------- */
+// stacking order bottom-first; colors come from the active report theme
+const ST_TIMES = [
+  ["gathering_time", "Gathering", "Gather", "gather"],
+  ["converting_time", "Converting", "Convert", "convert"],
+  ["misc_time", "Collecting and planters", "Collect", "other"],
+  ["bug_run_time", "Bug runs and bosses", "Bug runs", "bug"],
+];
+const ST_COUNTS = [
+  ["bosses", "Boss kills", "Bosses", "bug"],
+  ["vicious_bees", "Vicious Bee kills", "Vicious", "bug"],
+  ["bug_fights_won", "Bug fights won", "Fights", "accent"],
+  ["quests_completed", "Quests done", "Quests", "honey"],
+  ["planter_harvests", "Planters harvested", "Planters", "gather"],
+  ["disconnects", "Disconnects", "DC", "err"],
+];
+let STATS = null, range = "week", statsShown = "", statsDrawn = "", stMetric = "";
+let stHidden = new Set(), stHover = null, stActHover = null, stDonutHover = null;
+let stViewData = null, stTimeGeo = null, stActGeo = null, stDonutSlices = [];
+const stColor = (role) => {
+  const th = C();
+  if (role === "err") return "#e5625a";
+  return th[role] || getComputedStyle(document.documentElement).getPropertyValue("--" + role).trim() || "#ab8062";
+};
+async function loadStats() {
+  try {
+    const res = await fetch("report/statistics", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const text = await res.text();
+    if (text === statsShown) return;
+    statsShown = text; STATS = JSON.parse(text);
+    if (kind === "statistics") renderStats();
+  } catch (e) { failed = true; setStatus(); }
+}
+const stSum = (list) => Object.fromEntries(ST_TIMES.concat(ST_COUNTS).map(([k]) => [k, list.reduce((n, x) => n + ((x && x[k]) || 0), 0)]));
+const stActive = (t) => ST_TIMES.reduce((n, [k]) => n + t[k], 0);
+const stShownActive = (t) => ST_TIMES.reduce((n, [k]) => n + (stHidden.has(k) ? 0 : t[k]), 0);
+const stAny = (t) => Object.values(t).some((v) => v > 0);
+// days are handled as UTC midnights, so daylight saving can't shift them
+const stDate = (day) => new Date(day + "T00:00:00Z");
+const stKey = (date) => date.toISOString().slice(0, 10);
+const stLabel = (day, month) => stDate(day).toLocaleDateString(undefined, month ? { month: "short", year: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
+const stShortDur = (s) => {
+  s = Math.max(0, Math.round(s));
+  if (!s) return "—";
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  if (h) return h + "h" + (m ? " " + m + "m" : "");
+  return m ? m + "m" : s + "s";
+};
+const stTickDur = (s) => {
+  if (!s) return "0";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  if (h && m) return h + "h " + m + "m";
+  return h ? h + "h" : m + "m";
+};
+function stNiceTime(maxVal) {
+  if (maxVal <= 0) return { max: 3600, step: 900 };
+  const steps = [300, 600, 900, 1200, 1800, 3600, 7200, 10800, 14400, 18000, 21600, 28800, 43200, 86400, 172800, 259200, 360000, 720000];
+  let step = steps[steps.length - 1];
+  for (const s of steps) { if (maxVal / s <= 4.2) { step = s; break; } }
+  const max = Math.ceil(maxVal / step) * step;
+  return { max, step };
+}
+function stNiceCount(maxVal) {
+  if (maxVal <= 0) return { max: 4, step: 1 };
+  const raw = maxVal / 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(Math.max(1, raw))));
+  let step = pow;
+  for (const m of [1, 2, 5, 10]) { if (m * pow >= raw) { step = m * pow; break; } }
+  step = Math.max(1, Math.round(step));
+  const max = Math.ceil(maxVal / step) * step;
+  return { max, step };
+}
+function stRoundTop(g, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h);
+  if (rad <= 0 || h <= 0) return;
+  g.beginPath();
+  g.moveTo(x, y + h);
+  g.lineTo(x, y + rad);
+  g.quadraticCurveTo(x, y, x + rad, y);
+  g.lineTo(x + w - rad, y);
+  g.quadraticCurveTo(x + w, y, x + w, y + rad);
+  g.lineTo(x + w, y + h);
+  g.closePath();
+  g.fill();
+}
+function stView() {
+  if (range === "session") return { totals: stSum([STATS.session.totals]), columns: [], days: [], multi: false };
+  const recorded = Object.keys(STATS.days).sort(), count = { today: 1, week: 7, month: 30 }[range];
+  let first = recorded[0] || STATS.today;
+  if (count) { const d = stDate(STATS.today); d.setUTCDate(d.getUTCDate() - count + 1); first = stKey(d); }
+  const days = count ? recorded.filter((d) => d >= first && d <= STATS.today) : recorded;
+  const totals = stSum(days.map((d) => STATS.days[d]).concat(count ? [] : [STATS.older]));
+  const buckets = new Map(), byMonth = !count && stDate(STATS.today) - stDate(first) > 60 * 86400000;
+  if (range !== "today") {
+    for (const date = stDate(first); stKey(date) <= STATS.today; date.setUTCDate(date.getUTCDate() + 1)) {
+      const day = stKey(date), key = byMonth ? day.slice(0, 7) : day;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(STATS.days[day]);
+    }
+  }
+  const columns = [...buckets].map(([key, list]) => {
+    const label = stLabel(byMonth ? key + "-01" : key, byMonth);
+    const short = byMonth ? stDate(key + "-01").toLocaleDateString(undefined, { month: "short", year: "2-digit", timeZone: "UTC" }) : label;
+    return { key, label, short, totals: stSum(list) };
+  });
+  return { totals, columns, days: days.slice().reverse(), multi: range !== "today" && columns.length > 0, byMonth };
+}
+function stMessage(view) {
+  if (STATS.newer) return "These statistics were saved by a newer version of the macro. Update to see them.";
+  if (STATS.unreadable) return "The statistics file couldn’t be read.";
+  if (stAny(view.totals)) return "";
+  if (!Object.keys(STATS.days).length && !stAny(stSum([STATS.older]))) return "Nothing recorded yet. Start the macro and totals appear here as it works.";
+  return "Nothing recorded " + { session: "in this session yet", today: "today", week: "in the last 7 days", month: "in the last 30 days", lifetime: "yet" }[range] + ".";
+}
+function stPickMetric(totals) {
+  if (stMetric && ST_COUNTS.some(([k]) => k === stMetric)) return stMetric;
+  if (totals.bug_fights_won > 0) return (stMetric = "bug_fights_won");
+  const first = ST_COUNTS.find(([k]) => totals[k] > 0);
+  stMetric = first ? first[0] : "bug_fights_won";
+  return stMetric;
+}
+function stDrawAxis(g, L, T, pw, ph, max, step, fmtTick, th) {
+  g.font = "11px system-ui, -apple-system, sans-serif";
+  g.lineWidth = 1;
+  for (let v = 0; v <= max + step * 0.001; v += step) {
+    const y = Math.round(T + ph - (v / max) * ph) + 0.5;
+    g.strokeStyle = th.grid;
+    g.globalAlpha = v === 0 ? 0.9 : 0.45;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+    g.globalAlpha = 1;
+    g.fillStyle = th.dim; g.textAlign = "right"; g.textBaseline = "middle";
+    g.fillText(fmtTick(v), L - 8, y);
+  }
+}
+function stDrawXLabels(g, cols, L, pw, h, slotW, th) {
+  const n = cols.length;
+  if (!n) return;
+  g.font = "11px system-ui, -apple-system, sans-serif";
+  g.fillStyle = th.dim; g.textBaseline = "alphabetic";
+  const minGap = 72;
+  const maxLabels = Math.max(2, Math.floor(pw / minGap));
+  const step = Math.max(1, Math.ceil((n - 1) / Math.max(1, maxLabels - 1)));
+  const xOf = (i) => L + slotW * (i + 0.5);
+  const drawn = [];
+  for (let i = 0; i < n; i += step) drawn.push(i);
+  if (drawn[drawn.length - 1] !== n - 1) {
+    while (drawn.length && xOf(n - 1) - xOf(drawn[drawn.length - 1]) < minGap) drawn.pop();
+    drawn.push(n - 1);
+  }
+  const edge = (i) => i === 0 && n > 1 && xOf(i) < L + 22 ? "left" : i === n - 1 && n > 1 && xOf(i) > L + pw - 22 ? "right" : "center";
+  if (drawn.length > 2) {
+    const prev = drawn[drawn.length - 2], last = drawn[drawn.length - 1];
+    const prevW = g.measureText(cols[prev].short).width, lastW = g.measureText(cols[last].short).width;
+    const prevRight = xOf(prev) + (edge(prev) === "left" ? prevW : prevW / 2);
+    const lastLeft = xOf(last) - (edge(last) === "right" ? lastW : lastW / 2);
+    if (lastLeft - prevRight < 10) drawn.splice(drawn.length - 2, 1);
+  }
+  for (const i of drawn) {
+    g.textAlign = edge(i);
+    g.fillText(cols[i].short, xOf(i), h - 7);
+  }
+}
+function drawStTimeChart() {
+  const canvas = $("#st-time-canvas");
+  if (!stViewData || !canvas || !canvas.clientWidth) return;
+  const cols = stViewData.columns, n = cols.length;
+  const [g, w, h] = prep(canvas);
+  const th = C();
+  const L = 52, R = 14, T = 14, B = 24, pw = w - L - R, ph = h - T - B;
+  const rawMax = Math.max(0, ...cols.map((c) => stShownActive(c.totals)));
+  if (!n || rawMax <= 0) {
+    stTimeGeo = null;
+    g.font = "12px system-ui, sans-serif"; g.fillStyle = th.dim; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(stHidden.size === ST_TIMES.length ? "All categories hidden — click one on the right to show it." : "No time recorded for the selected categories.", w / 2, h / 2);
+    return;
+  }
+  const { max, step } = stNiceTime(rawMax);
+  stDrawAxis(g, L, T, pw, ph, max, step, stTickDur, th);
+  const slotW = pw / n;
+  const barW = Math.min(44, Math.max(3, slotW * (n <= 7 ? 0.5 : n <= 14 ? 0.6 : 0.72)));
+  const gap = ph > 60 ? 1.5 : 0;
+  stTimeGeo = { L, R, T, B, pw, ph, slotW, n };
+  stDrawXLabels(g, cols, L, pw, h, slotW, th);
+  for (let i = 0; i < n; i++) {
+    const c = cols[i], cx = L + slotW * (i + 0.5), x = cx - barW / 2;
+    if (stHover === i) {
+      g.fillStyle = th.accent; g.globalAlpha = 0.11;
+      g.fillRect(L + slotW * i + 1, T, Math.max(0, slotW - 2), ph);
+      g.globalAlpha = 1;
+    }
+    const parts = ST_TIMES.filter(([k]) => !stHidden.has(k) && c.totals[k] > 0);
+    if (!parts.length) continue;
+    let yBottom = T + ph;
+    const totalBar = (stShownActive(c.totals) / max) * ph;
+    const dimmed = stHover !== null && stHover !== i;
+    g.globalAlpha = dimmed ? 0.52 : 1;
+    for (let p = 0; p < parts.length; p++) {
+      const [k, , , role] = parts[p];
+      const segH = (c.totals[k] / stShownActive(c.totals)) * totalBar;
+      const drawH = p < parts.length - 1 ? Math.max(1, segH - gap) : Math.max(1, segH);
+      const yTop = yBottom - drawH;
+      g.fillStyle = stColor(role);
+      if (p === parts.length - 1) stRoundTop(g, x, yTop, barW, drawH, 4);
+      else g.fillRect(x, yTop, barW, drawH);
+      yBottom -= segH;
+    }
+    g.globalAlpha = 1;
+  }
+}
+function drawStActChart() {
+  const canvas = $("#st-act-canvas");
+  if (!stViewData || !canvas || !canvas.clientWidth) return;
+  const cols = stViewData.columns, n = cols.length;
+  const [g, w, h] = prep(canvas);
+  const th = C();
+  const metric = ST_COUNTS.find(([k]) => k === stMetric) || ST_COUNTS[2];
+  const [mKey, mLabel, , mRole] = metric;
+  const color = stColor(mRole);
+  const L = 52, R = 14, T = 14, B = 24, pw = w - L - R, ph = h - T - B;
+  const rawMax = Math.max(0, ...cols.map((c) => c.totals[mKey] || 0));
+  if (!n || rawMax <= 0) {
+    stActGeo = null;
+    g.font = "12px system-ui, sans-serif"; g.fillStyle = th.dim; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText("No " + mLabel.toLowerCase() + " recorded in this range.", w / 2, h / 2);
+    return;
+  }
+  const { max, step } = stNiceCount(rawMax);
+  stDrawAxis(g, L, T, pw, ph, max, step, (v) => fmt(v), th);
+  const slotW = pw / n;
+  const barW = Math.min(36, Math.max(3, slotW * (n <= 7 ? 0.44 : n <= 14 ? 0.56 : 0.7)));
+  stActGeo = { L, R, T, B, pw, ph, slotW, n };
+  stDrawXLabels(g, cols, L, pw, h, slotW, th);
+  for (let i = 0; i < n; i++) {
+    const val = cols[i].totals[mKey] || 0, x = L + slotW * (i + 0.5) - barW / 2;
+    if (stActHover === i) {
+      g.fillStyle = th.accent; g.globalAlpha = 0.11;
+      g.fillRect(L + slotW * i + 1, T, Math.max(0, slotW - 2), ph);
+      g.globalAlpha = 1;
+    }
+    if (!val) continue;
+    const barH = Math.max(2, (val / max) * ph);
+    g.fillStyle = color;
+    g.globalAlpha = stActHover !== null && stActHover !== i ? 0.5 : 1;
+    stRoundTop(g, x, T + ph - barH, barW, barH, 4);
+    g.globalAlpha = 1;
+  }
+}
+function drawStDonut(canvasId) {
+  const canvas = $(canvasId);
+  if (!stViewData || !canvas || !canvas.clientWidth) return;
+  const totals = stViewData.totals, total = stActive(totals), th = C();
+  const [g, w, h] = prep(canvas);
+  const cx = w / 2, cy = h / 2, lw = w >= 145 ? 18 : 15, R = Math.min(w, h) / 2 - lw / 2 - 4;
+  stDonutSlices = [];
+  if (!total) {
+    g.strokeStyle = th.grid; g.lineWidth = lw; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+    return;
+  }
+  const activeParts = ST_TIMES.filter(([k]) => totals[k] > 0);
+  const pad = activeParts.length > 1 ? 0.03 : 0;
+  let a = -Math.PI / 2;
+  for (const [k, label, , role] of activeParts) {
+    const frac = totals[k] / total, sweep = frac * Math.PI * 2;
+    const start = a + pad / 2, end = a + Math.max(pad / 2 + 0.008, sweep - pad / 2);
+    g.beginPath(); g.arc(cx, cy, R, start, end);
+    g.strokeStyle = stColor(role);
+    g.lineWidth = stDonutHover === k ? lw + 3 : lw;
+    g.globalAlpha = stHidden.has(k) ? 0.25 : stDonutHover && stDonutHover !== k ? 0.55 : 1;
+    g.stroke();
+    stDonutSlices.push({ key: k, label, val: totals[k], pct: frac * 100, start: a, end: a + sweep, role });
+    a += sweep;
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = th.text; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "700 " + (w >= 145 ? 18 : 15) + "px system-ui, -apple-system, sans-serif";
+  g.fillText(stShortDur(total), cx, cy - 6);
+  g.fillStyle = th.dim; g.font = "11px system-ui, -apple-system, sans-serif";
+  g.fillText("total", cx, cy + 12);
+}
+function drawStatsCharts() {
+  if (kind !== "statistics" || !stViewData) return;
+  if (stViewData.multi) {
+    drawStTimeChart();
+    drawStActChart();
+    drawStDonut("#st-donut");
+  } else {
+    drawStDonut("#st-single-donut");
+  }
+}
+function stShowTip(title, rows, clientX, clientY) {
+  const tip = $("#tip");
+  tip.innerHTML = '<div class="t">' + esc(title) + "</div>" + rows.map(([k, v, role]) =>
+    '<div class="r"><span>' + (role ? '<i class="sw" style="background:' + esc(stColor(role)) + '"></i>' : "") + esc(k) + "</span><span>" + esc(v) + "</span></div>").join("");
+  tip.hidden = false;
+  pointer = { x: clientX, y: clientY };
+  placeTip();
+}
+function stColTip(idx, clientX, clientY, mode) {
+  if (!stViewData || idx === null || idx < 0 || idx >= stViewData.columns.length) { $("#tip").hidden = true; return; }
+  const c = stViewData.columns[idx], rows = [];
+  if (mode === "act") {
+    const [mKey, mLabel, , mRole] = ST_COUNTS.find(([k]) => k === stMetric) || ST_COUNTS[2];
+    rows.push([mLabel, (c.totals[mKey] || 0).toLocaleString(), mRole]);
+    const act = stActive(c.totals);
+    if (act) rows.push(["Active time", fmtDur(act), ""]);
+  } else {
+    const shownTotal = stShownActive(c.totals);
+    if (shownTotal) rows.push(["Total", fmtDur(shownTotal), ""]);
+    for (const [k, label, , role] of ST_TIMES) {
+      if (stHidden.has(k) || !c.totals[k]) continue;
+      rows.push([label, fmtDur(c.totals[k]), role]);
+    }
+    for (const [k, label, , role] of ST_COUNTS) {
+      if (!c.totals[k]) continue;
+      rows.push([label, c.totals[k].toLocaleString(), role]);
+    }
+    if (!rows.length) rows.push(["Nothing recorded", "", ""]);
+  }
+  stShowTip(c.label, rows, clientX, clientY);
+}
+function stBindBar(id, getGeo, setHover, getHover, mode, redraw) {
+  const canvas = $(id);
+  const colAt = (clientX) => {
+    const geo = getGeo();
+    if (!geo) return null;
+    const rect = canvas.getBoundingClientRect(), x = clientX - rect.left;
+    if (x < geo.L || x > geo.L + geo.pw) return null;
+    const i = Math.floor((x - geo.L) / geo.slotW);
+    return i >= 0 && i < geo.n ? i : null;
+  };
+  canvas.addEventListener("pointermove", (e) => {
+    const i = colAt(e.clientX);
+    if (i !== getHover()) { setHover(i); redraw(); }
+    if (i !== null) stColTip(i, e.clientX, e.clientY, mode); else $("#tip").hidden = true;
+  });
+  canvas.addEventListener("pointerleave", () => { if (getHover() !== null) { setHover(null); redraw(); } $("#tip").hidden = true; });
+  canvas.addEventListener("keydown", (e) => {
+    const geo = getGeo(); if (!geo) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const cur = getHover(), next = cur === null ? (e.key === "ArrowRight" ? 0 : geo.n - 1) : Math.max(0, Math.min(geo.n - 1, cur + (e.key === "ArrowRight" ? 1 : -1)));
+      setHover(next); redraw();
+      const rect = canvas.getBoundingClientRect();
+      stColTip(next, rect.left + geo.L + geo.slotW * (next + 0.5), rect.top + geo.T + 16, mode);
+    } else if (e.key === "Escape") { setHover(null); redraw(); $("#tip").hidden = true; }
+  });
+}
+function stBindDonut(id) {
+  const canvas = $(id);
+  canvas.addEventListener("pointermove", (e) => {
+    if (!stDonutSlices.length) return;
+    const rect = canvas.getBoundingClientRect(), cx = rect.width / 2, cy = rect.height / 2;
+    const dx = e.clientX - rect.left - cx, dy = e.clientY - rect.top - cy, dist = Math.hypot(dx, dy);
+    const R = Math.min(rect.width, rect.height) / 2 - 4;
+    if (dist < R * 0.52 || dist > R + 2) {
+      if (stDonutHover) { stDonutHover = null; drawStDonut(id); }
+      $("#tip").hidden = true; return;
+    }
+    let ang = Math.atan2(dy, dx);
+    if (ang < -Math.PI / 2) ang += Math.PI * 2;
+    const hit = stDonutSlices.find((s) => ang >= s.start && ang <= s.end);
+    if (hit) {
+      if (stDonutHover !== hit.key) { stDonutHover = hit.key; drawStDonut(id); }
+      stShowTip(hit.label, [["Duration", fmtDur(hit.val), hit.role], ["Share", pct(hit.pct), ""]], e.clientX, e.clientY);
+    }
+  });
+  canvas.addEventListener("pointerleave", () => { if (stDonutHover) { stDonutHover = null; drawStDonut(id); } $("#tip").hidden = true; });
+}
+function stFillLegend(id, totals, active, interactive) {
+  const el = $(id);
+  const focusedKey = el.contains(document.activeElement) ? document.activeElement.dataset.stToggle : null;
+  el.innerHTML = ST_TIMES.map(([k, label, short, role]) => {
+    const off = interactive && stHidden.has(k);
+    const share = active ? pct(totals[k] / active * 100) : "0%";
+    if (interactive) {
+      return '<li><button type="button" data-st-toggle="' + k + '" aria-pressed="' + String(!off) + '" title="' + esc(label) + '">' +
+        '<i style="background:' + esc(stColor(role)) + '"></i>' +
+        '<span class="nm">' + esc(short) + '</span>' +
+        '<span class="val">' + stShortDur(totals[k]) + '</span>' +
+        '<span class="pct">' + share + "</span></button></li>";
+    }
+    return '<li><div class="st-leg-row"><i style="background:' + esc(stColor(role)) + '"></i><div>' + esc(label) + '<div class="d">' + share + " · " + fmtDur(totals[k]) + "</div></div></div></li>";
+  }).join("");
+  if (focusedKey) {
+    const btn = el.querySelector('[data-st-toggle="' + focusedKey + '"]');
+    if (btn) btn.focus();
+  }
+}
+function renderStats(force) {
+  document.querySelectorAll("[data-range]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.range === range)));
+  if (!STATS) return;
+  const key = range + "|" + stMetric + "|" + [...stHidden].sort().join(",") + "|" + statsShown;
+  if (!force && statsDrawn === key) { drawStatsCharts(); return; }
+  statsDrawn = key;
+  $("#tip").hidden = true;
+  stHover = null; stActHover = null; stDonutHover = null;
+  const view = stView(), message = stMessage(view), totals = view.totals, active = stActive(totals);
+  stViewData = view;
+  $("#st-empty").textContent = message;
+  $("#st-empty").hidden = !message;
+  $("#st-body").hidden = !!message;
+  if (message) return;
+
+  const activeDays = view.days.filter((d) => stActive(stSum([STATS.days[d]])) > 0).length;
+  const gatherPct = active ? pct(totals.gathering_time / active * 100) : "0%";
+  const secondTile = view.multi && activeDays
+    ? tile("Daily Average", fmtDur(active / activeDays), gatherPct + " spent gathering")
+    : tile("Gathering Share", gatherPct, fmtDur(totals.gathering_time) + " gathering");
+  const rangeSub = {
+    session: "This session",
+    today: "Today",
+    week: activeDays + " of 7 days active",
+    month: activeDays + " of 30 days active",
+    lifetime: activeDays + (activeDays === 1 ? " day" : " days") + (stAny(stSum([STATS.older])) ? " + older" : " recorded"),
+  }[range];
+  $("#st-tiles").innerHTML =
+    tile("Active Time", fmtDur(active), esc(rangeSub)) +
+    secondTile +
+    tile("Quests Done", totals.quests_completed.toLocaleString(), esc(totals.planter_harvests.toLocaleString() + (totals.planter_harvests === 1 ? " planter" : " planters") + " harvested")) +
+    tile("Boss Kills", totals.bosses.toLocaleString(), esc(totals.vicious_bees.toLocaleString() + " Vicious · " + totals.bug_fights_won.toLocaleString() + (totals.bug_fights_won === 1 ? " bug fight" : " bug fights")));
+
+  const countsHtml = ST_COUNTS.map(([k, label]) => "<dt>" + esc(label) + "</dt><dd>" + totals[k].toLocaleString() + "</dd>").join("");
+  $("#st-multi-layout").hidden = !view.multi;
+  $("#st-single-layout").hidden = view.multi;
+  if (view.multi) {
+    const shownMax = Math.max(0, ...view.columns.map((c) => stShownActive(c.totals)));
+    $("#st-scale").textContent = shownMax ? "Peak " + fmtDur(shownMax) + (view.byMonth ? " / month" : " / day") : "";
+    $("#st-reset-filter").hidden = !stHidden.size;
+    stFillLegend("#st-legend", totals, active, true);
+    $("#st-counts").innerHTML = countsHtml;
+    const metricKey = stPickMetric(totals);
+    const sel = $("#st-metric");
+    const opts = ST_COUNTS.map(([k, label]) => '<option value="' + k + '">' + esc(label) + "</option>").join("");
+    if (sel.dataset.options !== opts) { sel.innerHTML = opts; sel.dataset.options = opts; }
+    sel.value = metricKey;
+  } else {
+    $("#st-single-total").textContent = fmtDur(active);
+    $("#st-hbar").innerHTML = active ? ST_TIMES.filter(([k]) => totals[k] > 0).map(([k, label, , role]) =>
+      '<span style="flex:' + totals[k] + " 1 0;background:" + esc(stColor(role)) + '" title="' + esc(label + ": " + fmtDur(totals[k])) + '"></span>').join("") : "";
+    stFillLegend("#st-single-legend", totals, active, false);
+    $("#st-single-counts").innerHTML = countsHtml;
+  }
+
+  $("#st-days-panel").hidden = !view.days.length;
+  $("#st-days-note").textContent = view.days.length ? view.days.length + (view.days.length === 1 ? " day" : " days") + " shown" : "";
+  const dayName = (day) => stDate(day).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+  const shortDay = (day) => stDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: view.byMonth ? "2-digit" : undefined, timeZone: "UTC" });
+  const head = '<th scope="col">Day</th><th scope="col" title="Total active time">Total</th>' +
+    ST_TIMES.map(([, full, short]) => '<th scope="col" title="' + esc(full) + '">' + esc(short) + "</th>").join("") +
+    ST_COUNTS.map(([, full, short]) => '<th scope="col" title="' + esc(full) + '">' + esc(short) + "</th>").join("");
+  $("#st-table").innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
+    view.days.map((day) => {
+      const t = stSum([STATS.days[day]]), tot = stActive(t);
+      return '<tr><th scope="row" title="' + esc(dayName(day)) + '">' + esc(shortDay(day)) + "</th>" +
+        '<td class="tot" title="' + esc(fmtDur(tot)) + '">' + stShortDur(tot) + "</td>" +
+        ST_TIMES.map(([k]) => '<td class="' + (t[k] ? "" : "z") + '" title="' + esc(fmtDur(t[k])) + '">' + stShortDur(t[k]) + "</td>").join("") +
+        ST_COUNTS.map(([k]) => '<td class="' + (t[k] ? "" : "z") + '">' + t[k].toLocaleString() + "</td>").join("") + "</tr>";
+    }).join("") + "</tbody>";
+  requestAnimationFrame(drawStatsCharts);
+}
+document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { range = b.dataset.range; $("#tip").hidden = true; renderStats(); }));
+$("#st-metric").addEventListener("change", (e) => { stMetric = e.target.value; stActHover = null; $("#tip").hidden = true; renderStats(); });
+$("#st-reset-filter").addEventListener("click", () => { stHidden.clear(); renderStats(); });
+$("#st-legend").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-st-toggle]");
+  if (!b) return;
+  const k = b.dataset.stToggle;
+  if (stHidden.has(k)) stHidden.delete(k); else if (stHidden.size < ST_TIMES.length - 1) stHidden.add(k);
+  else stHidden.clear();
+  renderStats();
+});
+stBindBar("#st-time-canvas", () => stTimeGeo, (v) => { stHover = v; }, () => stHover, "time", drawStTimeChart);
+stBindBar("#st-act-canvas", () => stActGeo, (v) => { stActHover = v; }, () => stActHover, "act", drawStActChart);
+stBindDonut("#st-donut");
+stBindDonut("#st-single-donut");
 
 /* ---------- compare ---------- */
 const MAX_PICKS = 5;
@@ -718,7 +1370,17 @@ async function loadHistory() {
     if (!res.ok) throw new Error(res.status);
     cmp.list = await res.json();
     cmp.loaded = true;
-    if (kind === "compare") renderCompare(); else renderPick();
+    if (kind === "compare") {
+      renderCompare();
+    } else {
+      const previous = viewId[kind];
+      renderPick();
+      if (previous !== viewId[kind]) {
+        // Refresh can remove the canvas holding pointer capture before pointerup.
+        drag = null; document.body.classList.remove("dragging");
+        zoom = null; hover = null; refresh();
+      }
+    }
   } catch (e) { /* the list stays as it was */ }
 }
 function fetchEntry(id) {
@@ -726,7 +1388,7 @@ function fetchEntry(id) {
   if (cmp.pending[id]) return cmp.pending[id];
   return (cmp.pending[id] = fetch("report/history/" + id, { cache: "no-store" })
     .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
-    .then((entry) => (cmp.cache[id] = entry))
+    .then((entry) => { dataVersion++; return (cmp.cache[id] = entry); })
     .catch(() => { cmp.bad[id] = true; return null; })
     .finally(() => { delete cmp.pending[id]; }));
 }
@@ -829,7 +1491,7 @@ function pickOptions() {
 }
 function renderPick() {
   const box = $("#pick");
-  const opts = kind === "compare" || !DATA ? [] : pickOptions();
+  const opts = kind === "compare" || kind === "statistics" || !DATA ? [] : pickOptions();
   box.hidden = opts.length < 2;
   if (box.hidden) { if (kind !== "compare") viewId[kind] = "live"; return; }
   if (!opts.some((o) => o.id === viewId[kind])) viewId[kind] = "live";
@@ -869,9 +1531,9 @@ function track(canvas) {
     pointer = { x: e.clientX, y: e.clientY };
     hover = timeAt(ch, e.clientX);
     if (drag) drag.b = hover;
-    draw();
+    draw(true);
   });
-  canvas.addEventListener("pointerleave", () => { if (!drag) { hover = null; draw(); } });
+  canvas.addEventListener("pointerleave", () => { if (!drag) { hover = null; draw(true); } });
   canvas.addEventListener("pointerdown", (e) => {
     const ch = find();
     if (!ch || !ch.geo || e.button !== 0 || e.pointerType === "touch") return;
@@ -885,7 +1547,7 @@ function track(canvas) {
     const moved = Math.abs(e.clientX - drag.x) > 8, a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b);
     drag = null; document.body.classList.remove("dragging");
     if (moved && e.type !== "pointercancel") setZoom([a, Math.max(b, a + 30)]);
-    else draw();
+    else draw(true);
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
@@ -897,8 +1559,8 @@ function track(canvas) {
       const base = hover === null ? (v0 + v1) / 2 : hover;
       hover = Math.min(v1, Math.max(v0, base + (e.key === "ArrowRight" ? step : -step)));
       const rect = canvas.getBoundingClientRect(); pointer = { x: rect.left + rect.width / 2, y: rect.top };
-      draw();
-    } else if (e.key === "Escape") { hover = null; draw(); }
+      draw(true);
+    } else if (e.key === "Escape") { hover = null; draw(true); }
   });
 }
 function setZoom(z) {
@@ -914,10 +1576,58 @@ function zoomBy(factor) {
   const span = (v1 - v0) * factor, f = (mid - v0) / (v1 - v0);
   setZoom([mid - span * f, mid + span * (1 - f)]);
 }
+/* ---------- export ---------- */
+const pad2 = (n) => String(n).padStart(2, "0");
+const stamp = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+function reportRows(r) {
+  // one row per sample time; honey and backpack are per minute, buffs every few seconds
+  const cols = [], times = new Set(), cells = new Map();
+  const add = (name, t0, step, arr) => {
+    cols.push(name);
+    arr.forEach((v, i) => {
+      if (v === null || v === undefined) return;
+      const t = Math.round(t0 + i * step);
+      times.add(t);
+      if (!cells.has(t)) cells.set(t, {});
+      cells.get(t)[name] = v;
+    });
+  };
+  const rate = rateOf(r.honey).map((v, i) => (i ? Math.round(v * 100) / 100 : null));
+  add("honey", r.honey.t0, r.honey.step, r.honey.total);
+  add("honey_per_sec", r.honey.t0, r.honey.step, rate);
+  add("backpack_percent", r.backpack.t0, r.backpack.step, r.backpack.values);
+  add("gathering", r.buffs.t0, r.buffs.step, r.buffs.gather);
+  for (const row of r.buffs.rows) {
+    for (const s of row.series) add(row.name + (s.name ? " " + s.name : ""), r.buffs.t0, r.buffs.step, s.data);
+  }
+  const out = [["time", "seconds"].concat(cols)];
+  for (const t of [...times].sort((a, b) => a - b)) {
+    const row = cells.get(t);
+    out.push([stamp(new Date((r.origin + t) * 1000)), t].concat(cols.map((c) => (c in row ? row[c] : ""))));
+  }
+  return out;
+}
+const csvCell = (v) => (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+function save(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportReport(format) {
+  const r = rep();
+  if (!r) return;
+  const name = "fuzzy-" + r.kind + "-report-" + stamp(new Date(r.origin * 1000)).replace(/:/g, "-").replace(" ", "_") + "." + format;
+  if (format === "csv") save(name, "text/csv", reportRows(r).map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n");
+  else save(name, "application/json", JSON.stringify(Object.assign({ exported: stamp(new Date()) }, r), null, 2));
+}
+
 function setKind(k) {
   if (k === kind) return;
-  kind = k; zoom = null; hover = null;
+  kind = k; zoom = null; hover = null; $("#tip").hidden = true;
   if (k === "compare") loadHistory();
+  if (k === "statistics") loadStats();
   history.replaceState(null, "", "#" + k);
   refresh();
 }
@@ -925,11 +1635,14 @@ function setKind(k) {
 $("#tab-hourly").addEventListener("click", () => setKind("hourly"));
 $("#tab-session").addEventListener("click", () => setKind("session"));
 $("#tab-compare").addEventListener("click", () => setKind("compare"));
+$("#tab-statistics").addEventListener("click", () => setKind("statistics"));
 $("#zin").addEventListener("click", () => zoomBy(.5));
 $("#zout").addEventListener("click", () => zoomBy(2));
 $("#zreset").addEventListener("click", () => setZoom(null));
+$("#x-csv").addEventListener("click", () => exportReport("csv"));
+$("#x-json").addEventListener("click", () => exportReport("json"));
 window.addEventListener("hashchange", () => setKind(kindFromHash()));
-window.addEventListener("resize", draw);
+window.addEventListener("resize", () => { draw(); drawStatsCharts(); });
 window.addEventListener("pointermove", (e) => { if (drag) pointer = { x: e.clientX, y: e.clientY }; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 charts.push({ type: "honey", canvas: $("#c-honey") }, { type: "bp", canvas: $("#c-bp") });
@@ -952,7 +1665,7 @@ for (const s of ["a", "b"]) {
   }
   $("#side-" + s).addEventListener("change", (e) => { cmp.side[s] = e.target.value; zoom = null; hover = null; renderCompare(); });
 }
-new ResizeObserver(draw).observe(document.body);
+new ResizeObserver(() => { draw(); drawStatsCharts(); }).observe(document.body);
 load();
 setInterval(() => { if (!document.hidden) load(); }, 15000);
 setInterval(setStatus, 5000);
