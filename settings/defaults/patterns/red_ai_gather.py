@@ -151,7 +151,7 @@ def _scan_once(runtime):
     x, y = red_ai.position_at(path, shown_at, _position(runtime))
     was_near = red_ai.came_near(path, shown_at - red_ai.TARGET_LIFE, (x, y))
     seen = [(name, x + tx, y + ty) for name, tx, ty in offsets]
-    ai.log(f"frame delay={delay.seconds:.2f}s", 5.0, "delay")
+    _debug_log(f"frame delay={delay.seconds:.2f}s", 5.0, "delay")
     scored = time.time()
     with agc.scan_lock_for(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.
@@ -346,6 +346,7 @@ elif not warmup_only:
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
             runtime["red_goal"] = None
+        runtime.setdefault("red_delay", red_ai.FrameDelay())     # kept between gathers
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None

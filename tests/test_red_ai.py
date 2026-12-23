@@ -540,3 +540,50 @@ def test_a_sprinkler_outside_the_field_is_ignored_while_the_own_one_is_seen(monk
         runtime["shown"] = inside
         assert _look(runtime)
         clock[0] += 2
+
+
+def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
+    """Run the pattern file itself, with only the screen, the model and the keyboard replaced."""
+    import os
+    import time
+    from types import SimpleNamespace
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "settings", "defaults", "patterns", "red_ai_gather.py")
+    with open(path, encoding="utf-8") as pattern_file:
+        code = compile(pattern_file.read(), path, "exec")
+    target = next(class_id for class_id, name in agc.LABELS_TOKENS.items() if name == NEAR)
+    held, scans = [], []
+
+    def start_runtime(runtime, *_args):
+        runtime.update(ready=True, error="", current_x=0.0, current_y=0.0, movement_count=0, token_crop=CROP,
+                       last_idle_return_time=time.time(), homography=agc.compute_homography(1364, 732),
+                       token_labels=agc.LABELS_TOKENS, token_model_kind="test")
+
+    def scan_token_frame(runtime, *_args):
+        scans.append(1)
+        runtime["token_frame_time"] = time.time()
+        return np.zeros((732, 1364, 3), np.uint8), [((400, 200, 440, 240), target, 0.9)], (0, 0, 0, 0)
+
+    monkeypatch.setattr(agc, "start_runtime", start_runtime)
+    monkeypatch.setattr(agc, "scan_token_frame", scan_token_frame)
+    monkeypatch.setattr(agc, "start_scanners", lambda runtime, scan_fn, *_args, **_kwargs: scan_fn(runtime))
+    monkeypatch.setattr(agc, "shutdown_runtime", lambda *_args, **_kwargs: None)
+    pauses = iter([False, True] * 3)
+    macro = SimpleNamespace(
+        keyboard=SimpleNamespace(currentSpeed=lambda: 28, keyDown=lambda key, _pause: held.append(key),
+                                 keyUp=lambda _key, _pause: None, tileWait=lambda _tiles, until: not until(),
+                                 multiWalk=lambda *_args: pytest.fail("the pattern failed and used its fallback")),
+        buffDetector=SimpleNamespace(screenshotBuffArea=lambda: np.zeros((60, 800, 4), np.uint8)),
+        robloxWindow=SimpleNamespace(multi=1), getBackpack=lambda: 0, checkPauseAndWait=lambda: next(pauses))
+    delays = []
+    for _gather in range(2):
+        variables = {"self": macro, "math": math, "size": 1, "sizeword": "m", "width": 3,
+                     "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d"}
+        exec(code, variables)
+        runtime = macro._red_ai_gather_state
+        assert (runtime["ready"], runtime["error"]) == (True, "")
+        delays.append(runtime["red_delay"])
+        variables["onGatherEnd"]()
+    assert held and len(scans) == 2
+    assert delays[0] is delays[1]      # what it learned is kept for the next gather
