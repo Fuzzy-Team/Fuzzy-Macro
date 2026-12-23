@@ -20,6 +20,9 @@ from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
 
 CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
+# The player stands still for that, about a quarter of a second, and a target only lasts about three. So a run of
+# targets isn't interrupted for it until this long.
+TARGET_CYCLE_SECONDS = 4.0
 SCAN_INTERVAL = 0.05
 LEASH_HARD_MARGIN = 2.5
 # Tiles past the field's start positions that targets are followed. The flowers go on for a tile more, which
@@ -264,10 +267,18 @@ def _recalibrate(runtime):
             runtime["movement_count"] = 0
 
 
+def _cycle_going(runtime, started):
+    goal = runtime.get("red_goal")
+    limit = TARGET_CYCLE_SECONDS if goal and goal.kind == "target" else CYCLE_SECONDS
+    return runtime.get("ready") and time.monotonic() - started < limit
+
+
 def _step(runtime):
     """Take one decision and walk it. A walk ends early when a newer frame changes the plan."""
     brain, lock = runtime["red_brain"], agc.scan_lock_for(runtime)
+    speed = self.keyboard.currentSpeed() / 4
     with lock:
+        brain.speed = speed if speed > 0 else math.inf
         pos = _position(runtime)
         now = time.monotonic()
         goal = brain.choose(pos, now, runtime.get("red_goal"))
@@ -338,8 +349,8 @@ elif not warmup_only:
         agc.start_scanners(runtime, _scan_once, SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log)
         _read_buffs(runtime)
         _recalibrate(runtime)
-        cycle_end = time.monotonic() + CYCLE_SECONDS
-        while time.monotonic() < cycle_end and runtime.get("ready"):
+        started = time.monotonic()
+        while _cycle_going(runtime, started):
             if self.checkPauseAndWait():
                 break
             _step(runtime)

@@ -53,6 +53,7 @@ SAME_TARGET = 1.0           # detections this close together are one target
 SAME_TOKEN = 0.7
 TARGET_MEMORY = 1.5         # the model loses targets for a few frames at a time under flames and bees
 TARGET_LIFE = 6.0           # a target the camera has moved off is kept this long, so the walk can come back for it
+TARGET_SECONDS = 3.0        # a target is shot at most this long after it shows up, hit or not
 MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
@@ -66,7 +67,7 @@ SAME_GOAL = 0.4
 PRECISION_FULL = 8          # stacks that count as built up
 PRECISION_SECONDS = 60.0
 PRECISION_HOLD = 30.0       # fill a new set this long after the last one, so one missed set doesn't lose the stacks
-STAR_GRACE = 2.5            # the buff bar is read about once a second
+STAR_GRACE = 5.0            # the buff bar is read about once a second, but not during a run of targets
 BAG_HIT_SECONDS = 10.0
 
 Goal = namedtuple("Goal", "kind name x y")
@@ -204,8 +205,9 @@ def find_precision(strip, scale):
 
 def star_running(strip, scale):
     """Whether the bar shows Scorching Star: a red star in the middle of an icon that isn't red at its sides.
-    Stinger and Flame Heat are red icons too, but their red is the background."""
+    Stinger and Flame Heat are red icons too, but their red is the background. The red leaf has no left arm."""
     return any(_share(tile, (0.42, 0.37, 0.58, 0.53), *STAR_REDS) > 0.6
+               and _share(tile, (0.2, 0.4, 0.3, 0.46), *STAR_REDS) > 0.5
                and _share(tile, (0.0, 0.3, 0.11, 0.95), *STAR_REDS) < 0.2
                and _share(tile, (0.9, 0.3, 1.0, 0.6), *STAR_REDS) < 0.2
                for _, tile in _buff_tiles(strip, scale))
@@ -304,6 +306,7 @@ class RedBrain:
         self.icon_stacks = None     # stacks last read from the buff bar, None while it shows no Precision
         self.icon_known = False
         self.star_seen = -math.inf
+        self.speed = math.inf       # tiles a second
         self.bag_full_since = None
 
     # --- what is on the field ---
@@ -481,6 +484,9 @@ class RedBrain:
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
             targets = [t for t in targets if self._in_leash(t)
                        and distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
+        # one that is gone before the player gets there only costs the others
+        targets = [t for t in targets
+                   if now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS]
         if not targets:
             return None
         # a walk to the far one still picks up near ones that turn up or become wanted on the way

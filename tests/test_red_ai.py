@@ -108,7 +108,11 @@ def buff_bar(*icons, scale=1):
             fill((200, 10, 45), 6, 6, 30, 30)
         elif icon == "star":
             fill((70, 65, 80))
-            fill((255, 52, 0), 9, 10, 29, 24)
+            fill((255, 52, 0), 6, 14, 32, 19)
+            fill((255, 52, 0), 12, 10, 26, 24)
+        elif icon == "leaf":
+            fill((180, 85, 80))
+            fill((210, 28, 22), 14, 10, 26, 24)
         elif icon == "stinger":
             fill((255, 52, 0))
             fill((190, 190, 190), 12, 0, 28, 36)
@@ -122,13 +126,13 @@ def buff_bar(*icons, scale=1):
 
 @pytest.mark.parametrize("scale", (1, 2))
 def test_buff_bar_icons(scale):
-    lookalikes = "stinger", "flame heat", "dark heat", "red", "empty"
+    lookalikes = "stinger", "flame heat", "dark heat", "red", "leaf", "empty"
     strip = buff_bar(*lookalikes, scale=scale)
     assert red_ai.find_precision(strip, scale) is None
     assert not red_ai.star_running(strip, scale)
     strip = buff_bar(*lookalikes, "star", "precision0.5", scale=scale)
     left, share = red_ai.find_precision(strip, scale)
-    assert left == 6 * 38 * scale and share == pytest.approx(0.5, abs=0.03)
+    assert left == 7 * 38 * scale and share == pytest.approx(0.5, abs=0.03)
     assert red_ai.star_running(strip, scale)
 
 
@@ -362,3 +366,16 @@ def test_hit_target_preserves_zero_walked_timestamp():
     b.observe([(HIT, 1, 0)], 0.0)
     b.observe([(HIT, 1, 0)], 0.4)
     assert b.targets[0]["walked"] == 0.0
+
+
+def test_a_target_that_will_be_gone_first_is_left():
+    b = brain(precision=False)
+    b.speed = 8.0
+    old, new = (5, 0), (0, -6)
+    b.observe([(NEAR, *old)], 0)
+    for now in (1, 2):
+        b.observe([(NEAR, *old), (NEAR, *new)], now)
+    goal = b.choose((0, 0), 2.2)
+    assert (goal.x, goal.y) == old
+    goal = b.choose((0, 0), 2.5)        # half a second left for five tiles
+    assert (goal.x, goal.y) == new
