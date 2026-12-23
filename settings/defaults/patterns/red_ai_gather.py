@@ -28,6 +28,9 @@ LEASH_HARD_MARGIN = 2.5
 # Tiles past the last flowers that targets are still followed. The far ones often lie right on the edge, so this
 # is room for position error.
 FIELD_EDGE_MARGIN = 2.0
+# Tiles inside the last flowers that tokens are left alone. Next to a wall the camera is pushed into the player and
+# nothing can be seen, which no token is worth.
+TOKEN_EDGE_MARGIN = 2.0
 MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
 # Start emptying the bag this many percent before the gather's backpack limit ends the gather.
@@ -59,6 +62,9 @@ size, width = agc.parse_size_and_width(size, sizeword, width)
 LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
 FIELD = red_ai.field_bounds(
     globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
+) if globals().get("pattern_field_axis_aligned") else None
+TOKEN_FIELD = red_ai.field_bounds(
+    globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), -TOKEN_EDGE_MARGIN
 ) if globals().get("pattern_field_axis_aligned") else None
 
 
@@ -343,7 +349,8 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS,
+                                                    TOKEN_FIELD)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
             runtime["red_goal"] = None

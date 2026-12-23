@@ -370,6 +370,11 @@ def field_bounds(flowers, center, margin):
     return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
 
 
+def _inside(bounds, item):
+    left, bottom, right, top = bounds
+    return left <= item["x"] <= right and bottom <= item["y"] <= top
+
+
 # --- deciding ---
 
 
@@ -377,14 +382,16 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False, token_field=None):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
+        token_field: the part of the field tokens may be in, on top of the leash. None leaves it to the leash.
         stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
         self.leash = leash
         self.field = field
+        self.token_field = token_field
         self.version = 0
         self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
         self.marks = []     # {name, x, y, seen}
@@ -498,10 +505,7 @@ class RedBrain:
         return math.hypot(item["x"], item["y"]) <= self.leash
 
     def _in_field(self, item):
-        if self.field is None:
-            return self._in_leash(item)
-        left, bottom, right, top = self.field
-        return left <= item["x"] <= right and bottom <= item["y"] <= top
+        return self._in_leash(item) if self.field is None else _inside(self.field, item)
 
     def _in_reach(self, item, now):
         """A star grows in the flames around the player, so it isn't left for a mark on the far side of the field.
@@ -627,7 +631,8 @@ class RedBrain:
         best, best_cost = None, math.inf
         for token in self.tokens:
             spot = token["x"], token["y"]
-            if not self._in_leash(token) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
+            if not self._in_leash(token) or (self.token_field and not _inside(self.token_field, token)) \
+                    or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)

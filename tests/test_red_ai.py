@@ -269,6 +269,24 @@ def test_targets_are_followed_across_the_field_but_tokens_are_not():
     assert b.choose((0, 9), 0).kind == "stay"       # past the edge, and a token past the leash
 
 
+def test_tokens_by_the_edge_of_the_field_are_left_alone():
+    from modules.macro.game_data import fieldFlowers
+    # where a tester's recording in Rose showed a coin that led the player to the wall, which blocked the camera
+    coin, flowers, center = ("Honey", 10.3, -3), fieldFlowers["rose"], [2.03, -3.38]
+    b = RedBrain(RED_ORDER, leash=12, field=red_ai.field_bounds(flowers, center, 2),
+                 token_field=red_ai.field_bounds(flowers, center, -2))
+    b.observe([coin, ("Honey", 9, -3)], 0)
+    assert b.choose((8, -3), 0) == Goal("token", "Honey", 9, -3)
+    b.arrived(Goal("token", "Honey", 9, -3), 0)
+    assert b.choose((9, -3), 0).kind == "stay"
+    b.observe([(NEAR, 10.3, -3)], 0.1)
+    assert b.choose((8, -3), 0.1).kind == "target"      # targets there are still worth it
+    # every field keeps most of its tokens
+    for field, size in fieldFlowers.items():
+        left, bottom, right, top = red_ai.field_bounds(size, (0, 0), -2)
+        assert right - left > 10 and top - bottom > 10, field
+
+
 def test_a_star_is_left_for_the_far_side_of_the_field_only_to_build_precision():
     b = RedBrain(RED_ORDER, leash=5, field=(-8, -13, 8, 13))
     b.read_buffs(0, (10, 60), True, False)
