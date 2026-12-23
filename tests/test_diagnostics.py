@@ -41,6 +41,23 @@ def savedResult():
     return capture_timing.readJson(diagnostics.resultPath())
 
 
+def test_reading_waits_out_a_file_being_replaced(isolated):
+    os.makedirs(isolated)
+    path = os.path.join(isolated, "result.json")
+    capture_timing.writeJson(path, {"samples": 1})
+    calls = []
+    realOpen = open
+
+    def busyOnce(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise PermissionError("in use")
+        return realOpen(*args, **kwargs)
+
+    with mock.patch.object(capture_timing, "open", busyOnce, create=True):
+        assert capture_timing.readJson(path) == {"samples": 1}
+
+
 def test_captures_are_untouched_without_a_session():
     capture = mock.Mock(return_value="frame", __name__="capture")
     timedCapture = capture_timing.timed("screenshot", capture)

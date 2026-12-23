@@ -39,7 +39,7 @@ def partsFolder():
 
 
 def retryWhileOpen(action, *args):
-    """Windows refuses to replace or delete a file while another process is reading it."""
+    """Windows can refuse to open, replace or delete a shared file for the moment someone else is using it."""
     for _ in range(20):
         try:
             return action(*args)
@@ -58,7 +58,7 @@ def writeJson(path, data):
 
 def readJson(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with retryWhileOpen(lambda: open(path, encoding="utf-8")) as f:
             data = json.load(f)
     except (OSError, ValueError):
         return None
