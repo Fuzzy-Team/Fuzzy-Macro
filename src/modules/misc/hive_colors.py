@@ -147,9 +147,9 @@ _LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawb
 HIVE_PRESETS = {
     "red": (
         "Token Link", "Unactivated Target", "Target Practice Token",
-        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste", "Mark Surge Token",
+        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste", "Red Boost", "Mark Surge Token",
         "Red Bomb Sync", "Inferno Token", "Flame Fuel", "Focus", "Triangulate Token", "Rage Token", "Pulse",
-        "Festive Gift Token", *_MARKS, "Red Boost",
+        "Festive Gift Token", *_MARKS,
     ),
     "blue": (
         "Token Link",
