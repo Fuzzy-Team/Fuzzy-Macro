@@ -147,9 +147,9 @@ _LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawb
 HIVE_PRESETS = {
     "red": (
         "Token Link", "Unactivated Target", "Target Practice Token",
-        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste",
-        "Red Bomb Sync", "Pulse", "Inferno Token", "Flame Fuel", "Focus", "Triangulate Token", "Mark Surge Token", "Rage Token",
-        "Bomb", "Festive Gift Token", *_MARKS, "Red Boost",
+        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste", "Mark Surge Token",
+        "Red Bomb Sync", "Inferno Token", "Flame Fuel", "Focus", "Triangulate Token", "Rage Token", "Pulse",
+        "Festive Gift Token", *_MARKS, "Red Boost",
     ),
     "blue": (
         "Token Link",
@@ -161,9 +161,9 @@ HIVE_PRESETS = {
     "white": (
         "Token Link",
         "Unactivated Target", "Target Practice Token", *_BEAR_MORPHS,
-        "Focus", "Melody", "Triangulate Token", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
-        "Mark Surge Token", "Gumdrop Barrage", "Scratch", "Bomb",
-        *_MARKS, "Fuzz Bombs Token", "Festive Gift Token",
+        "Mark Surge Token", "Triangulate Token", *_MARKS,
+        "Focus", "Melody", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
+        "Gumdrop Barrage", "Scratch", "Bomb", "Fuzz Bombs Token", "Festive Gift Token",
     ),
 }
 
