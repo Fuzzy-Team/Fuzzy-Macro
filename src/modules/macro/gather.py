@@ -792,6 +792,9 @@ class GatherMixin:
                 if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
                     self.useHotbar(tapping=True)
 
+                if not isHiveHubField:
+                    self.useInventoryTimers()
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -1211,6 +1214,7 @@ class GatherMixin:
                     #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                     if walkToHive(convertAtHive=False):
                         self.location = "spawn"
+                        self.clear_task_status()
                 else:
                     self.reset(convert=False)
                 gooTimerActive = False

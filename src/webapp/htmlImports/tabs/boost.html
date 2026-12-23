@@ -111,6 +111,23 @@
                 }).replace("0.6rem", "0")}
               </div>
             </form>
+            <div class="boost-hotbar-form-row boost-hotbar-activity-row">
+              <div class="boost-hotbar-form-copy">
+                <label>Timers by Activity</label>
+                <p>A different Use Every for what the macro is doing. Leave a box empty to keep Use Every. Use When still decides whether the slot can be used. Travelling means heading to a field. Full Bag is a full backpack in the field or on the way back.</p>
+              </div>
+              ${buildActivityTimers(`hotbar${slot}_activity_timers`)}
+            </div>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label>From Inventory</label>
+                <p>For an item that isn't on your hotbar. The macro finds it in the inventory while gathering or converting, at most once a minute. After a failed search it waits 10 minutes.</p>
+              </div>
+              ${buildInput(`hotbar${slot}_from_inventory`, {
+                name: "checkbox",
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
             ${buildHotbarBuffConditionsRow(`hotbar${slot}_buff_conditions`)}
           </div>
         `;

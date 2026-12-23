@@ -42,6 +42,7 @@ from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, ac
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
+from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
 from modules.macro.screen import ScreenMixin
 from modules.macro.navigation import NavigationMixin
 from modules.macro.collectibles import CollectiblesMixin
@@ -188,6 +189,9 @@ class macro(
         self.tappedAt = {}
         self.tapTriedAt = {}
         self.hotbarLock = threading.Lock()
+        self.atMondo = False
+        self.inventoryTimersCheckedAt = 0
+        self.inventoryRetryAt = {} #(hotbar slot, item) -> when to search the inventory for it again
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
@@ -511,69 +515,96 @@ class macro(
         self.logger.webhook("Pattern Sync", "Alts are not all here, using boost items anyway", "orange", route_category="boosts")
         return False
 
-    def _useHotbar(self, tapping):
-        if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
-            return
+    def hotbarInventoryItem(self, slot):
+        """The item this slot takes from the inventory instead of the hotbar, or None."""
+        if not self.setdat.get(f"hotbar{slot}_from_inventory", False):
+            return None
+        return inventoryItemName(self.setdat.get(f"hotbar{slot}_item"))
+
+    def _loadHotbarTimings(self):
         try:
-            hotbarSlotTimings = settingsManager.loadUserLiteral("hotbar_timings.txt")
+            timings = settingsManager.loadUserLiteral("hotbar_timings.txt")
         except Exception:
-            hotbarSlotTimings = None
-        if not isinstance(hotbarSlotTimings, dict):
-            hotbarSlotTimings = {}
-        # Buff states the main account sent to this alt or field alt; always empty on any other macro
-        mainBuffs = active_alt_buff_states() if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat) else set()
-        for i in range(1,8):
-            slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
-            #check if use when is correct
-            if slotUseWhen == "never":
-                continue
-            elif self.status.value == "rejoining":
-                continue
-            elif tapping and slotUseWhen not in ("tap", "tap_gather"):
-                continue
-            elif not tapping and (slotUseWhen == "tap" or (slotUseWhen == "tap_gather" and not getattr(self, "isGathering", False))):
-                continue
-            # Only use hotbar slots configured for 'Gathering' when the macro
-            # is actively gathering in-field (self.isGathering True). This
-            # prevents hotbar items being used while preparing/traveling to
-            # a field before the gather actually begins.
-            elif slotUseWhen == "gathering" and not getattr(self, "isGathering", False):
-                continue
-            # "field": gathering in the field chosen for this slot
-            elif slotUseWhen == "field" and not (getattr(self, "isGathering", False) and str(self.location).lower() == str(self.setdat.get(f"hotbar{i}_field", "pine tree")).strip().lower()):
-                continue
-            # "boost": once per field boost, while gathering in the boosted field. A boost lasts 15 minutes.
-            elif slotUseWhen == "boost" and not self.hotbarBoostDue(i):
-                continue
-            elif slotUseWhen == "converting" and not self.status.value == "converting":
-                continue
-            elif slotUseWhen == "attacking" and not self.status.value == "attacking":
-                continue
-            elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
-                continue
-            # If 'always', or matches any of the above, allow
-            #check cd
+            timings = None
+        return timings if isinstance(timings, dict) else {}
+
+    def _altBuffStates(self):
+        """Buff states the main account sent to this alt or field alt; always empty on any other macro."""
+        if self.setdat.get("macro_mode", "normal") == "alt" or is_field_alt(self.setdat):
+            return active_alt_buff_states()
+        return set()
+
+    def _sproutHotbarSlot(self, slot):
+        if not self.setdat.get("sprouts_enable", False):
+            return False
+        try:
+            return int(self.setdat.get("sprouts_magic_bean_slot", 1) or 1) == slot
+        except Exception:
+            return False
+
+    def _hotbarSlotDue(self, i, timings, mainBuffs, tapping=False):
+        """Whether the slot's Use When, timer, buff conditions and bean limits all allow using it now."""
+        slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
+        #check if use when is correct
+        if slotUseWhen == "never":
+            return False
+        elif self.status.value == "rejoining":
+            return False
+        elif tapping and slotUseWhen not in ("tap", "tap_gather"):
+            return False
+        elif not tapping and (slotUseWhen == "tap" or (slotUseWhen == "tap_gather" and not getattr(self, "isGathering", False))):
+            return False
+        # Only use hotbar slots configured for 'Gathering' when the macro
+        # is actively gathering in-field (self.isGathering True). This
+        # prevents hotbar items being used while preparing/traveling to
+        # a field before the gather actually begins.
+        elif slotUseWhen == "gathering" and not getattr(self, "isGathering", False):
+            return False
+        # "field": gathering in the field chosen for this slot
+        elif slotUseWhen == "field" and not (getattr(self, "isGathering", False) and str(self.location).lower() == str(self.setdat.get(f"hotbar{i}_field", "pine tree")).strip().lower()):
+            return False
+        # "boost": once per field boost, while gathering in the boosted field. A boost lasts 15 minutes.
+        elif slotUseWhen == "boost" and not self.hotbarBoostDue(i):
+            return False
+        elif slotUseWhen == "converting" and not self.status.value == "converting":
+            return False
+        elif slotUseWhen == "attacking" and not self.status.value == "attacking":
+            return False
+        elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
+            return False
+        # If 'always', or matches any of the above, allow
+        #check cd. A tap visit is its own activity, so it keeps Use Every
+        cdSecs = None if tapping else activitySeconds(self, self.setdat.get(f"hotbar{i}_activity_timers"))
+        if cdSecs is None:
             cdSecs = self.setdat[f"hotbar{i}_use_every_value"]
             if self.setdat[f"hotbar{i}_use_every_format"] == "mins": 
                 cdSecs *= 60
-            slotTiming = hotbarSlotTimings.get(i, 0)
-            if not isinstance(slotTiming, (int, float)):
-                slotTiming = 0
-            if time.time() - slotTiming < cdSecs: continue
-            # Optional buffs this slot waits for. Read last because it takes a screenshot.
-            buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
-            if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
-                continue # a rejoin can start while the bar is being read
-            if not self.canUseSproutBeanSlot(i):
+        if self.hotbarInventoryItem(i):
+            cdSecs = max(cdSecs, INVENTORY_MIN_SECS)
+        # One last-used time per slot, so changing activity can't use the item twice in a row
+        slotTiming = timings.get(i, 0)
+        if not isinstance(slotTiming, (int, float)):
+            slotTiming = 0
+        if time.time() - slotTiming < cdSecs:
+            return False
+        # Optional buffs this slot waits for. Read last because it takes a screenshot.
+        buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
+        if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
+            return False # a rejoin can start while the bar is being read
+        if not self.canUseSproutBeanSlot(i):
+            return False
+        return not (self._sproutHotbarSlot(i) and self.sproutBeansUsed + 2 > self._sproutBeanLimit())
+
+    def _useHotbar(self, tapping):
+        if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
+            return
+        hotbarSlotTimings = self._loadHotbarTimings()
+        mainBuffs = self._altBuffStates()
+        for i in range(1,8):
+            # Inventory items are used by useInventoryTimers on the main thread
+            if self.hotbarInventoryItem(i) or not self._hotbarSlotDue(i, hotbarSlotTimings, mainBuffs, tapping):
                 continue
-            sproutHotbarSlot = False
-            if self.setdat.get("sprouts_enable", False):
-                try:
-                    sproutHotbarSlot = int(self.setdat.get("sprouts_magic_bean_slot", 1) or 1) == i
-                except Exception:
-                    sproutHotbarSlot = False
-                if sproutHotbarSlot and self.sproutBeansUsed + 2 > self._sproutBeanLimit():
-                    continue
+            sproutHotbarSlot = self._sproutHotbarSlot(i)
             if is_stopped() or is_paused():
                 return
             print(f"pressed hotbar {i}")
@@ -585,10 +616,43 @@ class macro(
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
-            if slotUseWhen == "boost":
+            if self.setdat[f"hotbar{i}_use_when"] == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
             hotbarSlotTimings[i] = time.time()
             settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+
+    def useInventoryTimers(self):
+        """Use the due items that come from the inventory. It takes over the mouse, so only the main
+        thread calls it, from the gather and convert loops."""
+        slots = [i for i in range(1,8) if self.setdat.get(f"hotbar{i}_use_when", "never") != "never" and self.hotbarInventoryItem(i)]
+        # Opening the inventory would close a quest menu that is being watched
+        if not slots or self.questMenuOpen:
+            return
+        now = raw_time.monotonic()
+        if now - self.inventoryTimersCheckedAt < 5:
+            return
+        self.inventoryTimersCheckedAt = now
+        for i in slots:
+            item = self.hotbarInventoryItem(i)
+            if now < self.inventoryRetryAt.get((i, item), 0):
+                continue
+            # The lock is only for the timings file; a search is too long to hold it
+            with self.hotbarLock:
+                if is_stopped() or is_paused() or not self._hotbarSlotDue(i, self._loadHotbarTimings(), self._altBuffStates()):
+                    continue
+            if not self.useItemInInventory(item):
+                if is_stopped() or is_paused():
+                    return
+                self.inventoryRetryAt[(i, item)] = raw_time.monotonic() + INVENTORY_RETRY_SECS
+                continue
+            if self._sproutHotbarSlot(i):
+                self.markSproutBeanUsed()
+            if self.setdat[f"hotbar{i}_use_when"] == "boost":
+                self.hotbarBoostFired[i] = self.fieldBoost[1]
+            with self.hotbarLock:
+                timings = self._loadHotbarTimings()
+                timings[i] = time.time()
+                settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
 
     def background(self):
         while True:
