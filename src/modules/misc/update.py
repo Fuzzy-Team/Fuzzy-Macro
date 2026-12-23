@@ -10,7 +10,7 @@ import requests
 import zipfile
 import shutil
 import tempfile
-from modules.misc.messageBox import msgBox
+from modules.misc.messageBox import msgBox, msgBoxOkCancel
 
 
 # These are shipped patterns whose implementation must stay in sync with the
@@ -860,7 +860,6 @@ def _mark_backup_pending(destination):
 # Public helper: delete backup if pending (call from macro run)
 def delete_backup_if_pending(destination=None):
     import sys
-    from modules.misc.messageBox import msgBoxOkCancel
     # Try both root and /src for marker and backup
     paths_to_check = []
     if destination is not None:
@@ -1016,7 +1015,9 @@ def update(t="main", update_channel="stable", progress_callback=None):
     # At this point we know an update is available — prompt the user to
     # start the update. This is intentionally shown after checking so
     # the dialog doesn't appear during the version check.
-    msgBox("Update in progress", "Updating... Do not close terminal, press ok to start update.")
+    if not msgBoxOkCancel("Update available", f"Press OK to update to {remote_version}. Do not close the terminal while it updates."):
+        _report_update_progress(progress_callback, 100, "Update cancelled")
+        return False
 
     # create a silent backup (overwrite previous backup) only after confirming
     # that an update will be applied.
@@ -1135,7 +1136,9 @@ def update_from_commit(commit_hash, progress_callback=None):
     if refreshed_result is not None:
         return refreshed_result[1]
 
-    msgBox("Update in progress", f"Updating to commit {commit_hash}... Do not close terminal")
+    if not msgBoxOkCancel("Update available", f"Press OK to update to commit {commit_hash}. Do not close the terminal while it updates."):
+        _report_update_progress(progress_callback, 100, "Update cancelled")
+        return False
 
     ref = "main" if commit_hash.lower() == "latest" else commit_hash
     remote_zip = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/{ref}.zip"

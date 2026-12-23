@@ -288,11 +288,12 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
 	# scipy/PyWavelets (came with ImageHash), coremltools and what it pulled in, Flask (stream.py
 	# uses the standard library), and the dependencies of matplotlib, httpx and torch.
+	# Leave websocket-client installed: Fuzzy Remote uses it from this same environment.
 	venv_pip uninstall -y torch torchvision scipy PyWavelets \
 		coremltools sympy mpmath protobuf tqdm pyaml PyYAML cattrs exceptiongroup \
 		flask werkzeug jinja2 markupsafe itsdangerous blinker \
 		networkx fsspec filelock fonttools contourpy kiwisolver cycler python-dateutil \
-		anyio httpcore h11 websocket-client
+		anyio httpcore h11
 	# A venv from the older Intel path (a Mac updated from macOS 11) has opencv-python, which
 	# shares its cv2 files with the headless package. Remove all variants so the install below
 	# puts back one clean copy. A venv that only has the headless package is left alone.
