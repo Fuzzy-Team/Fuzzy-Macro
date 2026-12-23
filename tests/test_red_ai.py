@@ -41,6 +41,41 @@ def test_safe_precision_takes_only_the_far_target():
     assert min(math.hypot(after.x - x, after.y - y) for _, x, y in SET) >= red_ai.CLEAR_DISTANCE
 
 
+@pytest.mark.parametrize("stacks, safe_after", [(10, 0), (5, 0.3)])
+def test_a_set_with_its_first_target_hit_is_finished_in_order(stacks, safe_after):
+    # the first target lands by the player, and Precision is safe from the start or is read as safe after the first hit
+    line = [(NEAR, 0.3, 0.5), (NEAR, 0.6, 3.5), (FAR, 0.9, 6.5)]
+    b = RedBrain(RED_ORDER, leash=8, field=(-8, -13, 8, 13))
+    b.read_buffs(0, (stacks, 60), False, False)
+    position, goal, hit = (0.0, 0.0), None, []
+    for step in range(60):
+        now = step * 0.05
+        if safe_after and now >= safe_after:
+            b.read_buffs(now, (8, 60), False, False)
+        b.observe([(HIT if spot in hit else spot[0], *spot[1:]) for spot in line], now)
+        goal = b.choose(position, now, goal)
+        if goal:
+            end = red_ai.steer(position, (goal.x, goal.y), b.obstacles(now, goal))
+            away = math.dist(position, end)
+            part = min(1, 0.35 / away) if away else 0
+            position = position[0] + (end[0] - position[0]) * part, position[1] + (end[1] - position[1]) * part
+            if part == 1 and end == (goal.x, goal.y):
+                b.arrived(goal, now)
+        hit += [spot for spot in line if spot not in hit and math.dist(position, spot[1:]) <= red_ai.TARGET_RADIUS]
+    assert hit == line
+
+
+def test_an_older_sets_hit_does_not_start_the_next_one():
+    b = brain()
+    b.observe([(HIT, 5, 5)], 1)
+    now = 1 + red_ai.SET_SPREAD + 1
+    b.observe([(HIT, 5, 5), *SET], now)
+    assert b.choose((0, 0), now) == Goal("target", "far", -3, 1)
+    assert len(b.obstacles(now)) == 2
+    b.arrived(Goal("target", "far", -3, 1), now)
+    assert len(b.obstacles(now)) == 2       # hitting only the far one still leaves the rest
+
+
 def test_precision_is_refreshed_before_it_runs_out():
     b = brain(now=0)
     assert b.mode(1) == "marks"

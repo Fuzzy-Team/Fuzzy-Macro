@@ -9,7 +9,8 @@ plans around them:
 - Every target left alone becomes a Red Boost token, and Red Boost charges Scorching Star.
 - The bee then shoots the hit targets. Standing on one spends Flame Heat to convert the bag.
 
-So it fills all three while Precision is missing or about to run out, takes only the far one otherwise,
+So it fills all three while Precision is missing or about to run out, takes only the far one otherwise, finishes
+every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
 stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
 detections and does the walking; nothing here touches the screen or the keyboard.
 
@@ -56,6 +57,7 @@ MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
+SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
 STAR_REACH = 4.5
 NEAR_TOKEN = 3.0
@@ -292,7 +294,7 @@ class RedBrain:
         self.leash = leash
         self.field = field
         self.version = 0
-        self.targets = []   # {kind, x, y, seen, spotted, walked, counted}
+        self.targets = []   # {kind, far, x, y, born, seen, spotted, walked, counted, started}
         self.marks = []     # {name, x, y, seen}
         self.tokens = []    # {name, x, y, seen}
         self.taken = []     # tokens just walked over: (name, x, y, time)
@@ -321,6 +323,7 @@ class RedBrain:
         for target in self.targets:
             if in_view and now - target["spotted"] <= TARGET_LIFE and not in_view(target["x"], target["y"]):
                 target["seen"] = now
+        self._mark_started_sets()
         self._count_full_set(now)
         gone = [t for t in self.targets if now - t["seen"] > TARGET_MEMORY]
         if any(t["walked"] is None for t in gone):
@@ -341,8 +344,8 @@ class RedBrain:
     def _see_target(self, kind, x, y, now):
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
         if not near:
-            self.targets.append({"kind": kind, "x": x, "y": y, "seen": now, "spotted": now,
-                                 "walked": now if kind == "hit" else None, "counted": False})
+            self.targets.append({"kind": kind, "far": kind == "far", "x": x, "y": y, "born": now, "seen": now, "spotted": now,
+                                 "walked": now if kind == "hit" else None, "counted": False, "started": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
         target.update(x=x, y=y, seen=now, spotted=now)
@@ -354,15 +357,24 @@ class RedBrain:
             target.update(kind=kind, walked=None, counted=False)
         elif target["kind"] == "near" and kind == "far":
             target["kind"] = "far"
+        if kind == "far":
+            target["far"] = True
+
+    def _mark_started_sets(self):
+        """Mark every target of a set that has had a near one hit. A far one hit alone leaves the rest for Red Boost."""
+        hits = [t["born"] for t in self.targets if t["walked"] is not None and not t["far"]]
+        for target in self.targets:
+            if any(abs(target["born"] - born) <= SET_SPREAD for born in hits):
+                target["started"] = True
 
     def _count_full_set(self, now):
-        """Count the targets seen turning green, and treat three with none left over as a full set. Hits made
-        while only the far targets are wanted come from different sets, so they don't count."""
+        """Count the targets seen turning green, and treat three with none left over as a full set. Far ones hit
+        alone come from different sets, so they don't count."""
         marks_only = self.mode(now) == "marks"
         for target in self.targets:
             if target["kind"] == "hit" and not target["counted"] and now - target["walked"] > HIT_CONFIRM:
                 target["counted"] = True
-                if not marks_only:
+                if not marks_only or target["started"]:
                     self.hits.append(target["walked"])
         while self.hits and now - self.hits[0] > SET_SECONDS:
             self.hits.popleft()
@@ -396,6 +408,7 @@ class RedBrain:
             for target in self.targets:
                 if target["walked"] is None and distance((target["x"], target["y"]), (goal.x, goal.y)) < SAME_TARGET:
                     target["walked"] = now
+            self._mark_started_sets()
         elif goal.kind == "token":
             self.taken.append((goal.name, goal.x, goal.y, now))
             self.tokens = [t for t in self.tokens
@@ -428,7 +441,7 @@ class RedBrain:
         return now - self.star_seen <= STAR_GRACE
 
     def mode(self, now):
-        """'star' and 'fill' go for whole sets, 'marks' for the far target only, and 'convert' stands on a hit
+        """'star' and 'fill' go for whole sets, 'marks' for the far target of sets not started yet, and 'convert' stands on a hit
         target to be shot. Being shot spends Flame Heat, so 'convert' never runs during Scorching Star."""
         if self.star_active(now):
             return "star"
@@ -442,7 +455,7 @@ class RedBrain:
         """Targets a walk must not touch: the near ones, while they are being left for Red Boost."""
         if self.mode(now) != "marks" or (goal and goal.kind == "target" and goal.name == "near"):
             return []
-        return [(t["x"], t["y"]) for t in self.open_targets() if t["kind"] == "near"]
+        return [(t["x"], t["y"]) for t in self.open_targets() if t["kind"] == "near" and not t["started"]]
 
     def choose(self, position, now, current=None):
         """The next Goal, or None to stand still. current is the goal being walked to; it is kept while it is
@@ -463,14 +476,15 @@ class RedBrain:
     def _target_goal(self, position, now, mode, current):
         targets = self.open_targets()
         if mode == "marks":
-            targets = [t for t in targets if t["kind"] == "far"]
+            targets = [t for t in targets if t["kind"] == "far" or t["started"]]
         elif mode == "star" and self.precision_safe(now):
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
             targets = [t for t in targets if self._in_leash(t)
                        and distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
         if not targets:
             return None
-        if current and current.kind == "target":
+        # a walk to the far one still picks up near ones that turn up or become wanted on the way
+        if current and current.kind == "target" and (current.name != "far" or all(t["kind"] == "far" for t in targets)):
             same = [t for t in targets if distance((t["x"], t["y"]), (current.x, current.y)) < SAME_TARGET]
             if same:
                 return self._as_target_goal(same[0])
