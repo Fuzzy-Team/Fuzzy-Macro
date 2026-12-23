@@ -308,7 +308,7 @@ class Channel:
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
-            pass
+            pass  # the other side already dropped it; close() below still frees the socket
         self.sock.close()
 
 
@@ -477,7 +477,7 @@ class Hub:
                     sentAt = now
                     channel.send({"type": "roster", "peers": self.roster()})
         except (LinkError, OSError):
-            pass
+            pass  # a dropped or misbehaving peer is routine; the cleanup below hands its jobs on
         finally:
             channel.close()
             with self.lock:
