@@ -583,28 +583,6 @@ function updatePriorityMeta() {
   if (count) count.textContent = `${on} of ${items.length} on`;
 }
 
-// Number the rows of an AI token list, dim the unchecked ones and count the rest
-function updateTokenList(list) {
-  if (!list) return;
-  const rows = list.querySelectorAll(".token-row");
-  let on = 0;
-  rows.forEach((row, index) => {
-    const checked = row.querySelector("input[type='checkbox']").checked;
-    if (checked) on++;
-    row.classList.toggle("off", !checked);
-    row.querySelector(".token-rank").textContent = index + 1;
-    row.querySelector(".token-up").disabled = index === 0;
-    row.querySelector(".token-down").disabled = index === rows.length - 1;
-  });
-  const count = list.closest(".token-dialog")?.querySelector(".profiles-count");
-  if (count) count.textContent = `${on} of ${rows.length} on`;
-}
-
-document.addEventListener("change", (event) => {
-  const list = event.target.closest?.(".token-list");
-  if (list) updateTokenList(list);
-});
-
 // Update enabled/disabled state for all drag items based on settings
 function refreshPriorityHighlights(settings) {
   if (!settings) return;
