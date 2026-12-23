@@ -1720,6 +1720,10 @@ def parse_size_and_width(size, sizeword, width):
 
 def shutdown_runtime(runtime, debug_log_fn):
     stop_all_scanner_threads(runtime)
+    runtime["gather_end_offset"] = (
+        coerce_float(runtime.get("current_x", 0.0), 0.0),
+        coerce_float(runtime.get("current_y", 0.0), 0.0),
+    )
     # The next gather starts back at the field's start spot, so its tracked position starts at zero.
     runtime["current_x"] = runtime["current_y"] = 0.0
     # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
@@ -1919,6 +1923,44 @@ def move_if_far_enough(tx, ty, min_distance, move_fn):
     if math.hypot(tx, ty) <= min_distance:
         return False
     return move_fn(tx, ty)
+
+
+SPRINKLER_RETURN_MIN_TILES = 0.5
+SPRINKLER_RETURN_MAX_TILES = 25.0
+
+
+def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey, is_stopped=None):
+    """Walk back to the gather's starting spot using the offset saved at gather shutdown."""
+    if not isinstance(runtime, dict):
+        return False
+    offset = runtime.pop("gather_end_offset", None)
+    if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+        return False
+    raw_x, raw_y = offset
+    if (
+        isinstance(raw_x, bool)
+        or isinstance(raw_y, bool)
+        or not isinstance(raw_x, (int, float))
+        or not isinstance(raw_y, (int, float))
+    ):
+        return False
+    x, y = float(raw_x), float(raw_y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return False
+    dist = math.hypot(x, y)
+    if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
+        return False
+    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    moved = False
+    for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
+        if is_stopped is not None and is_stopped():
+            break
+        if segment_type == "diagonal":
+            tile_multi_walk(keyboard, keys, distance)
+        else:
+            tile_walk(keyboard, keys[0], distance)
+        moved = True
+    return moved
 
 
 def prepare_recording(runtime, frame, filename_prefix, record_video, record_video_fps, debug_log_fn):

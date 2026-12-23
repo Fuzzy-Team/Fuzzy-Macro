@@ -573,6 +573,11 @@ class GatherMixin:
         else:
             gatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
             gatherNameSpace["setPatternYaw"] = setPatternYaw
+        # Drop any offset saved by an earlier non-walk gather so a pre-cycle exit cannot reuse it.
+        if pattern in aiPatternLabels:
+            for stale_state in (getattr(self, f"_{pattern}_state", None), gatherNameSpace.get(f"_{pattern.upper()}_STATE")):
+                if isinstance(stale_state, dict):
+                    stale_state.pop("gather_end_offset", None)
         if isSproutGather:
             self.set_task_status("collect_sprouts", task="collect", field=field, activity="sprouts")
         else:
@@ -1095,9 +1100,29 @@ class GatherMixin:
         else:
             stopGather()
 
-        def walkToHive(convertAtHive=True):
+        def walkToHive(convertAtHive=True, returnToSprinkler=True):
             if is_stopped():
                 return False
+            if returnToSprinkler and pattern in aiPatternLabels:
+                runtime = getattr(self, f"_{pattern}_state", None)
+                if not isinstance(runtime, dict):
+                    runtime = gatherNameSpace.get(f"_{pattern.upper()}_STATE")
+                if isinstance(runtime, dict):
+                    keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
+                            gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
+                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
+                    turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
+                    if runtime.get("sprinkler_session") is not None and (
+                        keys != ("w", "s", "a", "d")
+                        or (turned and any(x or y for x, y in runtime.get("sprinkler_spots") or []))
+                    ):
+                        runtime.pop("gather_end_offset", None)
+                    else:
+                        import modules.misc.ai_gather_common as ai_gather_common
+                        ai_gather_common.return_to_sprinkler(runtime, self.keyboard, *keys, is_stopped=is_stopped)
+                    if is_stopped():
+                        return False
             #face correct direction (towards hive)
             if fieldSetting["turn"] == "left":
                 for _ in range(fieldSetting["turn_times"]):
@@ -1234,11 +1259,11 @@ class GatherMixin:
         elif returnType == "rejoin":
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
         elif returnType == "whirligig":
-            self.useItemInInventory("whirligig")
+            whirligigUsed = self.useItemInInventory("whirligig")
             time.sleep(1)
             if not self.convert(forced_convert_balloon=(str(self.setdat.get("convert_balloon","")).lower().replace(" ","_")=="every_gather")):
                 self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
-                walkToHive()
+                walkToHive(returnToSprinkler=not whirligigUsed)
                 gooTimerActive = False
                 return
             #whirligig sucessful
