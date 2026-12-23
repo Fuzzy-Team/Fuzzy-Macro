@@ -251,8 +251,14 @@ def get_runtime_state(owner, attr_name, global_name, globals_dict):
 
 
 def default_points(screen_w, screen_h):
+    # Roblox fixes the vertical field of view, so a tile's size in pixels follows the window's height. A wider or
+    # narrower window only shows more or less at the sides.
+    reference_w = screen_h * ROBLOX_VIEWPORT_WIDTH / ROBLOX_VIEWPORT_HEIGHT
     return np.array(
-        [[int(round(nx * screen_w)), int(round(ny * screen_h))] for nx, ny in NORMALIZED_CAL_RATIOS],
+        [
+            [int(round(screen_w / 2 + (nx - 0.5) * reference_w)), int(round(ny * screen_h))]
+            for nx, ny in NORMALIZED_CAL_RATIOS
+        ],
         dtype=np.float32,
     )
 

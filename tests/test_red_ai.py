@@ -391,3 +391,15 @@ def test_a_target_that_will_be_gone_first_is_left():
     assert (goal.x, goal.y) == old
     goal = b.choose((0, 0), 2.5)        # half a second left for five tiles
     assert (goal.x, goal.y) == new
+
+
+@pytest.mark.parametrize("width", [1130, 1364, 1900])
+def test_tile_distances_do_not_depend_on_the_window_width(width):
+    # Roblox shows more or less at the sides, so the same pixels from the middle are the same tiles away.
+    def place(window_width, dx, y):
+        return agc.relative_distance(window_width / 2 + dx, y, agc.compute_homography(window_width, 732))
+
+    for dx, y in ((-250, 520), (0, 400), (133, 300)):
+        assert place(width, dx, y) == pytest.approx(place(1364, dx, y), abs=0.1)
+    left, right = place(width, -200, 450)[0], place(width, 200, 450)[0]
+    assert left == pytest.approx(-right, abs=0.3)
