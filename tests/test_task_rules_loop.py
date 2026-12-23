@@ -43,6 +43,8 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
     import modules.macro as real_macro_module
     fake = real_macro_module.macro
+    if "mobs" in (hooks or {}):
+        monkeypatch.setattr(real_macro_module, "regularMobTypesInFields", hooks["mobs"])
     timings = {}
     sleeps = []
 
@@ -74,7 +76,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     def start(self):
         original_start(self)
         self.fieldSettings = {"rose": {}}
-        self.collectCooldowns = {"honey_dispenser": 3600, "wealth_clock": 3600}
+        self.collectCooldowns = {"honey_dispenser": 3600, "wealth_clock": 3600, "red_booster": 3600}
 
     monkeypatch.setattr(fake, "start", start)
     try:
@@ -231,3 +233,59 @@ def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, action):
     calls, _, _ = _run(monkeypatch, tmp_path, settings, hooks={"gather": gather}, saved=saved)
     assert calls == [ROSE] * (2 if action == INTERRUPT_RESET else 1)
     assert len(saved["gather_rose"]) == 1
+
+
+def test_blender_arguments_do_not_stop_the_loop(monkeypatch, tmp_path):
+    ran = []
+
+    def blender(self, data):
+        ran.append(data)
+
+    settings = _settings(["blender"], blender_enable=True)
+    stubs = {"blender": blender}
+    _run(monkeypatch, tmp_path, settings, stubs=stubs)
+    assert ran and isinstance(ran[0], dict)
+
+
+@pytest.mark.parametrize("rules", [{"per_session": 1}, {"per_session": 1, "before_gather": True}])
+def test_one_regular_mob_run_covers_every_ready_field(monkeypatch, tmp_path, rules):
+    killed = []
+
+    def killMob(self, mob, field):
+        killed.append(field)
+
+    stubs = {
+        "killMob": killMob,
+        "bugRunAllows": lambda self, mob, field: True,
+        "hasMobRespawned": lambda self, mob, field: field not in killed,
+    }
+    hooks = {"mobs": {"clover": ["ladybug"], "mushroom": ["ladybug"], "strawberry": ["ladybug"]}}
+    settings = _settings(["kill_ladybug", "gather_rose"], {"kill_ladybug": rules}, ladybug=True)
+    _run(monkeypatch, tmp_path, settings, passes=2, hooks=hooks, stubs=stubs)
+    assert killed == ["clover", "mushroom", "strawberry"]
+
+
+def test_an_unhashable_group_reference_is_ignored():
+    from modules.task_rules import effective_rules
+
+    settings = {"task_rules": {"gather_rose": {"group": ["x"], "per_hour": 1}}, "task_groups": {}}
+    assert effective_rules("gather_rose", settings) == {"per_hour": 1}
+
+
+def test_a_task_run_ahead_of_a_gather_does_not_count_the_gather(monkeypatch, tmp_path):
+    saved, stopped = {}, []
+    rules = {"collect_honey_dispenser": {"before_gather": True}, "gather_rose": {"per_session": 5}}
+    _run(monkeypatch, tmp_path, _settings(["collect_honey_dispenser", "gather_rose"], rules), saved=saved,
+         hooks={"is_stopped": lambda: bool(stopped)},
+         stubs={"gather": lambda self, *_args: stopped.append(True)})  # Stop on the way to the field
+    assert "collect_honey_dispenser" in saved
+    assert "gather_rose" not in saved
+
+
+def test_a_booster_held_for_a_gather_still_asks_the_field_alts_to_prepare(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr(macro_loop, "broadcast_to_field_alts", lambda _setdat, message: sent.append(message))
+    settings = _settings(["collect_red_booster", "gather_rose"], {"collect_red_booster": {"before_gather": True}},
+                         red_booster=True)
+    _run(monkeypatch, tmp_path, settings)
+    assert sent == [macro_loop.PREP.format("red")]

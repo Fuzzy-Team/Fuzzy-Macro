@@ -106,15 +106,22 @@ function readRuleEditor(editor) {
   return rules;
 }
 
+// Edits queue up, so that a second click cannot save over the first.
+let taskRuleEdits = Promise.resolve();
+
 // Change the saved rules on top of what is in the profile now, then redraw.
-async function editTaskRules(setting, change) {
-  const settings = await loadAllSettings();
-  const value = { ...(settings[setting] || {}) };
-  change(value);
-  if (await saveSettingValue("profile", setting, value)) {
-    openRuleEditor = null;
-    await loadTaskRules();
-  }
+function editTaskRules(setting, change) {
+  const edit = taskRuleEdits.then(async () => {
+    const settings = await loadAllSettings();
+    const value = { ...(settings[setting] || {}) };
+    change(value);
+    if (await saveSettingValue("profile", setting, value)) {
+      openRuleEditor = null;
+      await loadTaskRules();
+    }
+  });
+  taskRuleEdits = edit.catch(() => {});
+  return edit;
 }
 
 function taskRuleEditor(kind, id, saved, groups) {
@@ -202,6 +209,14 @@ async function loadTaskRules() {
       () => {
         if (!confirm(`Delete the group "${name}"? Its tasks keep their own rules.`)) return;
         editTaskRules("task_groups", (all) => delete all[name]);
+        // or a later group of the same name would take these tasks back
+        editTaskRules("task_rules", (all) => {
+          for (const [id, own] of Object.entries(all)) {
+            if (own.group !== name) continue;
+            delete own.group;
+            if (!Object.keys(own).length) delete all[id];
+          }
+        });
       }, groups[name], groups);
   });
 
@@ -209,7 +224,7 @@ async function loadTaskRules() {
   groupName.setAttribute("aria-label", "New group name");
   const addGroup = () => {
     const name = groupName.value.trim();
-    if (!name || Object.hasOwn(groups, name)) return groupName.focus();
+    if (!name || name === "__proto__" || Object.hasOwn(groups, name)) return groupName.focus();
     editTaskRules("task_groups", (all) => (all[name] = {})).then(() => {
       openRuleEditor = { kind: "group", id: name };
       loadTaskRules();

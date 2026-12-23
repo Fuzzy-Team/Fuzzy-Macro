@@ -76,7 +76,9 @@ def effective_rules(task_id, settings):
     if not isinstance(own, dict):
         return {}
     groups = settings.get("task_groups")
-    group = groups.get(own.get("group")) if isinstance(groups, dict) else None
+    name = own.get("group")
+    # an imported profile can hold anything here
+    group = groups.get(name) if isinstance(groups, dict) and isinstance(name, str) else None
     merged = {**clean_rules(group), **clean_rules(own)}
     supported = supported_keys(task_id)
     return {key: value for key, value in merged.items() if key in supported}

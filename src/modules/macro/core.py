@@ -139,6 +139,7 @@ class macro(
         # the gather conversion rules time their minimum/maximum minutes from here
         self.lastConvertTime = time.time()
         self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
+        self.noteTaskRun = lambda taskId: None
         self.balloonPingedFor = None
         self.tadAltSync = TadAltSync(
             self.setdat,

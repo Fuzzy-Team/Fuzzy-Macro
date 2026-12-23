@@ -1,6 +1,7 @@
 import ast
 import json
 import time
+from collections import Counter
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
@@ -284,8 +285,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     except (OSError, ValueError):
         ruleHistory = {}
     ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
-    countedRuns = 0  # task runs the rules count; one Stop cuts off before it did anything is left out
-    finishedCalls = set()  # (function name, args) of the task functions that ran to the end
+    countedRuns = Counter()  # runs of each queue task; one Stop cuts off before it did anything is left out
+    finishedCalls = set()  # (function name, args) of the collects that ran to the end
     runningTask = None  # the queue task being run, so its run can be recorded while it is still going
     countedThisPass = set()  # tasks whose run is already recorded; the fields of a regular mob are one run
 
@@ -321,6 +322,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         except OSError as error:
             print(f"Could not save the task rule history: {error}")
 
+    def noteTaskRun(taskId):
+        """A gather ran this task on the side, and its limits count that like a queued run."""
+        countedThisPass.discard(taskId)
+        recordRuleRun(taskId)
+
+    macro.noteTaskRun = noteTaskRun
+
     def recordRunningTask():
         """Stop ends the process a second later, so a run is saved as soon as it counts."""
         if runningTask and runningTask not in countedThisPass:
@@ -332,11 +340,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         for taskId in taskIds:
             if ruleBlocked(taskId):
                 continue
-            countedBefore = countedRuns
+            countedBefore = countedRuns[taskId]
             runningTask = taskId
             yield taskId
             runningTask = None
-            if countedRuns != countedBefore:
+            if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
 
     def questGivers():
@@ -471,7 +479,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
-        nonlocal taskCompleted, countedRuns
+        nonlocal taskCompleted
         funcStarted = False
         funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
@@ -547,12 +555,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return None
             if action == INTERRUPT_STICKER_SPROUT:
                 nonlocal runningTask
-                countedBefore, interrupted = countedRuns, runningTask
+                countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
                 runningTask = "collect_sticker_sprout"
                 countedThisPass.discard(runningTask)
                 runTask(macro.collectStickerSprout, resetAfter=False)
                 runningTask = interrupted
-                if countedRuns != countedBefore:
+                if countedRuns["collect_sticker_sprout"] != countedBefore:
                     recordRuleRun("collect_sticker_sprout")
                 return None
             if action == INTERRUPT_AFB_REROLL:
@@ -621,17 +629,21 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         worked = True
                         recordRunningTask()
 
+                # a task run from inside another one hands the outer task its note back
+                outerNote = getattr(macro, "noteWork", lambda name: None)
                 macro.noteWork = noteWork
                 try:
                     returnVal = func(*args)
                 finally:
-                    macro.noteWork = lambda name: None
+                    macro.noteWork = outerNote
                     # Skip and Reset raise out of func and still count. Stop only does after some work.
                     if worked or not is_stopped():
-                        countedRuns += 1
+                        countedRuns[runningTask] += 1
                         recordRunningTask()
                 funcFinished = True
-                finishedCalls.add((getattr(func, "__name__", ""), args[:1]))
+                funcName = getattr(func, "__name__", "")
+                if funcName.startswith("collect"):  # other tasks take arguments a set cannot hold
+                    finishedCalls.add((funcName, args[:1]))
                 taskCompleted = True
                 # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
                 # tasks add delay. Gate on the function so a later runTask (for example
@@ -1575,10 +1587,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         executedTasks = set()
 
         # Once a pass, the main asks the field alts to pre-pollinate for its next booster.
+        def boosterDue(booster):
+            return bool(macro.setdat.get(booster)
+                        and macro.hasRespawned(booster, macro.collectCooldowns[booster])
+                        and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60))
+
         for booster, colour in PREP_BOOSTERS:
-            if (macro.setdat.get(booster) and not taskHeld("collect_" + booster)
-                    and macro.hasRespawned(booster, macro.collectCooldowns[booster])
-                    and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60)):
+            if not taskHeld("collect_" + booster) and boosterDue(booster):
                 broadcast_to_field_alts(macro.setdat, PREP.format(colour))
                 break
         
@@ -1590,6 +1605,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return False
             return runRuledTask(taskId)
 
+        def prepFieldAlts(taskId):
+            """The PREP the pass held back while this booster waited for a gather."""
+            for booster, colour in PREP_BOOSTERS:
+                if taskId == "collect_" + booster and boosterDue(booster):
+                    broadcast_to_field_alts(macro.setdat, PREP.format(colour))
+
         def queueBeforeGather():
             """Run the tasks set to go right before a gather, in list order."""
             nonlocal runBeforeGather
@@ -1599,12 +1620,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if run.value == 0 or not waitsForGather(taskId) or ruleBlocked(taskId):
                     continue
                 executedTasks.discard(taskId)
-                # A regular mob runs one field per call.
-                for _ in range(10):
-                    countedBefore = countedRuns
-                    ran = runRuledTask(taskId)
-                    if not (ran and taskId[5:] in regularMobData and countedRuns != countedBefore):
-                        break
+                prepFieldAlts(taskId)
+                runRuledTask(taskId)
                 executedTasks.add(taskId)
             runBeforeGather = queueBeforeGather
 
@@ -1624,11 +1641,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if retries:
                 lastTiming = macro.getTiming(collectName)
                 finishedCalls.clear()
-            countedBefore, outerTask = countedRuns, runningTask
+            countedBefore, outerTask = countedRuns[taskId], runningTask
             runningTask = taskId
             result = dispatchTask(taskId)
+            # A regular mob runs one field per call, and its limits count all of its fields as one run.
+            if result and taskId.startswith("kill_") and taskId[5:] in regularMobData:
+                for _ in regularMobData[taskId[5:]][1:]:
+                    countedField = countedRuns[taskId]
+                    if not dispatchTask(taskId) or countedRuns[taskId] == countedField:
+                        break
             runningTask = outerTask
-            if countedRuns == countedBefore:
+            if countedRuns[taskId] == countedBefore:
                 return result
             recordRuleRun(taskId)
             # A collect that finished without starting its cooldown did not happen.
