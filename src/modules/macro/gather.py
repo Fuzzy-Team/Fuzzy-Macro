@@ -659,7 +659,7 @@ class GatherMixin:
         if isSproutGather:
             self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
         else:
-            self.workDone = getattr(self, "workDone", 0) + 1 #the task rules count a stopped run from here
+            getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
             self.logger.webhook(f"Gathering: {field.title()}", f"Limit: {gatherTimeLimit} - {fieldSetting['shape']} - Backpack: {backpackLimitLabel}{gooStatus}", "light green", route_category="gathering")
 
         # Quest defaults and overrides are already resolved in fieldSetting.

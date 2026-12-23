@@ -286,6 +286,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
     countedRuns = 0  # task runs the rules count; one Stop cuts off before it did anything is left out
     finishedCalls = set()  # (function name, args) of the task functions that ran to the end
+    runningTask = None  # the queue task being run, so its run can be recorded while it is still going
+    countedThisPass = set()  # tasks whose run is already recorded; the fields of a regular mob are one run
 
     def rulesFor(taskId):
         return effective_rules(taskId, macro.setdat)
@@ -311,19 +313,29 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def recordRuleRun(taskId):
         if not rulesFor(taskId):
             return
-        ruleTracker.record_run(taskId, time.time(), getattr(macro, "conversions", 0))
+        record = ruleTracker.finish_run if taskId in countedThisPass else ruleTracker.record_run
+        record(taskId, time.time(), getattr(macro, "conversions", 0))
+        countedThisPass.add(taskId)
         try:
             settingsManager.saveUserJson("task_rule_history.json", ruleTracker.history)
         except OSError as error:
             print(f"Could not save the task rule history: {error}")
 
+    def recordRunningTask():
+        """Stop ends the process a second later, so a run is saved as soon as it counts."""
+        if runningTask and runningTask not in countedThisPass:
+            recordRuleRun(runningTask)
+
     def ruledTasks(taskIds):
         """The tasks the rules allow now, for the modes with their own loop. Each one that ran is recorded."""
+        nonlocal runningTask
         for taskId in taskIds:
             if ruleBlocked(taskId):
                 continue
             countedBefore = countedRuns
+            runningTask = taskId
             yield taskId
+            runningTask = None
             if countedRuns != countedBefore:
                 recordRuleRun(taskId)
 
@@ -534,8 +546,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 processPlanterCommandQueue()
                 return None
             if action == INTERRUPT_STICKER_SPROUT:
-                countedBefore = countedRuns
+                nonlocal runningTask
+                countedBefore, interrupted = countedRuns, runningTask
+                runningTask = "collect_sticker_sprout"
+                countedThisPass.discard(runningTask)
                 runTask(macro.collectStickerSprout, resetAfter=False)
+                runningTask = interrupted
                 if countedRuns != countedBefore:
                     recordRuleRun("collect_sticker_sprout")
                 return None
@@ -595,13 +611,25 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if func:
                 if func == macro.gather:
                     ruleTracker.gather_started(getattr(macro, "conversions", 0))
-                workBefore = getattr(macro, "workDone", 0)
+                worked = False
+
+                def noteWork(name):
+                    """func got as far as gathering, or saved the cooldown `name`."""
+                    nonlocal worked
+                    # A conversion or rejoin on the way there saves a timing too, and is not the task.
+                    if name == "gather" or (func != macro.gather and name not in ("convert_balloon", "rejoin_every", "mondo")):
+                        worked = True
+                        recordRunningTask()
+
+                macro.noteWork = noteWork
                 try:
                     returnVal = func(*args)
                 finally:
-                    # Skip and Reset raise out of func and still count.
-                    if not is_stopped() or getattr(macro, "workDone", 0) != workBefore:
+                    macro.noteWork = lambda name: None
+                    # Skip and Reset raise out of func and still count. Stop only does after some work.
+                    if worked or not is_stopped():
                         countedRuns += 1
+                        recordRunningTask()
                 funcFinished = True
                 finishedCalls.add((getattr(func, "__name__", ""), args[:1]))
                 taskCompleted = True
@@ -1269,6 +1297,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         skippedCalls.clear()
         runBeforeGather = lambda: None
+        countedThisPass.clear()
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
@@ -1580,26 +1609,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             runBeforeGather = queueBeforeGather
 
         runBeforeGather = queueBeforeGather
-        countedThisPass = set()
 
         def runRuledTask(taskId):
             """Run one task from the queue and keep what its rules need to know."""
+            nonlocal runningTask
             rules = rulesFor(taskId)
             if not rules:
-                return dispatchTask(taskId)
+                outerTask, runningTask = runningTask, None
+                result = dispatchTask(taskId)
+                runningTask = outerTask
+                return result
             collectName = taskId[8:] if taskId.startswith("collect_") else ""
             retries = collectName and ("max_retries" in rules or "retry_wait_mins" in rules)
             if retries:
                 lastTiming = macro.getTiming(collectName)
                 finishedCalls.clear()
-            countedBefore = countedRuns
+            countedBefore, outerTask = countedRuns, runningTask
+            runningTask = taskId
             result = dispatchTask(taskId)
+            runningTask = outerTask
             if countedRuns == countedBefore:
                 return result
-            # The fields of a regular mob are one run.
-            if taskId not in countedThisPass:
-                countedThisPass.add(taskId)
-                recordRuleRun(taskId)
+            recordRuleRun(taskId)
             # A collect that finished without starting its cooldown did not happen.
             collectCalls = {("collect", (collectName,)), ("collectStickerPrinter", ()), ("collectStickerSprout", ())}
             if retries and finishedCalls & collectCalls and not is_stopped():

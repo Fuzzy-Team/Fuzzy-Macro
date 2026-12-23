@@ -167,6 +167,11 @@ class TaskRuleTracker:
         self.session_runs[task_id] = self.session_runs.get(task_id, 0) + 1
         self._conversions_at_run[task_id] = conversions
 
+    def finish_run(self, task_id, now, conversions):
+        """Move the run last recorded for this task to now, without counting another."""
+        self.history[task_id][-1] = now
+        self._conversions_at_run[task_id] = conversions
+
     def record_result(self, task_id, failed, now):
         if failed:
             self.failures[task_id] = (self.failures.get(task_id, (0, 0))[0] + 1, now)

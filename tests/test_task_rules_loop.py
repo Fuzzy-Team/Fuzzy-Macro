@@ -1,9 +1,11 @@
 """Task rules in the real task queue, against a stubbed macro."""
 from contextlib import nullcontext
+from copy import deepcopy
 
 import pytest
 
 import modules.macro_loop as macro_loop
+from modules.controls.sleep import INTERRUPT_RESET, INTERRUPT_SKIP, InterruptRequested
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
 
@@ -188,10 +190,44 @@ def test_a_run_stopped_before_it_gathered_is_not_saved(monkeypatch, tmp_path, mo
     def gather(self, field, skip_task, clock, calls):
         stopped.append(True)
         if gathered:
-            self.workDone = 1
+            self.noteWork("gather")
+        else:
+            self.noteWork("convert_balloon")  # converted on the way there
 
     settings = _settings(["gather_rose"], {"gather_rose": {"per_hour": 1}}, macro_mode=mode)
     calls, _, _ = _run(monkeypatch, tmp_path, settings, saved=saved,
                        hooks={"gather": gather, "is_stopped": lambda: bool(stopped)})
     assert calls == [ROSE]
     assert ("gather_rose" in saved) is gathered
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_a_gather_is_saved_before_stop_can_end_the_process(monkeypatch, tmp_path, mode):
+    saved, on_disk_mid_gather = {}, {}
+
+    def gather(self, field, skip_task, clock, calls):
+        clock[0] += 60
+        self.noteWork("gather")
+        # the app terminates the macro here, so only what is already saved survives
+        on_disk_mid_gather.update(deepcopy(saved))
+        clock[0] += 600
+
+    settings = _settings(["gather_rose"], {"gather_rose": {"per_hour": 5}}, macro_mode=mode)
+    _run(monkeypatch, tmp_path, settings, hooks={"gather": gather}, saved=saved)
+    assert on_disk_mid_gather == {"gather_rose": [1060.0]}
+    assert saved == {"gather_rose": [1660.0]}  # a gather that ends is still one run, timed from its end
+
+
+@pytest.mark.parametrize("action", [INTERRUPT_SKIP, INTERRUPT_RESET])
+def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, action):
+    saved, raised = {}, []
+
+    def gather(self, field, skip_task, clock, calls):
+        if not raised:
+            raised.append(True)
+            raise InterruptRequested(action)
+
+    settings = _settings(["gather_rose"], {"gather_rose": {"per_hour": 5}})
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, hooks={"gather": gather}, saved=saved)
+    assert calls == [ROSE] * (2 if action == INTERRUPT_RESET else 1)
+    assert len(saved["gather_rose"]) == 1
