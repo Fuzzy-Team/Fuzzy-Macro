@@ -373,7 +373,8 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        session = mss.mss()
+        from modules.screen.mss_session import new_mss
+        session = new_mss()
         if width_px <= 0 or height_px <= 0:
             monitor = session.monitors[1]
             left = int(monitor["left"])
@@ -392,7 +393,7 @@ def build_capture(viewport, capture_backend="auto"):
 
     if backend in ("auto", "pil", "pillow") and ImageGrab is not None:
         if width_px <= 0 or height_px <= 0:
-            width_px, height_px = ImageGrab.grab().size
+            width_px, height_px = _grab_pillow({}).size
             left = 0
             top = 0
         return {
@@ -404,6 +405,11 @@ def build_capture(viewport, capture_backend="auto"):
         }
 
     raise RuntimeError(f"No supported capture backend found for '{backend}'. Install mss or Pillow.")
+
+
+def _grab_pillow(capture):
+    from modules.screen.capture_timing import timed
+    return timed("pillow", ImageGrab.grab)(bbox=capture.get("bbox"))
 
 
 def normalize_capture_frame(frame, capture):
@@ -439,7 +445,7 @@ def grab_frame(runtime):
         monitor = capture["monitor"]
         return mss_grab_to_array(capture["session"], monitor, capture=capture)
 
-    image = ImageGrab.grab(bbox=capture.get("bbox"))
+    image = _grab_pillow(capture)
     frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
     return normalize_capture_frame(frame, capture)
 
@@ -527,7 +533,8 @@ def capture_loop(runtime, interval, debug_log_fn=None):
     session = None
     try:
         if capture.get("backend") == "mss" and mss is not None:
-            session = mss.mss()
+            from modules.screen.mss_session import new_mss
+            session = new_mss()
         while stop_event is not None and not stop_event.is_set():
             started = time.time()
             try:
@@ -536,7 +543,7 @@ def capture_loop(runtime, interval, debug_log_fn=None):
                 if session is not None:
                     frame = mss_grab_to_array(session, capture["monitor"], capture=capture)
                 elif capture.get("backend") == "pil" and ImageGrab is not None:
-                    image = ImageGrab.grab(bbox=capture.get("bbox"))
+                    image = _grab_pillow(capture)
                     frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
                     frame = normalize_capture_frame(frame, capture)
                 else:

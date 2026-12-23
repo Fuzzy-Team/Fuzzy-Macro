@@ -10,6 +10,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
+import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
@@ -1237,6 +1238,14 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
+            # Add the saved performance diagnostics, if any
+            try:
+                performance = diagnostics.savedReport()
+                if performance:
+                    zf.writestr("performance_diagnostics.txt", performance.encode("utf-8"))
+            except Exception as e:
+                zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
+
             # Add system info
             try:
                 machine = platform.machine() or "unknown"
@@ -1272,6 +1281,28 @@ def exportDebugZip(profile_name=None):
         return True, b64, filename
     except Exception as e:
         return False, str(e)
+
+@eel.expose
+def startDiagnostics(minutes, capture):
+    try:
+        diagnostics.start(minutes, capture)
+    except Exception as e:
+        print(f"Could not start performance diagnostics: {e}")
+    return diagnostics.status()
+
+@eel.expose
+def stopDiagnostics():
+    diagnostics.stop()
+    return diagnostics.status()
+
+@eel.expose
+def getDiagnostics():
+    return diagnostics.status()
+
+@eel.expose
+def clearDiagnostics():
+    diagnostics.clear()
+    return diagnostics.status()
 
 @eel.expose
 def importFieldSettings(field_name, json_settings, entry_index=None):

@@ -729,6 +729,7 @@ def _set_shift_lock_mode(mode: str):
 def _read_performance():
     """Machine and macro CPU/RAM. Blocks for one second to sample CPU, so run it in an executor."""
     import psutil
+    from modules.misc.diagnostics import isPython, readUsage
     # The bot's parent is the GUI process. Its Python children are the macro and the
     # multiprocessing manager. The eel Chrome window is a child too, so it is left out.
     gui = psutil.Process(os.getppid())
@@ -736,19 +737,17 @@ def _read_performance():
     macro = []
     for p in [gui] + gui.children():
         try:
-            if p is gui or "python" in p.name().lower():
-                p.cpu_percent(None)
+            if (p is gui or isPython(p)) and readUsage(p):
                 macro.append(p)
         except psutil.NoSuchProcess:
             pass  # exited before sampling started
     system_cpu = psutil.cpu_percent(interval=1)
     macro_cpu = macro_ram = 0
     for p in macro:
-        try:
-            macro_cpu += p.cpu_percent(None)
-            macro_ram += p.memory_info().rss
-        except psutil.NoSuchProcess:
-            pass  # exited during the sample
+        usage = readUsage(p)
+        if usage:  # None when it exited during the sample
+            macro_cpu += usage[0]
+            macro_ram += usage[1]
     ram = psutil.virtual_memory()
     # per-process CPU is out of one core; divide so it is on the same 0-100 scale as the machine
     return system_cpu, ram.total - ram.available, ram.total, ram.percent, macro_cpu / (psutil.cpu_count() or 1), macro_ram
