@@ -330,42 +330,30 @@
         return badges[category] || "";
       }
 
-      buildStandardContainer(parentPriorities, "Task Priority Order", "Drag and drop tasks to set their priority order, with tasks at the top running sooner. Use the search box to find specific tasks.", []);
+      // Laid out like the Profiles tab: header, filter and count, then the rows
+      parentPriorities.innerHTML += `
+        <div class="standard-container profiles-container">
+          <div class="profiles-header-row">
+            <h2 id="task-priority-order">Task Priority Order</h2>
+            <div class="profiles-header-actions">
+              <button type="button" id="reset-task-priorities-button" class="import-export-button profiles-import-btn">Reset to default</button>
+            </div>
+          </div>
+          <p class="profiles-desc">Tasks at the top run first. Drag a task to move it. Dimmed tasks are turned off.</p>
+          <div class="profiles-toolbar">
+            <div class="profiles-filter-wrap">
+              <input type="search" id="priority-search-input" class="textbox profiles-filter-input" placeholder="Filter by task or type…" autocomplete="off" aria-label="Filter tasks" />
+            </div>
+            <span id="priority-count" class="profiles-count"></span>
+          </div>
+          <div id="priority-empty-filter" class="profiles-empty" hidden>No tasks match your filter.</div>
+        </div>
+      `;
 
       const priorityContainer = parentPriorities.querySelector('.standard-container');
 
-      // Insert search input and drag list
+      // Insert drag list
       const dragListHTML = `
-        <style>
-          .priority-search-wrapper { display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-          .priority-search {
-            flex:1 1 280px;
-            width:100%;
-            max-width:520px;
-            padding:8px 12px;
-            border-radius:8px;
-            background:var(--surface);
-            border:1px solid var(--border);
-            color:var(--text-main);
-            font-size:13px;
-            box-shadow:none;
-            outline:none;
-            transition:box-shadow 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
-          }
-          .priority-search::placeholder { color:var(--text-dim); }
-          .priority-search:focus {
-            border-color:var(--primary);
-            box-shadow:0 0 0 6px rgba(var(--primary-rgb),0.08);
-            transform:translateY(-1px);
-          }
-          @media (max-width:600px) { .priority-search { max-width:100%; } }
-        </style>
-        <div class="priority-search-wrapper">
-          <input type="text" id="priority-search-input" class="priority-search" placeholder="🔍 Search tasks... (e.g., 'pine', 'collect', 'kill')" autocomplete="off" />
-          <button id="reset-task-priorities-button" class="import-export-button" type="button">
-            Reset Task Priorities
-          </button>
-        </div>
         <div id="task_priority_order" class="drag-list" data-onchange="saveSetting(this, 'profile')">
           <div class="drag-list-container" id="task_priority_order-container">
             <!-- items will be enhanced by config.js -->
@@ -1351,244 +1339,113 @@
 
 
   <div id="profiles" class="sub-tab-panel" style="display: none">
-    <style>
-      .profile-card {
-        background: var(--surface);
-        border-radius: 8px;
-        padding: 1rem;
-        margin-bottom: 1rem;
-        border: 1px solid var(--border);
-      }
-
-      .profile-card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 0.5rem;
-      }
-
-      .profile-card-title {
-        color: var(--text-main);
-        font-size: 1.1rem;
-        font-weight: 600;
-      }
-
-      .profile-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-        max-height: 300px;
-        overflow-y: auto;
-      }
-
-      .profile-item {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        background: var(--surface-hover);
-        padding: 0.75rem 1rem;
-        border-radius: 6px;
-        border: 1px solid transparent;
-        transition: all 0.2s ease;
-      }
-
-      .profile-item:hover {
-        border-color: var(--primary);
-      }
-
-      .profile-item.active {
-        border-color: var(--primary-hover);
-        background: var(--surface);
-      }
-
-      .profile-item-name {
-        color: var(--text-main);
-      }
-    </style>
-    <div class="poppins-medium" style="display: block; justify-items: unset; padding-top: 0rem">
-      <h2>Profile Management</h2>
-      <p style="font-weight: 500; font-size: 1rem">
-        Save and switch between different configuration profiles. Each profile
-        stores your settings, field configurations, and task priorities
-        separately.
-      </p>
-      <div class="seperator"></div>
-
-      <!-- Current Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Current Profile</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 1rem">
-          <span id="current-profile-display"
-            style="color: var(--primary); font-size: 1.2rem; font-weight: 600">Loading...</span>
-        </div>
-      </div>
-
-      <!-- Switch Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Switch Profile</span>
-        </div>
-        <p style="color: var(--text-dim); margin-bottom: 1rem; font-size: 0.9rem">
-          Select a profile to switch to. Your current settings will be saved
-          automatically.
-        </p>
-        <div class="profile-list" id="profile-list" style="max-height: 400px;">
-          <!-- Profile items will be loaded dynamically -->
-        </div>
-      </div>
-
-      <!-- Create Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Create New Profile</span>
-        </div>
-        <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
-          Create a new profile based on default settings.
-        </p>
-        <div style="display: flex; gap: 0.75rem; align-items: center">
-          <input type="text" id="new-profile-name" class="profile-input" placeholder="Enter profile name..." />
-          <button class="purple-button" onclick="createNewProfile()">
-            Create Profile
-          </button>
-        </div>
-        <div id="create-profile-status"></div>
-      </div>
-
-      <!-- Duplicate Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Duplicate Profile</span>
-        </div>
-        <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
-          Create a copy of an existing profile with a new name.
-        </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
-          <select id="duplicate-source-profile" class="profile-input" style="width: 150px">
-            <!-- Options will be loaded dynamically -->
-          </select>
-          <span style="color: #b9bbbe">→</span>
-          <input type="text" id="duplicate-new-name" class="profile-input" placeholder="New profile name..." />
-          <button class="purple-button" onclick="duplicateExistingProfile()">
-            Duplicate
-          </button>
-        </div>
-        <div id="duplicate-profile-status"></div>
-      </div>
-
-      <!-- Export Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Export Profile</span>
-        </div>
-        <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
-          Export a profile to a JSON file for backup or sharing.
-        </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
-          <select id="export-profile-select" class="profile-input" style="width: 200px">
-            <!-- Options will be loaded dynamically -->
-          </select>
-          <button class="purple-button" onclick="exportProfile()">
-            Export Profile
-          </button>
-        </div>
-        <div id="export-profile-status"></div>
-      </div>
-
-      <!-- Import Profile Section -->
-      <div class="profile-card">
-        <div class="profile-card-header">
-          <span class="profile-card-title">Import Profile</span>
-        </div>
-        <p style="color: #b9bbbe; margin-bottom: 1rem; font-size: 0.9rem">
-          Import a profile from a JSON file. Choose a new name for the imported
-          profile.
-        </p>
-        <div style="
-                display: flex;
-                gap: 0.75rem;
-                align-items: center;
-                flex-wrap: wrap;
-              ">
+    <div class="standard-container profiles-container">
+      <div class="profiles-header-row">
+        <h2>User Profiles</h2>
+        <div class="profiles-header-actions">
           <input type="file" id="import-profile-file" accept=".json" style="display: none" />
-          <button class="profile-btn profile-btn-secondary"
-            onclick="document.getElementById('import-profile-file').click()">
-            Choose File
-          </button>
-          <span id="import-file-name" style="color: #b9bbbe; font-size: 0.9rem">No file selected</span>
+          <button
+            type="button"
+            class="import-export-button profiles-import-btn"
+            id="import-profile-trigger"
+            onclick="document.getElementById('import-profile-file').click()"
+          >Import JSON</button>
         </div>
-        <div id="import-profile-status"></div>
       </div>
 
-      <!-- Import Profile Modal -->
-      <div id="import-profile-modal" style="
-              display: none;
-              position: fixed;
-              top: 0;
-              left: 0;
-              width: 100%;
-              height: 100%;
-              background: rgba(0, 0, 0, 0.7);
-              z-index: 1000;
-              justify-content: center;
-              align-items: center;
-            ">
-        <div style="
-                background: #36393f;
-                border-radius: 8px;
-                padding: 2rem;
-                width: 400px;
-                max-width: 90%;
-                border: 1px solid #4f545c;
-              ">
-          <h3 style="color: #dcddde; margin: 0 0 1rem 0; font-size: 1.2rem">
-            Import Profile
-          </h3>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
 
-          <div style="margin-bottom: 1rem">
-            <label style="
-                    color: #b9bbbe;
-                    display: block;
-                    margin-bottom: 0.5rem;
-                    font-size: 0.9rem;
-                  ">
-              Selected file:
-              <span id="modal-selected-file" style="color: #dcddde"></span>
-            </label>
-          </div>
+      <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 
-          <div style="margin-bottom: 1.5rem">
-            <label style="
-                    color: #b9bbbe;
-                    display: block;
-                    margin-bottom: 0.5rem;
-                    font-size: 0.9rem;
-                  ">
-              Profile name:
-            </label>
-            <input type="text" id="modal-profile-name" class="profile-input" placeholder="Enter profile name..."
-              style="width: 100%; box-sizing: border-box" />
-          </div>
+      <div class="profiles-toolbar">
+        <div id="profile-filter-wrap" class="profiles-filter-wrap" hidden>
+          <input
+            type="search"
+            id="profile-filter-input"
+            class="textbox profiles-filter-input"
+            placeholder="Filter profiles…"
+            autocomplete="off"
+            aria-label="Filter profiles"
+          />
+        </div>
+        <span id="profile-count" class="profiles-count"></span>
+      </div>
 
-          <div style="display: flex; gap: 0.75rem; justify-content: flex-end">
-            <button class="profile-btn profile-btn-secondary" onclick="hideImportModal()">
-              Cancel
-            </button>
-            <button class="profile-btn profile-btn-primary" onclick="confirmImportProfile()">
-              Import Profile
-            </button>
-          </div>
+      <div class="profile-list" id="profile-list" role="list" aria-label="Saved profiles">
+        <!-- Profile items are rendered dynamically -->
+      </div>
+      <div id="profile-empty-filter" class="profiles-empty" hidden>
+        No profiles match your filter.
+      </div>
+
+      <form class="profiles-create-bar" id="create-profile-form" onsubmit="event.preventDefault(); createNewProfile();">
+        <div class="profiles-create-field">
+          <input
+            type="text"
+            id="new-profile-name"
+            class="textbox profiles-create-input"
+            placeholder="New profile name…"
+            autocomplete="off"
+            aria-label="New profile name"
+          />
+          <span id="new-profile-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+        </div>
+        <button type="submit" class="purple-button profiles-create-btn">Create Profile</button>
+      </form>
+    </div>
+
+    <!-- Duplicate Profile Modal -->
+    <div id="duplicate-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-modal-title" style="display: none">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
+        <h3 id="duplicate-modal-title">Duplicate Profile</h3>
+        <p>Create a copy of <strong id="duplicate-modal-source"></strong> with a new name.</p>
+        <label class="profiles-modal-label" for="duplicate-new-name">New profile name</label>
+        <input
+          type="text"
+          id="duplicate-new-name"
+          class="textbox profiles-modal-input"
+          placeholder="Enter profile name…"
+          autocomplete="off"
+        />
+        <span id="duplicate-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+        <div id="duplicate-modal-error" class="profiles-modal-error" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-cancel" onclick="hideDuplicateModal()">Cancel</button>
+          <button type="button" class="btn-confirm" onclick="confirmDuplicateProfile()">Duplicate</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Import Profile Modal -->
+    <div id="import-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" style="display: none">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
+        <h3 id="import-modal-title">Import Profile</h3>
+        <p>File: <strong id="modal-selected-file"></strong></p>
+        <label class="profiles-modal-label" for="modal-profile-name">Profile name</label>
+        <input
+          type="text"
+          id="modal-profile-name"
+          class="textbox profiles-modal-input"
+          placeholder="Enter profile name…"
+          autocomplete="off"
+        />
+        <span id="import-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+        <div id="import-modal-error" class="profiles-modal-error" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-cancel" onclick="hideImportModal()">Cancel</button>
+          <button type="button" class="btn-confirm" onclick="confirmImportProfile()">Import</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete Profile Confirmation Modal -->
+    <div id="delete-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" style="display: none">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
+        <h3 id="delete-modal-title">Delete Profile</h3>
+        <p>Permanently delete <strong id="delete-modal-target"></strong> and its saved settings? You can export it first to keep a backup.</p>
+        <div class="modal-actions">
+          <button type="button" id="delete-modal-cancel" class="btn-cancel" onclick="hideDeleteModal()">Cancel</button>
+          <button type="button" class="profiles-btn-danger-solid" onclick="confirmDeleteProfile()">Delete</button>
         </div>
       </div>
     </div>

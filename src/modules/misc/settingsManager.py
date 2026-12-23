@@ -10,6 +10,7 @@ import re
 
 from .macro_profile import MacroProfileError, MacroProfileStore, MacroProfileValidationError, readFile, replaceFile
 
+from modules.misc import hive_colors
 from .settings_defaults import (
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
@@ -595,15 +596,18 @@ def _tokenRankingDefaults():
         "ignored_tokens": DEFAULT_FUZZY_AI_TOKEN_RANKING["ignored_tokens"],
     }
 
-def loadFuzzyAITokenRankings():
+def loadFuzzyAITokenRankings(strict=False):
     """Load per-field AI Gathering token rankings from src/data/user."""
     try:
         path = ensureUserFile("fuzzy_ai_token_rankings.json")
-        with open(path, "r") as f:
-            data = json.load(f)
+        data = json.loads(readFile(path, "r"))
         if isinstance(data, dict):
             return data
+        if strict:
+            raise ValueError("AI token rankings file must contain a JSON object")
     except Exception as e:
+        if strict:
+            raise
         print(f"Warning: Could not load AI token rankings: {e}")
     return deepcopy_default(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)
 
@@ -611,15 +615,21 @@ def saveFuzzyAITokenRankings(data):
     os.makedirs(os.path.dirname(FUZZY_AI_TOKEN_RANKINGS_FILE), exist_ok=True)
     _writeAtomic(FUZZY_AI_TOKEN_RANKINGS_FILE, json.dumps(data, indent=2))
 
-def loadFuzzyAITokenRanking(field_name):
-    rankings = loadFuzzyAITokenRankings()
+def _extractFuzzyAITokenRanking(rankings, field_name, color="all"):
+    color = str(color or "all").strip().lower()
     field_rankings = rankings.get(field_name, {})
-    defaults = _tokenRankingDefaults()
+    is_hive = color in hive_colors.HIVE_COLORS
+    defaults = hive_colors.preset_ranking(color) if is_hive else _tokenRankingDefaults()
     if not isinstance(field_rankings, dict):
         field_rankings = {}
 
     # Existing files stored one flat ranking per field.
-    if "preferred_tokens" in field_rankings or "ignored_tokens" in field_rankings:
+    flat = "preferred_tokens" in field_rankings or "ignored_tokens" in field_rankings
+    if is_hive:
+        ranking = None if flat else field_rankings.get(color)
+        if not isinstance(ranking, dict):
+            return defaults
+    elif flat:
         ranking = field_rankings
     else:
         ranking = field_rankings.get("standard", {})
@@ -640,19 +650,26 @@ def loadFuzzyAITokenRanking(field_name):
         "ignored_tokens": ignored_tokens,
     }
 
-def saveFuzzyAITokenRanking(field_name, ranking):
-    rankings = loadFuzzyAITokenRankings()
+def loadFuzzyAITokenRanking(field_name, color="all"):
+    """A field's ranking for a hive colour. A colour never saved starts from its preset."""
+    return _extractFuzzyAITokenRanking(loadFuzzyAITokenRankings(), field_name, color)
+
+def saveFuzzyAITokenRanking(field_name, ranking, color="all"):
+    color = str(color or "all").strip().lower()
+    # Refuse to overwrite all fields/colors with defaults if the file cannot be read or parsed.
+    rankings = loadFuzzyAITokenRankings(strict=True)
+    current = _extractFuzzyAITokenRanking(rankings, field_name, color)
     field_rankings = rankings.get(field_name, {})
     if not isinstance(field_rankings, dict):
         field_rankings = {}
     if "preferred_tokens" in field_rankings or "ignored_tokens" in field_rankings:
         field_rankings = {"standard": field_rankings}
-
-    current = loadFuzzyAITokenRanking(field_name)
     if isinstance(ranking, dict):
-        current["preferred_tokens"] = str(ranking.get("preferred_tokens", current["preferred_tokens"]))
-        current["ignored_tokens"] = str(ranking.get("ignored_tokens", current["ignored_tokens"]))
-    field_rankings["standard"] = current
+        if "preferred_tokens" in ranking and ranking["preferred_tokens"] is not None:
+            current["preferred_tokens"] = str(ranking["preferred_tokens"])
+        if "ignored_tokens" in ranking and ranking["ignored_tokens"] is not None:
+            current["ignored_tokens"] = str(ranking["ignored_tokens"])
+    field_rankings[color if color in hive_colors.HIVE_COLORS else "standard"] = current
     rankings[field_name] = field_rankings
     saveFuzzyAITokenRankings(rankings)
     return current
@@ -1359,9 +1376,12 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
-def saveDictProfileSettings(dict):
+def saveDictProfileSettings(dict, expected_profile=None):
     loadCurrentProfile()
-    _getMacroProfileStore().apply_changes(profileName, "profile", dict)
+    target = profileName
+    if expected_profile is not None and target != expected_profile:
+        raise MacroProfileError("The profile changed. Reopen the settings and try again.")
+    _getMacroProfileStore().apply_changes(target, "profile", dict)
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):

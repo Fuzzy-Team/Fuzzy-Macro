@@ -321,9 +321,10 @@ function syncMemoryMatchBoardRewardTiles() {
   });
 }
 
-// Refresh the currently visible tab content after backend-triggered profile swaps
-window.refreshCurrentTabContent = async function () {
+// Backend refreshes include both profile swaps and changes to the current profile.
+window.refreshCurrentTabContent = async function (profile) {
   try {
+    if (typeof invalidateAITokenPopups === "function") await invalidateAITokenPopups(profile);
     // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
     if (typeof restoreAlarms === "function") {
       await restoreAlarms();
@@ -570,6 +571,19 @@ function buildPriorityOrderFromContainer(container) {
     .filter(Boolean);
 }
 
+// Number the task priority rows and show how many tasks are turned on.
+// Numbers are stored on the rows so filtering doesn't renumber them.
+function updatePriorityMeta() {
+  const items = document.querySelectorAll("#task_priority_order-container .drag-item");
+  let on = 0;
+  items.forEach((item, index) => {
+    item.dataset.rank = index + 1;
+    if (!item.classList.contains("disabled")) on++;
+  });
+  const count = document.getElementById("priority-count");
+  if (count) count.textContent = `${on} of ${items.length} on`;
+}
+
 // Update enabled/disabled state for all drag items based on settings
 function refreshPriorityHighlights(settings) {
   if (!settings) return;
@@ -590,6 +604,7 @@ function refreshPriorityHighlights(settings) {
       item.classList.add('disabled');
     }
   });
+  updatePriorityMeta();
 }
 
 //returns a object based on the settings
@@ -872,6 +887,7 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     itemElement.innerHTML = `
       <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
       <span class="category-badge">${badge}</span>
+      ${taskIcon(taskId, taskName)}
       <span class="drag-text">${escapeHtml(taskName)}</span>
       <div class="drag-actions">
         <button class="drag-action-btn move-to-top" title="Move to top">↑ Top</button>
@@ -881,6 +897,12 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     fragment.appendChild(itemElement);
   });
   container.appendChild(fragment);
+
+  if (dragListElement.id === "task_priority_order") {
+    const emptyNote = document.getElementById("priority-empty-filter");
+    if (emptyNote) emptyNote.hidden = true;
+    updatePriorityMeta();
+  }
 }
 
 //load fields based on the obj data
