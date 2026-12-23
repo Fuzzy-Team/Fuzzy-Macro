@@ -168,10 +168,13 @@ function getSproutAITokenState() {
 }
 
 let sproutAITokenSeq = 0
+let sproutAITokenOwner = null
 let sproutAITokenPresetPending = false
 
 // Save and the hive colours wait while a preset is still being built
 function setSproutAITokenBusy(busy) {
+    const list = document.getElementById("sprout-ai-token-list")
+    if (list) list.inert = sproutAITokenPresetPending
     document
         .querySelectorAll("#save-sprout-ai-tokens-button, #sprout-ai-token-modal .token-colors button")
         .forEach((button) => (button.disabled = busy))
@@ -240,6 +243,10 @@ async function applySproutAITokenPreset(presetName) {
         document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
         document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
         await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
+    } catch (error) {
+        if (seq !== sproutAITokenSeq) return
+        console.error("Failed to load sprout token preset:", error)
+        alert("Could not apply the token preset. Please select the preset again.")
     } finally {
         if (seq === sproutAITokenSeq) {
             sproutAITokenPresetPending = false
@@ -250,10 +257,12 @@ async function applySproutAITokenPreset(presetName) {
 
 async function saveSproutAITokenPopup() {
     const list = document.getElementById("sprout-ai-token-list")
-    if (!list || sproutAITokenPresetPending) return
+    if (!list || !sproutAITokenOwner?.ready || sproutAITokenPresetPending) return
     const preferred = []
     const ignored = getAllSproutAITokenNames().filter(isHiddenSproutAIToken)
-    readTokenRows(list).forEach((token) => {
+    const tokens = readTokenRows(list)
+    const snapshot = JSON.stringify(tokens)
+    tokens.forEach((token) => {
         if (token.enabled) preferred.push(token.name)
         else if (!ignored.includes(token.name)) ignored.push(token.name)
     })
@@ -267,9 +276,11 @@ async function saveSproutAITokenPopup() {
     const seq = sproutAITokenSeq
     setSproutAITokenBusy(true)
     try {
-        await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
-        await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
-        await eel.saveProfileSetting("ai_token_hive_color", color)()
+        await eel.saveDictProfileSettings({
+            sprouts_preferred_tokens: preferredInput.value,
+            sprouts_ignored_tokens: ignoredInput.value,
+            ai_token_hive_color: color,
+        }, sproutAITokenOwner.profile)()
     } catch (error) {
         console.error("Failed to save sprout token settings:", error)
         alert(`Token settings were not saved: ${error?.errorText || error}`)
@@ -277,20 +288,20 @@ async function saveSproutAITokenPopup() {
     } finally {
         if (seq === sproutAITokenSeq) setSproutAITokenBusy(false)
     }
-    if (seq === sproutAITokenSeq) closeSproutAITokenPopup()
+    if (seq === sproutAITokenSeq && JSON.stringify(readTokenRows(list)) === snapshot) closeSproutAITokenPopup()
 }
 
 async function openSproutAITokenPopup() {
     // Preset buttons write into the hidden token inputs, so load the saved lists
     // again: after Cancel the next open must not show the discarded preset.
     const seq = ++sproutAITokenSeq
+    sproutAITokenOwner = {}
     sproutAITokenPresetPending = false
     setSproutAITokenBusy(false)
-    let color
     try {
-        const settings = await loadAllSettings()
+        const settings = await loadAITokenSettings(sproutAITokenOwner)
         if (seq !== sproutAITokenSeq) return
-        color = settings.ai_token_hive_color
+        const color = settings.ai_token_hive_color
         const preferredInput = document.getElementById("sprouts_preferred_tokens")
         const ignoredInput = document.getElementById("sprouts_ignored_tokens")
         if (preferredInput && typeof settings.sprouts_preferred_tokens === "string") {
@@ -299,17 +310,23 @@ async function openSproutAITokenPopup() {
         if (ignoredInput && typeof settings.sprouts_ignored_tokens === "string") {
             ignoredInput.value = settings.sprouts_ignored_tokens
         }
+        const rendered = await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
+        if (!rendered || seq !== sproutAITokenSeq) return
+        sproutAITokenOwner.ready = true
     } catch (error) {
+        if (seq !== sproutAITokenSeq) return
+        sproutAITokenOwner = null
         console.error("Failed to load sprout token settings:", error)
+        alert("Could not load the saved sprout token settings. Please try opening the token list again.")
+        return
     }
-    const rendered = await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
-    if (!rendered || seq !== sproutAITokenSeq) return
     const modal = document.getElementById("sprout-ai-token-modal")
     if (modal) modal.style.display = "flex"
 }
 
 function closeSproutAITokenPopup() {
     sproutAITokenSeq++
+    sproutAITokenOwner = null
     sproutAITokenPresetPending = false
     setSproutAITokenBusy(false)
     hideTokenGroup()
