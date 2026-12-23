@@ -5,6 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 # path files run by runPath use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.misc.docs import guide
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
     HIVE_HUB_PLACE_ID,
@@ -321,7 +322,9 @@ class NavigationMixin:
                     if self.isBesideEImage("cannon"):
                         return True
                     self.keyboard.tileWalk("a", 1.5)
-            self.logger.webhook("Notice", f"Could not find cannon (attempt {i + 1}/{max_attempts})", "orange", "screen")
+            lastAttempt = hive_resync_attempts if allowHiveResync and hive_resync_attempts else max_attempts
+            help_line = guide("troubleshooting/wrong-place") if i + 1 >= lastAttempt else ""
+            self.logger.webhook("Notice", f"Could not find cannon (attempt {i + 1}/{max_attempts}){help_line}", "orange", "screen")
             detected_color = detect_rejoin_mode_color()
             if allowHiveResync and hive_resync_attempts and i + 1 >= hive_resync_attempts:
                 if self.resyncHiveSlotFromHive():

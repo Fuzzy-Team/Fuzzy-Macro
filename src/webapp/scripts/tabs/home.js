@@ -92,6 +92,8 @@ async function toggleStartStop() {
 // Match the backend's 100-entry history (app.py) so the log DOM cannot grow all session.
 const MAX_LOG_ENTRIES = 100;
 
+const DOCS_LINK = /https:\/\/www\.fuzzymacro\.com\/docs\/([a-z0-9/-]+)/;
+
 function createLogEntry(time = "", msg = "", color = "") {
   let timeText = "";
   if (time) timeText = `[${time}]`;
@@ -103,7 +105,16 @@ function createLogEntry(time = "", msg = "", color = "") {
   logEntry.append(`${timeText} `);
   msg.split("<br>").forEach((part, i) => {
     if (i) logEntry.append(document.createElement("br"));
-    logEntry.append(part);
+    // Only our own docs links become buttons; the rest stays plain text.
+    part.split(DOCS_LINK).forEach((piece, index) => {
+      if (index % 2 === 0) return logEntry.append(piece);
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "log-docs-link";
+      link.dataset.docs = piece;
+      link.textContent = `fuzzymacro.com/docs/${piece}`;
+      logEntry.append(link);
+    });
   });
   return logEntry;
 }

@@ -4,6 +4,7 @@ import traceback
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
+from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
@@ -301,7 +302,7 @@ class GatherMixin:
             pattern,
             alert=lambda failed_pattern, error: self.logger.webhook(
                 "Gather Pattern Failed",
-                f"{failed_pattern}: {error}. Using e_lol for the rest of this gather.",
+                f"{failed_pattern}: {error}. Using e_lol for the rest of this gather." + guide("troubleshooting/gathering"),
                 "red",
                 "screen",
                 ping_category="ping_critical_errors",
