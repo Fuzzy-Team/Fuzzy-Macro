@@ -140,7 +140,7 @@ def _scan_once(runtime):
     labels = runtime["token_labels"]
     detections = red_ai.sure_detections(detections, labels, CONFIDENCE_THRESHOLD)
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
-             for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"])]
+             for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"], runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
     x, y = red_ai.position_at(runtime["red_path"], runtime["token_frame_time"], _position(runtime))
     seen = []

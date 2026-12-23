@@ -333,24 +333,67 @@ def test_position_at_a_frames_time():
     assert red_ai.position_at([], 9.0, (9, 9)) == (9, 9)
 
 
-def _ring(frame, centre, colour, size=(26, 14)):
-    import cv2
-    cv2.ellipse(frame, centre, size, 0, 0, 360, colour, 4)
+ORANGE, VIOLET, GREEN = (0x6B, 0xCD, 0xFF), (0xFF, 0x66, 0xCD), (0x01, 0xFF, 0x01)
+CROP = (186, 128, 992, 480)
 
 
-def test_target_rings_are_found_by_colour():
+def _to_frame(points, size=(1364, 732)):
     import cv2
+    return cv2.perspectiveTransform(np.array([points], np.float32), np.linalg.inv(agc.compute_homography(*size)))[0]
+
+
+def _ring(frame, spot, colour, gaps=True, inner=0.8):
+    """A target as the game draws it: a ring on the ground in four parts. spot is in tiles, y towards the camera."""
+    import cv2
+    size = frame.shape[1], frame.shape[0]
+    for start in range(0, 360, 90):
+        angles = np.radians(np.linspace(start, start + (70 if gaps else 90), 20))
+        edge = [(spot[0] + r * math.cos(a), spot[1] + r * math.sin(a))
+                for r, turn in ((1.1, angles), (inner, angles[::-1])) for a in turn]
+        cv2.fillPoly(frame, [_to_frame(edge, size).astype(np.int32)], (*colour, 255))
+
+
+def _beam(frame, start, end, colour):
+    import cv2
+    a, b = _to_frame([start, end], (frame.shape[1], frame.shape[0])).astype(int).tolist()
+    cv2.line(frame, tuple(a), tuple(b), (*colour, 255), 5)
+
+
+def _found(frame, crop=CROP):
+    homography = agc.compute_homography(frame.shape[1], frame.shape[0])
+    import cv2
+    return sorted((class_id, *(round(float(v)) for v in cv2.perspectiveTransform(
+        np.array([[((x1 + x2) / 2, (y1 + y2) / 2)]], np.float32), homography)[0][0]))
+        for class_id, (x1, y1, x2, y2) in red_ai.find_target_rings(frame, crop, homography))
+
+
+@pytest.mark.parametrize("size", [(1364, 732), (1710, 1112), (2560, 1080)])
+def test_target_rings_are_found_by_colour(size):
+    frame = np.full((size[1], size[0], 4), 90, np.uint8)
+    for spot, colour in (((-4, 0), ORANGE), ((3, -6), VIOLET), ((4, 2), GREEN)):
+        _ring(frame, spot, colour)
+    _beam(frame, (-9, -9), (-4, 0), ORANGE)     # the bee's beam ends in the middle of its target
+    left, top, width, height = agc.token_crop_for_capture({"width": size[0], "height": size[1]})["rect"]
+    assert _found(frame, (left, top, width, height)) == [(0, 4, 2), (105, 3, -6), (128, -4, 0)]
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_beams_and_filled_circles_are_not_targets(broken):
     frame = np.full((732, 1364, 4), 90, np.uint8)
-    _ring(frame, (500, 300), (0x6B, 0xCD, 0xFF, 255))
-    _ring(frame, (800, 400), (0xFF, 0x66, 0xCD, 255))
-    _ring(frame, (650, 350), (0x01, 0xFF, 0x01, 255))
-    cv2.line(frame, (500, 300 - 14), (520, 140), (0x6B, 0xCD, 0xFF, 255), 4)   # the bee's beam
-    frame[200, 700:702, :3] = (0x6B, 0xCD, 0xFF)                                # a speck
-    rings = {class_id: box for class_id, box in red_ai.find_target_rings(frame, (186, 128, 992, 480))}
-    assert set(rings) == {128, 105, 0}
-    for class_id, centre in ((128, (500, 300)), (105, (800, 400)), (0, (650, 350))):
-        x1, y1, x2, y2 = rings[class_id]
-        assert abs((x1 + x2) / 2 - centre[0]) <= 4 and abs((y1 + y2) / 2 - centre[1]) <= 6
+    for start, end, colour in (((-8, -9), (6, 4), VIOLET), ((-7, -9), (6, 2), ORANGE), ((-4, -9), (8, 1), ORANGE)):
+        _beam(frame, start, end, colour)
+    if broken:      # by flames and bees in front of them
+        frame[::30] = frame[1::30] = frame[2::30] = 90
+        frame[:, ::40] = frame[:, 1::40] = 90
+    _ring(frame, (-3, 3), GREEN, gaps=False, inner=0.0)
+    assert _found(frame) == []
+
+
+def test_two_targets_close_together_are_both_found():
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, (0, 0), ORANGE)
+    _ring(frame, (2, 0), ORANGE)
+    assert _found(frame) == [(128, 0, 0), (128, 2, 0)]
 
 
 def test_colour_replaces_the_models_guess():
@@ -362,9 +405,9 @@ def test_colour_replaces_the_models_guess():
 
 def test_find_target_rings_handles_empty_or_out_of_bounds_crop():
     frame = np.full((100, 120, 4), 90, np.uint8)
-    assert red_ai.find_target_rings(frame, (200, 0, 50, 50)) == []
-    assert red_ai.find_target_rings(frame, (0, 0, 0, 50)) == []
-    assert red_ai.find_target_rings(np.empty((0, 0, 4), np.uint8), (0, 0, 10, 10)) == []
+    assert red_ai.find_target_rings(frame, (200, 0, 50, 50), np.eye(3)) == []
+    assert red_ai.find_target_rings(frame, (0, 0, 0, 50), np.eye(3)) == []
+    assert red_ai.find_target_rings(np.empty((0, 0, 4), np.uint8), (0, 0, 10, 10), np.eye(3)) == []
 
 
 def test_token_within_clear_distance_of_near_target_is_skipped():

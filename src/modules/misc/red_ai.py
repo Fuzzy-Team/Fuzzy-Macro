@@ -81,49 +81,88 @@ def distance(a, b):
 # --- reading targets ---
 
 
-def find_target_rings(frame, rect):
-    """Targets by their exact colours, as (class id, box) in frame pixels. rect is the (left, top, width,
-    height) to search. Every fog level's colours are tried together. This sees the violet target, which
-    the model rarely does, and works on frames where the model loses the others."""
+# Seen from above, a target is a ring of one size anywhere on the field. The bees' beams have the same colours but are
+# straight, so they only cross a ring's outline in a few places and carry on past it.
+RING_INNER, RING_OUTER = 0.75, 1.15     # tiles from a target's middle to the edges of its ring
+RING_PAST = 1.6                         # a beam still shows between the ring's edge and this far out
+RING_VIEW = (-15, -16, 15, 9)           # tiles around the player that are searched: left, far, right, near
+RING_SCALE = 10                         # pixels per tile in the view from above
+RING_SLICES = 12
+RING_SLICES_NEEDED = 5                  # the ring has gaps, and flames and bees cover parts of it
+_reach = math.ceil(RING_PAST * RING_SCALE)
+_across, _down = np.meshgrid(np.arange(-_reach, _reach + 1), np.arange(-_reach, _reach + 1))
+_from_middle = np.hypot(_across, _down) / RING_SCALE
+_RING = (_from_middle >= RING_INNER) & (_from_middle <= RING_OUTER)
+_RING_HOLE = _from_middle < 0.6
+_slice = ((np.arctan2(_down, _across) + math.pi) / (2 * math.pi) * RING_SLICES).astype(int) % RING_SLICES
+
+
+def _slices(area):
+    """The part of an area in each slice, weighted so that a mask times it is how full that part is."""
+    parts = np.stack([area & (_slice == part) for part in range(RING_SLICES)]).reshape(RING_SLICES, -1).astype(np.float32)
+    return parts / parts.sum(axis=1, keepdims=True)
+
+
+_RING_PARTS = _slices(_RING)
+_PAST_PARTS = _slices((_from_middle > RING_OUTER + 0.1) & (_from_middle <= RING_PAST))
+
+
+def find_target_rings(frame, rect, homography):
+    """Targets by their exact colours and ring shape, as (class id, box) in frame pixels. rect is the (left, top,
+    width, height) to search and homography turns frame pixels into tiles. Every fog level's colours are tried
+    together. This sees the violet target, which the model rarely does, and works on frames where the model loses
+    the others."""
     if frame is None or frame.size == 0:
         return []
     frame_h, frame_w = frame.shape[:2]
-    left, top, width, height = rect
-    x1_c = max(0, min(frame_w, int(left)))
-    y1_c = max(0, min(frame_h, int(top)))
-    x2_c = max(x1_c, min(frame_w, int(left + width)))
-    y2_c = max(y1_c, min(frame_h, int(top + height)))
-    if x2_c <= x1_c or y2_c <= y1_c:
+    left, top, width, height = (int(value) for value in rect)
+    x1, x2 = max(0, min(frame_w, left)), max(0, min(frame_w, left + width))
+    y1, y2 = max(0, min(frame_h, top)), max(0, min(frame_h, top + height))
+    if x2 <= x1 or y2 <= y1:
         return []
-    left, top = x1_c, y1_c
-    crop = np.ascontiguousarray(frame[y1_c:y2_c, x1_c:x2_c, :3])
-    view = frame_h
-    run = max(2, int(view * 0.003)) + 1
-    join = max(3, int(view * 0.02)) | 1
+    view_left, view_far, view_right, view_near = RING_VIEW
+    to_above = np.array([[RING_SCALE, 0, _reach - view_left * RING_SCALE],
+                         [0, RING_SCALE, _reach - view_far * RING_SCALE], [0, 0, 1]], float) @ homography
+    size = (view_right - view_left) * RING_SCALE + 2 * _reach, (view_near - view_far) * RING_SCALE + 2 * _reach
+    crop = np.ascontiguousarray(frame[y1:y2, x1:x2, :3])
+    # nearest keeps the exact colours
+    above = cv2.warpPerspective(crop, to_above @ np.array([[1, 0, x1], [0, 1, y1], [0, 0, 1]], float), size,
+                                flags=cv2.INTER_NEAREST)
+    to_frame = np.linalg.inv(to_above)
     rings = []
     for index, name in enumerate(("orange", "violet", "green", "green", "purple")):
         if index == 3:      # the Scorching Star greens lie inside the normal ones
             continue
-        mask = np.zeros(crop.shape[:2], np.uint8)
+        mask = np.zeros(above.shape[:2], np.uint8)
         for colours in TARGET_COLOURS.values():
-            mask |= cv2.inRange(crop, *colour_bounds(colours[index]))
-        # specks of a matching colour in flames and tokens are thinner than a ring
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, run), np.uint8))
+            mask |= cv2.inRange(above, *colour_bounds(colours[index]))
         if not cv2.countNonZero(mask):
             continue
-        joined = cv2.dilate(mask, np.ones((join, join), np.uint8))
-        count, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
-        for label in range(1, count):
-            x, y, w, h = stats[label][:4]
-            ys, xs = np.nonzero((labels[y:y + h, x:x + w] == label) & (mask[y:y + h, x:x + w] > 0))
-            if ys.max() - ys.min() > view * 0.12:
-                # the bee's beam runs down to the target, so the target is its lower end
-                keep = ys >= ys.max() - view * 0.05
-                ys, xs = ys[keep], xs[keep]
-            x1, x2, y1, y2 = xs.min(), xs.max(), ys.min(), ys.max()
-            if x2 - x1 > view * 0.2 or math.hypot(x2 - x1, y2 - y1) < view * (0.01 if name == "violet" else 0.021):
-                continue
-            rings.append((TARGET_CLASSES[name], tuple(float(v) for v in (left + x + x1, top + y + y1, left + x + x2 + 1, top + y + y2 + 1))))
+        filled = cv2.matchTemplate(mask, _RING.astype(np.uint8), cv2.TM_CCORR) / (255.0 * _RING.sum())
+        peaks = (filled >= 0.2) & (filled >= cv2.dilate(filled, np.ones((5, 5))))
+        spots = [(int(x), int(y)) for y, x in zip(*np.nonzero(peaks))]
+        kept = []
+        while spots:
+            found = []
+            for x, y in spots:
+                part = mask[y:y + 2 * _reach + 1, x:x + 2 * _reach + 1].astype(np.float32) / 255
+                slices = int(((_RING_PARTS @ part.ravel() >= 0.25) & (_PAST_PARTS @ part.ravel() < 0.25)).sum())
+                # a mark's circle has a target's green but is filled in
+                if slices >= RING_SLICES_NEEDED and part[_RING_HOLE].mean() < 0.6:
+                    found.append((slices, float(filled[y, x]), x, y))
+            if not found:
+                break
+            _, _, x, y = max(found)
+            kept.append((x + _reach, y + _reach))
+            # without this ring, the spots that only borrowed its outline no longer look like one
+            mask[y:y + 2 * _reach + 1, x:x + 2 * _reach + 1][_from_middle <= RING_OUTER + 0.1] = 0
+            spots = [(x, y) for _, _, x, y in found if distance((x + _reach, y + _reach), kept[-1]) >= RING_SCALE]
+        for x, y in kept:
+            outline = [(x + RING_SCALE * RING_OUTER * math.cos(angle), y + RING_SCALE * RING_OUTER * math.sin(angle))
+                       for angle in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
+            points = cv2.perspectiveTransform(np.array([[(x, y)] + outline], np.float32), to_frame)[0]
+            (cx, cy), (half_w, half_h) = points[0], np.ptp(points[1:], axis=0) / 2
+            rings.append((TARGET_CLASSES[name], tuple(float(v) for v in (cx - half_w, cy - half_h, cx + half_w, cy + half_h))))
     return rings
 
 
