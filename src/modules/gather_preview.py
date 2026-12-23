@@ -315,7 +315,7 @@ def buildPreview(field, fieldSetting, setdat, patternsDir):
     if pattern in AI_PATTERNS:
         result["note"] = "AI patterns choose where to go while gathering, so there is no fixed path to show."
         return result
-    if not pattern_supports_field(pattern, field):
+    if not setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, field):
         result["note"] = f"{pattern} doesn't run in this field, so the gather uses {FALLBACK_PATTERN}."
         pattern = FALLBACK_PATTERN
     name = os.path.basename(pattern)

@@ -76,6 +76,17 @@ def test_a_pattern_that_never_ends_is_stopped(tmp_path):
     assert "loop forever" in result["note"]
 
 
+def test_disabled_patterns_follow_the_config_toggle():
+    fallback = preview(shape="e_lol")
+    off = preview(shape="bambe")
+    assert "uses e_lol" in off["note"]
+    assert off["path"] == fallback["path"]
+    on = preview(shape="bambe", setdat={**SETTINGS, "show_disabled_patterns": True})
+    assert on["note"] == ""
+    assert on["path"] and on["path"] != fallback["path"]
+    assert preview(field="spider", shape="bambe")["note"] == ""
+
+
 def test_every_shipped_pattern_previews_or_says_why():
     for name in sorted(os.listdir(getPatternsDir())):
         if name.endswith(".py"):
