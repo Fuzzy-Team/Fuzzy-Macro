@@ -876,7 +876,7 @@ async function switchToProfile(profileName) {
       showProfileStatus("profile-status-banner", message, "success");
 
       // Fully refresh GUI like a page reload
-      await refreshAllSettings();
+      await refreshAllSettings(profileName);
 
       await loadProfileList();
     } else {
@@ -887,8 +887,9 @@ async function switchToProfile(profileName) {
   }
 }
 
-async function refreshAllSettings() {
+async function refreshAllSettings(profile) {
   try {
+    if (typeof invalidateAITokenPopups === "function") await invalidateAITokenPopups(profile);
     // First, so alarm writes stay off from the start of the switch until the new profile's alarms load.
     if (typeof restoreAlarms === "function") {
       await restoreAlarms();
