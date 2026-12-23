@@ -851,7 +851,7 @@ def runApp(macroTarget):
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
-            #macro proc; the Night Hop tool asks for a one-off night-hop run, which the macro process reads from the environment
+            #macro proc; the Tools tab asks for a one-off night-hop run, which the macro process reads from the environment
             if nightHopRun:
                 os.environ["FUZZY_NIGHT_HOP"] = "1"
             else:

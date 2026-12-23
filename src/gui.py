@@ -698,7 +698,7 @@ def start():
     run.value = 1
     return {"ok": True}
     
-# The Night Hop tool sets this; the main loop takes it when the macro starts.
+# The Server Hop tool's night search sets this; the main loop takes it when the macro starts.
 _night_hop_requested = False
 _night_hop_active = False
 
@@ -714,11 +714,7 @@ def takeNightHopRequest():
     _night_hop_active, _night_hop_requested = _night_hop_requested, False
     return _night_hop_active
 
-@eel.expose
-def getNightHopStatus():
-    return {"running": (_night_hop_requested or _night_hop_active) and getRunState() != 3}
-
-# The Server Hop tool works the same way: its options wait here until the macro starts.
+# Hopping to the emptiest or fullest server works the same way: its options wait here until the macro starts.
 _server_browser = serverList.ServerBrowser(serverList.ServerList(MAIN_GAME_PLACE_ID))
 _server_hop_request = None
 _server_hop_run = None
@@ -734,7 +730,10 @@ def getServerHopState(order):
     # run.value, not the displayed state, which lags a Start by a tick
     busy = run.value != 3
     current = _server_hop_request or _server_hop_run
-    hopping = bool(current) and busy
+    nightSearch = (_night_hop_requested or _night_hop_active) and busy
+    if nightSearch:
+        current = None
+    hopping = nightSearch or (bool(current) and busy)
     progress = serverList.HopHistory().run
     # a run that was stopped by hand leaves its last step behind, so only a finished one keeps its message
     shown = current and progress.get("id") == current["run"] and (hopping or progress.get("done"))
@@ -742,7 +741,7 @@ def getServerHopState(order):
         hopping=hopping,
         paused=hopping and run.value == 6,
         macroRunning=busy and not hopping,
-        progress=progress.get("message", "") if shown else "",
+        progress="Hopping servers until one is night" if nightSearch else progress.get("message", "") if shown else "",
     )
     return state
 

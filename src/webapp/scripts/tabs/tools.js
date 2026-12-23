@@ -1388,35 +1388,6 @@ function switchHotbarBuffToolSlot(slot) {
   panel.classList.add("active");
 }
 
-function renderNightHopStatus(status) {
-  const running = !!status?.running;
-  document.getElementById("night-hop-start").style.display = running ? "none" : "";
-  document.getElementById("night-hop-stop").style.display = running ? "" : "none";
-  const message = document.getElementById("night-hop-message");
-  if (running) message.textContent = "Hopping servers until one is night";
-  else if (message.textContent.startsWith("Hopping")) message.textContent = "Stopped";
-}
-
-async function refreshNightHopStatus() {
-  if (!window.eel || typeof eel.getNightHopStatus !== "function") return;
-  try {
-    renderNightHopStatus(await eel.getNightHopStatus()());
-  } catch (error) {
-    console.error("Failed to read Night Hop status:", error);
-  }
-}
-
-async function startNightHopTool() {
-  const result = await eel.startNightHopTool()();
-  if (!result.ok) document.getElementById("night-hop-message").textContent = result.message;
-  await refreshNightHopStatus();
-}
-
-async function stopNightHopTool() {
-  await eel.stop()();
-  await refreshNightHopStatus();
-}
-
 let serverListRequested = false;
 let serverListKey = "";
 
@@ -1455,7 +1426,7 @@ function renderServerList(servers) {
 function renderServerHopState(state) {
   const busy = state.hopping || state.macroRunning;
   document.getElementById("server-hop-warning").style.display = state.macroRunning ? "" : "none";
-  for (const id of ["server-hop-emptiest", "server-hop-fullest"]) {
+  for (const id of ["server-hop-emptiest", "server-hop-fullest", "server-hop-night"]) {
     const button = document.getElementById(id);
     button.style.display = state.hopping ? "none" : "";
     button.disabled = busy;
@@ -1515,7 +1486,14 @@ async function saveServerHopOption(element) {
 }
 
 async function startServerHopTool(order) {
-  const result = await eel.startServerHopTool(order)();
+  await showHopStart(await eel.startServerHopTool(order)());
+}
+
+async function startNightHopTool() {
+  await showHopStart(await eel.startNightHopTool()());
+}
+
+async function showHopStart(result) {
   await refreshServerHopStatus();
   if (!result.ok) document.getElementById("server-hop-message").textContent = result.message;
 }
@@ -1535,7 +1513,6 @@ const TOOL_STATUS_POLLERS = [
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-alarms-tab", refreshAlarmStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
-  ["tools-night-hop-tab", refreshNightHopStatus],
   ["tools-server-hop-tab", refreshServerHopStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
   ["tools-mutation-rolling-tab", refreshMutationRollingStatus],
