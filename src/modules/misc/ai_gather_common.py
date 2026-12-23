@@ -1286,6 +1286,8 @@ def find_sprinkler(
 
         if field_bounds is not None and field_center is not None:
             half_forward, half_right = field_bounds
+            seen_x = runtime.get("current_x", 0.0) + tx
+            seen_y = runtime.get("current_y", 0.0) + ty
             if (
                 abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
                 or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
@@ -1973,6 +1975,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_idle_return_time": time.time(),
             "idle_square_index": 0,
             "last_sprinkler_detection": {},
+            "outside_sprinkler": None,
             "last_rejected_tokens": [],
             "_walk_history": None,
             "_lost_sprinkler": None,

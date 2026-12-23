@@ -446,3 +446,54 @@ def test_tile_distances_do_not_depend_on_the_window_width(width):
         assert place(width, dx, y) == pytest.approx(place(1364, dx, y), abs=0.1)
     left, right = place(width, -200, 450)[0], place(width, 200, 450)[0]
     assert left == pytest.approx(-right, abs=0.3)
+
+
+def _sprinkler_runtime(monkeypatch, spot, clock):
+    """A Rose gather whose frames show one sprinkler, spot tiles from the player."""
+    width, height = 1364, 732
+    (x, y), = _to_frame([(spot[0], -spot[1])])
+    x, y = x * agc.SPRINKLER_INPUT_WIDTH / width, y * agc.SPRINKLER_INPUT_HEIGHT / height
+    supreme = next(class_id for class_id, name in agc.LABELS_SPRINKLER.items() if name == "Supreme")
+    runtime = {
+        "capture": {"width": width, "height": height}, "homography": agc.compute_homography(width, height),
+        "sprinkler_session": object(), "field_dimensions": (2500, 1500), "field_center": (0.0, 0.0),
+        "current_x": 0.0, "current_y": 0.0, "shown": [((x - 5, y - 5, x + 5, y + 5), supreme, 0.9)],
+    }
+    monkeypatch.setattr(agc, "_infer_sprinkler_coalesced", lambda runtime, frame: None)
+    monkeypatch.setattr(agc, "decode_detections", lambda runtime, *_: runtime["shown"])
+    monkeypatch.setattr(agc.time, "monotonic", lambda: clock[0])
+    return runtime
+
+
+def _look(runtime):
+    return agc.find_sprinkler(runtime, frame=np.zeros((1, 1, 3), np.uint8), confidence_threshold=0.6,
+                              max_distance=10.0, target_label="Supreme")
+
+
+def test_a_lost_position_is_corrected_from_the_sprinkler(monkeypatch):
+    # the player stands 10 tiles right of the sprinkler, but the walks back were counted without moving it
+    clock = [100.0]
+    runtime = _sprinkler_runtime(monkeypatch, (-10.0, 0.0), clock)
+    assert _look(runtime) is None
+    clock[0] += 2
+    assert _look(runtime) is None
+    clock[0] += 4
+    result = _look(runtime)
+    assert agc.apply_sprinkler_anchor_result(runtime, result, max_passive_distance=10.0)
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((-result[0], -result[1]))
+    assert runtime["current_x"] > 9.25
+    assert _look(runtime) and runtime["outside_sprinkler"] is None
+
+
+def test_a_sprinkler_outside_the_field_is_ignored_while_the_own_one_is_seen(monkeypatch):
+    clock = [100.0]
+    runtime = _sprinkler_runtime(monkeypatch, (-10.0, 0.0), clock)
+    outside = runtime["shown"]
+    inside = _sprinkler_runtime(monkeypatch, (3.0, 0.0), clock)["shown"]
+    for _ in range(10):
+        runtime["shown"] = outside
+        assert _look(runtime) is None
+        clock[0] += 2
+        runtime["shown"] = inside
+        assert _look(runtime)
+        clock[0] += 2
