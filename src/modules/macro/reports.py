@@ -6,10 +6,11 @@ from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
-from modules.controls.sleep import pause_aware_time as time
+from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
+from modules.reports import statistics
 from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
@@ -318,4 +319,9 @@ class ReportMixin:
     def hourlyReportBackground(self):
         while True:
             self.hourlyReportBackgroundOnce()
+            # Stop ends this process within a second, so write what is waiting now
+            if is_stopped():
+                statistics.flush()
+            else:
+                statistics.flushDue()
             time.sleep(1)

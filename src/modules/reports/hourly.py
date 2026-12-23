@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 from modules.misc import settingsManager
+from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
 from modules.misc.settingsManager import loadFields
@@ -542,6 +543,7 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
+        statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
             self._dirty = True

@@ -9,6 +9,7 @@ from modules.controls.keyboard import keyboard
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterFullGrowSeconds
 from modules.misc.planter_clock import planterTime
+from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -468,6 +469,15 @@ class PlanterMixin:
 
         # normalize planter name for inventory lookup
         name = planter.lower().replace(" ", "").replace("-", "")
+        harvestCounted = False
+        harvestTried = False
+
+        def countHarvest():
+            # once per collect, even when the planter check goes back for another look
+            nonlocal harvestCounted
+            if not harvestCounted:
+                harvestCounted = True
+                statistics.record("planter_harvests", 1)
 
         for attempt in range(attempts):
             if is_stopped():
@@ -487,6 +497,9 @@ class PlanterMixin:
                     if is_stopped():
                         updateHourlyTime()
                         return False
+                    # an earlier look pressed harvest and couldn't confirm it
+                    if harvestTried:
+                        countHarvest()
                     self.logger.webhook("", f"{planter.title()} not found in field, but found in inventory. Marking as collected.", "orange", "screen")
                     return finishCollected()
                 self.logger.webhook("", f"Unable to find Planter: {planter.title()}", "red", "screen")
@@ -505,10 +518,15 @@ class PlanterMixin:
                 return False
             self.keyboard.press("e")
             self.clickYes()
+            harvestTried = True
             if is_stopped():
                 updateHourlyTime()
                 return False
-            if not self.confirmPlanterHarvest(planter):
+            # paper planters have no known harvest message, so only the inventory can prove theirs
+            harvested = self.confirmPlanterHarvest(planter)
+            if harvested and name != "paper":
+                countHarvest()
+            if not harvested:
                 if is_stopped():
                     updateHourlyTime()
                     return False
@@ -527,6 +545,7 @@ class PlanterMixin:
                         updateHourlyTime()
                         return False
                     continue
+                countHarvest()
                 self.logger.webhook("", f"Found {planter.title()} in inventory after harvest", "bright green", "screen")
             self.logger.webhook("", f"Looting: {planter.title()} planter", "bright green", "screen", ping_category="ping_conversion_events")
             if collect_loot_enabled:
@@ -557,6 +576,7 @@ class PlanterMixin:
                 return False
             if self.planterCoords is not None:
                 # found the planter in inventory — success
+                countHarvest()
                 self.logger.webhook("", f"Found {planter.title()} in inventory after collect", "bright green", "screen", ping_category="ping_conversion_events")
                 return finishCollected()
 
