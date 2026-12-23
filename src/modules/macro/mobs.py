@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
+from modules.reports import statistics
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
@@ -357,6 +358,7 @@ class MobMixin:
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,
             "fuzzy_ai_preferred_tokens": "", "fuzzy_ai_ignored_tokens": self.LOOT_IGNORED_TOKENS,
+            "fuzzy_ai_hive_color": "all",
         }
         runner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
@@ -512,6 +514,8 @@ class MobMixin:
             updateHourlyTime()
             self.clear_task_status()
             return
+        if self.mobRunStatus == "looting":  # the Defeated message was seen
+            statistics.record("bug_fights_won", 1)
         try:
             time.sleep(1.5)
         except InterruptRequested:

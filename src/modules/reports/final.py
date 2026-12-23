@@ -6,6 +6,9 @@ from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.buffs import BuffDetector
 from modules.reports.theme import resolveReportTheme
 
+# These never expire, so a "0" from the screen is a missed icon. For any other buff it can also mean the buff ended.
+PERMANENT_BUFFS = ("tabby_love", "polar_power")
+
 
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
@@ -282,7 +285,8 @@ class FinalReport:
         # Always try to capture fresh buff values from the current screen.
         # The discord /hourlyreport command reads buffs but never saves them to disk,
         # so saved snapshot values may be stale or empty. Fall back to saved values
-        # only if the screen read fails (e.g. historical/offline report generation).
+        # only if the screen read fails (e.g. historical/offline report generation)
+        # or misses the icon of a permanent buff.
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
         try:
@@ -297,9 +301,13 @@ class FinalReport:
                     print(f"Could not create BuffDetector for screen read: {de}")
             if detector:
                 try:
-                    liveBuffQuantity = detector.getBuffsWithImage(sideBuffDetectorMap)
-                    self.hourlyReport.latestBuffQuantity = list(liveBuffQuantity)
-                    self.hourlyReport.latestBuffKeys = list(sideBuffDetectorMap.keys())
+                    liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
+                    savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
+                    for key in PERMANENT_BUFFS:
+                        if liveBuffs.get(key) == "0":
+                            liveBuffs[key] = savedBuffs.get(key, "0")
+                    self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
+                    self.hourlyReport.latestBuffKeys = list(liveBuffs)
                 except Exception as se:
                     print(f"Could not read buffs from screen: {se}")
         except Exception as e:

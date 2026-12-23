@@ -393,8 +393,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_enable': False,
  'moon_sprouts_count': 5,
  'fireflies': False,
- 'sprouts_preferred_tokens': 'Token Link,Coconut,Pineapple,Blueberry,Strawberry,Sunflower Seed,Jelly '
-                             'Bean,Snowflake,Beesmas Cheer Token,Festive Blessing Token,Treat,Honey Token',
+ 'ai_token_hive_color': 'all',
+ 'sprouts_preferred_tokens': 'Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
+                             'Bean,Snowflake,Coconut,Honey Token,Token Link',
  'sprouts_ignored_tokens': 'Activated Target,Baby Love,Beamstorm,Black Bear Morph,Bloom,Blue Bomb Sync,Blue '
                            'Boost,Bomb,Brown Bear Morph,ComboCoconut,Duped Baby Love,Duped Beamstorm,Duped Beesmas '
                            'Cheer Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
@@ -416,8 +417,8 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
                            'Token,Melody,Mind Hack,Mother Bear Morph,Panda Bear Morph,Pollen Haze,Pollen Mark '
                            'Station,Pollen Mark Token,Precise Mark Station,Precise Mark Target,Pulse,Puppy Love,Rage '
                            'Token,Rain Cloud,Red Bomb Sync,Red Boost,Science Bear Morph,Scratch,Smiley,Snowglobe '
-                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,Token '
-                           'Link,Tornado,Triangulate Token,Unactivated Target,White Boost',
+                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,'
+                           'Polar Bear Morph,Tornado,Triangulate Token,Unactivated Target,White Boost',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -1016,6 +1017,9 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'auto_gifted_basic_bee_start_keybind': '',
  'mutation_rolling_start_keybind': '',
  'macro_mode': 'normal',
+ 'server_hop_keep_hopping': False,
+ 'server_hop_limit': 10,
+ 'server_hop_stop_at_night': False,
  'vic_hop_per_night': 0,
  'vic_hop_minutes_per_server': 10,
  'vic_hop_loss_backoff_secs': 60,

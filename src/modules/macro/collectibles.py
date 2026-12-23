@@ -591,7 +591,7 @@ class CollectiblesMixin:
                 # The storm drops Honey Tokens, which the default token lists ignore. Allow them for this
                 # gather only, on top of the user's Clover token lists.
                 honeyTokens = ["Honey Token", "Duped Honey Token"]
-                ranking = settingsManager.loadFuzzyAITokenRanking("clover")
+                ranking = settingsManager.loadFuzzyAITokenRanking("clover", self.setdat.get("ai_token_hive_color"))
                 ignored = [t for t in ranking["ignored_tokens"].split(",") if t.strip() not in honeyTokens]
                 self.gather("clover", {
                     "shape": "fuzzy_ai_gather",
@@ -606,6 +606,7 @@ class CollectiblesMixin:
                     "mins": 1,
                     "fuzzy_ai_preferred_tokens": ",".join(honeyTokens + [ranking["preferred_tokens"]]),
                     "fuzzy_ai_ignored_tokens": ",".join(ignored),
+                    "fuzzy_ai_allow_tokens": honeyTokens,
                 })
                 return
             # Tolerate a missing path file and continue to per-objective handling.
