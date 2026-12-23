@@ -706,7 +706,29 @@ function renderProfileListRows() {
   });
 }
 
+// Tab and Shift+Tab stay inside an open profile dialog
+function trapProfileModalFocus(modal) {
+  if (!modal || modal.dataset.focusTrap === "true") return;
+  modal.dataset.focusTrap = "true";
+  // clicking the backdrop mustn't drop focus to the page behind
+  modal.addEventListener("mousedown", (e) => {
+    if (e.target === modal) e.preventDefault();
+  });
+  modal.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    e.preventDefault();
+    const items = Array.from(modal.querySelectorAll("input, button"));
+    const index = items.indexOf(document.activeElement);
+    const next = e.shiftKey ? (index < 0 ? items.length : index) - 1 : index + 1;
+    items[(next + items.length) % items.length]?.focus();
+  });
+}
+
 function setupProfileControls() {
+  ["duplicate-profile-modal", "import-profile-modal", "delete-profile-modal"].forEach((id) =>
+    trapProfileModalFocus(document.getElementById(id))
+  );
+
   const newInput = document.getElementById("new-profile-name");
   const newHint = document.getElementById("new-profile-name-hint");
   if (newInput && newInput.dataset.bound !== "true") {
@@ -740,7 +762,7 @@ function setupProfileControls() {
       updateProfileNameHint(dupInput, dupHint);
     });
     dupInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation(); // keep focus here, so Escape still closes the dialog
         confirmDuplicateProfile();
@@ -758,7 +780,7 @@ function setupProfileControls() {
       updateProfileNameHint(importInput, importHint);
     });
     importInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation();
         confirmImportProfile();
