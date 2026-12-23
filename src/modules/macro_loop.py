@@ -5,8 +5,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
-import modules.misc.planter_clock as planterClock
-from modules.misc.planter_clock import planterTime
+from modules.misc.planter_clock import planterTime, start as startPlanterClock
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
 from modules.gather_session import gather_entries
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
@@ -233,7 +232,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     take_interrupt(skipTask)
-    planterClock.start(run)
+    startPlanterClock(run)
 
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
