@@ -286,11 +286,23 @@ def test_a_set_with_a_target_left_is_not_precision():
 
 
 def test_field_bounds():
-    # Rose: 11.25 tiles up and 6.75 right of the middle, started at the top
-    assert red_ai.field_bounds([2500, 1500], [0, -11.25], 2) == (-8.75, -24.5, 8.75, 2.0)
+    assert red_ai.field_bounds([31, 20], [0, -11.25], 2) == pytest.approx((-11.77, -28.39, 11.77, 5.89), abs=0.01)
     assert red_ai.field_bounds([0, 0], [0, 0], 2) is None
     assert red_ai.field_bounds(None, [0, 0], 2) is None
-    assert red_ai.field_bounds([2500, 1500], None, 2) is None
+    assert red_ai.field_bounds([31, 20], None, 2) is None
+
+
+def test_targets_on_the_edge_of_the_field_are_followed():
+    from modules.macro.game_data import fieldFlowers, startLocationDimensions
+    # where a tester's recording in Rose showed them, started a third of the way to the upper left
+    b = RedBrain(RED_ORDER, leash=5, field=red_ai.field_bounds(fieldFlowers["rose"], [2.03, -3.38], 2))
+    b.observe([(FAR, 11.9, 11.3)], 0)
+    assert b.choose((7, 7), 0)[:2] == ("target", "far")
+    # no start position is past the last flowers
+    for field, (length, width) in fieldFlowers.items():
+        up, right = (value * 18 / 4000 for value in startLocationDimensions[field])
+        left, bottom, edge_right, edge_top = red_ai.field_bounds((length, width), (0, 0), 0)
+        assert 1 < edge_top - up < 9 and 1 < edge_right - right < 9, field
 
 
 def test_steering_never_touches_an_avoidable_target():

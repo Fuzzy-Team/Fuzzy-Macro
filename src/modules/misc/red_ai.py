@@ -46,6 +46,7 @@ MARK_REACH = {
     "Festive Mark Station": 2.5,
 }
 
+TILES_PER_FLOWER = 3.908 / 4
 TARGET_RADIUS = 0.75
 REACHED = 0.3
 CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
@@ -267,12 +268,11 @@ def steer(start, end, obstacles):
     return best
 
 
-def field_bounds(dimensions, center, margin):
+def field_bounds(flowers, center, margin):
     """The (left, bottom, right, top) of the field in tiles, or None when its size or middle is unknown.
-    dimensions: walking time in ms at 18 studs a second from the middle to the furthest (upper, right) start
-    position. center: the field's middle, as tiles from where the gather started."""
+    flowers: how many the field is (long, wide). center: the field's middle, as tiles from where the gather started."""
     try:
-        half_h, half_w = (float(value) * 18 / 4000 for value in dimensions)
+        half_h, half_w = (float(value) * TILES_PER_FLOWER / 2 for value in flowers)
         x, y = (float(value) for value in center)
     except (TypeError, ValueError):
         return None

@@ -25,8 +25,8 @@ CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buf
 TARGET_CYCLE_SECONDS = 4.0
 SCAN_INTERVAL = 0.05
 LEASH_HARD_MARGIN = 2.5
-# Tiles past the field's start positions that targets are followed. The flowers go on for a tile more, which
-# leaves room for position error.
+# Tiles past the last flowers that targets are still followed. The far ones often lie right on the edge, so this
+# is room for position error.
 FIELD_EDGE_MARGIN = 2.0
 MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
@@ -57,7 +57,7 @@ _DEBUG_LOG_TIMES = {}
 size, width = agc.parse_size_and_width(size, sizeword, width)
 LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
 FIELD = red_ai.field_bounds(
-    FIELD_DIMENSIONS, globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
+    globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
 ) if globals().get("pattern_field_axis_aligned") else None
 
 

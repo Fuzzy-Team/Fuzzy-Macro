@@ -19,6 +19,7 @@ from modules.macro.game_data import (
     MAIN_GAME_PLACE_ID,
     regularMobTypesInFields,
     startLocationDimensions,
+    fieldFlowers,
 )
 
 
@@ -246,6 +247,7 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_field_flowers": fieldFlowers.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
                 [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
