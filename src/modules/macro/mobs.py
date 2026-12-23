@@ -357,6 +357,7 @@ class MobMixin:
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,
             "fuzzy_ai_preferred_tokens": "", "fuzzy_ai_ignored_tokens": self.LOOT_IGNORED_TOKENS,
+            "fuzzy_ai_hive_color": "all",
         }
         runner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
