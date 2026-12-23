@@ -81,3 +81,19 @@ def test_only_proven_planter_harvests_are_counted(monkeypatch, planter, kwargs, 
     Collector(**kwargs).collectPlanter(planter, "clover", returnToHive=False)
     totals = statistics.payload()["session"]["totals"]
     assert totals.get("planter_harvests", 0) == harvests
+
+
+def test_a_harvest_found_on_the_second_look_is_counted(monkeypatch):
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    monkeypatch.setattr(planters.time, "sleep", lambda seconds: None)
+    collector = Collector(message=False, check=True)
+    looks = []
+
+    def goToPlanter(*args):
+        looks.append(None)
+        collector.inventory = len(looks) > 1  # the planter only shows up in the inventory later
+        return len(looks) == 1
+
+    collector.goToPlanter = goToPlanter
+    collector.collectPlanter("red clay", "clover", returnToHive=False)
+    assert statistics.payload()["session"]["totals"]["planter_harvests"] == 1

@@ -714,7 +714,7 @@ function refresh() {
   $("#zreset").hidden = !zoom;
   $("#export").hidden = comparing || !r;
   if (comparing) { renderCompare(); draw(); return; }
-  if (stats) { $("#tip").hidden = true; renderStats(); return; }
+  if (stats) { renderStats(); return; }
   if (!r) return;
   renderStatic(); buildBuffs(); refreshSubs();
   draw();
@@ -750,7 +750,7 @@ async function load() {
 // stacking order of the columns, bottom first; the names match the Statistics tab in the app
 const ST_TIMES = [["gathering_time", "Gathering"], ["converting_time", "Converting"], ["misc_time", "Collecting and planters"], ["bug_run_time", "Bug runs and bosses"]];
 const ST_COUNTS = [["bosses", "Boss kills"], ["vicious_bees", "Vicious Bee kills"], ["bug_fights_won", "Bug fights won"], ["quests_completed", "Quests done"], ["planter_harvests", "Planters harvested"], ["disconnects", "Disconnects"]];
-let STATS = null, range = "week", statsShown = "";
+let STATS = null, range = "week", statsShown = "", statsDrawn = "";
 async function loadStats() {
   try {
     const res = await fetch("report/statistics", { cache: "no-store" });
@@ -795,7 +795,10 @@ function stMessage(view) {
 }
 function renderStats() {
   document.querySelectorAll("[data-range]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.range === range)));
-  if (!STATS) return;
+  // the report refreshes often; unchanged numbers keep their focus and tooltip
+  if (!STATS || statsDrawn === range + statsShown) return;
+  statsDrawn = range + statsShown;
+  $("#tip").hidden = true;
   const view = stView(), message = stMessage(view), totals = view.totals, active = stActive(totals);
   $("#st-empty").textContent = message;
   $("#st-empty").hidden = !message;
@@ -807,6 +810,7 @@ function renderStats() {
   const max = Math.max(0, ...view.columns.map((c) => stActive(c.totals)));
   $("#st-chart-panel").hidden = !max;
   if (max) {
+    const focused = Array.from($("#st-chart").children).indexOf(document.activeElement);
     $("#st-scale").textContent = "Tallest column " + fmtDur(max);
     $("#st-chart").replaceChildren(...view.columns.map((c) => {
       const column = document.createElement("button"), stack = document.createElement("span");
@@ -834,15 +838,17 @@ function renderStats() {
       column.addEventListener("pointerleave", hide); column.addEventListener("blur", hide);
       return column;
     }));
+    if (focused >= 0 && $("#st-chart").children[focused]) $("#st-chart").children[focused].focus();
     $("#st-first").textContent = view.columns[0].label;
     $("#st-last").textContent = view.columns.length > 1 ? view.columns[view.columns.length - 1].label : "";
   }
   $("#st-days-panel").hidden = !view.days.length;
+  const dayName = (day) => stDate(day).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
   const names = ["Day"].concat(ST_TIMES.concat(ST_COUNTS).map((x) => x[1]));
   $("#st-table").innerHTML = "<thead><tr>" + names.map((n) => '<th scope="col">' + n + "</th>").join("") + "</tr></thead><tbody>" +
     view.days.map((day) => {
       const t = stSum([STATS.days[day]]);
-      return '<tr><th scope="row">' + esc(stLabel(day)) + "</th>" + ST_TIMES.map(([k]) => "<td>" + fmtDur(t[k]) + "</td>").join("") + ST_COUNTS.map(([k]) => "<td>" + t[k] + "</td>").join("") + "</tr>";
+      return '<tr><th scope="row">' + esc(dayName(day)) + "</th>" + ST_TIMES.map(([k]) => "<td>" + fmtDur(t[k]) + "</td>").join("") + ST_COUNTS.map(([k]) => "<td>" + t[k] + "</td>").join("") + "</tr>";
     }).join("") + "</tbody>";
 }
 document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { range = b.dataset.range; $("#tip").hidden = true; renderStats(); }));
@@ -1187,7 +1193,7 @@ function exportReport(format) {
 
 function setKind(k) {
   if (k === kind) return;
-  kind = k; zoom = null; hover = null;
+  kind = k; zoom = null; hover = null; $("#tip").hidden = true;
   if (k === "compare") loadHistory();
   if (k === "statistics") loadStats();
   history.replaceState(null, "", "#" + k);

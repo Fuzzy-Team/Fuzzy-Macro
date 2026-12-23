@@ -168,3 +168,18 @@ def test_several_processes_add_to_the_same_file(statisticsFile):
                                 env={**os.environ, "PYTHONPATH": os.getcwd()}) for _ in range(3)]
     assert [worker.wait(timeout=60) for worker in workers] == [0, 0, 0]
     assert sum(day.get("bosses", 0) for day in saved(statisticsFile)["days"].values()) == 60
+
+
+def test_a_long_pause_does_not_drop_the_active_time(statisticsFile, clock, monkeypatch):
+    end = statistics.time.monotonic()
+    monkeypatch.setattr(statistics, "pauses_since", lambda start: [(end - 30000, end - 60)])
+    statistics.record("converting_time", 30030)
+    statistics.flush()
+    assert sum(day["converting_time"] for day in saved(statisticsFile)["days"].values()) == 90
+
+
+def test_time_recorded_while_stopping_is_saved_at_once(statisticsFile, clock, monkeypatch):
+    monkeypatch.setattr(statistics, "_lastFlush", statistics.time.monotonic())
+    monkeypatch.setattr(statistics, "is_stopped", lambda: True)
+    statistics.record("gathering_time", 5)
+    assert saved(statisticsFile)["session"]["totals"] == {"gathering_time": 5}

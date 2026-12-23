@@ -13,7 +13,7 @@ import time
 from collections import deque
 from datetime import date, datetime, timedelta
 
-from modules.controls.sleep import pauses_since
+from modules.controls.sleep import is_stopped, pauses_since
 from modules.misc import settingsManager
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 
@@ -22,7 +22,7 @@ VERSION = 1
 # days kept one by one; older ones are added into a single total so the file stays small
 MAX_DAYS = 400
 FLUSH_SECONDS = 10
-# one duration longer than this comes from a clock change, not from the macro
+# one duration with more unpaused time than this comes from a clock change, not from the macro
 MAX_EVENT_SECONDS = 6 * 3600
 
 DURATIONS = ("gathering_time", "converting_time", "bug_run_time", "misc_time")
@@ -46,13 +46,14 @@ def record(stat, amount):
     try:
         with _lock:
             amount = float(amount)
-            if not 0 < amount <= (MAX_EVENT_SECONDS if stat in DURATIONS else 10000):
+            if not 0 < amount < float("inf") or (stat in COUNTS and amount > 10000):
                 return
             if stat in DURATIONS:
                 _addDuration(stat, amount)
             else:
                 _add(date.today().isoformat(), stat, amount)
-            if stat in COUNTS or time.monotonic() - _lastFlush >= FLUSH_SECONDS:
+            # Stop ends the macro process within a second, so nothing can wait then
+            if stat in COUNTS or is_stopped() or time.monotonic() - _lastFlush >= FLUSH_SECONDS:
                 flush()
     except Exception as error:
         print(f"Could not record statistics: {error}")
@@ -67,8 +68,12 @@ def _addDuration(stat, seconds):
     split what is left at midnight."""
     end = time.monotonic()
     start = end - seconds
+    pauses = pauses_since(start)
+    paused = sum(max(0, min(end, b) - max(start, a)) for a, b in pauses)
+    if seconds - paused > MAX_EVENT_SECONDS:
+        return
     spans = [(start, end)]
-    for cutStart, cutEnd in list(_counted) + pauses_since(start):
+    for cutStart, cutEnd in list(_counted) + pauses:
         spans = [piece for a, b in spans
                  for piece in ((a, min(b, cutStart)), (max(a, cutEnd), b))
                  if piece[1] > piece[0]]

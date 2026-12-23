@@ -251,7 +251,8 @@ async function loadStatistics() {
     const text = JSON.stringify(data)
     statsData = data
     // unchanged numbers are left alone, so a tooltip or a focused column survives the refresh
-    if (text === statsShown) return
+    // nothing is marked as shown until the page's HTML is there to draw on
+    if (text === statsShown || !document.getElementById("stats-empty")) return
     statsShown = text
     renderStatistics()
 }

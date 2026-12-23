@@ -469,6 +469,7 @@ class PlanterMixin:
         # normalize planter name for inventory lookup
         name = planter.lower().replace(" ", "").replace("-", "")
         harvestCounted = False
+        harvestTried = False
 
         def countHarvest():
             # once per collect, even when the planter check goes back for another look
@@ -495,6 +496,9 @@ class PlanterMixin:
                     if is_stopped():
                         updateHourlyTime()
                         return False
+                    # an earlier look pressed harvest and couldn't confirm it
+                    if harvestTried:
+                        countHarvest()
                     self.logger.webhook("", f"{planter.title()} not found in field, but found in inventory. Marking as collected.", "orange", "screen")
                     return finishCollected()
                 self.logger.webhook("", f"Unable to find Planter: {planter.title()}", "red", "screen")
@@ -513,6 +517,7 @@ class PlanterMixin:
                 return False
             self.keyboard.press("e")
             self.clickYes()
+            harvestTried = True
             if is_stopped():
                 updateHourlyTime()
                 return False
