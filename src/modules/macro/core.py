@@ -668,24 +668,14 @@ class macro(
             topScreen = mssScreenshot(0, 0, max(1, int(self.robloxWindow.mw)), 2)
             return topScreen.convert("L").getextrema() == (0, 0)
 
-        def _robloxBelowNotch():
-            # "Scale to fit below built-in camera" puts the window under the notch; the black strip
-            # above it is then the notch band, not a sign that scaling is off.
-            try:
-                from AppKit import NSScreen
-                inset = float(NSScreen.mainScreen().safeAreaInsets().top)
-                return inset > 0 and float(self.robloxWindow.my) >= inset - 1
-            except Exception:
-                return False
-
-        if _robloxIsSetToScale() or not (_displayHasUnshieldedNotch() and _topStripIsBlack()) or _robloxBelowNotch():
+        if _robloxIsSetToScale() or not (_displayHasUnshieldedNotch() and _topStripIsBlack()):
             return False
 
         time.sleep(0.5)
         if is_stopped():
             return False
         self.setRobloxWindowInfo(setYOffset=False)
-        return _displayHasUnshieldedNotch() and _topStripIsBlack() and not _robloxBelowNotch()
+        return _displayHasUnshieldedNotch() and _topStripIsBlack()
 
     def startDetect(self):
         self.moveMouseToDefault()
