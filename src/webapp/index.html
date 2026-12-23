@@ -5,6 +5,7 @@
   <meta charset="utf-8" />
   <title>Fuzzy Macro</title>
   <link rel="stylesheet" href="styles/style.css" />
+  <link rel="stylesheet" href="styles/statistics.css" />
   <script>
     // Config > App Settings > Appearance > Top Navigation opens the page with ?nav=top
     const topNav = new URLSearchParams(location.search).get("nav") === "top";
@@ -90,6 +91,7 @@
       <div id="boost-placeholder" class="content"></div>
       <div id="quests-placeholder" class="content"></div>
       <div id="tools-placeholder" class="content"></div>
+      <div id="statistics-placeholder" class="content"></div>
     </main>
   </div>
 
@@ -105,6 +107,7 @@
   <script src="./scripts/tabs/boost.js"></script>
   <script src="./scripts/tabs/quests.js"></script>
   <script src="./scripts/tabs/tools.js"></script>
+  <script src="./scripts/tabs/statistics.js"></script>
   <script src="./scripts/search.js"></script>
   <script>
     // Fetch version from version.txt and optionally append commit hash

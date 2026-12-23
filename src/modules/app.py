@@ -817,6 +817,8 @@ def runApp(macroTarget):
                 continue
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
+            from modules.reports import statistics
+            statistics.startSession()
             if setdat.get("enable_stream", False):
                 startStreamIfNeeded(setdat)
 

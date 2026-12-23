@@ -1,5 +1,6 @@
 #custom sleep function with pause support
 import contextlib
+from collections import deque
 from contextvars import ContextVar
 import faulthandler
 import os
@@ -201,6 +202,7 @@ def pause_hang_watchdog():
 # and end of a pause are seen whichever loop is waiting, and overlapping waiters count once.
 _pausedTotal = 0.0
 _pausedSince = None
+_pauses = deque(maxlen=64)  # finished pauses as (start, end) on time.monotonic()
 _pauseLock = threading.Lock()
 
 def check_run_state():
@@ -221,6 +223,7 @@ def check_run_state():
                 _pausedSince = now
             elif not paused and _pausedSince is not None:
                 _pausedTotal += now - _pausedSince
+                _pauses.append((_pausedSince, now))
                 _pausedSince = None
     return state == 0, paused
 
@@ -235,6 +238,15 @@ def paused_seconds():
     is_paused()
     with _pauseLock:
         return _pausedTotal + (time.monotonic() - _pausedSince if _pausedSince is not None else 0)
+
+def pauses_since(start):
+    """Pauses that reach past start (a time.monotonic() value), including one still going."""
+    is_paused()
+    with _pauseLock:
+        spans = [span for span in _pauses if span[1] > start]
+        if _pausedSince is not None:
+            spans.append((_pausedSince, time.monotonic()))
+        return spans
 
 def is_stopped():
     """Check if macro stop was requested (state 0)"""

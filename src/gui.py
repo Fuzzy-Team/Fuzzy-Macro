@@ -676,6 +676,12 @@ def openInteractiveReport(kind="hourly"):
 
 
 @eel.expose
+def getStatistics():
+    from modules.reports import statistics
+    return statistics.payload()
+
+
+@eel.expose
 def getStickerNames():
     return stickerNames
 
