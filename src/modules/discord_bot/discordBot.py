@@ -998,7 +998,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
-            print(f"Discord logger send error: {e}")
+            what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
+            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
