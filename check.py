@@ -10,6 +10,7 @@ PYTHON = sys.executable
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
     "tests/test_diagnostics.py",
+    "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
     "tests/test_patternSync.py",
     "tests/test_quest_planning.py",

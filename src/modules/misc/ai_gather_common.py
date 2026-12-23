@@ -2042,6 +2042,11 @@ def capture_origin(capture):
     return capture["bbox"][0], capture["bbox"][1]
 
 
+def overlay_label(name):
+    """The name shown over the game. "Pollen Mark Token" reads "Pollen Mark"."""
+    return name[:-len(" Token")] if name.endswith(" Token") else name
+
+
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
     """Show the current detections, target and sprinkler over the game when the overlay setting is on."""
     if not enabled:
@@ -2050,12 +2055,16 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
         from modules.screen import overlay
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
-        boxes = detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height)
+        boxes = [
+            (*box[:4], overlay_label(labels.get(class_id, f"class {class_id}")), box[5])
+            for box, (_, class_id, _) in zip(detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height), detections)
+        ]
         seen = runtime.get("last_sprinkler_detection") or {}
         # A failed sprinkler scan leaves the old detection in place, so skip it once it is as old as the overlay's hold time.
         sprinkler = sprinkler_detection_box(seen, width, height) if time.time() - seen.get("time", 0.0) <= overlay.HOLD else None
         if sprinkler:
-            boxes.append(sprinkler)
+            name = str(seen.get("label") or "Sprinkler")
+            boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
         overlay.publish(capture_origin(capture), (width, height), boxes)
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
