@@ -1,6 +1,8 @@
 """Task rules in the real task queue, against a stubbed macro."""
 from contextlib import nullcontext
 
+import pytest
+
 import modules.macro_loop as macro_loop
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -25,7 +27,7 @@ def _settings(order, rules=None, **extra):
     }
 
 
-def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None):
+def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, saved=None):
     """Run the loop for a number of passes and return (tasks run, idle sleeps, webhooks)."""
     count = [0]
 
@@ -36,6 +38,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None):
 
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
         monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
     import modules.macro as real_macro_module
     fake = real_macro_module.macro
     timings = {}
@@ -59,7 +62,8 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None):
         monkeypatch.setattr(fake, attribute, value, raising=False)
     monkeypatch.setattr(real_macro_module, "collectData", {"honey_dispenser": None, "wealth_clock": None})
     monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
-    monkeypatch.setattr(macro_loop.settingsManager, "saveUserJson", lambda name, data: None)
+    monkeypatch.setattr(macro_loop.settingsManager, "saveUserJson", lambda name, data: (saved if saved is not None else {}).update(data))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda seconds, *_: sleeps.append(seconds))
     monkeypatch.setattr(macro_loop.time, "sleep", sleeps.append)
     monkeypatch.setattr(macro_loop.time, "localtime", lambda _now: __import__("time").gmtime(12 * 3600), raising=False)
     monkeypatch.setattr(macro_loop.time, "monotonic", lambda: 0.0, raising=False)
@@ -174,3 +178,20 @@ def test_a_collect_that_works_keeps_its_retries(monkeypatch, tmp_path):
     rules = {"collect_wealth_clock": {"max_retries": 0}}
     calls, _, _ = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=3)
     assert calls == [CLOCK] * 3
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+@pytest.mark.parametrize("gathered", [False, True])
+def test_a_run_stopped_before_it_gathered_is_not_saved(monkeypatch, tmp_path, mode, gathered):
+    stopped, saved = [], {}
+
+    def gather(self, field, skip_task, clock, calls):
+        stopped.append(True)
+        if gathered:
+            self.workDone = 1
+
+    settings = _settings(["gather_rose"], {"gather_rose": {"per_hour": 1}}, macro_mode=mode)
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, saved=saved,
+                       hooks={"gather": gather, "is_stopped": lambda: bool(stopped)})
+    assert calls == [ROSE]
+    assert ("gather_rose" in saved) is gathered

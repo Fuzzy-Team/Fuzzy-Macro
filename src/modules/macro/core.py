@@ -421,6 +421,7 @@ class macro(
         if cooldown:
             now -= cooldown - remaining
         result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
+        self.workDone = getattr(self, "workDone", 0) + 1 #the task rules count a stopped run that got this far
         local = getattr(self, "_timingSnapshotLocal", None)
         if local is not None and getattr(local, "data", None) is not None:
             local.data[name] = now

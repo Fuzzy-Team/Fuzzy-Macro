@@ -284,7 +284,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     except (OSError, ValueError):
         ruleHistory = {}
     ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
-    startedTasks = 0  # task functions runTask has started
+    countedRuns = 0  # task runs the rules count; one Stop cuts off before it did anything is left out
     finishedCalls = set()  # (function name, args) of the task functions that ran to the end
 
     def rulesFor(taskId):
@@ -322,9 +322,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         for taskId in taskIds:
             if ruleBlocked(taskId):
                 continue
-            startedBefore = startedTasks
+            countedBefore = countedRuns
             yield taskId
-            if startedTasks != startedBefore:
+            if countedRuns != countedBefore:
                 recordRuleRun(taskId)
 
     def questGivers():
@@ -459,7 +459,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
-        nonlocal taskCompleted, startedTasks
+        nonlocal taskCompleted, countedRuns
         funcStarted = False
         funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
@@ -534,8 +534,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 processPlanterCommandQueue()
                 return None
             if action == INTERRUPT_STICKER_SPROUT:
+                countedBefore = countedRuns
                 runTask(macro.collectStickerSprout, resetAfter=False)
-                recordRuleRun("collect_sticker_sprout")
+                if countedRuns != countedBefore:
+                    recordRuleRun("collect_sticker_sprout")
                 return None
             if action == INTERRUPT_AFB_REROLL:
                 macro.AFBLIMIT = False
@@ -591,10 +593,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
             if func:
-                startedTasks += 1
                 if func == macro.gather:
                     ruleTracker.gather_started(getattr(macro, "conversions", 0))
-                returnVal = func(*args)
+                workBefore = getattr(macro, "workDone", 0)
+                try:
+                    returnVal = func(*args)
+                finally:
+                    # Skip and Reset raise out of func and still count.
+                    if not is_stopped() or getattr(macro, "workDone", 0) != workBefore:
+                        countedRuns += 1
                 funcFinished = True
                 finishedCalls.add((getattr(func, "__name__", ""), args[:1]))
                 taskCompleted = True
@@ -1565,9 +1572,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 executedTasks.discard(taskId)
                 # A regular mob runs one field per call.
                 for _ in range(10):
-                    startedBefore = startedTasks
+                    countedBefore = countedRuns
                     ran = runRuledTask(taskId)
-                    if not (ran and taskId[5:] in regularMobData and startedTasks != startedBefore):
+                    if not (ran and taskId[5:] in regularMobData and countedRuns != countedBefore):
                         break
                 executedTasks.add(taskId)
             runBeforeGather = queueBeforeGather
@@ -1585,9 +1592,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if retries:
                 lastTiming = macro.getTiming(collectName)
                 finishedCalls.clear()
-            startedBefore = startedTasks
+            countedBefore = countedRuns
             result = dispatchTask(taskId)
-            if startedTasks == startedBefore:
+            if countedRuns == countedBefore:
                 return result
             # The fields of a regular mob are one run.
             if taskId not in countedThisPass:
