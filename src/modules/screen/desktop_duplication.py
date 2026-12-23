@@ -1,0 +1,401 @@
+"""Screen capture from DXGI Desktop Duplication on Windows, called through ctypes.
+
+An mss screenshot copies the screen through GDI. Desktop Duplication hands over the desktop image
+the graphics card already has, so only the requested region is copied to memory.
+
+screen_stream uses this module on Windows. It covers the primary display. grab() returns None
+whenever it can't serve a region, and the caller takes an mss screenshot instead.
+
+A display is only used after its frame matched an mss screenshot and was faster to take. HDR,
+colour management and some virtual machines change one or the other.
+"""
+import ctypes
+import statistics
+import threading
+import time
+import uuid
+
+import numpy as np
+
+RETRY_SECONDS = (1, 2, 5, 15, 60)
+STABLE_SECONDS = 60  # a display that worked this long starts the retry times over
+FIRST_FRAME_SECONDS = 0.5
+# Pixels that two mss screenshots agree on have to match the frame taken between them.
+MATCH_ATTEMPTS = 5
+MIN_STILL_SHARE = 0.1
+MIN_MATCH_SHARE = 0.98
+SPEED_SAMPLES = 5
+
+DXGI_ERROR_NOT_FOUND = 0x887A0002
+DXGI_ERROR_UNSUPPORTED = 0x887A0004
+DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
+DXGI_FORMAT_B8G8R8A8_UNORM = 87
+D3D11_SDK_VERSION = 7
+D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20
+D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING = 0, 3
+D3D11_CPU_ACCESS_READ = 0x20000
+D3D11_MAP_READ = 1
+
+# ctypes.wintypes has the wrong sizes off Windows, where the tests run.
+INT, UINT, LONG, HRESULT = ctypes.c_int32, ctypes.c_uint32, ctypes.c_int32, ctypes.c_int32
+PTR = ctypes.c_void_p
+
+
+class DuplicationError(Exception):
+    def __init__(self, action, code=0):
+        self.code = code & 0xFFFFFFFF
+        super().__init__(f"{action} failed (0x{self.code:08X})" if code else action)
+
+
+class NotUsable(Exception):
+    """This display works but mss is the better choice for it, so don't try again."""
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [("left", LONG), ("top", LONG), ("right", LONG), ("bottom", LONG)]
+
+
+class OUTPUT_DESC(ctypes.Structure):
+    _fields_ = [("DeviceName", ctypes.c_uint16 * 32), ("DesktopCoordinates", RECT),
+                ("AttachedToDesktop", INT), ("Rotation", UINT), ("Monitor", PTR)]
+
+
+class FRAME_INFO(ctypes.Structure):
+    _fields_ = [("LastPresentTime", ctypes.c_int64), ("LastMouseUpdateTime", ctypes.c_int64),
+                ("AccumulatedFrames", UINT), ("RectsCoalesced", INT), ("ProtectedContentMaskedOut", INT),
+                ("PointerX", LONG), ("PointerY", LONG), ("PointerVisible", INT),
+                ("TotalMetadataBufferSize", UINT), ("PointerShapeBufferSize", UINT)]
+
+
+class TEXTURE2D_DESC(ctypes.Structure):
+    _fields_ = [(name, UINT) for name in (
+        "Width", "Height", "MipLevels", "ArraySize", "Format", "SampleCount", "SampleQuality",
+        "Usage", "BindFlags", "CPUAccessFlags", "MiscFlags")]
+
+
+class MAPPED_SUBRESOURCE(ctypes.Structure):
+    _fields_ = [("pData", PTR), ("RowPitch", UINT), ("DepthPitch", UINT)]
+
+
+class BOX(ctypes.Structure):
+    _fields_ = [(name, UINT) for name in ("left", "top", "front", "right", "bottom", "back")]
+
+
+def _guid(text):
+    return (ctypes.c_ubyte * 16)(*uuid.UUID(text).bytes_le)
+
+
+IID_IDXGIFactory1 = _guid("770aae78-f26f-4dba-a829-253c83d1b387")
+IID_IDXGIOutput1 = _guid("00cddea8-939b-4b83-a340-a685226666cc")
+IID_ID3D11Texture2D = _guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
+
+# (position in the COM object's function table, result type, argument types), from the Windows SDK's
+# dxgi.h, dxgi1_2.h and d3d11.h. A wrong position or type crashes the process.
+QUERY_INTERFACE = (0, HRESULT, PTR, PTR)
+RELEASE = (2, UINT)
+FACTORY_ENUM_ADAPTERS1 = (12, HRESULT, UINT, PTR)
+ADAPTER_ENUM_OUTPUTS = (7, HRESULT, UINT, PTR)
+OUTPUT_GET_DESC = (7, HRESULT, PTR)
+OUTPUT_DUPLICATE = (22, HRESULT, PTR, PTR)
+DUPLICATION_ACQUIRE = (8, HRESULT, UINT, PTR, PTR)
+DUPLICATION_RELEASE_FRAME = (14, HRESULT)
+DEVICE_CREATE_TEXTURE2D = (5, HRESULT, PTR, PTR, PTR)
+CONTEXT_MAP = (14, HRESULT, PTR, UINT, UINT, UINT, PTR)
+CONTEXT_UNMAP = (15, None, PTR, UINT)
+CONTEXT_COPY_REGION = (46, None, PTR, UINT, UINT, UINT, UINT, PTR, UINT, PTR)
+CONTEXT_COPY_RESOURCE = (47, None, PTR, PTR)
+TEXTURE_GET_DESC = (10, None, PTR)
+
+
+class _Com:
+    """An owned COM pointer. release() is safe to call twice."""
+
+    def __init__(self, pointer):
+        self.pointer = pointer
+
+    def call(self, method, *arguments):
+        index, result, *types = method
+        table = ctypes.cast(self.pointer, ctypes.POINTER(ctypes.POINTER(PTR)))[0]
+        # The macro needs 64-bit Python, where Windows has one calling convention, so CFUNCTYPE fits.
+        return ctypes.CFUNCTYPE(result, PTR, *types)(table[index])(self.pointer, *arguments)
+
+    def check(self, action, method, *arguments):
+        code = self.call(method, *arguments)
+        if code < 0:
+            raise DuplicationError(action, code)
+
+    def create(self, action, method, *arguments):
+        """Call a method whose last argument receives a new COM object."""
+        created = PTR()
+        self.check(action, method, *arguments, ctypes.byref(created))
+        return _Com(created)
+
+    def query(self, action, interface):
+        return self.create(action, QUERY_INTERFACE, interface)
+
+    def release(self):
+        pointer, self.pointer = self.pointer, None
+        if pointer:
+            _Com(pointer).call(RELEASE)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+
+def _create_factory():
+    create = ctypes.WinDLL("dxgi").CreateDXGIFactory1
+    create.restype, create.argtypes = HRESULT, [PTR, PTR]
+    factory = PTR()
+    code = create(IID_IDXGIFactory1, ctypes.byref(factory))
+    if code < 0:
+        raise DuplicationError("CreateDXGIFactory1", code)
+    return _Com(factory)
+
+
+def _create_device(adapter):
+    """(ID3D11Device, ID3D11DeviceContext) on the graphics card that drives the display."""
+    create = ctypes.WinDLL("d3d11").D3D11CreateDevice
+    create.restype = HRESULT
+    create.argtypes = [PTR, UINT, PTR, UINT, PTR, UINT, UINT, PTR, PTR, PTR]
+    device, context = PTR(), PTR()
+    # driver type 0 (unknown) is required when the adapter is given
+    code = create(adapter.pointer, 0, None, D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, 0,
+                  D3D11_SDK_VERSION, ctypes.byref(device), None, ctypes.byref(context))
+    if code < 0:
+        raise DuplicationError("D3D11CreateDevice", code)
+    return _Com(device), _Com(context)
+
+
+def _children(parent, action, method):
+    """Yield what an EnumXxx method lists. Each one is released when the caller moves on."""
+    index = 0
+    while True:
+        try:
+            child = parent.create(action, method, index)
+        except DuplicationError as error:
+            if error.code == DXGI_ERROR_NOT_FOUND:
+                return
+            raise
+        with child:
+            yield child
+        index += 1
+
+
+class _Capture:
+    """The primary display's newest frame."""
+
+    def __init__(self):
+        self._owned = []
+        self._hasFrame = False
+        try:
+            self._open()
+        except BaseException:
+            self.close()
+            raise
+
+    def _own(self, com):
+        self._owned.append(com)
+        return com
+
+    def _open(self):
+        with _create_factory() as factory:
+            for adapter in _children(factory, "EnumAdapters1", FACTORY_ENUM_ADAPTERS1):
+                for output in _children(adapter, "EnumOutputs", ADAPTER_ENUM_OUTPUTS):
+                    desc = OUTPUT_DESC()
+                    output.check("IDXGIOutput.GetDesc", OUTPUT_GET_DESC, ctypes.byref(desc))
+                    area = desc.DesktopCoordinates
+                    # Windows puts the primary display's top left corner at 0, 0
+                    if desc.AttachedToDesktop and area.left == 0 and area.top == 0:
+                        if desc.Rotation > 1:
+                            raise NotUsable("the display is rotated")
+                        self.width, self.height = area.right, area.bottom
+                        return self._duplicate(adapter, output)
+        raise DuplicationError("No primary display was found")
+
+    def _duplicate(self, adapter, output):
+        device, context = _create_device(adapter)
+        self._own(device)
+        self._context = self._own(context)
+        with output.query("IDXGIOutput1", IID_IDXGIOutput1) as output1:
+            self._duplication = self._own(output1.create("DuplicateOutput", OUTPUT_DUPLICATE, device.pointer))
+        # The duplicated frame has to be given back at once, so keep a copy on the graphics card.
+        self._latest = self._texture(device, D3D11_USAGE_DEFAULT, 0)
+        self._staging = self._texture(device, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ)
+        deadline = time.monotonic() + FIRST_FRAME_SECONDS
+        while not self._hasFrame:
+            if time.monotonic() >= deadline:
+                raise DuplicationError("No frame arrived")
+            self._refresh(50)
+
+    def _texture(self, device, usage, cpuAccess):
+        desc = TEXTURE2D_DESC(self.width, self.height, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, 1, 0, usage, 0, cpuAccess, 0)
+        return self._own(device.create("CreateTexture2D", DEVICE_CREATE_TEXTURE2D, ctypes.byref(desc), None))
+
+    def _refresh(self, timeoutMs=0):
+        """Copy the desktop image if it changed since the last call."""
+        info, resource = FRAME_INFO(), PTR()
+        code = self._duplication.call(DUPLICATION_ACQUIRE, timeoutMs, ctypes.byref(info), ctypes.byref(resource))
+        if code & 0xFFFFFFFF == DXGI_ERROR_WAIT_TIMEOUT:
+            return
+        if code < 0:
+            raise DuplicationError("AcquireNextFrame", code)
+        try:
+            with _Com(resource) as frame:
+                if info.LastPresentTime:  # 0 when only the mouse moved
+                    with frame.query("ID3D11Texture2D", IID_ID3D11Texture2D) as texture:
+                        desc = TEXTURE2D_DESC()
+                        texture.call(TEXTURE_GET_DESC, ctypes.byref(desc))
+                        if (desc.Width, desc.Height, desc.Format) != (self.width, self.height, DXGI_FORMAT_B8G8R8A8_UNORM):
+                            raise DuplicationError("The display mode changed")
+                        self._context.call(CONTEXT_COPY_RESOURCE, self._latest.pointer, texture.pointer)
+                    self._hasFrame = True
+        finally:
+            # Windows only collects further screen changes while no frame is held.
+            released = self._duplication.call(DUPLICATION_RELEASE_FRAME)
+        if released < 0:
+            raise DuplicationError("ReleaseFrame", released)
+
+    def covers(self, x, y, w, h):
+        return x >= 0 and y >= 0 and w > 0 and h > 0 and x + w <= self.width and y + h <= self.height
+
+    def crop(self, x, y, w, h):
+        self._refresh()
+        box = BOX(x, y, 0, x + w, y + h, 1)
+        self._context.call(CONTEXT_COPY_REGION, self._staging.pointer, 0, 0, 0, 0,
+                           self._latest.pointer, 0, ctypes.byref(box))
+        mapped = MAPPED_SUBRESOURCE()
+        self._context.check("Map", CONTEXT_MAP, self._staging.pointer, 0, D3D11_MAP_READ, 0, ctypes.byref(mapped))
+        try:
+            pixels = (ctypes.c_ubyte * (mapped.RowPitch * h)).from_address(mapped.pData)
+            region = np.frombuffer(pixels, dtype=np.uint8).reshape(h, mapped.RowPitch // 4, 4)[:, :w].copy()
+        finally:
+            self._context.call(CONTEXT_UNMAP, self._staging.pointer, 0)
+        region[:, :, 3] = 255  # the desktop's alpha is undefined
+        return region
+
+    def close(self):
+        while self._owned:
+            self._owned.pop().release()
+
+
+def _mss_grab(x, y, w, h):
+    from modules.screen.mss_session import get_mss
+    return np.asarray(get_mss().grab({"left": x, "top": y, "width": w, "height": h}))
+
+
+def _matches_mss(capture):
+    """Whether a frame shows the same colours as mss, or None if too much of the screen is moving."""
+    area = (0, 0, capture.width, capture.height)
+    for _ in range(MATCH_ATTEMPTS):
+        before = _mss_grab(*area)
+        frame = capture.crop(*area)
+        after = _mss_grab(*area)
+        if before.shape != frame.shape or after.shape != frame.shape:
+            return False
+        still = (before[:, :, :3] == after[:, :, :3]).all(axis=2)
+        if still.mean() >= MIN_STILL_SHARE:
+            return (before[:, :, :3] == frame[:, :, :3]).all(axis=2)[still].mean() >= MIN_MATCH_SHARE
+    return None
+
+
+def _median_ms(grab):
+    times = []
+    for _ in range(SPEED_SAMPLES):
+        started = time.perf_counter()
+        grab()
+        times.append((time.perf_counter() - started) * 1000)
+    return statistics.median(times)
+
+
+def _open_checked():
+    capture = _Capture()
+    try:
+        matches = _matches_mss(capture)
+        if matches is None:
+            raise DuplicationError("The screen was moving too much to compare with mss")
+        if not matches:
+            raise NotUsable("its colours differ from mss (HDR or colour management)")
+        area = (0, 0, capture.width, capture.height)
+        fast, slow = _median_ms(lambda: capture.crop(*area)), _median_ms(lambda: _mss_grab(*area))
+        speeds = f"{fast:.1f} ms a full screen, mss {slow:.1f} ms"
+        if fast >= slow:
+            raise NotUsable(f"it is not faster ({speeds})")
+        print(f"[screen stream] Using Desktop Duplication: {speeds}")
+        return capture
+    except BaseException:
+        capture.close()
+        raise
+
+
+# A Direct3D context is not thread safe, and the macro captures from several threads.
+_lock = threading.Lock()
+_enabled = False
+_capture = None
+_failures = 0
+_retryAt = 0.0
+_openedAt = 0.0
+
+
+def start():
+    """Let grab() serve captures. Returns False when mss is being used, for now or for good."""
+    global _enabled, _retryAt
+    with _lock:
+        _enabled = True
+        _retryAt = 0.0
+        return _ready()
+
+
+def grab(x, y, w, h):
+    """BGRA array of a primary-display region with the pixels an mss grab gives, or None."""
+    if not _enabled:
+        return None
+    with _lock:
+        if not _ready() or not _capture.covers(x, y, w, h):
+            return None
+        try:
+            return _capture.crop(x, y, w, h)
+        except (DuplicationError, OSError) as error:
+            # Normal after a display mode change, a UAC prompt or a locked screen.
+            _failed(error)
+            return None
+
+
+def _ready():
+    """Open the display if it isn't, unless the last failure is too recent."""
+    global _capture, _enabled, _openedAt
+    if _capture is not None:
+        return True
+    if not _enabled or time.monotonic() < _retryAt:
+        return False
+    try:
+        _capture = _open_checked()
+        _openedAt = time.monotonic()
+        return True
+    except NotUsable as reason:
+        print(f"[screen stream] Not using Desktop Duplication, {reason}")
+        _enabled = False
+    except Exception as error:
+        if getattr(error, "code", 0) == DXGI_ERROR_UNSUPPORTED:
+            # A laptop's display can belong to the other graphics card than the one this process runs on.
+            print(f"[screen stream] Not using Desktop Duplication: {error}")
+            _enabled = False
+        else:
+            _failed(error)
+    return False
+
+
+def _failed(error):
+    global _capture, _failures, _retryAt
+    if _capture is not None and time.monotonic() - _openedAt >= STABLE_SECONDS:
+        _failures = 0
+    if _failures == 0:
+        print(f"[screen stream] Desktop Duplication stopped, using mss until it is back: {error}")
+    delay = RETRY_SECONDS[min(_failures, len(RETRY_SECONDS) - 1)]
+    _failures += 1
+    _retryAt = time.monotonic() + delay
+    if _capture is not None:
+        capture, _capture = _capture, None
+        capture.close()

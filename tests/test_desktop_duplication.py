@@ -1,0 +1,198 @@
+import ctypes
+import sys
+
+import numpy as np
+import pytest
+
+from modules.screen import desktop_duplication as dd
+
+ACCESS_LOST = 0x887A0026
+PITCH_PADDING = 32  # drivers pad rows, so the copied region must not assume width * 4
+
+
+def signed(code):
+    return code - (1 << 32) if code & 0x80000000 else code
+
+
+class FakeObject:
+    """A COM object in memory: a pointer to a table of C function pointers."""
+
+    def __init__(self, methods):
+        self.references = 1
+        methods = {dd.RELEASE: self.release, **methods}
+        self.table = (ctypes.c_void_p * 48)()
+        self.callbacks = []
+        for (index, result, *types), function in methods.items():
+            callback = ctypes.CFUNCTYPE(result, ctypes.c_void_p, *types)(lambda this, *args, f=function: f(*args))
+            self.callbacks.append(callback)
+            self.table[index] = ctypes.cast(callback, ctypes.c_void_p).value
+        self.memory = ctypes.c_void_p(ctypes.addressof(self.table))
+        self.pointer = ctypes.addressof(self.memory)
+
+    def release(self):
+        self.references -= 1
+        return self.references
+
+    def give(self, target):
+        self.references += 1
+        ctypes.cast(target, ctypes.POINTER(ctypes.c_void_p))[0] = self.pointer
+        return 0
+
+
+def write(target, value):
+    ctypes.cast(target, ctypes.POINTER(type(value)))[0] = value
+    return 0
+
+
+class FakeDesktop:
+    def __init__(self, width=64, height=48):
+        self.screen = np.random.default_rng(1).integers(0, 255, (height, width, 4), dtype=np.uint8)
+        self.width, self.height = width, height
+        self.changed, self.mouseOnly, self.error, self.rotation, self.held = True, False, 0, 1, False
+        self.textures = {}
+        self.frame = self.texture()
+        self.duplication = FakeObject({dd.DUPLICATION_ACQUIRE: self.acquire,
+                                       dd.DUPLICATION_RELEASE_FRAME: self.release_frame})
+        self.output = FakeObject({
+            dd.QUERY_INTERFACE: lambda iid, out: self.output.give(out),
+            dd.OUTPUT_GET_DESC: lambda out: write(out, dd.OUTPUT_DESC(
+                DesktopCoordinates=dd.RECT(0, 0, width, height), AttachedToDesktop=1, Rotation=self.rotation)),
+            dd.OUTPUT_DUPLICATE: lambda device, out: self.duplication.give(out)})
+        self.adapter = FakeObject({dd.ADAPTER_ENUM_OUTPUTS: self.only(self.output)})
+        self.factory = FakeObject({dd.FACTORY_ENUM_ADAPTERS1: self.only(self.adapter)})
+        self.device = FakeObject({dd.DEVICE_CREATE_TEXTURE2D: lambda desc, data, out: self.texture().give(out)})
+        self.context = FakeObject({
+            dd.CONTEXT_COPY_RESOURCE: lambda to, source: self.pixels(to).__setitem__(slice(None), self.pixels(source)),
+            dd.CONTEXT_COPY_REGION: self.copy_region, dd.CONTEXT_MAP: self.map,
+            dd.CONTEXT_UNMAP: lambda resource, index: None})
+
+    @staticmethod
+    def only(child):
+        return lambda index, out: child.give(out) if index == 0 else signed(dd.DXGI_ERROR_NOT_FOUND)
+
+    def texture(self):
+        texture = FakeObject({
+            dd.QUERY_INTERFACE: lambda iid, out: texture.give(out),
+            dd.TEXTURE_GET_DESC: lambda out: write(out, dd.TEXTURE2D_DESC(
+                Width=self.width, Height=self.height, Format=dd.DXGI_FORMAT_B8G8R8A8_UNORM)) and None})
+        self.textures[texture.pointer] = texture, np.zeros((self.height, self.width + PITCH_PADDING // 4, 4), np.uint8)
+        return texture
+
+    def pixels(self, pointer):
+        return self.textures[pointer][1]
+
+    def acquire(self, timeout, info, out):
+        assert not self.held, "a frame was kept"
+        if self.error:
+            return signed(self.error)
+        if not self.changed and not self.mouseOnly:
+            return signed(dd.DXGI_ERROR_WAIT_TIMEOUT)
+        write(info, dd.FRAME_INFO(LastPresentTime=1 if self.changed else 0))
+        if self.changed:
+            self.pixels(self.frame.pointer)[:, :self.width] = self.screen
+        else:
+            self.pixels(self.frame.pointer)[:] = 0
+        self.changed, self.held = False, True
+        return self.frame.give(out)
+
+    def release_frame(self):
+        self.held = False
+        return 0
+
+    def copy_region(self, to, toIndex, x, y, z, source, sourceIndex, box):
+        box = ctypes.cast(box, ctypes.POINTER(dd.BOX))[0]
+        self.pixels(to)[:box.bottom - box.top, :box.right - box.left] = \
+            self.pixels(source)[box.top:box.bottom, box.left:box.right]
+
+    def map(self, resource, index, kind, flags, out):
+        pixels = self.pixels(resource)
+        return write(out, dd.MAPPED_SUBRESOURCE(pixels.ctypes.data, pixels.shape[1] * 4, 0))
+
+    def show(self, seed):
+        self.screen = np.random.default_rng(seed).integers(0, 255, self.screen.shape, dtype=np.uint8)
+        self.changed = True
+
+    def references(self):
+        """What the capture still holds, beyond the fakes' own references."""
+        objects = [self.duplication, self.output, self.adapter, self.factory, self.device, self.context, self.frame]
+        return sum(item.references - 1 for item in objects)
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    fake = FakeDesktop()
+
+    def give(item):
+        item.references += 1
+        return dd._Com(ctypes.c_void_p(item.pointer))
+
+    monkeypatch.setattr(dd, "_create_factory", lambda: give(fake.factory))
+    monkeypatch.setattr(dd, "_create_device", lambda adapter: (give(fake.device), give(fake.context)))
+    monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: fake.screen[y:y + h, x:x + w].copy())
+    speeds = iter([1.0, 15.0] * 10)
+    monkeypatch.setattr(dd, "_median_ms", lambda grab: next(speeds))
+    for name, value in {"_enabled": False, "_capture": None, "_failures": 0, "_retryAt": 0.0}.items():
+        monkeypatch.setattr(dd, name, value)
+    return fake
+
+
+def assertShows(desktop, region, x, y, w, h):
+    assert region.shape == (h, w, 4)
+    assert (region[:, :, :3] == desktop.screen[y:y + h, x:x + w, :3]).all()
+    assert (region[:, :, 3] == 255).all()
+
+
+def test_regions_follow_the_screen(desktop):
+    assert dd.grab(0, 0, 4, 4) is None  # nothing before start()
+    assert dd.start()
+    assertShows(desktop, dd.grab(5, 7, 20, 9), 5, 7, 20, 9)
+    desktop.show(2)
+    assertShows(desktop, dd.grab(0, 0, 64, 48), 0, 0, 64, 48)
+    assertShows(desktop, dd.grab(63, 47, 1, 1), 63, 47, 1, 1)  # unchanged screen, kept frame
+    desktop.mouseOnly = True
+    assertShows(desktop, dd.grab(5, 7, 20, 9), 5, 7, 20, 9)
+    assert dd.grab(60, 0, 5, 5) is None and dd.grab(-1, 0, 5, 5) is None
+
+
+def test_lost_access_uses_mss_then_recovers_and_frees_everything(desktop, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
+    assert dd.start()
+    held = desktop.references()
+    desktop.error = ACCESS_LOST
+    assert dd.grab(0, 0, 4, 4) is None
+    assert desktop.references() == 0
+    desktop.error = 0
+    desktop.changed = True
+    assert dd.grab(0, 0, 4, 4) is None  # still waiting to retry
+    now[0] += dd.RETRY_SECONDS[0]
+    assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+    assert desktop.references() == held
+
+
+@pytest.mark.parametrize("reason", ["colours", "speed", "rotated"])
+def test_display_that_mss_handles_better_is_left_to_mss(desktop, monkeypatch, reason):
+    if reason == "colours":
+        monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: desktop.screen[y:y + h, x:x + w] // 2)
+    elif reason == "speed":
+        speeds = iter([15.0, 1.0])
+        monkeypatch.setattr(dd, "_median_ms", lambda grab: next(speeds))
+    else:
+        desktop.rotation = 2
+    assert not dd.start()
+    assert not dd._enabled
+    assert dd.grab(0, 0, 4, 4) is None
+    assert desktop.references() == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Direct3D")
+def test_real_windows_display():
+    """Runs the real calls. A wrong function position crashes here; no usable display is a skip."""
+    try:
+        capture = dd._Capture()
+    except (dd.DuplicationError, dd.NotUsable) as error:
+        pytest.skip(str(error))
+    try:
+        assert capture.crop(0, 0, 32, 16).shape == (16, 32, 4)
+    finally:
+        capture.close()
