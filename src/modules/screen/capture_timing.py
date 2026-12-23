@@ -57,9 +57,12 @@ def writeJson(path, data):
 
 
 def readJson(path):
+    def load():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
     try:
-        with retryWhileOpen(lambda: open(path, encoding="utf-8")) as f:
-            data = json.load(f)
+        data = retryWhileOpen(load)
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
