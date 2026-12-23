@@ -452,10 +452,13 @@ function getSelectedGatherPattern() {
 
 let gatherPatterns = [];
 let hiddenGatherPatterns = [];
+let showDisabledGatherPatterns = false;
 
 async function loadGatherPatterns() {
   gatherPatterns = await eel.getPatterns()();
-  hiddenGatherPatterns = (await loadAllSettings()).hidden_patterns || [];
+  const settings = await loadAllSettings();
+  hiddenGatherPatterns = settings.hidden_patterns || [];
+  showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
   gatherPatternMetadata = {};
   gatherPatterns.forEach((pattern) => {
     gatherPatternMetadata[pattern.value || pattern.name || pattern] = pattern;
@@ -463,6 +466,7 @@ async function loadGatherPatterns() {
 }
 
 // Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
+// So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
@@ -472,10 +476,10 @@ function showGatherPatternOptions(currentShape) {
     pattern.supported_fields == null || pattern.supported_fields.includes(field);
   setDropdownData("shape", gatherPatterns
     .filter((pattern) => !isHidden(pattern) &&
-      (supportsField(pattern) || pattern.value.toLowerCase() === current))
+      (supportsField(pattern) || showDisabledGatherPatterns || pattern.value.toLowerCase() === current))
     .map((pattern) => supportsField(pattern) ? pattern : {
       ...pattern,
-      label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
+      label: `${pattern.label || pattern.name} (${showDisabledGatherPatterns ? "not made for this field" : "unavailable here; uses e_lol"})`,
     }));
 }
 
