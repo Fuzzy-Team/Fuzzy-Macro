@@ -93,7 +93,8 @@ def test_pauses_are_remembered(monkeypatch):
     monkeypatch.setattr(sleep, "_pausedSince", None)
     monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
     monkeypatch.setattr(sleep, "_pauses", type(sleep._pauses)(maxlen=4))
-    start = time.monotonic()
+    # in the past, because an instant pause can fit inside one tick of the Windows clock
+    start = time.monotonic() - 1
     assert len(sleep.pauses_since(start)) == 1
     State.value = 2
     assert len(sleep.pauses_since(start)) == 1
