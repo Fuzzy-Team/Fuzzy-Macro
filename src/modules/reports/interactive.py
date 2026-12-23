@@ -47,7 +47,7 @@ def _themeColors(setdat):
     keys = {
         "bg": "canvas", "panel": "panel", "outline": "panel_outline", "graph": "graph_bg",
         "grid": "graph_grid", "text": "text_primary", "dim": "text_secondary", "accent": "accent",
-        "honey": "honey", "gather": "gather", "convert": "convert", "other": "other",
+        "honey": "honey", "gather": "gather", "convert": "convert", "bug": "bug_run", "other": "other",
     }
     return {out: _hex(palette[key]) for out, key in keys.items() if key in palette}
 

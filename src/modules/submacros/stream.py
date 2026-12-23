@@ -649,6 +649,9 @@ class cloudflaredStream:
                     except Exception as error:
                         print(f"Interactive report data failed: {error}")
                         self._send(500, "application/json", b'{"error": "report data unavailable"}')
+                elif path == "/report/statistics":
+                    from modules.reports.statistics import payload
+                    self._send(200, "application/json", json.dumps(payload()).encode())
                 elif path == "/report/history":
                     from modules.reports.interactive import listHistory
                     self._send(200, "application/json", json.dumps(listHistory()).encode())

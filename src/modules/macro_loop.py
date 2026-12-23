@@ -6,6 +6,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
 from modules.gather_session import gather_entries
+from modules.reports import statistics
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
@@ -221,6 +222,8 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
             webhookTimeFormat=settings.get("webhook_time_format", 24),
         )
         logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+    finally:
+        statistics.flush()
 
 
 def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
