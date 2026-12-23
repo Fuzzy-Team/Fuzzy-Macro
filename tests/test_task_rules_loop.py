@@ -1,0 +1,176 @@
+"""Task rules in the real task queue, against a stubbed macro."""
+from contextlib import nullcontext
+
+import modules.macro_loop as macro_loop
+from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
+
+
+def _settings(order, rules=None, **extra):
+    return {
+        "macro_mode": "normal",
+        "task_priority_order": order,
+        "task_rules": rules or {},
+        "fields": ["rose"],
+        "fields_enabled": [True],
+        "stinger_hunt": False,
+        "mondo_buff": False,
+        "Auto_Field_Boost": False,
+        "planters_mode": 0,
+        "boost_seperate": 0,
+        "honey_dispenser": True,
+        "wealth_clock": True,
+        "rhino_beetle": False,
+        "bees": 50,
+        **extra,
+    }
+
+
+def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None):
+    """Run the loop for a number of passes and return (tasks run, idle sleeps, webhooks)."""
+    count = [0]
+
+    def on_pass():
+        count[0] += 1
+        if count[0] > passes:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
+        monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    import modules.macro as real_macro_module
+    fake = real_macro_module.macro
+    timings = {}
+    sleeps = []
+
+    def collect(self, name):
+        calls.append(("collect", name))
+        outcome = (hooks or {}).get("collect_saves", lambda _name: True)(name)
+        if outcome:
+            timings[name] = len(calls)
+
+    monkeypatch.setattr(fake, "collect", collect)
+    for attribute, value in {
+        "getTiming": lambda self, name: timings.get(name, 0),
+        "questWantsCollect": lambda self, name: False,
+        "backOffFailedQuestCollect": lambda self, name: None,
+        "questItemIsShort": lambda self, objective: False,
+        "fireflyField": lambda self, field: None,
+        **(stubs or {}),
+    }.items():
+        monkeypatch.setattr(fake, attribute, value, raising=False)
+    monkeypatch.setattr(real_macro_module, "collectData", {"honey_dispenser": None, "wealth_clock": None})
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop.settingsManager, "saveUserJson", lambda name, data: None)
+    monkeypatch.setattr(macro_loop.time, "sleep", sleeps.append)
+    monkeypatch.setattr(macro_loop.time, "localtime", lambda _now: __import__("time").gmtime(12 * 3600), raising=False)
+    monkeypatch.setattr(macro_loop.time, "monotonic", lambda: 0.0, raising=False)
+    original_start = fake.start
+
+    def start(self):
+        original_start(self)
+        self.fieldSettings = {"rose": {}}
+        self.collectCooldowns = {"honey_dispenser": 3600, "wealth_clock": 3600}
+
+    monkeypatch.setattr(fake, "start", start)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # the stub raised it to stop the loop once the passes under test have run
+    return [call for call in calls if call[0] != "reset"], sleeps, webhooks
+
+
+ORDER = ["collect_honey_dispenser", "gather_rose", "collect_wealth_clock"]
+HONEY, ROSE, CLOCK = ("collect", "honey_dispenser"), ("gather", "rose"), ("collect", "wealth_clock")
+
+
+def test_without_rules_the_queue_runs_in_order(monkeypatch, tmp_path):
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(ORDER), passes=2)
+    assert calls == [HONEY, ROSE, CLOCK] * 2
+
+
+def test_a_blocked_task_is_left_out(monkeypatch, tmp_path):
+    rules = {"gather_rose": {"when": "night"}, "collect_wealth_clock": {"from": "13:00", "to": "14:00"}}
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules))
+    assert calls == [HONEY]
+
+
+def test_limits_count_runs_across_passes(monkeypatch, tmp_path):
+    rules = {"gather_rose": {"per_session": 1}, "collect_wealth_clock": {"per_hour": 2}}
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules), passes=3)
+    assert calls.count(ROSE) == 1
+    assert calls.count(CLOCK) == 2
+    assert calls.count(HONEY) == 3
+
+
+def test_before_gather_runs_ahead_of_the_gather(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"before_gather": True}}
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules))
+    assert calls == [HONEY, CLOCK, ROSE]
+
+
+def test_before_gather_waits_when_nothing_gathers(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"before_gather": True}, "gather_rose": {"when": "night"}}
+    settings = _settings(["gather_rose", "collect_wealth_clock"], rules)
+    calls, sleeps, _ = _run(monkeypatch, tmp_path, settings, passes=3)
+    assert calls == []
+    assert len(sleeps) == 3  # the passes with nothing to do wait instead of spinning
+
+
+def test_everything_blocked_waits_instead_of_spinning(monkeypatch, tmp_path):
+    rules = {task: {"when": "night"} for task in ORDER}
+    calls, sleeps, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules), passes=3)
+    assert calls == []
+    assert len(sleeps) == 3
+
+
+def test_only_a_task_the_queue_would_run_ends_a_cooldown_gather(monkeypatch, tmp_path):
+    ready = []
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: [])
+
+    def gather(self, field, settingsOverride, questObjective, stopWhen):
+        self._loadedProfile = profile
+        ready.append(stopWhen())
+
+    def cooldown_gather_ends(rules):
+        ready.clear()
+        _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules, cooldown_field="rose"),
+             stubs={"gather": gather, "timingSnapshot": lambda self: nullcontext()})
+        return ready
+
+    # held all pass: the clock's timer is up but its rule keeps it out
+    assert cooldown_gather_ends({"collect_wealth_clock": {"when": "night"}}) == [False]
+    # waits for a gather, so it runs ahead of this one instead of ending it
+    assert cooldown_gather_ends({"collect_wealth_clock": {"before_gather": True}}) == [False]
+
+
+def test_a_rule_lifting_ends_a_cooldown_gather_for_a_held_gather(monkeypatch, tmp_path):
+    ready = []
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+
+    def gather(self, field, settingsOverride, questObjective, stopWhen):
+        self._loadedProfile = profile
+        ready.append(stopWhen())
+        self.night = True
+        ready.append(stopWhen())
+
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: [])
+    settings = _settings(["gather_rose"], {"gather_rose": {"when": "night"}}, cooldown_field="rose")
+    _run(monkeypatch, tmp_path, settings,
+         stubs={"gather": gather, "timingSnapshot": lambda self: nullcontext()})
+    assert ready == [False, True]
+
+
+def test_retry_cap_stops_a_collect_that_keeps_failing(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"max_retries": 1}}
+    calls, _, webhooks = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=4,
+                              hooks={"collect_saves": lambda _name: False})
+    assert calls == [CLOCK, CLOCK]
+    assert any("out of retries" in text for _, text in webhooks)
+
+
+def test_a_collect_that_works_keeps_its_retries(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"max_retries": 0}}
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=3)
+    assert calls == [CLOCK] * 3

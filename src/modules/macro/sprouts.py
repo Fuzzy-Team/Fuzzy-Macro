@@ -55,6 +55,7 @@ class SproutMixin:
                 self.skipTask is not None
                 and not self.stickerSproutInterruptRequested
                 and self.status.value != "collect_sticker_sprout"
+                and not self.taskHeld("collect_sticker_sprout")
                 and self.stickerSproutReady()
             ):
                 self.stickerSproutInterruptRequested = True

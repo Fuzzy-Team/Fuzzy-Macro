@@ -14,6 +14,7 @@ PORTABLE_TESTS = [
     "tests/test_quest_planning.py",
     "tests/test_settingsManager.py",
     "tests/test_stream_tunnel.py",
+    "tests/test_task_rules.py",
 ]
 
 

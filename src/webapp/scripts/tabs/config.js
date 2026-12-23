@@ -16,6 +16,7 @@ async function switchConfigTab(target) {
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
   showElement.scrollTo(0, 0);
+  if (target.id === "setting-taskrules") await loadTaskRules();
   if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
     await loadProfiles();
   }
