@@ -212,7 +212,7 @@ def _removeControl():
     try:
         capture_timing.retryWhileOpen(os.remove, capture_timing.controlPath())
     except OSError:
-        pass
+        pass  # already gone; a file that stays behind expires at its own deadline
 
 
 def _finishResult(result, reason):
