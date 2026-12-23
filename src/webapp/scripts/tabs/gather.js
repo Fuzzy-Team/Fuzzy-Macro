@@ -282,23 +282,22 @@ function renderFuzzyAITokenList() {
   if (!container) return;
 
   const tokenState = getFuzzyAITokenState();
-  container.innerHTML = tokenState
-    .map(
-      (token, index) => `
-        <div class="fuzzy-ai-token-row" data-token="${token.name}" draggable="true" style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.45rem 0; border-bottom:1px solid rgba(255,255,255,0.08);">
-          <label style="display:flex; align-items:center; gap:0.5rem; flex:1;">
-            <span class="fuzzy-ai-token-drag-handle" title="Drag to reorder" style="cursor:grab; user-select:none; opacity:0.75;">::</span>
-            <input type="checkbox" class="fuzzy-ai-token-enabled" ${token.enabled ? "checked" : ""}>
-            <span>${index + 1}. ${token.name}</span>
-          </label>
-          <div style="display:flex; gap:0.35rem;">
-            <button class="import-export-button fuzzy-ai-token-up" ${index === 0 ? "disabled" : ""}>Up</button>
-            <button class="import-export-button fuzzy-ai-token-down" ${index === tokenState.length - 1 ? "disabled" : ""}>Down</button>
-          </div>
+  container.innerHTML = tokenState.map((token) => `
+        <div class="fuzzy-ai-token-row token-row" data-token="${token.name}" draggable="true">
+            <label>
+                <span class="token-handle" title="Drag to reorder">⋮⋮</span>
+                <span class="token-rank"></span>
+                <input type="checkbox" class="fuzzy-ai-token-enabled" ${token.enabled ? "checked" : ""}>
+                ${tokenIcon(token.name)}
+                <span class="token-name">${token.name}</span>
+            </label>
+            <div class="token-moves">
+                <button type="button" class="fuzzy-ai-token-up token-up token-move">Up</button>
+                <button type="button" class="fuzzy-ai-token-down token-down token-move">Down</button>
+            </div>
         </div>
-      `
-    )
-    .join("");
+    `).join("");
+  updateTokenList(container);
 }
 
 function getFuzzyAITokenDragAfterElement(container, y) {
@@ -320,15 +319,7 @@ function getFuzzyAITokenDragAfterElement(container, y) {
 }
 
 function renderFuzzyAITokenListFromRows() {
-  const rows = Array.from(document.querySelectorAll(".fuzzy-ai-token-row"));
-  rows.forEach((row, index) => {
-    const tokenLabel = row.querySelector("label span:last-child");
-    if (tokenLabel) tokenLabel.textContent = `${index + 1}. ${row.dataset.token}`;
-    const upButton = row.querySelector(".fuzzy-ai-token-up");
-    const downButton = row.querySelector(".fuzzy-ai-token-down");
-    if (upButton) upButton.disabled = index === 0;
-    if (downButton) downButton.disabled = index === rows.length - 1;
-  });
+  updateTokenList(document.getElementById("fuzzy-ai-token-list"));
 }
 
 async function saveFuzzyAITokenPopup() {
@@ -891,6 +882,7 @@ $("#gather-placeholder")
     document.querySelectorAll(".fuzzy-ai-token-enabled").forEach((box) => {
       box.checked = checked;
     });
+    renderFuzzyAITokenListFromRows();
   })
   .on("click", "#fuzzy-ai-token-modal", function(event) {
     if (event.target === this) {
@@ -899,7 +891,6 @@ $("#gather-placeholder")
   })
   .on("dragstart", ".fuzzy-ai-token-row", function(event) {
     event.currentTarget.classList.add("dragging");
-    event.currentTarget.style.opacity = "0.45";
     if (event.originalEvent?.dataTransfer) {
       event.originalEvent.dataTransfer.effectAllowed = "move";
       event.originalEvent.dataTransfer.setData("text/plain", event.currentTarget.dataset.token || "");
@@ -907,7 +898,6 @@ $("#gather-placeholder")
   })
   .on("dragend", ".fuzzy-ai-token-row", function(event) {
     event.currentTarget.classList.remove("dragging");
-    event.currentTarget.style.opacity = "";
     renderFuzzyAITokenListFromRows();
   })
   .on("dragover", "#fuzzy-ai-token-list", function(event) {

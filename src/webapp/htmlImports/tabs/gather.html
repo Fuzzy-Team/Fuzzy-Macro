@@ -344,15 +344,18 @@
           <input type="hidden" id="fuzzy_ai_preferred_tokens">
           <input type="hidden" id="fuzzy_ai_ignored_tokens">
           <div id="fuzzy-ai-token-modal" class="modal-overlay" style="display:none;">
-            <div class="modal-dialog poppins-regular" style="max-width: 42rem; width: 90%; max-height: 85vh; overflow: hidden; display:flex; flex-direction:column;">
+            <div class="modal-dialog token-dialog poppins-regular">
               <h3>Preferred Tokens</h3>
-              <p>Enable tokens AI Gathering should chase. Drag tokens to sort them from highest to lowest priority; disabled tokens are ignored.</p>
-              <div style="display:flex; gap:0.35rem; margin-top:0.5rem;">
-                <button id="select-all-fuzzy-ai-tokens-button" class="import-export-button">Select all</button>
-                <button id="select-none-fuzzy-ai-tokens-button" class="import-export-button">Select none</button>
+              <p>Tokens at the top are chased first. Drag a token to move it. Unchecked tokens are ignored.</p>
+              <div class="profiles-toolbar">
+                <div class="token-presets">
+                  <button type="button" id="select-all-fuzzy-ai-tokens-button" class="token-move">Select all</button>
+                  <button type="button" id="select-none-fuzzy-ai-tokens-button" class="token-move">Select none</button>
+                </div>
+                <span class="profiles-count"></span>
               </div>
-              <div id="fuzzy-ai-token-list" style="overflow:auto; padding-right:0.5rem; margin-top:0.5rem;"></div>
-              <div class="modal-actions" style="margin-top:1rem;">
+              <div id="fuzzy-ai-token-list" class="token-list"></div>
+              <div class="modal-actions">
                 <button id="cancel-fuzzy-ai-tokens-button" class="btn-cancel">Cancel</button>
                 <button id="save-fuzzy-ai-tokens-button" class="btn-confirm">Save Tokens</button>
               </div>
