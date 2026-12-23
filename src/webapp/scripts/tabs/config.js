@@ -639,11 +639,6 @@ function renderProfileListRows() {
     item.setAttribute("role", "listitem");
     if (isActive) {
       item.setAttribute("aria-current", "true");
-    } else {
-      item.addEventListener("click", (e) => {
-        if (e.target.closest("button")) return;
-        switchToProfile(profile);
-      });
     }
 
     const identity = document.createElement("div");
@@ -720,11 +715,12 @@ function setupProfileControls() {
       newInput.classList.remove("is-invalid");
       updateProfileNameHint(newInput, newHint);
     });
-    // script.js cancels Enter in settings textboxes, so the form never submits by itself
+    // script.js cancels Enter in settings textboxes and drops their focus, so handle it here
     newInput.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.isComposing || e.repeat) return;
+      if (e.key !== "Enter" || e.isComposing) return;
       e.preventDefault();
-      createNewProfile();
+      e.stopPropagation();
+      if (!e.repeat) createNewProfile();
     });
   }
 
@@ -746,6 +742,7 @@ function setupProfileControls() {
     dupInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation(); // keep focus here, so Escape still closes the dialog
         confirmDuplicateProfile();
       }
     });
@@ -763,6 +760,7 @@ function setupProfileControls() {
     importInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         confirmImportProfile();
       }
     });
@@ -996,6 +994,8 @@ async function createNewProfile() {
     return;
   }
 
+  if (profileModalSubmitting) return;
+  profileModalSubmitting = true;
   try {
     const [success, message] = await eel.createProfile(name)();
     if (success) {
@@ -1009,6 +1009,8 @@ async function createNewProfile() {
     }
   } catch (error) {
     showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
+  } finally {
+    profileModalSubmitting = false;
   }
 }
 
@@ -1026,6 +1028,8 @@ function openDeleteModal(profileName) {
 }
 
 function hideDeleteModal(restoreFocus = true) {
+  // stay open until the reply arrives, so its result shows in this dialog
+  if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("delete-profile-modal");
   if (modal) modal.style.display = "none";
   pendingDeleteProfile = "";
@@ -1081,6 +1085,7 @@ function openDuplicateModal(sourceName) {
 }
 
 function hideDuplicateModal(restoreFocus = true) {
+  if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("duplicate-profile-modal");
   const input = document.getElementById("duplicate-new-name");
   const hint = document.getElementById("duplicate-name-hint");
@@ -1183,6 +1188,7 @@ function showImportModal(fileName) {
 }
 
 function hideImportModal(restoreFocus = true) {
+  if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("import-profile-modal");
   const profileNameInput = document.getElementById("modal-profile-name");
   const fileInput = document.getElementById("import-profile-file");

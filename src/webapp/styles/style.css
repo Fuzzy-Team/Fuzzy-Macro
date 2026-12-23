@@ -2356,13 +2356,11 @@ select:focus {
 .profile-status.success {
   border-color: rgba(119, 198, 110, 0.45);
   background: rgba(119, 198, 110, 0.12);
-  color: #a9e5a2;
 }
 
 .profile-status.error {
   border-color: rgba(207, 32, 19, 0.55);
   background: rgba(207, 32, 19, 0.15);
-  color: #ffb3b3;
 }
 
 .profiles-toolbar {
@@ -2420,7 +2418,6 @@ select:focus {
   border: 1px solid var(--border);
   background: var(--drag-item-bg);
   transition: background-color 150ms ease, border-color 150ms ease;
-  cursor: pointer;
 }
 
 .profile-item:hover {
@@ -2431,7 +2428,6 @@ select:focus {
 .profile-item.active {
   background: rgba(var(--primary-rgb), 0.12);
   border-color: var(--primary);
-  cursor: default;
 }
 
 .profile-item-identity {
@@ -2647,6 +2643,7 @@ select:focus {
 }
 
 .profiles-modal-dialog {
+  outline: none;
   max-width: 26rem;
   width: 92%;
   opacity: 1;
@@ -2686,7 +2683,7 @@ select:focus {
   border-radius: 6px;
   border: 1px solid rgba(207, 32, 19, 0.5);
   background: rgba(207, 32, 19, 0.15);
-  color: #ffb3b3;
+  color: var(--text-main);
   font-size: 0.82rem;
 }
 

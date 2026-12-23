@@ -1353,7 +1353,7 @@
         </div>
       </div>
 
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities.</p>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 
@@ -1396,7 +1396,7 @@
 
     <!-- Duplicate Profile Modal -->
     <div id="duplicate-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-modal-title" style="display: none">
-      <div class="modal-dialog profiles-modal-dialog">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="duplicate-modal-title">Duplicate Profile</h3>
         <p>Create a copy of <strong id="duplicate-modal-source"></strong> with a new name.</p>
         <label class="profiles-modal-label" for="duplicate-new-name">New profile name</label>
@@ -1418,7 +1418,7 @@
 
     <!-- Import Profile Modal -->
     <div id="import-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" style="display: none">
-      <div class="modal-dialog profiles-modal-dialog">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="import-modal-title">Import Profile</h3>
         <p>File: <strong id="modal-selected-file"></strong></p>
         <label class="profiles-modal-label" for="modal-profile-name">Profile name</label>
@@ -1440,7 +1440,7 @@
 
     <!-- Delete Profile Confirmation Modal -->
     <div id="delete-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" style="display: none">
-      <div class="modal-dialog profiles-modal-dialog">
+      <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="delete-modal-title">Delete Profile</h3>
         <p>Permanently delete <strong id="delete-modal-target"></strong> and its saved settings? You can export it first to keep a backup.</p>
         <div class="modal-actions">
