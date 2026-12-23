@@ -31,7 +31,7 @@ import modules.controls.keyboard as keyboardModule
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
-from modules.submacros import tadAltSync
+from modules.submacros import macroLink, tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
@@ -2007,6 +2007,36 @@ def sendTadAltToField(number, field):
 def getTadAltStatus():
     """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
     return tadAltSync.read_status()
+
+
+@eel.expose
+def getLinkState():
+    """Linked Macros settings, and what the running macro last reported."""
+    config = macroLink.load_config()
+    status = macroLink.read_status()
+    running = run.value not in (0, 3)
+    fresh = running and isinstance(status.get("at"), (int, float)) and time.time() - status["at"] < 5
+    hosting = config["enabled"] and config["role"] == "host"
+    return {
+        "config": config,
+        "running": running,
+        "live": status if fresh else None,
+        "counts": status.get("counts"),
+        "problem": macroLink.config_problem(config) if config["enabled"] else "",
+        "addresses": macroLink.lan_addresses() if hosting else [],
+    }
+
+
+@eel.expose
+def saveLinkSettings(changes):
+    macroLink.save_config(changes)
+    return getLinkState()
+
+
+@eel.expose
+def newLinkKey():
+    macroLink.save_config({"key": macroLink.new_key()})
+    return getLinkState()
 
 
 @eel.expose

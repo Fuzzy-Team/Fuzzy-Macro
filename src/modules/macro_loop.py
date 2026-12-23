@@ -274,6 +274,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     macro.manualQuestNotices = {}
     
     macro.start()
+    macro.startLink()
     lastIdleClick = time.time()
 
     def emptyAutoPlanterSlot():
@@ -560,6 +561,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not is_stopped() and resetAfter:
                 macro.reset(convert=convertAfter)
             
+            # finds handed over by a linked macro go first, in every mode
+            if not is_stopped() and macro.runLinkJobs():
+                taskCompleted = True
+
             #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks.
             if not is_stopped() and (
@@ -1063,7 +1068,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     or profile["fields"] != macro._loadedProfile["fields"]):
                 return True
         with macro.timingSnapshot():
-            if macro.hasScheduledRejoinArrived():
+            if macro.linkJobWaiting() or macro.hasScheduledRejoinArrived():
                 return True
             mode = macro.setdat.get("macro_mode", "normal")
             if mode not in ("quest", "alt") and modeRuns("mondo_buff") and macro.setdat.get("mondo_buff", False) and macro.hasMondoRespawned():

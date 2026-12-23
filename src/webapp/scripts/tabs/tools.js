@@ -1503,6 +1503,92 @@ async function stopServerHopTool() {
   await refreshServerHopStatus();
 }
 
+// Linked Macros. The fields are filled from the saved settings, but never while one is being typed in.
+function renderLinkState(state) {
+  const config = state.config;
+  for (const name of ["enabled", "hand_off", "take_vicious", "take_mondo"]) {
+    document.getElementById(`link-${name.replace("_", "-")}`).checked = config[name];
+  }
+  for (const name of ["role", "address", "port", "key", "name"]) {
+    const input = document.getElementById(`link-${name}`);
+    if (input !== document.activeElement) input.value = config[name];
+  }
+  const hosting = config.role === "host";
+  document.getElementById("link-options").style.display = config.enabled ? "" : "none";
+  document.getElementById("link-address-field").style.display = hosting ? "none" : "";
+  document.getElementById("link-key-new").style.display = hosting ? "" : "none";
+  const address = document.getElementById("link-host-address");
+  address.style.display = hosting ? "" : "none";
+  address.textContent = state.addresses.length
+    ? `Others join at ${state.addresses.join(" or ")}, port ${config.port}.`
+    : "No home network address found. Connect this computer to your network.";
+
+  const live = state.live;
+  let status = "";
+  if (!config.enabled) status = "Linking is off.";
+  else if (state.problem) status = `${state.problem}.`;
+  else if (!state.running) status = "Press Start to link.";
+  else if (!live) status = "Starting. If you just turned linking on, stop and start the macro.";
+  else if (live.state === "connected") status = hosting ? "Hosting" : "Connected to the host";
+  else status = `${live.message}.`;
+  document.getElementById("link-status").textContent = status;
+  renderLinkPeers(state);
+}
+
+function renderLinkPeers(state) {
+  const { config, live } = state;
+  let peers = live ? live.peers : [];
+  // with no link there is still this macro's own tally
+  if (!peers.length && config.enabled && state.counts) {
+    peers = [{ id: config.id, name: config.name, counts: state.counts }];
+  }
+  const kinds = { vicious: "Vicious Bee", mondo: "Mondo" };
+  document.getElementById("link-peers").replaceChildren(
+    ...peers.map((peer) => {
+      const item = document.createElement("li");
+      // names come from other computers, so they only ever go in as text
+      const name = document.createElement("strong");
+      name.textContent = peer.id === config.id ? `${peer.name} (this macro)` : peer.name;
+      const doing = document.createElement("span");
+      if (peer.doing !== undefined) {
+        const task = peer.doing ? peer.doing.replace(/_/g, " ") : "between tasks";
+        const takes = peer.takes.map((kind) => kinds[kind]).join(" and ");
+        doing.textContent = takes ? `${task}, takes ${takes}` : task;
+      }
+      const counts = document.createElement("span");
+      counts.className = "server-detail";
+      const { found, handed, taken, done } = peer.counts;
+      counts.textContent = `Found ${found}, handed off ${handed}, took ${taken}, finished ${done}`;
+      item.append(name, doing, counts);
+      return item;
+    })
+  );
+}
+
+async function refreshLinkStatus() {
+  if (!window.eel || typeof eel.getLinkState !== "function") return;
+  try {
+    renderLinkState(await eel.getLinkState()());
+  } catch (error) {
+    console.error("Failed to read Linked Macros status:", error);
+  }
+}
+
+async function saveLinkSetting(name, value) {
+  renderLinkState(await eel.saveLinkSettings({ [name]: value })());
+}
+
+async function newLinkKeyTool() {
+  renderLinkState(await eel.newLinkKey()());
+}
+
+function toggleLinkKey() {
+  const input = document.getElementById("link-key");
+  const hidden = input.type === "password";
+  input.type = hidden ? "text" : "password";
+  document.getElementById("link-key-show").textContent = hidden ? "Hide" : "Show";
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -1514,6 +1600,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-alarms-tab", refreshAlarmStatus],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-server-hop-tab", refreshServerHopStatus],
+  ["tools-linked-tab", refreshLinkStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
   ["tools-mutation-rolling-tab", refreshMutationRollingStatus],
 ];

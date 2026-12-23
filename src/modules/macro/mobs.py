@@ -24,7 +24,7 @@ class MobMixin:
     mondoHopped = False
 
     def isMondoHopOn(self):
-        return bool(self.setdat.get("mondo_buff_hop") and self.setdat["mondo_buff_loot"]
+        return bool(not self.linkJob and self.setdat.get("mondo_buff_hop") and self.setdat["mondo_buff_loot"]
                     and not self.setdat["mondo_buff_damage"]
                     and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic"))
 
@@ -89,6 +89,9 @@ class MobMixin:
         if is_stopped():
             self.clear_task_status()
             return False
+        if self.linkScoutMondo():
+            self.clear_task_status()
+            return self.mondoHop()
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")

@@ -7,6 +7,7 @@
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-server-hop" class="tools-tab-item">Server Hop</div>
+    <div id="tools-linked" class="tools-tab-item">Linked Macros</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
     <div id="tools-mutation-rolling" class="tools-tab-item">Mutation Rolling (BETA)</div>
   </div>
@@ -474,6 +475,73 @@
       <p id="server-list-status" class="server-hop-message" role="status"></p>
       <ul id="server-list" class="server-list"></ul>
       <button id="server-list-more" class="purple-button" onclick="refreshServerListTool(true)" style="display:none;">Load more</button>
+    </div>
+  </div>
+
+  <div id="tools-linked-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Linked Macros</h2>
+      <p>
+        Macros on the same home network share finds. One that is Vic Hopping or Mondo hopping hands the server to another that is free, then keeps hopping.
+        One computer hosts and the others join it with the same key. Changes apply the next time you press Start.
+      </p>
+      <div class="seperator"></div>
+
+      <label class="server-hop-option">
+        <input type="checkbox" id="link-enabled" onchange="saveLinkSetting('enabled', this.checked)" />
+        <span>Link this macro<small>Nothing listens or is sent while this is off, or while the macro is stopped.</small></span>
+      </label>
+      <div id="link-options" style="display:none;">
+        <label class="link-field">
+          <span>This macro</span>
+          <select id="link-role" class="textbox" onchange="saveLinkSetting('role', this.value)">
+            <option value="join">Joins a host</option>
+            <option value="host">Hosts the link</option>
+          </select>
+        </label>
+        <p id="link-host-address" class="link-note"></p>
+        <label class="link-field" id="link-address-field">
+          <span>Host address</span>
+          <input type="text" id="link-address" class="textbox" maxlength="253" placeholder="192.168.1.20" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('address', this.value)" />
+        </label>
+        <label class="link-field">
+          <span>Port</span>
+          <input type="number" id="link-port" class="textbox" min="1024" max="65535" onchange="saveLinkSetting('port', Number(this.value))" />
+        </label>
+        <div class="link-field">
+          <label for="link-key">Shared key</label>
+          <input type="password" id="link-key" class="textbox" maxlength="128" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('key', this.value)" />
+          <button type="button" id="link-key-show" class="purple-button" onclick="toggleLinkKey()">Show</button>
+          <button type="button" id="link-key-new" class="purple-button" onclick="newLinkKeyTool()">New key</button>
+        </div>
+        <label class="link-field">
+          <span>Name</span>
+          <input type="text" id="link-name" class="textbox" maxlength="24" autocomplete="off" onchange="saveLinkSetting('name', this.value)" />
+        </label>
+
+        <label class="server-hop-option">
+          <input type="checkbox" id="link-hand-off" onchange="saveLinkSetting('hand_off', this.checked)" />
+          <span>Hand off my finds<small>In Vic Hop Mode, or while Mondo hopping. If no linked macro is free, this one fights or loots as usual.</small></span>
+        </label>
+        <label class="server-hop-option">
+          <input type="checkbox" id="link-take-vicious" onchange="saveLinkSetting('take_vicious', this.checked)" />
+          <span>Fight Vicious Bees for others<small>Stops the current task, joins their server and fights. It then returns to your private server, if you set one.</small></span>
+        </label>
+        <label class="server-hop-option">
+          <input type="checkbox" id="link-take-mondo" onchange="saveLinkSetting('take_mondo', this.checked)" />
+          <span>Loot Mondo Chicks for others<small>Uses your Mondo Buff settings in their server, then returns the same way.</small></span>
+        </label>
+        <p class="link-note">
+          Hosting may bring up a firewall prompt: on Windows, allow Python on private networks; on macOS, allow incoming connections.
+          On macOS 15 or later, also allow Local Network access for Terminal if asked.
+        </p>
+      </div>
+    </div>
+
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Macros</h2>
+      <p id="link-status" class="server-hop-message" role="status"></p>
+      <ul id="link-peers" class="server-list"></ul>
     </div>
   </div>
 

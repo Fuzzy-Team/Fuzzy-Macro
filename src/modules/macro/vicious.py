@@ -64,7 +64,11 @@ class ViciousMixin:
 
     def viciousFight(self):
         """The fight in self.viciousField: target sense when it is turned on, else the fixed pattern."""
-        return self.viciousSenseFight() if self.setdat.get("mob_target_sense") else self.viciousKillPattern()
+        self.viciousFighting = True
+        try:
+            return self.viciousSenseFight() if self.setdat.get("mob_target_sense") else self.viciousKillPattern()
+        finally:
+            self.viciousFighting = False
 
 
     def viciousRecordDefeat(self):
@@ -172,19 +176,28 @@ class ViciousMixin:
             return None
         self.recordVicStat("sightings")
         self.viciousField = field
+        if self.linkHandOff("vicious", field):
+            return True
         self.set_task_status("stinger_hunt", activity=field.title())
         self.logger.webhook("Vicious Bee", f"Attack announced in {field.title()}, travelling to fight", "yellow", "screen", ping_category="ping_vicious_bee")
+        result = self.viciousTravelAndFight(field)
+        if result is None:
+            return False
+        self.viciousNoteFight(result)
+        return result
+
+    def viciousTravelAndFight(self, field):
+        """From anywhere in the server, travel to the field and fight the bee there. None if the field wasn't reached."""
         self.viciousActivateChat()
         self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
         self.ensure_shift_lock_off(reason="Travel to announced Vicious Bee")
         self.viciousResetCamera()
         if not self.reset(convert=False) or not self.viciousTravel(field):
-            return False
+            return None
         if not self.goToField(field, "north"):
-            return False
+            return None
         result = self.viciousFight()
         self.logger.webhook("Vicious Bee", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-        self.viciousNoteFight(result)
         return result
 
     def viciousNoteFight(self, result):
@@ -205,7 +218,7 @@ class ViciousMixin:
         def waitUntil(until):
             while time.time() < until:
                 # sleep() returns early on stop without telling the caller, so check is_stopped() to end the wait.
-                if self.checkPauseAndWait() or is_stopped():
+                if self.checkPauseAndWait() or is_stopped() or self.linkJobWaiting():
                     return False
                 sleep(min(5, until - time.time()))
             return True
@@ -240,6 +253,8 @@ class ViciousMixin:
             if self.viciousServerTimeUp():
                 self.logger.webhook("Vic Hop", f"{self.setdat.get('vic_hop_minutes_per_server', 10)} minutes in this server, moving on", "dark brown", "screen")
                 return False
+            if self.linkJobWaiting():
+                return False  # leave this server for the handed-off one
             self.set_task_status("stinger_hunt", activity=field)
             self.viciousField = field.replace(" back", "").lower()
             if not self.viciousSearchesAllFields() and self.viciousField not in self.vicFields:
@@ -248,6 +263,8 @@ class ViciousMixin:
                 self.logger.webhook("Vic Hop", f"{field}: no Vicious Bee detected", "dark brown", "screen")
                 return None
             self.recordVicStat("sightings")
+            if self.linkHandOff("vicious", self.viciousField):
+                return True
             self.logger.webhook("Vic Hop", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
             self.viciousActivateChat()
             self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
@@ -275,6 +292,8 @@ class ViciousMixin:
         if found:
             self.recordVicStat("sightings")
             self.viciousField = "mountain top"
+            if self.linkHandOff("vicious", self.viciousField):
+                return True
             self.logger.webhook("Vic Hop", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
             self.viciousActivateChat()
             self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
@@ -564,7 +583,7 @@ class ViciousMixin:
 
     def viciousSearchesAllFields(self):
         """Vic Hop Mode and quest vic hops fight in every field; Stinger Hunt only in its chosen fields."""
-        return self.setdat.get("macro_mode", "normal") == "vic" or self.questVicHopped
+        return self.setdat.get("macro_mode", "normal") == "vic" or self.questVicHopped or bool(self.linkJob)
 
     def viciousHop(self):
         """Run one server search; the main loop reloads settings between hops."""
