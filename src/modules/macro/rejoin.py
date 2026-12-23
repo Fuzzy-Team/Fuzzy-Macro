@@ -752,7 +752,8 @@ class RejoinMixin:
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
                 if not self.viciousSkyIsNight():
-                    self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
+                    message = "Daytime in that server" if self.linkJob else "Daytime, moving to the next server"
+                    self.logger.webhook(self._hopTitle(), message, "light blue", "screen")
                     return self._finish_rejoin(False)
                 self.recordVicStat("nights")
                 if claimHive:

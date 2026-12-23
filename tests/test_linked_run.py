@@ -17,10 +17,12 @@ class Macro(linked.LinkMixin):
         self.private = private
         self.joined = joined
         self.loaded = loaded
+        self.lastJoinLoaded = False
         self.hiveClaimMisses = 0
         self.questVicHopped = self.mondoHopped = False
         self.currentServerId = SERVER
         self.run = SimpleNamespace(value=2)
+        self.hive = True
         self.status = SimpleNamespace(value="gather_rose")
         self.logger = SimpleNamespace(webhook=lambda title, desc="", *a, **k: self.messages.append(desc))
         self.link = SimpleNamespace(config={"hand_off": True}, peer=SimpleNamespace(
@@ -32,7 +34,12 @@ class Macro(linked.LinkMixin):
     def rejoin(self, **kwargs):
         self.joins.append(kwargs)
         self.lastJoinLoaded = self.loaded
-        return self.joined
+        # only the linked join is made to fail; going home or to a public server works
+        self.hive = self.joined if "serverId" in kwargs else True
+        return self.hive
+
+    def checkPauseAndWait(self):
+        return False
 
     def closeQuestMenu(self):
         pass
@@ -91,15 +98,54 @@ def test_join_that_leads_nowhere_is_reported(loaded, outcome):
     assert macro.finished == [outcome]
 
 
-def test_failed_return_home_is_tried_again():
-    macro = Macro(mode="normal", job=job(), private=True)
-    macro.rejoin = lambda **kwargs: macro.joins.append(kwargs) or "serverId" in kwargs
+# daytime, then a failed join or missed hive claim
+@pytest.mark.parametrize("loaded", [True, False])
+@pytest.mark.parametrize("private", [True, False])
+def test_hive_is_claimed_again_after_a_join_that_leads_nowhere(loaded, private):
+    macro = Macro(mode="normal", job=job(), private=private, joined=False, loaded=loaded)
+
+    assert macro.runLinkJobs()
+
+    assert len(macro.joins) == 2 and "serverId" not in macro.joins[1]
+    assert macro.hive and not macro.linkAway
+
+
+@pytest.mark.parametrize("change", [{"joined": True}, {"mode": "vic", "joined": False}])
+def test_no_extra_join_with_a_hive_or_in_vic_hop(change):
+    macro = Macro(**{"mode": "normal", "job": job(), **change})
     macro.runLinkJobs()
-    assert macro.linkAway
+    assert len(macro.joins) == 1 and not macro.linkAway
+
+
+def test_stale_find_keeps_the_hive(monkeypatch):
+    monkeypatch.setattr(linked, "datetime", SimpleNamespace(now=lambda zone: SimpleNamespace(minute=20, second=0)))
+    macro = Macro(mode="normal", job=job("mondo"))
+    macro.runLinkJobs()
+    assert macro.finished == ["stale"] and not macro.joins
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_tasks_wait_until_a_hive_is_claimed(monkeypatch, private):
+    waits = []
+    monkeypatch.setattr(linked, "sleep", waits.append)
+    macro = Macro(mode="normal", job=job(), private=private)
+    results = iter([False, False, False, True])  # the linked join, two misses, then a claim
+    macro.rejoin = lambda **kwargs: macro.joins.append(kwargs) or next(results)
 
     macro.runLinkJobs()
 
-    assert len(macro.joins) == 3
+    assert len(macro.joins) == 4 and waits == [linked.RETRY_SECONDS] * 2
+    assert not macro.linkAway
+
+
+def test_stop_ends_the_retries(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(linked, "is_stopped", lambda: bool(stopped))
+    monkeypatch.setattr(linked, "sleep", stopped.append)
+    macro = Macro(mode="normal", job=job())
+    macro.rejoin = lambda **kwargs: False
+    assert macro.runLinkJobs()
+    assert stopped == [linked.RETRY_SECONDS]
 
 
 @pytest.mark.parametrize("bars, handed", [([True, True], True), ([True, False] * 40, False)])
