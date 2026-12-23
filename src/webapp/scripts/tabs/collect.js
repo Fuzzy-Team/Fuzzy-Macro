@@ -263,10 +263,21 @@ async function saveSproutAITokenPopup() {
     const ignoredInput = document.getElementById("sprouts_ignored_tokens")
     preferredInput.value = preferred.join(",")
     ignoredInput.value = ignored.join(",")
-    await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
-    await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
-    await eel.saveProfileSetting("ai_token_hive_color", color)()
-    closeSproutAITokenPopup()
+    // Cancel or a preset moves the seq on, and then the popup isn't this save's to close
+    const seq = sproutAITokenSeq
+    setSproutAITokenBusy(true)
+    try {
+        await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
+        await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
+        await eel.saveProfileSetting("ai_token_hive_color", color)()
+    } catch (error) {
+        console.error("Failed to save sprout token settings:", error)
+        alert(`Token settings were not saved: ${error?.errorText || error}`)
+        return
+    } finally {
+        if (seq === sproutAITokenSeq) setSproutAITokenBusy(false)
+    }
+    if (seq === sproutAITokenSeq) closeSproutAITokenPopup()
 }
 
 async function openSproutAITokenPopup() {

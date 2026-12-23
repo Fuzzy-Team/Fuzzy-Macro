@@ -939,9 +939,10 @@ $("#gather-placeholder")
   .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
     event.preventDefault();
     const checked = event.currentTarget.id === "select-all-fuzzy-ai-tokens-button";
-    // duped tokens stay off until they're checked by hand
     document.querySelectorAll(".fuzzy-ai-token-row:not([hidden])").forEach((row) => {
-      setTokenRow(row, checked && !row.tokenMembers[0].name.startsWith("Duped "));
+      // Select all leaves duped tokens as they are, so they only turn on by hand
+      if (checked && row.tokenMembers[0].name.startsWith("Duped ")) return;
+      setTokenRow(row, checked);
     });
     renderFuzzyAITokenListFromRows();
   })

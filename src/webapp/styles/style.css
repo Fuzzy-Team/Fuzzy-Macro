@@ -2893,6 +2893,7 @@ select:focus {
   margin-right: 0.35rem;
   border-radius: 50%;
   background: var(--hive-dot);
+  box-shadow: 0 0 0 1px var(--hive-ring, transparent);
 }
 
 .token-hive[data-hive="red"],
@@ -2900,7 +2901,7 @@ select:focus {
 .token-hive[data-hive="blue"],
 .token-colors [data-hive="blue"] { --hive-dot: #4c8dff; }
 .token-hive[data-hive="white"],
-.token-colors [data-hive="white"] { --hive-dot: #e8e8e8; }
+.token-colors [data-hive="white"] { --hive-dot: #e8e8e8; --hive-ring: var(--text-dim); }
 
 .token-color-note {
   flex: 1 1 14rem;

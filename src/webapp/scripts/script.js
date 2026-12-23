@@ -583,7 +583,6 @@ function updatePriorityMeta() {
   if (count) count.textContent = `${on} of ${items.length} on`;
 }
 
-// Number the rows of an AI token list, dim the unchecked ones and count the rest
 // Update enabled/disabled state for all drag items based on settings
 function refreshPriorityHighlights(settings) {
   if (!settings) return;
