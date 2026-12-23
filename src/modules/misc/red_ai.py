@@ -270,6 +270,42 @@ def position_at(history, when, current):
     return points[0][1], points[0][2]
 
 
+class FrameDelay:
+    """How long before its time stamp a frame shows the player where the walking put them: the game answers a key a moment
+    late, and the screen and the capture add to that. Uncorrected, everything seen on the run is placed up to two tiles too
+    far ahead. Every computer differs, so it is learned from things that stay put while the player starts, stops and turns."""
+    CHOICES = [step * 0.02 for step in range(16)]
+    START = 0.1
+    GAP = 0.25, 0.6         # seconds between two frames that are compared
+    FORGET = 0.99
+    NEEDED = 5.0            # squared tiles of difference between the choices before one is trusted
+
+    def __init__(self):
+        self.seconds = self.START
+        self.frames = deque(maxlen=30)      # (time, {name: offset}) for things there is only one of
+        self.errors = np.zeros(len(self.CHOICES))
+
+    def learn(self, history, when, offsets):
+        """offsets: (label, x, y) in tiles from the player for every detection in the frame."""
+        names = [name for name, _, _ in offsets]
+        single = {name: (x, y) for name, x, y in offsets if names.count(name) == 1 and name not in TARGET_KINDS}
+        earlier = next((f for f in self.frames if self.GAP[0] <= when - f[0] <= self.GAP[1]), None)
+        self.frames.append((when, single))
+        if earlier is None or len(history) < 2:
+            return
+        walked = []
+        for delay in self.CHOICES:
+            (x1, y1), (x2, y2) = (position_at(history, t - delay, history[-1][1:]) for t in (earlier[0], when))
+            walked.append((x2 - x1, y2 - y1))
+        for name in single.keys() & earlier[1].keys():
+            moved = earlier[1][name][0] - single[name][0], earlier[1][name][1] - single[name][1]
+            errors = np.array([distance(moved, walk) for walk in walked])
+            if errors.min() < 1:        # further off, it is another one of the same kind
+                self.errors = self.errors * self.FORGET + errors ** 2
+        if self.errors.max() - self.errors.min() >= self.NEEDED:
+            self.seconds = self.CHOICES[int(self.errors.argmin())]
+
+
 def came_near(history, since, current):
     """Whether the player has been within HIT_REACH of a spot since a time, as a function of the spot. history: the same
     points position_at takes."""

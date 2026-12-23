@@ -142,14 +142,16 @@ def _scan_once(runtime):
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
              for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"], runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
-    x, y = red_ai.position_at(runtime["red_path"], runtime["token_frame_time"], _position(runtime))
-    was_near = red_ai.came_near(runtime["red_path"], runtime["token_frame_time"] - red_ai.TARGET_LIFE, (x, y))
-    seen = []
-    for box, class_id, _confidence in detections:
-        name = labels.get(class_id)
-        if name:
-            tx, ty = _ground_offset(runtime, name, box)
-            seen.append((name, x + tx, y + ty))
+    offsets = [(labels[class_id], *_ground_offset(runtime, labels[class_id], box))
+               for box, class_id, _confidence in detections if class_id in labels]
+    delay = runtime["red_delay"]
+    path = tuple(runtime["red_path"])
+    delay.learn(path, runtime["token_frame_time"], offsets)
+    shown_at = runtime["token_frame_time"] - delay.seconds
+    x, y = red_ai.position_at(path, shown_at, _position(runtime))
+    was_near = red_ai.came_near(path, shown_at - red_ai.TARGET_LIFE, (x, y))
+    seen = [(name, x + tx, y + ty) for name, tx, ty in offsets]
+    ai.log(f"frame delay={delay.seconds:.2f}s", 5.0, "delay")
     scored = time.time()
     with agc.scan_lock_for(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.

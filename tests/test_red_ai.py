@@ -354,6 +354,28 @@ def test_position_at_a_frames_time():
     assert red_ai.position_at([], 9.0, (9, 9)) == (9, 9)
 
 
+@pytest.mark.parametrize("real", [0.0, 0.08, 0.2])
+def test_the_delay_of_a_frame_is_learned_from_the_walking(real):
+    """Walk right, away and back past one token, with every frame showing where the player was a moment before."""
+    delay, path = red_ai.FrameDelay(), [(0.0, 0.0, 0.0)]
+    for step in range(1, 200):
+        side, spot = divmod(step % 40, 10)
+        x, y = ((spot, 0), (10, spot), (10 - spot, 10), (0, 10 - spot))[side]
+        path.append((step * 0.1, x, y))
+        x, y = red_ai.position_at(path, step * 0.1 - real, (x, y))
+        # the target is a different one every time, and there are two of the other token
+        delay.learn(path, step * 0.1, [("Haste", 5 - x, 5 - y), ("Focus", 1, 1), ("Focus", 3, step % 3),
+                                       ("Unactivated Target", step % 5, 2)])
+    assert delay.seconds == pytest.approx(real, abs=0.021)
+
+
+def test_the_delay_is_not_learned_while_standing_still():
+    delay = red_ai.FrameDelay()
+    for step in range(100):
+        delay.learn([(0.0, 0.0, 0.0), (0.1, 0.0, 0.0)], step * 0.1, [("Haste", 5 + 0.1 * (step % 3), 5)])
+    assert delay.seconds == red_ai.FrameDelay.START
+
+
 ORANGE, VIOLET, GREEN = (0x6B, 0xCD, 0xFF), (0xFF, 0x66, 0xCD), (0x01, 0xFF, 0x01)
 CROP = (186, 128, 992, 480)
 
