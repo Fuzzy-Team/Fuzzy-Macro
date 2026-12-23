@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import threading
@@ -168,6 +169,9 @@ def test_screen_key_stays_in_the_link(monkeypatch, stream_module):
             assert response.headers["Set-Cookie"] is None
         assert urllib.request.urlopen(f"{base}/fps?k={stream.videoKey}", timeout=5).status == 200
         assert urllib.request.urlopen(f"{base}/report", timeout=5).status == 200
+        # like the rest of the report, the statistics open without the screen key
+        with urllib.request.urlopen(f"{base}/report/statistics", timeout=5) as response:
+            assert {"today", "days", "session", "older"} <= set(json.load(response))
         for path in ("/", "/fps", "/cooldowns", "/video_feed", "/fps?k=wrong"):
             with pytest.raises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(base + path, timeout=5)
