@@ -289,3 +289,36 @@ def test_a_booster_held_for_a_gather_still_asks_the_field_alts_to_prepare(monkey
                          red_booster=True)
     _run(monkeypatch, tmp_path, settings)
     assert sent == [macro_loop.PREP.format("red")]
+
+
+def test_a_sprout_run_counts_once_its_bean_is_planted(monkeypatch):
+    from unittest import mock
+
+    from modules.macro import gather
+
+    events = []
+
+    class Stopped(Exception):
+        pass
+
+    def stop(_seconds):
+        raise Stopped()  # the process ends while the bean is still being checked
+
+    monkeypatch.setattr(gather.time, "sleep", stop, raising=False)
+    host = mock.MagicMock()
+    host.setdat = {}
+    host.location = "sunflower"
+    host.fieldSettings = {"sunflower": {
+        "shape": "e_lol", "mins": 1, "turn": "none", "turn_times": 0, "shift_lock": False, "invert_lr": False,
+        "invert_fb": False, "size": "m", "width": 1, "distance": 1, "start_location": "center", "backpack": 95,
+        "return": "reset", "field_drift_compensation": False}}
+    host.canUseSproutBeanSlot.return_value = True
+    host._sproutFinalLootSeconds.return_value = 0
+    host._sproutBeanLimit.return_value = 1
+    host._sproutGatherBeanLimit.return_value = 1
+    host.sproutBeansUsed = 0
+    host.markSproutBeanUsed.side_effect = lambda: events.append("planted")
+    host.noteWork.side_effect = events.append
+    with pytest.raises(Stopped):
+        gather.GatherMixin.gather(host, "sunflower", {"plant_sprout": True, "skip_travel": True})
+    assert events == ["planted", "gather"]
