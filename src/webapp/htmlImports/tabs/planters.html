@@ -56,6 +56,16 @@
             </form>
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
+                    <label for="manual_planter_timers_hold">Hold Planter Timers</label>
+                    <p>Stop the timers while the macro is paused, stopped or closed, instead of letting them run. Real planters only stop growing while you are out of the game, so turn this on only if you leave Bee Swarm whenever the macro isn't running and don't use an Offline Voucher.</p>
+                </div>
+                <label class="checkbox-container" style="margin-top: 0.6rem;">
+                    <input type="checkbox" id="manual_planter_timers_hold" data-setting-id="planter_timers_hold" onchange="saveSetting(this, 'profile')">
+                    <span class="checkmark"></span>
+                </label>
+            </form>
+            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
+                <div style="width: 70%;">
                     <label>Planter check</label>
                     <p>Check inventory after looting planters and make sure that the planter was in fact collected.</p>
                 </div>
@@ -119,6 +129,16 @@
                 </div>
                 <label class="checkbox-container" style="margin-top: 0.6rem;">
                     <input type="checkbox" id="auto_planters_collect_loot" data-setting-id="planters_collect_loot" onchange="saveSetting(this, 'profile')">
+                    <span class="checkmark"></span>
+                </label>
+            </form>
+            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
+                <div style="width: 70%;">
+                    <label for="auto_planter_timers_hold">Hold Planter Timers</label>
+                    <p>Stop the timers while the macro is paused, stopped or closed, instead of letting them run. Real planters only stop growing while you are out of the game, so turn this on only if you leave Bee Swarm whenever the macro isn't running and don't use an Offline Voucher.</p>
+                </div>
+                <label class="checkbox-container" style="margin-top: 0.6rem;">
+                    <input type="checkbox" id="auto_planter_timers_hold" data-setting-id="planter_timers_hold" onchange="saveSetting(this, 'profile')">
                     <span class="checkmark"></span>
                 </label>
             </form>

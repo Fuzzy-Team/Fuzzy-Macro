@@ -824,8 +824,7 @@ async function renderTasksOnce(setdat) {
   //planter timers
 
   function getPlanterHTML(planter, field, harvestTime, index) {
-    const currTime = Date.now() / 1000;
-    const timeRemaining = secondsToMinsAndHours(harvestTime - currTime);
+    const timeRemaining = secondsToMinsAndHours(planterSecondsLeft(harvestTime));
     // Normalize field to fieldNectarIcons key format (lowercase, spaces -> underscores)
     const fieldKey = (field || "").toLowerCase().replace(/\s+/g, "_");
     const nectarIcon = fieldNectarIcons[fieldKey]
@@ -855,6 +854,7 @@ async function renderTasksOnce(setdat) {
     const planterContainer =
       planterTimerContainer.querySelector(".planter-timers");
     let planterTimersOut = "";
+    planterHeldSeconds = await eel.getPlanterHeldSeconds()();
 
     if (setdat["planters_mode"] == 1) {
       planterData = await eel.getManualPlanterData()();
@@ -919,14 +919,23 @@ function homeIsVisible() {
   return !document.hidden && (!homeTab || homeTab.classList.contains("active"));
 }
 
+// Seconds planter timers have been held. It grows while they are held, which keeps a countdown still.
+let planterHeldSeconds = 0;
+
+function planterSecondsLeft(harvestTime) {
+  return harvestTime - (Date.now() / 1000 - planterHeldSeconds);
+}
+
 // The backend need not send new task data just because another minute elapsed.
-function refreshPlanterCountdowns() {
+async function refreshPlanterCountdowns() {
   if (!homeIsVisible()) return;
   const panel = document.getElementById("planter-timers-container");
   if (!panel?.classList.contains("show") || panel.classList.contains("d-none")) return;
-  const now = Date.now() / 1000;
-  for (const timer of panel.querySelectorAll(".time[data-harvest-time]")) {
-    const text = secondsToMinsAndHours(Number(timer.dataset.harvestTime) - now);
+  const timers = panel.querySelectorAll(".time[data-harvest-time]");
+  if (!timers.length) return;
+  planterHeldSeconds = await eel.getPlanterHeldSeconds()();
+  for (const timer of timers) {
+    const text = secondsToMinsAndHours(planterSecondsLeft(Number(timer.dataset.harvestTime)));
     if (timer.textContent === text) continue;
     timer.textContent = text;
     timer.classList.toggle("ready", text === "Ready!");

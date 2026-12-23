@@ -10,6 +10,7 @@ data/user/planter_bonus_loot.json as {key: next eligible epoch time, name_counte
 import math
 import time
 import modules.misc.settingsManager as settingsManager
+from modules.misc.planter_clock import planterTime
 from modules.macro.game_data import nectarFields
 
 # (planter, field, cooldown key, days)
@@ -148,7 +149,7 @@ def fullyGrown(planter, field, placedTime, growSeconds=None):
     grow = _positiveFinite(growSeconds)
     if grow is None:
         grow = GROWTH[pair][1] * 3600
-    return time.time() - placed >= grow - 60
+    return planterTime() - placed >= grow - 60
 
 
 def loadState():
@@ -386,7 +387,7 @@ def trackCollectedSlot(slot):
         return
     try:
         harvestTime = float(slot.get("harvest_time", 0) or 0)
-        if not (0 < harvestTime <= time.time()):
+        if not (0 < harvestTime <= planterTime()):
             return
         placed = _positiveFinite(slot.get("placed_time", 0))
         if placed is None:

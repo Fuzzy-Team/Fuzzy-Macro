@@ -7,6 +7,7 @@ from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
+import modules.misc.planter_clock as planterClock
 from modules.macro.game_data import stickerNames
 import os
 import modules.misc.update as updateModule
@@ -987,6 +988,10 @@ def getAutoPlanterData():
         return normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
     except Exception:
         return defaultAutoPlanterData()
+
+@eel.expose
+def getPlanterHeldSeconds():
+    return planterClock.heldSeconds()
 
 @eel.expose
 def getPlanterDropPlanters():

@@ -9,6 +9,7 @@ import threading
 import time
 from modules.misc import settingsManager
 from modules.misc.formatting import millify
+from modules.misc.planter_clock import heldSeconds
 from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
@@ -46,14 +47,20 @@ def loadReportPlanterData(setdat):
             plantersMode = 0
         if plantersMode == 1:
             planterData = settingsManager.loadUserText("manualplanters.txt")
-            return ast.literal_eval(planterData) if planterData else ""
+            if not planterData:
+                return ""
+            planterData = ast.literal_eval(planterData)
+            held = heldSeconds()
+            planterData["harvestTimes"] = [t + held for t in planterData.get("harvestTimes", [])]
+            return planterData
         if plantersMode == 2:
             planters = settingsManager.loadUserJson("auto_planters.json")["planters"]
             if all(not p["planter"] for p in planters):
                 return ""
+            held = heldSeconds()
             return {
                 "planters": [p["planter"] for p in planters],
-                "harvestTimes": [p["harvest_time"] for p in planters],
+                "harvestTimes": [p["harvest_time"] + held for p in planters],
                 "fields": [p["field"] for p in planters],
             }
     except Exception as e:
