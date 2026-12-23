@@ -170,9 +170,11 @@ function getSproutAITokenState() {
 let sproutAITokenSeq = 0
 let sproutAITokenPresetPending = false
 
-function setSproutAITokenSaveDisabled(disabled) {
-    const button = document.getElementById("save-sprout-ai-tokens-button")
-    if (button) button.disabled = Boolean(disabled)
+// Save and the hive colours wait while a preset is still being built
+function setSproutAITokenBusy(busy) {
+    document
+        .querySelectorAll("#save-sprout-ai-tokens-button, #sprout-ai-token-modal .token-colors button")
+        .forEach((button) => (button.disabled = busy))
 }
 
 async function renderSproutAITokenList(color, isStale) {
@@ -207,7 +209,7 @@ async function applySproutAITokenPreset(presetName) {
     if (!list) return
     const seq = ++sproutAITokenSeq
     sproutAITokenPresetPending = true
-    setSproutAITokenSaveDisabled(true)
+    setSproutAITokenBusy(true)
     try {
         const allTokenNames = getAllSproutAITokenNames()
         const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
@@ -241,7 +243,7 @@ async function applySproutAITokenPreset(presetName) {
     } finally {
         if (seq === sproutAITokenSeq) {
             sproutAITokenPresetPending = false
-            setSproutAITokenSaveDisabled(false)
+            setSproutAITokenBusy(false)
         }
     }
 }
@@ -255,13 +257,15 @@ async function saveSproutAITokenPopup() {
         if (token.enabled) preferred.push(token.name)
         else if (!ignored.includes(token.name)) ignored.push(token.name)
     })
+    // read now, so a colour clicked and cancelled while the lists save isn't kept
+    const color = list.dataset.hive || "all"
     const preferredInput = document.getElementById("sprouts_preferred_tokens")
     const ignoredInput = document.getElementById("sprouts_ignored_tokens")
     preferredInput.value = preferred.join(",")
     ignoredInput.value = ignored.join(",")
     await eel.saveProfileSetting("sprouts_preferred_tokens", preferredInput.value)()
     await eel.saveProfileSetting("sprouts_ignored_tokens", ignoredInput.value)()
-    await eel.saveProfileSetting("ai_token_hive_color", list.dataset.hive || "all")()
+    await eel.saveProfileSetting("ai_token_hive_color", color)()
     closeSproutAITokenPopup()
 }
 
@@ -270,7 +274,7 @@ async function openSproutAITokenPopup() {
     // again: after Cancel the next open must not show the discarded preset.
     const seq = ++sproutAITokenSeq
     sproutAITokenPresetPending = false
-    setSproutAITokenSaveDisabled(false)
+    setSproutAITokenBusy(false)
     let color
     try {
         const settings = await loadAllSettings()
@@ -296,7 +300,7 @@ async function openSproutAITokenPopup() {
 function closeSproutAITokenPopup() {
     sproutAITokenSeq++
     sproutAITokenPresetPending = false
-    setSproutAITokenSaveDisabled(false)
+    setSproutAITokenBusy(false)
     hideTokenGroup()
     const modal = document.getElementById("sprout-ai-token-modal")
     if (modal) modal.style.display = "none"
