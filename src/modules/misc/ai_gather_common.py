@@ -2008,7 +2008,8 @@ def start_runtime(runtime, initialise_fn, debug_log_fn, ready_message_fn):
 
 
 def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwargs, debug_log_fn, sprinkler_apply_fn=None):
-    """Start the capture, token and sprinkler threads, running one scan first if none has happened."""
+    """Start the capture, token and sprinkler threads, running one scan first if none has happened.
+    Without anchor_kwargs the pattern corrects its position itself, and there is no sprinkler thread."""
     ensure_capture_thread(runtime, interval=0.04, debug_log_fn=debug_log_fn)
     wait_for_capture_ready(runtime, timeout=1.0)
     # The previous gather left its stop event set; the first scan must not read that as a stop.
@@ -2026,6 +2027,8 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
         debug_log_fn=debug_log_fn,
         on_error=lambda _exc: release_video_writer(runtime, debug_log_fn=debug_log_fn),
     )
+    if anchor_kwargs is None:
+        return
     ensure_sprinkler_scanner_thread(
         runtime,
         scan_interval,

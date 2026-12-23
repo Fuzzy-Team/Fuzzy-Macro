@@ -64,6 +64,13 @@ SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a mis
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
+SPRINKLER_JUMP = 2.0        # a sprinkler that puts the player further than this from the tracked position is looked at again
+SPRINKLER_SAME = 1.0        # two looks this close together agree
+SPRINKLER_LOOKS = 3         # more looks before a jump is dropped
+SPRINKLER_MISSING = 5.0     # the model loses a sprinkler in view for up to 4 seconds, so after this the position is wrong
+SPRINKLER_CHECK = 3.0       # look for the sprinkler this often even while standing still
+SEARCH_STEP = 4.0           # the camera shows least of the ground on the player's near side, so that is where to look
+SEARCH_STEPS = 3
 STAR_REACH = 4.5
 NEAR_TOKEN = 3.0
 SAME_GOAL = 0.4
@@ -308,6 +315,52 @@ class FrameDelay:
             self.seconds = self.CHOICES[int(self.errors.argmin())]
 
 
+def confirmed_shift(look, wait):
+    """How far the tracked position is off as (x, y), or None. look() measures it from the sprinkler in a new frame, or returns
+    None when there is none. The model sometimes takes something else for the sprinkler, mostly while the real one is out
+    of view, but not on the same spot in two frames. wait() lets a new frame arrive."""
+    shift = look()
+    if shift is None or distance(shift, (0, 0)) <= SPRINKLER_JUMP:
+        return shift
+    for _ in range(SPRINKLER_LOOKS):
+        wait()
+        again = look()
+        if again and distance(again, shift) <= SPRINKLER_SAME:
+            return again
+    return None
+
+
+class SprinklerWatch:
+    """Decides when to look for the sprinkler, and when it has been missing for so long that the tracked position must be wrong."""
+
+    def __init__(self):
+        self.looked_at = -math.inf
+        self.found = False          # without one placed there is nothing to search for
+        self.missing_since = None
+        self.searches = 0
+
+    def due(self, now, moved):
+        return moved or self.missing_since is not None or now - self.looked_at >= SPRINKLER_CHECK
+
+    def looked(self, now, seen, expected):
+        """expected: whether the sprinkler should be in view from the tracked position. Returns whether to go and search for it."""
+        self.looked_at = now
+        if seen:
+            self.found = True
+            self.searches = 0
+        if seen or not expected or not self.found:
+            self.missing_since = None
+            return False
+        if self.missing_since is None:
+            self.missing_since = now
+        if now - self.missing_since < SPRINKLER_MISSING or self.searches >= SEARCH_STEPS:
+            return False
+        self.searches += 1
+        # the next step only has to wait for the walk and a look
+        self.missing_since = now - SPRINKLER_MISSING
+        return True
+
+
 def came_near(history, since, current):
     """Whether the player has been within HIT_REACH of a spot since a time, as a function of the spot. history: the same
     points position_at takes."""
@@ -370,11 +423,6 @@ def field_bounds(flowers, center, margin):
     return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
 
 
-def _inside(bounds, item):
-    left, bottom, right, top = bounds
-    return left <= item["x"] <= right and bottom <= item["y"] <= top
-
-
 # --- deciding ---
 
 
@@ -382,21 +430,20 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False, token_field=None):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
-        token_field: the part of the field tokens may be in, on top of the leash. None leaves it to the leash.
         stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
         self.leash = leash
         self.field = field
-        self.token_field = token_field
         self.version = 0
         self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
         self.marks = []     # {name, x, y, seen}
         self.tokens = []    # {name, x, y, seen}
         self.taken = []     # tokens just walked over: (name, x, y, time)
+        self.search = None  # where to walk to find the sprinkler again
         self.hits = deque()
         self.stacks = 0
         self.precision_at = -math.inf
@@ -440,6 +487,18 @@ class RedBrain:
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
         self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
         self.taken = [t for t in self.taken if now - t[3] <= 1.0]
+
+    def shift(self, dx, dy):
+        """The tracked position was off by this much, and so was everything placed from it."""
+        for item in self.targets + self.marks + self.tokens:
+            item["x"] += dx
+            item["y"] += dy
+        self.taken = [(name, x + dx, y + dy, when) for name, x, y, when in self.taken]
+        self.search = None
+
+    def search_back(self, position):
+        """Walk towards the camera to bring the sprinkler into view. Targets still come first."""
+        self.search = position[0], position[1] - SEARCH_STEP
 
     @staticmethod
     def _remember(known, name, x, y, now, radius):
@@ -505,7 +564,10 @@ class RedBrain:
         return math.hypot(item["x"], item["y"]) <= self.leash
 
     def _in_field(self, item):
-        return self._in_leash(item) if self.field is None else _inside(self.field, item)
+        if self.field is None:
+            return self._in_leash(item)
+        left, bottom, right, top = self.field
+        return left <= item["x"] <= right and bottom <= item["y"] <= top
 
     def _in_reach(self, item, now):
         """A star grows in the flames around the player, so it isn't left for a mark on the far side of the field.
@@ -519,6 +581,8 @@ class RedBrain:
                 if target["walked"] is None and distance((target["x"], target["y"]), (goal.x, goal.y)) < SAME_TARGET:
                     target["walked"] = now
             self._mark_started_sets()
+        elif goal.kind == "search":
+            self.search = None
         elif goal.kind == "token":
             self.taken.append((goal.name, goal.x, goal.y, now))
             self.tokens = [t for t in self.tokens
@@ -576,6 +640,7 @@ class RedBrain:
             if goal:
                 return goal
         return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
+            or (self.search and Goal("search", "", *self.search)) \
             or self._token_goal(position, now, mode, current) or self._stay_goal(position, now)
 
     def _shot_goal(self, position, wanted=lambda _target: True):
@@ -631,8 +696,7 @@ class RedBrain:
         best, best_cost = None, math.inf
         for token in self.tokens:
             spot = token["x"], token["y"]
-            if not self._in_leash(token) or (self.token_field and not _inside(self.token_field, token)) \
-                    or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
+            if not self._in_leash(token) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)

@@ -269,24 +269,6 @@ def test_targets_are_followed_across_the_field_but_tokens_are_not():
     assert b.choose((0, 9), 0).kind == "stay"       # past the edge, and a token past the leash
 
 
-def test_tokens_by_the_edge_of_the_field_are_left_alone():
-    from modules.macro.game_data import fieldFlowers
-    # where a tester's recording in Rose showed a coin that led the player to the wall, which blocked the camera
-    coin, flowers, center = ("Honey", 10.3, -3), fieldFlowers["rose"], [2.03, -3.38]
-    b = RedBrain(RED_ORDER, leash=12, field=red_ai.field_bounds(flowers, center, 2),
-                 token_field=red_ai.field_bounds(flowers, center, -2))
-    b.observe([coin, ("Honey", 9, -3)], 0)
-    assert b.choose((8, -3), 0) == Goal("token", "Honey", 9, -3)
-    b.arrived(Goal("token", "Honey", 9, -3), 0)
-    assert b.choose((9, -3), 0).kind == "stay"
-    b.observe([(NEAR, 10.3, -3)], 0.1)
-    assert b.choose((8, -3), 0.1).kind == "target"      # targets there are still worth it
-    # every field keeps most of its tokens
-    for field, size in fieldFlowers.items():
-        left, bottom, right, top = red_ai.field_bounds(size, (0, 0), -2)
-        assert right - left > 10 and top - bottom > 10, field
-
-
 def test_a_star_is_left_for_the_far_side_of_the_field_only_to_build_precision():
     b = RedBrain(RED_ORDER, leash=5, field=(-8, -13, 8, 13))
     b.read_buffs(0, (10, 60), True, False)
@@ -634,3 +616,133 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
         variables["onGatherEnd"]()
     assert held and len(scans) == 2
     assert delays[0] is delays[1]      # what it learned is kept for the next gather
+
+
+def test_a_big_correction_needs_two_looks_that_agree():
+    def confirm(*looks):
+        left = iter(looks)
+        return red_ai.confirmed_shift(lambda: next(left), lambda: None)
+
+    assert confirm((1.0, 1.0)) == (1.0, 1.0)
+    assert confirm(None) is None
+    # something else taken for the sprinkler in one frame, and the real one in the next
+    assert confirm((6.0, -4.0), None, None, None) is None
+    assert confirm((6.0, -4.0), (0.2, 0.1), None, (0.1, 0.1)) is None
+    # the player really is somewhere else
+    assert confirm((6.0, -4.0), None, (6.3, -4.2)) == (6.3, -4.2)
+
+
+def test_the_sprinkler_is_searched_for_once_it_should_have_been_seen():
+    watch = red_ai.SprinklerWatch()
+    assert not any(watch.looked(now, False, True) for now in range(20))      # none was placed
+    assert not watch.looked(20, True, True)
+    assert not watch.due(21, False) and watch.due(21, True) and watch.due(24, False)
+    # effects can hide it for four seconds
+    assert not watch.looked(24, False, True)
+    assert not watch.looked(28, False, True)
+    assert [watch.looked(now, False, True) for now in (29, 31, 33, 35)] == [True, True, True, False]
+    assert not watch.looked(40, True, True)
+    # it isn't in view from there, so not seeing it says nothing
+    assert not any(watch.looked(now, False, False) for now in range(41, 60))
+
+
+def test_searching_comes_after_targets_and_before_tokens():
+    red = brain()
+    red.observe([("Token Link", 1, 1)], 0.0)
+    red.search_back((2, 3))
+    goal = red.choose((2, 3), 0.1)
+    assert goal == Goal("search", "", 2, 3 - red_ai.SEARCH_STEP)
+    red.arrived(goal, 1.0)
+    assert red.choose((2, -1), 1.0).kind == "token"
+    filling = brain(precision=False)
+    filling.observe(SET, 0.0)
+    filling.search_back((0, 0))
+    assert filling.choose((0, 0), 0.1).kind == "target"
+
+
+def test_a_correction_moves_everything_placed_from_the_old_position():
+    red = brain()
+    red.observe([(NEAR, 2, 0), ("Token Link", 1, 1), ("Precise Mark", 3, 3)], 0.0)
+    red.taken.append(("Focus", 4, 4, 0.0))
+    red.shift(1.5, -2)
+    assert [(item["x"], item["y"]) for item in red.targets + red.tokens + red.marks] == [(3.5, -2), (2.5, -1), (4.5, 1)]
+    assert red.taken[0][1:3] == (5.5, 2)
+
+
+@pytest.fixture
+def pattern(monkeypatch):
+    """The pattern file's own functions, on a gather with the sprinkler at the start."""
+    import os
+    import time
+    from collections import deque
+    from types import SimpleNamespace
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "settings", "defaults", "patterns", "red_ai_gather.py")
+    with open(path, encoding="utf-8") as pattern_file:
+        code = compile(pattern_file.read(), path, "exec")
+    variables = {"self": SimpleNamespace(), "math": math, "size": 1, "sizeword": "m", "width": 3, "tcfbkey": "w",
+                 "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d", "pattern_ai_warmup_only": True}
+    monkeypatch.setattr(agc, "start_runtime", lambda runtime, *_args: runtime.update(ready=True, error=""))
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    exec(code, variables)
+    runtime = variables["self"]._red_ai_gather_state
+    now = time.time()
+    runtime.update(current_x=2.0, current_y=0.0, movement_count=10, last_idle_return_time=0.0, token_crop=CROP,
+                   homography=agc.compute_homography(1364, 732), red_brain=brain(), red_goal=Goal("token", "Focus", 3, 1),
+                   red_path=deque([(now - 60, 2.0, 0.0)]), red_delay=SimpleNamespace(seconds=0.0),
+                   red_sprinkler=red_ai.SprinklerWatch())
+    looks = []
+    monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), 1, time.time()))
+
+    def find_sprinkler(_runtime, _frame, **_settings):
+        spot = looks.pop(0) if looks else None
+        return spot and (*spot[:2], math.hypot(*spot[:2]), "Supreme", spot[2], (0, 0, 1, 1))
+
+    monkeypatch.setattr(agc, "find_sprinkler", find_sprinkler)
+    return SimpleNamespace(run=lambda: variables["_recalibrate"](runtime), runtime=runtime, looks=looks)
+
+
+def test_one_false_sprinkler_does_not_move_the_player(pattern):
+    pattern.looks[:] = [(3.0, 5.0, 0.9)]
+    path = pattern.runtime["red_path"]
+    pattern.run()
+    assert (pattern.runtime["current_x"], pattern.runtime["current_y"]) == (2.0, 0.0)
+    assert pattern.runtime["red_path"] is path
+
+
+def test_a_confirmed_sprinkler_corrects_the_player_and_the_plan(pattern):
+    pattern.looks[:] = [(-6.0, 5.0, 0.9), (-6.1, 5.0, 0.8)]
+    path = pattern.runtime["red_path"]
+    pattern.run()
+    runtime = pattern.runtime
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((6.1, -5.0))
+    assert runtime["red_goal"][2:] == pytest.approx((7.1, -4.0))
+    # a scan that started before this must be able to tell
+    assert runtime["red_path"] is not path and runtime["red_path"][0][1:] == pytest.approx((6.1, -5.0))
+    assert runtime["movement_count"] == 0
+
+
+def test_a_correction_allows_for_the_age_of_the_picture(pattern):
+    import time
+    now = time.time()
+    runtime = pattern.runtime
+    runtime["red_delay"].seconds = 0.5
+    runtime["red_path"].extend([(now - 0.4, 2.0, 0.0), (now - 0.1, 4.0, 0.0)])
+    runtime["current_x"] = 4.0
+    pattern.looks[:] = [(-2.0, 0.0, 0.9)]      # where the sprinkler was before the last walk
+    pattern.run()
+    assert runtime["current_x"] == pytest.approx(4.0)
+
+
+def test_a_covered_sprinkler_is_not_searched_for(pattern):
+    runtime = pattern.runtime
+    for weak in (True, False):
+        for _ in range(8):
+            runtime["last_idle_return_time"] = 0.0
+            if runtime["red_sprinkler"].missing_since is not None:
+                runtime["red_sprinkler"].missing_since -= 1.5
+            pattern.looks[:] = [(-2.0, 0.0, 0.4)] if weak else []
+            pattern.run()
+        assert (runtime["red_brain"].search is None) == weak
+    assert (runtime["current_x"], runtime["current_y"]) == (2.0, 0.0)

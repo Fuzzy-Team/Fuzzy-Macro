@@ -28,11 +28,11 @@ LEASH_HARD_MARGIN = 2.5
 # Tiles past the last flowers that targets are still followed. The far ones often lie right on the edge, so this
 # is room for position error.
 FIELD_EDGE_MARGIN = 2.0
-# Tiles inside the last flowers that tokens are left alone. Next to a wall the camera is pushed into the player and
-# nothing can be seen, which no token is worth.
-TOKEN_EDGE_MARGIN = 2.0
 MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
+SPRINKLER_SEEN_CONFIDENCE = 0.3     # enough to know the sprinkler is where it should be
+SPRINKLER_LOOK_WAIT = 0.15
+PATH_POINTS = 2000      # about 20 seconds of walking
 # Start emptying the bag this many percent before the gather's backpack limit ends the gather.
 CONVERT_BEFORE_LIMIT = 10
 STACK_READ_INTERVAL = 4.0   # reading the number of Precision stacks takes about a tenth of a second
@@ -63,9 +63,6 @@ LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSION
 FIELD = red_ai.field_bounds(
     globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
 ) if globals().get("pattern_field_axis_aligned") else None
-TOKEN_FIELD = red_ai.field_bounds(
-    globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), -TOKEN_EDGE_MARGIN
-) if globals().get("pattern_field_axis_aligned") else None
 
 
 def _debug_log(message, min_interval=0.0, key=None):
@@ -81,17 +78,6 @@ def _sprinkler_kwargs():
         "confidence_threshold": SPRINKLER_CONFIDENCE_THRESHOLD,
         "max_distance": MAX_SPRINKLER_DISTANCE,
         "target_label": TARGET_SPRINKLER_LABEL,
-    }
-
-
-def _anchor_kwargs():
-    return {
-        "field_drift_compensation": FIELD_DRIFT_COMPENSATION,
-        "use_sprinkler_model": USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
-        "anchor_refresh_interval": 0.75,
-        "max_passive_distance": 8.0,
-        "debug_log_fn": _debug_log,
-        **_sprinkler_kwargs(),
     }
 
 
@@ -152,7 +138,8 @@ def _scan_once(runtime):
     offsets = [(labels[class_id], *_ground_offset(runtime, labels[class_id], box))
                for box, class_id, _confidence in detections if class_id in labels]
     delay = runtime["red_delay"]
-    path = tuple(runtime["red_path"])
+    history = runtime["red_path"]
+    path = tuple(history)
     delay.learn(path, runtime["token_frame_time"], offsets)
     shown_at = runtime["token_frame_time"] - delay.seconds
     x, y = red_ai.position_at(path, shown_at, _position(runtime))
@@ -162,7 +149,8 @@ def _scan_once(runtime):
     scored = time.time()
     with agc.scan_lock_for(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.
-        if agc.scan_stopped(stop_event):
+        # Neither must one whose spots were placed before the position was corrected.
+        if agc.scan_stopped(stop_event) or runtime["red_path"] is not history:
             return
         # When the frame was taken, not now: a slow computer reads it seconds later, and it may still show what the
         # player has picked up or hit since.
@@ -260,21 +248,61 @@ def _walk(runtime, end, should_stop):
         runtime["movement_active"] = False
 
 
+def _position_error(runtime):
+    """How far the tracked position is off as (x, y), measured from the sprinkler, or None when it isn't found. Also whether
+    any sign of it was seen: effects often cover it, and a weak detection is too vague to measure from."""
+    frame, _frame_id, taken_at = agc.get_latest_frame(runtime, copy=False)
+    found = agc.find_sprinkler(runtime, frame, **{**_sprinkler_kwargs(), "soft_confidence_threshold": SPRINKLER_SEEN_CONFIDENCE})
+    if not found:
+        return None, False
+    if found[4] < SPRINKLER_CONFIDENCE_THRESHOLD:
+        return None, True
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, found[0], found[1])
+    # the frame shows where the player was a moment ago
+    shown_at = (taken_at if frame is not None else time.time()) - runtime["red_delay"].seconds
+    x, y = red_ai.position_at(runtime["red_path"], shown_at, _position(runtime))
+    return (spot_x - found[0] - x, spot_y - found[1] - y), True
+
+
 def _recalibrate(runtime):
-    """Correct the tracked position from the sprinkler, without walking to it. Like AI Gathering, this runs
-    whatever the drift settings are, because the gather skips its own drift correction for AI patterns."""
-    now = time.time()
-    if (runtime["movement_count"] < MOVES_BEFORE_RECALIBRATION
-            or now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL):
+    """Correct the tracked position from the sprinkler, and go looking for it when it should be in view but isn't. Like
+    General AI, this runs whatever the drift settings are, because the gather skips its own drift correction for AI patterns."""
+    now, watch, brain = time.time(), runtime["red_sprinkler"], runtime["red_brain"]
+    if (now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL
+            or not watch.due(now, runtime["movement_count"] >= MOVES_BEFORE_RECALIBRATION)):
         return
     runtime["last_idle_return_time"] = now
     time.sleep(0.06)  # let a frame from after the last step arrive
-    result = agc.find_sprinkler(runtime, **_sprinkler_kwargs())
-    if agc.apply_sprinkler_anchor_result(
-            runtime, result, max_passive_distance=MAX_SPRINKLER_DISTANCE, debug_log_fn=_debug_log):
-        with agc.scan_lock_for(runtime):
-            runtime["red_path"].append((time.time(), *_position(runtime)))
-            runtime["movement_count"] = 0
+    seen = False
+
+    def look():
+        nonlocal seen
+        error, sign = _position_error(runtime)
+        seen = seen or (sign and error is None)
+        return error
+
+    shift = red_ai.confirmed_shift(look, lambda: time.sleep(SPRINKLER_LOOK_WAIT))
+    x, y = _position(runtime)
+    spot = agc.nearest_sprinkler_spot(runtime, -x, -y)
+    seen = seen or shift is not None
+    search = watch.looked(now, seen, _view(runtime, x, y)(*spot))
+    with agc.scan_lock_for(runtime):
+        if seen:
+            brain.search = None
+        if shift is None:
+            if search:
+                _debug_log(f"sprinkler missing, searching from ({x:.2f},{y:.2f})")
+                brain.search_back((x, y))
+            return
+        dx, dy = shift
+        runtime["current_x"], runtime["current_y"] = x + dx, y + dy
+        # a new path, so a scan that placed what it saw from the old one can tell
+        runtime["red_path"] = deque(((when, px + dx, py + dy) for when, px, py in runtime["red_path"]), maxlen=PATH_POINTS)
+        brain.shift(dx, dy)
+        goal = runtime["red_goal"]
+        runtime["red_goal"] = goal and goal._replace(x=goal.x + dx, y=goal.y + dy)
+        runtime["movement_count"] = 0
+    _debug_log(f"position corrected by ({dx:.2f},{dy:.2f}) from the sprinkler")
 
 
 def _cycle_going(runtime, started):
@@ -349,16 +377,17 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS,
-                                                    TOKEN_FIELD)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
-            runtime["red_path"] = deque(maxlen=2000)     # about 20 seconds of walking
+            runtime["red_path"] = deque(maxlen=PATH_POINTS)
             runtime["red_goal"] = None
+            runtime["red_sprinkler"] = red_ai.SprinklerWatch()
         runtime.setdefault("red_delay", red_ai.FrameDelay())     # kept between gathers
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
-        agc.start_scanners(runtime, _scan_once, SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log)
+        # no background correction: it moves the position after one look, and not what was placed from it
+        agc.start_scanners(runtime, _scan_once, SCAN_INTERVAL, _sprinkler_kwargs(), None, _debug_log)
         _read_buffs(runtime)
         _recalibrate(runtime)
         started = time.monotonic()
