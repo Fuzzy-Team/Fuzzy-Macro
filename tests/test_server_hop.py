@@ -1,8 +1,8 @@
 import pytest
 import requests
 
-from modules.macro import server_list
-from modules.macro.server_list import (
+from modules import server_list
+from modules.server_list import (
     HopHistory,
     ServerBrowser,
     ServerList,
@@ -11,6 +11,8 @@ from modules.macro.server_list import (
     parseServerPage,
     requestServerPage,
 )
+
+PLACE = 1537690962
 
 
 def row(serverId, playing, maxPlayers=6):
@@ -83,7 +85,7 @@ def test_parse_rejects_a_changed_response(payload):
 def test_pages_are_cached_briefly(responses):
     queue, urls = responses
     clock = Clock()
-    servers = ServerList(clock)
+    servers = ServerList(PLACE, clock)
     queue.extend([Response({"data": [row("a", 1)]}), Response({"data": [row("b", 1)]})])
     assert servers.page("emptiest")[0][0]["id"] == "a"
     assert servers.page("emptiest")[0][0]["id"] == "a"
@@ -95,7 +97,7 @@ def test_pages_are_cached_briefly(responses):
 def test_rate_limit_backs_off_without_more_requests(responses):
     queue, urls = responses
     clock = Clock()
-    servers = ServerList(clock)
+    servers = ServerList(PLACE, clock)
     queue.extend([Response(status=429, headers={"x-ratelimit-reset": "10"}),
                   Response(status=429, headers={"Retry-After": "10"}),
                   Response({"data": []}, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "7"})])
@@ -122,13 +124,13 @@ def test_rate_limit_backs_off_without_more_requests(responses):
 def test_failures_are_reported(responses, response, message):
     responses[0].append(response)
     with pytest.raises(ServerListError, match=message):
-        ServerList().page("emptiest")
+        ServerList(PLACE).page("emptiest")
 
 
 def test_target_is_emptiest_or_fullest_and_pages_lazily(responses):
     queue, urls = responses
     queue.append(Response({"data": [row("one", 1), row("four", 4)], "nextPageCursor": "p2"}))
-    servers = ServerList()
+    servers = ServerList(PLACE)
     assert servers.findTarget("emptiest", set())["id"] == "one"
     assert servers.findTarget("emptiest", {"one"})["id"] == "four"
     assert len(urls) == 1
@@ -166,7 +168,7 @@ def test_options_need_keep_hopping_for_limit_and_night():
 def test_browser_appends_pages_and_keeps_the_list_on_error(responses):
     queue, _ = responses
     clock = Clock()
-    browser = ServerBrowser(ServerList(clock))
+    browser = ServerBrowser(ServerList(PLACE, clock))
     queue.extend([Response({"data": [row("a", 1)], "nextPageCursor": "p2"}),
                   Response({"data": [row("a", 1), row("b", 2)]}),
                   requests.Timeout()])

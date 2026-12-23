@@ -13,7 +13,7 @@ import modules.screen.ocr as ocr
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
-from modules.macro import server_list
+from modules import server_list
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
     LOADING_SCREEN_PERCENT,

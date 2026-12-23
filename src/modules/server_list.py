@@ -12,7 +12,6 @@ from urllib.parse import quote
 import requests
 
 import modules.misc.settingsManager as settingsManager
-from modules.macro.game_data import MAIN_GAME_PLACE_ID
 
 ORDERS = {"emptiest": 1, "fullest": 2}  # Roblox's sortOrder: fewest players first, or most first
 CACHE_SECONDS = 20  # Roblox allows about three list requests a minute
@@ -73,7 +72,8 @@ def _headerSeconds(headers, name):
 class ServerList:
     """Pages the list on demand, caches each page briefly and backs off when rate limited."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, placeId, clock=time.monotonic):
+        self._placeId = placeId  # passed in: modules.macro loads OpenCV, which this module doesn't need
         self._clock = clock
         self._lock = threading.Lock()
         self._cache = {}
@@ -93,7 +93,7 @@ class ServerList:
             if self.retryIn():
                 raise ServerListError("Roblox limits how often the server list can be read", self.retryIn())
             try:
-                response = requestServerPage(MAIN_GAME_PLACE_ID, ORDERS[order], cursor)
+                response = requestServerPage(self._placeId, ORDERS[order], cursor)
             except requests.RequestException:
                 raise ServerListError("Couldn't reach Roblox. Check your internet connection", CACHE_SECONDS)
             headers = response.headers
@@ -198,8 +198,8 @@ def hopOptions(settings, order):
 class ServerBrowser:
     """The list shown in the Tools tab. Fetches run on a thread so the GUI never waits on Roblox."""
 
-    def __init__(self, serverList=None):
-        self.list = serverList or ServerList()
+    def __init__(self, serverList):
+        self.list = serverList
         self._lock = threading.Lock()
         self._pages = {order: {"servers": [], "cursor": None, "error": "", "updated": 0} for order in ORDERS}
         self._loading = set()

@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from modules.macro import server_list, vicious
-from modules.macro.server_list import HopHistory, ServerListError
+from modules import server_list
+from modules.macro import vicious
+from modules.server_list import HopHistory, ServerListError
 
 
 class Macro(vicious.ViciousMixin):

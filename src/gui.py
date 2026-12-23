@@ -7,8 +7,8 @@ from geventwebsocket.websocket import WebSocket
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as planterBonusLoot
-import modules.macro.server_list as serverList
-from modules.macro.game_data import stickerNames
+import modules.server_list as serverList
+from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.modelManager as modelManager
@@ -718,7 +718,7 @@ def getNightHopStatus():
     return {"running": (_night_hop_requested or _night_hop_active) and getRunState() != 3}
 
 # The Server Hop tool works the same way: its options wait here until the macro starts.
-_server_browser = serverList.ServerBrowser()
+_server_browser = serverList.ServerBrowser(serverList.ServerList(MAIN_GAME_PLACE_ID))
 _server_hop_request = None
 _server_hop_run = None
 

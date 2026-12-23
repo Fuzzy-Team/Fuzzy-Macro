@@ -3,8 +3,9 @@ import json
 import os
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
-from modules.macro.server_list import HopHistory, ServerList, ServerListError
+from modules.macro.game_data import MAIN_GAME_PLACE_ID
 from modules.macro.vicious_sense import SenseFight
+from modules.server_list import HopHistory, ServerList, ServerListError
 
 SERVER_HOP_STAY_SECONDS = 15  # time to look around before the next hop when not waiting for night
 SERVER_HOP_MAX_FAILURES = 5
@@ -634,7 +635,7 @@ class ViciousMixin:
         if self.checkPauseAndWait():
             return
         if not hasattr(self, "_serverHopList"):
-            self._serverHopList = ServerList()
+            self._serverHopList = ServerList(MAIN_GAME_PLACE_ID)
             self._serverHopFailures = 0
         history = HopHistory()
         # saved, so a restart after a disconnect keeps counting against the same limit
