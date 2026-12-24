@@ -660,7 +660,7 @@ def _runBotMessage(monkeypatch, error):
         try:
             await asyncio.wait_for(loops["messages"](), 1.8)
         except asyncio.TimeoutError:
-            pass
+            pass  # The message loop never returns, so the timeout is how it ends
 
     asyncio.run(drain())
     assert queue.empty()
