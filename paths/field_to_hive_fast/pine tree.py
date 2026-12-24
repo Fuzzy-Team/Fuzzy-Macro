@@ -58,7 +58,10 @@ self.keyboard.tileWalk("s", 3.5)
 self.keyboard.tileWalk("d", 25)
 self.keyboard.multiTileWalk(["w", "d"], 5)
 self.keyboard.tileWalk("s", 4)
-self.keyboard.tileWalk("a", 9.2 * hiveSlot - 4)
+# Stop well before the hive: the search for it only goes left, so it never finds one already passed.
+# With 9 tiles to spare, hive 4 was passed in 7 of 7 real gathers; the search covers far more than 16.
+if hiveSlot > 2:
+    self.keyboard.tileWalk("a", 9.2 * hiveSlot - 16)
 
 # Zoom out x4
 for _ in range(4):

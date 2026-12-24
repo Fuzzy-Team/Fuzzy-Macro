@@ -501,9 +501,14 @@ class log:
         except (EOFError, OSError, NotImplementedError):
             return True  # The put below reports a broken queue.
 
+    @staticmethod
+    def _warn_bot_unavailable(title, desc):
+        print(f"Warning: Discord bot is off or its queue is full. Skipping message: {title} {desc}")
+
     def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False, fallbackWebhook=""):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
+            self._warn_bot_unavailable(title, desc)
             return None
         # the bot reads the file after the macro has moved on, so give it its own copy
         imageCopy = self._snapshot_image(imagePath, fallback=not temporaryImage)
@@ -558,6 +563,17 @@ class log:
             route, resolved_category, resolved_type = resolve_route(self.routeSettings, category, "")
             if not route:
                 route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
+        # The stream link opens the user's screen. In "both" mode, if the channel picked for it needs
+        # a bot that isn't set up, keep that route so the link is skipped, not sent to another webhook.
+        if (
+            category == "stream"
+            and "http" in (desc or "")
+            and resolved_type == "webhook"
+            and self.routeSettings.get("_delivery_mode") == "both"
+        ):
+            picked = resolve_route(self.routeSettings, category, "")
+            if picked[2] == "bot":
+                return picked
         return route, resolved_category, resolved_type
 
     def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, temporaryImage=False):
@@ -626,6 +642,8 @@ class log:
             if not self._can_deliver_route(route, resolved_type):
                 if not route:
                     print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+                elif resolved_type == "bot":
+                    self._warn_bot_unavailable(title, desc)
                 return
 
         webhookImgPath = self._capture_image(ss, imagePath)

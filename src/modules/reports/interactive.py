@@ -14,7 +14,7 @@ from datetime import datetime
 
 from modules.misc import settingsManager
 from modules.reports.buffs import (BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
-                                   normalizeUptimeBuffSelection)
+                                   normalizeUptimeBuffSelection, uptimeChartMax)
 from modules.reports.theme import DEFAULT_THEME, THEMES, resolveReportTheme
 
 ASSET_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "hourly_report", "assets"))
@@ -126,19 +126,19 @@ def _buffRows(selection, valuesByKey):
     """One row per selected buff; a combined row (boost) carries several series."""
     rows = []
     for key in selection:
-        chartType, maxY, colorInfo, asset = BUFF_RENDER_CONFIG[key]
+        chartType, _, colorInfo, asset = BUFF_RENDER_CONFIG[key]
         if chartType == "multi":
             parts = [(dataKey.replace("_", " ").title(), dataKey, rgb) for dataKey, rgb in colorInfo]
         else:
             parts = [(None, key, colorInfo)]
+        series = [{"name": name, "color": _hex(rgb), "data": valuesByKey(dataKey)} for name, dataKey, rgb in parts]
         rows.append({
             "key": key,
             "name": BUFF_NAMES.get(key) or key.replace("_", " ").title(),
             "icon": asset,
-            "max": maxY,
+            "max": uptimeChartMax(key, [part["data"] for part in series]),
             "binary": chartType == "binary",
-            "series": [{"name": name, "color": _hex(rgb), "data": valuesByKey(dataKey)}
-                       for name, dataKey, rgb in parts],
+            "series": series,
         })
     return rows
 

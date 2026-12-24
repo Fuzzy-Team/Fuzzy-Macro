@@ -58,6 +58,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     for attribute, value in {
         "getTiming": lambda self, name: timings.get(name, 0),
         "questWantsCollect": lambda self, name: False,
+        "beesmasSkips": lambda self, name: False,
         "backOffFailedQuestCollect": lambda self, name: None,
         "questItemIsShort": lambda self, objective: False,
         "fireflyField": lambda self, field: None,
@@ -175,6 +176,24 @@ def test_retry_cap_stops_a_collect_that_keeps_failing(monkeypatch, tmp_path):
     calls, _, webhooks = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=4,
                               hooks={"collect_saves": lambda _name: False})
     assert calls == [CLOCK, CLOCK]
+    assert any("out of retries" in text for _, text in webhooks)
+
+
+def test_a_wait_saved_after_failing_still_uses_up_the_retries(monkeypatch, tmp_path):
+    macros = []
+
+    def fails_and_waits(name):
+        macros[-1].collectBackedOff = name  # what collect does when the Coconut Dispenser can't be reached
+        return True
+
+    def notes_macro(self, name):
+        macros.append(self)
+        return False
+
+    rules = {"collect_wealth_clock": {"max_retries": 0}}
+    calls, _, webhooks = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=3,
+                              hooks={"collect_saves": fails_and_waits}, stubs={"questWantsCollect": notes_macro})
+    assert calls == [CLOCK]
     assert any("out of retries" in text for _, text in webhooks)
 
 

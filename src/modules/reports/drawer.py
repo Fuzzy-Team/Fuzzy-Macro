@@ -12,6 +12,7 @@ from modules.reports.buffs import (
     MAX_HOURLY_BUFF_OPTIONS,
     MAX_UPTIME_BUFF_OPTIONS,
     normalizeHourlyBuffSelection,
+    uptimeChartMax,
 )
 from modules.reports.card_layout import CardLayoutMixin
 from modules.reports.theme import DEFAULT_THEME, THEMES
@@ -463,7 +464,9 @@ class HourlyReportDrawer(CardLayoutMixin):
         rowH = max(95, (h - 235 - bottomSpace) / max(len(uptimeBuffList), 1))
         for idx, key in enumerate(uptimeBuffList):
             cfg = BUFF_RENDER_CONFIG[key]
-            chartType, maxY, colorInfo, asset = cfg
+            chartType, _, colorInfo, asset = cfg
+            dataKeys = [dataKey for dataKey, _ in colorInfo] if chartType == "multi" else [key]
+            maxY = uptimeChartMax(key, [uptimeBuffsValues.get(dataKey) for dataKey in dataKeys])
             gy = int(top + idx * rowH)
             gh = int(rowH - 8)
             graph = (graphX, gy, graphW, gh)

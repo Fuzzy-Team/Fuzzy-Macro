@@ -1,12 +1,19 @@
+import base64
+import io
 import pickle
 import re
 import threading
+from types import SimpleNamespace
 
+import pytest
 from hypothesis import given, example, strategies as st
+from PIL import Image
 
 from modules.misc import settingsManager
+from modules.reports.buffs import NATRO_BUFF_CHARACTER_TEMPLATES, capUptimeStacks, uptimeChartMax
 from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.hourly import HourlyReport
+from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 _SECONDS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
 
@@ -57,6 +64,33 @@ def test_uptime_samples_never_exceed_the_buff_stack_cap():
                               monitoredBuffs=["haste", "inspire", "blue_boost"])
     recorded = {key: values[0] for key, values in report.sessionUptimeBuffsValues.items()}
     assert recorded == {"haste": 10, "inspire": 37, "blue_boost": 10}
+
+
+def test_hive_combo_stacks_are_kept_but_misreads_are_not():
+    """Hive combos raise some caps (11x Red Boost is real); anything they can't reach still counts as the usual cap."""
+    assert [capUptimeStacks("red_boost", value) for value in (10, 11, 16, 17, 10000)] == [10, 11, 16, 10, 10]
+    assert [capUptimeStacks("haste", value) for value in (12, 13)] == [12, 10]
+    assert capUptimeStacks("inspire", 51) == 50  # no combo raises it
+
+
+def test_buff_chart_grows_only_when_a_combo_raised_the_stacks():
+    assert uptimeChartMax("boost", [[0, 4], None, [10, None]]) == 10
+    assert uptimeChartMax("boost", [[0, 13], [11], []]) == 13
+
+
+@pytest.mark.parametrize("count", range(1, 13))
+def test_haste_count_reads_every_stack_up_to_the_combo_cap(count):
+    """12 used to read as 2 and 11 as 10, because only one digit was matched."""
+    haste = HasteCompensationRevamped.__new__(HasteCompensationRevamped)
+    haste.robloxWindow = SimpleNamespace(isRetina=False, multi=1)
+    haste.countBitmaps = haste._loadCountBitmaps()
+    screen = Image.new("RGBA", (200, 48), (40, 40, 40, 255))
+    digits = [int(digit) for digit in str(count)] if count > 1 else []
+    for i, digit in enumerate(digits):
+        if digit:  # there is no template for 0
+            glyph = Image.open(io.BytesIO(base64.b64decode(NATRO_BUFF_CHARACTER_TEMPLATES[digit]))).convert("RGBA")
+            screen.alpha_composite(glyph, (92 - 6 * (len(digits) - i), 24))
+    assert haste.readHasteCount(screen, 58) == count
 
 
 def test_saved_stacks_above_the_cap_are_cut_on_load(tmp_path, monkeypatch):

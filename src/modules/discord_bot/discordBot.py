@@ -20,10 +20,11 @@ import functools
 import json
 import ast
 import math
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, InterruptRequested
 
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
@@ -775,6 +776,23 @@ async def _to_thread(func, *args):
 
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
+# The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
+_FALLBACK_LIMIT = 100
+_fallbackSlots = threading.BoundedSemaphore(_FALLBACK_LIMIT)
+
+
+def _queue_fallback(data):
+    """Hand a refused message to the one fallback worker, unless too many are already waiting."""
+    if not _fallbackSlots.acquire(blocking=False):
+        print("Warning: Discord fallback webhook queue is full. Dropping refused message.")
+        return False
+    try:
+        sent = _fallbackExecutor.submit(send_with_fallback_webhook, data)
+    except RuntimeError:  # the app is closing
+        _fallbackSlots.release()
+        return False
+    sent.add_done_callback(lambda _: _fallbackSlots.release())
+    return True
 
 
 def send_with_fallback_webhook(data):
@@ -787,7 +805,10 @@ def send_with_fallback_webhook(data):
             print("Sent it through the webhook instead")
     finally:
         if data.get("_temporaryImage"):
-            os.remove(imagePath)
+            try:
+                os.remove(data["_temporaryImage"])
+            except OSError:
+                pass
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
@@ -1078,8 +1099,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
-                _fallbackExecutor.submit(send_with_fallback_webhook, dict(data))
-                data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
+                if _queue_fallback(dict(data)):
+                    data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
@@ -1096,8 +1117,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         
                         if channel_id:
                             await pin_message_by_search(channel_id, search_text)
+                    except InterruptRequested:
+                        raise
                     except Exception as e:
                         print(f"Error processing pin request: {e}")
+            except InterruptRequested:
+                raise
             except Exception as e:
                 print(f"Error in process_pin_requests loop: {e}")
                 await asyncio.sleep(1)

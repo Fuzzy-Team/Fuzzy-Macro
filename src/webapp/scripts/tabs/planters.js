@@ -232,7 +232,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <tr>
                 <td>
                     <h4 class="poppins-regular">Gather in Planter Field:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match<br>those in the gather tab</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match <br>those in the gather tab</div>
                 </td>
                 
                 <td><label class="checkbox-container" style="margin-top:-0.6rem">
@@ -251,7 +251,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <tr>
                 <td>
                     <h4 class="poppins-regular">Glitter:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when the placing a planter.<br>Speeds up planter growth by 25%</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when placing a planter. <br>Speeds up planter growth by 25%</div>
                 </td>
                 <td><label class="checkbox-container" style="margin-top:-1.2rem">
                     <input type="checkbox" id = "cycle${i}_1_glitter" onchange="saveSetting(this, 'profile')">
