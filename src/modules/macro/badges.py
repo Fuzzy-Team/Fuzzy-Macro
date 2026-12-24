@@ -9,10 +9,29 @@ from modules.misc.imageManipulation import average_hash
 from PIL import Image
 from modules.screen.screenshot import mssScreenshotNP, mssScreenshotPillowRGBA
 
-BADGE_TIERS = ("grandmaster", "hotshot", "master", "cadet", "ace")
+BADGE_TIERS = ("grandmaster", "hotshot", "master", "junior", "cadet", "ace")
 BADGE_TITLE_NAMES = frozenset(name.lower() for name in FIELD_BADGES.values()) | {
-    "goo", "honey", "quest", "battle", "ability", "playtime", "sticker stack",
+    "goo", "honey", "quest", "battle", "ability", "playtime", "sticker stack", "hive combo",
 }
+
+
+def _titleCandidates(ocrBoxes):
+    """Yield (text, y) for each OCR box, joined with the boxes to its right on the same row.
+    The badge name and its tier can be separate labels, so OCR returns them as separate boxes."""
+    boxes = []
+    for bbox, (text, _conf) in ocrBoxes:
+        # ocrRead returns [[[""], ["", 0]]] when the OCR engine fails, which has no box points
+        if len(bbox) < 4:
+            continue
+        xs, ys = [point[0] for point in bbox], [point[1] for point in bbox]
+        boxes.append((min(xs), min(ys), max(ys), text))
+    boxes.sort(key=lambda box: box[0])
+    for i, (_x, top, bottom, text) in enumerate(boxes):
+        row = [text]
+        for _x2, top2, bottom2, text2 in boxes[i + 1:]:
+            if abs((top + bottom) - (top2 + bottom2)) / 2 < min(bottom - top, bottom2 - top2) / 2:
+                row.append(text2)
+        yield " ".join(row), int(top)
 
 
 class BadgeMixin:
@@ -73,6 +92,9 @@ class BadgeMixin:
         tier = next((name for name in BADGE_TIERS if name in titleLowered), None)
         if tier is None:
             tier = next((name for name in BADGE_TIERS if name in lowered), None)
+        # A finished Grandmaster badge shows its total. Clicking it only toggles the badge over the player's head.
+        if tier == "grandmaster" and "complete" in lowered and "total" in lowered:
+            return "done", tier
         # A Complete! bar is claimable until clicked. Grandmaster stays Complete! after the claim.
         if "complete" in lowered:
             return "claimable", tier
@@ -81,7 +103,7 @@ class BadgeMixin:
     def findBadge(self, badgeName, badgeScreens=None, keepBadgeMenuOpen=False, logDetection=True):
         """
         Find a badge in the badge menu.
-        Returns {status: incomplete|claimable|not_found, tier, click_x, click_y, display_name}.
+        Returns {status: incomplete|claimable|done|not_found, tier, click_x, click_y, display_name}.
         badgeScreens reuses captured screens instead of opening and scrolling the menu.
         """
         entry = get_badge(badgeName)
@@ -92,11 +114,11 @@ class BadgeMixin:
         def matchTitle(screen):
             best = None
             titleYs = []
-            for bbox, (text, _conf) in ocr.ocrRead(screen):
+            for text, yPos in _titleCandidates(ocr.ocrRead(screen)):
                 line = self.convertCyrillic(text.lower().strip())
-                if not line:
+                # "Badge Bonus: Honey At Hive" is the row's description, not the Honey badge.
+                if not line or "bonus" in line:
                     continue
-                yPos = int(min(point[1] for point in bbox))
                 tier = next((name for name in BADGE_TIERS if name in line), None)
                 titleName = next((name for name in BADGE_TITLE_NAMES if line.startswith(name)), None)
                 isTitle = titleName is not None and ("badge" in line or tier is not None)
@@ -120,14 +142,20 @@ class BadgeMixin:
             if nextTitleY is not None:
                 bottom = min(bottom, nextTitleY)
             section = screen.crop((0, titleY, screen.width, min(screen.height, bottom)))
-            text = " ".join(self.convertCyrillic(t.lower().strip()) for _, (t, _c) in ocr.ocrRead(section))
+            boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in ocr.ocrRead(section)]
+            text = " ".join(line for _, line in boxes)
             status, tier = self._parseBadgeStatus(text, titleText)
-            # The complete bar is green; click its centre to claim.
+            # Click the Complete! text to claim. The bar is green, and so can be the badge's icon and tier,
+            # so the centre of the green area is only a fallback.
             # Both coordinates are screenshot pixels, like click_x/click_y in the returned dict.
             clickX, clickY = int(150 * multi), titleY + int(90 * multi)
             rgb = np.array(section.convert("RGB")).astype(int)
             green = (rgb[:, :, 1] > 140) & (rgb[:, :, 1] > rgb[:, :, 0] + 30) & (rgb[:, :, 1] > rgb[:, :, 2] + 30)
-            if green.sum() > 80:
+            completeBox = next((bbox for bbox, line in boxes if "complete" in line and len(bbox) >= 4), None)
+            if completeBox is not None:
+                clickX = int(sum(point[0] for point in completeBox) / len(completeBox))
+                clickY = titleY + int(sum(point[1] for point in completeBox) / len(completeBox))
+            elif green.sum() > 80:
                 rows, cols = np.where(green)
                 clickX, clickY = int(cols.mean()), titleY + int(rows.mean())
             return status, tier, clickX, clickY
@@ -164,7 +192,8 @@ class BadgeMixin:
                 break
             match = matchTitle(screen)
             # A title at the bottom edge hides its tier and progress bar, so keep scrolling until the whole badge shows.
-            cutOff = bool(match) and screens is None and match[1] + int(150 * multi) > screen.height
+            # The list ends 90 points above the bottom of the window.
+            cutOff = bool(match) and screens is None and match[1] + int(200 * multi) > screen.height
             if match and not cutOff:
                 result = readResult(screen, match)
                 break
