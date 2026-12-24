@@ -663,6 +663,64 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
     assert delays[0] is delays[1]      # what it learned is kept for the next gather
 
 
+def _run(pace, real, read=31.9, start=0.0, blocked=False):
+    """Walk right for a second and a half, going by a movespeed of read, while the player really goes at real."""
+    things = [("Honey", 4.0, 2.0), ("Honey", 9.0, -3.0), ("Focus", 12.0, 1.0), (NEAR, 15.0, 4.0)]
+    for tick in range(150):
+        pace.step(start + tick / 100, read / 400, 0.0, read)
+        if tick % 12 == 11:
+            x = 0 if blocked else (tick + 1) * real / 400
+            pace.learn(start + tick / 100, [(name, tx - x, ty) for name, tx, ty in things])
+
+
+def test_the_real_pace_is_learned_when_haste_is_misread():
+    pace = red_ai.WalkPace()
+    _run(pace, 58)          # ten stacks of haste, read as one
+    assert pace.scale(31.9) == pytest.approx(58 / 31.9, abs=0.06)
+    assert pace.scale(58) == 1      # a reading that is right is left alone
+    _run(pace, 58, read=58, start=5.0)
+    assert pace.scale(58) == 1
+    for start in range(10, 40, 5):      # the stacks run out
+        _run(pace, 31.9, start=start)
+    assert pace.scale(31.9) == pytest.approx(1, abs=0.06)
+
+
+def test_a_wall_does_not_change_the_pace():
+    pace = red_ai.WalkPace()
+    _run(pace, 58, blocked=True)
+    assert pace.scale(31.9) == 1
+
+
+def test_a_walk_is_as_long_as_the_real_pace_needs(pattern, monkeypatch):
+    from types import SimpleNamespace
+    clock, asked, learned = [100.0], [], []
+    monkeypatch.setattr("time.perf_counter", lambda: clock[0])
+
+    def tile_wait(tiles, until):
+        """Like the keyboard's: holds the keys for this many tiles at the movespeed read."""
+        asked.append(tiles)
+        for _ in range(round(tiles * 4 / 32 * 100)):
+            clock[0] += 0.01
+            if until():
+                return False
+            if learned:
+                runtime["red_pace"].scales[32] = learned.pop()
+        return True
+
+    keyboard = SimpleNamespace(currentSpeed=lambda: 32, keyDown=lambda *_args: None, keyUp=lambda *_args: None, tileWait=tile_wait)
+    pattern.variables["self"].keyboard = keyboard
+    pattern.variables["is_stopped"] = lambda: False
+    runtime = pattern.runtime
+    runtime["red_pace"].scales[32] = 2.0
+    assert pattern.variables["_walk"](runtime, (8.0, 0.0), lambda: False)
+    assert asked == [3.0] and runtime["current_x"] == pytest.approx(8.0)
+    # learned on the way: the rest is planned again instead of running past
+    runtime["red_pace"].scales.clear()
+    learned.append(1.8)
+    assert not pattern.variables["_walk"](runtime, (16.0, 0.0), lambda: False)
+    assert runtime["current_x"] < 9
+
+
 def test_a_big_correction_needs_two_looks_that_agree():
     def confirm(*looks):
         left = iter(looks)
@@ -736,6 +794,7 @@ def pattern(monkeypatch):
     runtime.update(current_x=2.0, current_y=0.0, movement_count=10, last_idle_return_time=0.0, token_crop=CROP,
                    homography=agc.compute_homography(1364, 732), red_brain=brain(), red_goal=Goal("token", "Focus", 3, 1),
                    red_path=deque([(now - 60, 2.0, 0.0)]), red_delay=SimpleNamespace(seconds=0.0),
+                   red_pace=red_ai.WalkPace(),
                    red_sprinkler=red_ai.SprinklerWatch())
     looks = []
     monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), 1, time.time()))

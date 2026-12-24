@@ -24,6 +24,7 @@ CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buf
 # The player stands still for that, up to a second, and a target only lasts about three. So while there are targets
 # to walk to it isn't done until this long after the last time.
 TARGET_CYCLE_SECONDS = 4.0
+PACE_CHANGE = 0.2       # a walk is planned again when the real pace turns out to be this much off
 SCAN_INTERVAL = 0.05
 LEASH_HARD_MARGIN = 2.5
 # Tiles past the last flowers that targets are still followed. The far ones often lie right on the edge, so this
@@ -150,10 +151,11 @@ def _scan_once(runtime):
     path = tuple(history)
     delay.learn(path, runtime["token_frame_time"], offsets)
     shown_at = runtime["token_frame_time"] - delay.seconds
+    runtime["red_pace"].learn(shown_at, offsets)
     x, y = red_ai.position_at(path, shown_at, _position(runtime))
     was_near = red_ai.came_near(path, shown_at - red_ai.TARGET_LIFE, (x, y))
     seen = [(name, x + tx, y + ty) for name, tx, ty in offsets]
-    _debug_log(f"frame delay={delay.seconds:.2f}s", 5.0, "delay")
+    _debug_log(f"frame delay={delay.seconds:.2f}s pace={runtime['red_pace'].scales}", 5.0, "delay")
     scored = time.time()
     with agc.scan_lock_for(runtime):
         # A scan that outlived its scanner being stopped must not reach the next gather.
@@ -201,6 +203,7 @@ def _walk(runtime, end, should_stop):
     """Walk to a position, tracking where the player is on the way. Returns whether it got there."""
     path = runtime["red_path"]
     lock = agc.scan_lock_for(runtime)
+    pace = runtime["red_pace"]
     runtime["movement_active"] = True
     moved = False
     with lock:
@@ -217,6 +220,7 @@ def _walk(runtime, end, should_stop):
             step_x = math.copysign(math.sqrt(0.5), tx) if kind == "diagonal" else (math.copysign(1, tx) if abs(tx) > abs(ty) else 0.0)
             step_y = math.copysign(math.sqrt(0.5), ty) if kind == "diagonal" else (0.0 if abs(tx) > abs(ty) else math.copysign(1, ty))
             walked, last, paused = 0.0, time.perf_counter(), paused_seconds()
+            scale = pace.scale(self.keyboard.currentSpeed())
 
             def place(distance):
                 with lock:
@@ -230,15 +234,19 @@ def _walk(runtime, end, should_stop):
                 dt = now - last
                 last, paused = now, paused_seconds()
                 # nothing is walked during a pause; a slow tick without one still held the keys
+                speed = max(0.0, self.keyboard.currentSpeed())
                 if paused == was_paused:
-                    walked = min(tiles, walked + max(0.0, self.keyboard.currentSpeed()) * dt / 4)
+                    step = speed * dt / 4
+                    pace.step(time.time(), step_x * step, step_y * step, speed)
+                    walked = min(tiles, walked + step * scale)
                     place(walked)
-                return should_stop()
+                # plan again when the player turns out to go much further, or less far, than this walk was timed for
+                return should_stop() or abs(pace.scale(speed) - scale) > PACE_CHANGE
 
             try:
                 for key in keys:
                     self.keyboard.keyDown(key, False)
-                finished = self.keyboard.tileWait(tiles, until=tick)
+                finished = self.keyboard.tileWait(tiles / scale, until=tick)
             finally:
                 for key in reversed(keys):
                     try:
@@ -337,7 +345,8 @@ def _cycle_going(runtime, started):
 def _step(runtime):
     """Take one decision and walk it. A walk ends early when a newer frame changes the plan."""
     brain, lock = runtime["red_brain"], agc.scan_lock_for(runtime)
-    speed = self.keyboard.currentSpeed() / 4
+    speed = self.keyboard.currentSpeed()
+    speed *= runtime["red_pace"].scale(speed) / 4
     with lock:
         brain.speed = speed if speed > 0 else math.inf
         pos = _position(runtime)
@@ -407,6 +416,7 @@ elif not warmup_only:
             runtime["red_checked_at"] = -math.inf
             runtime["red_sprinkler"] = red_ai.SprinklerWatch()
         runtime.setdefault("red_delay", red_ai.FrameDelay())     # kept between gathers
+        runtime.setdefault("red_pace", red_ai.WalkPace())
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None

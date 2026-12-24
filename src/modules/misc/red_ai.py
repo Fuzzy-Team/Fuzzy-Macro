@@ -317,6 +317,76 @@ class FrameDelay:
             self.seconds = self.CHOICES[int(self.errors.argmin())]
 
 
+class WalkPace:
+    """How much further the player really gets than the movespeed read from the buff bar says. A haste icon whose number can't
+    be read counts as one stack, and with ten the player then runs almost twice as far as planned: past targets and off
+    the field. It is learned from how far everything seen moves during a straight part of a walk."""
+    CHOICES = np.arange(16, 53) * 0.05      # 0.8 to 2.6 times as far
+    GAP = 0.15, 0.6         # seconds between two frames that are compared
+    STEADY = 0.1            # seconds the player must already have been going the same way in both
+    WALKED = 1.0            # tiles between them, or there is nothing to tell the choices apart by
+    WORST = 1.0             # tiles off that count as no match
+    FORGET = 0.9            # stacks come and go
+    NEEDED = 1.5            # tiles of difference with the current one before another is trusted
+
+    def __init__(self):
+        self.speed = None               # movespeed read from the buff bar
+        self.scales = {}                # what was learned at each movespeed read
+        self.errors = {}
+        self.trail = deque(maxlen=400)  # (time, x, y) going by the movespeed read
+        self.frames = deque(maxlen=12)  # (time, [(label, x, y)])
+
+    def scale(self, speed):
+        return self.scales.get(round(speed), 1.0)
+
+    def step(self, when, dx, dy, speed):
+        """The keys were held for dx, dy tiles at the movespeed read."""
+        if speed != self.speed:
+            self.speed = speed
+            self.trail.clear()
+            self.frames.clear()
+        _, x, y = self.trail[-1] if self.trail else (0, 0.0, 0.0)
+        self.trail.append((when, x + dx, y + dy))
+
+    def learn(self, when, offsets):
+        """when: the moment the frame shows. offsets: (label, x, y) in tiles from the player for every detection in it."""
+        speed, trail, frames = self.speed, tuple(self.trail), tuple(self.frames)
+        self.frames.append((when, offsets))
+        if speed is None or len(trail) < 2 or when > trail[-1][0]:
+            return
+        for before, earlier in frames:
+            if self.GAP[0] <= when - before <= self.GAP[1]:
+                walked = self._straight(trail, before, when)
+                if walked is not None:
+                    self._compare(round(speed), walked, earlier, offsets)
+                    return
+
+    def _straight(self, trail, before, when):
+        """The tiles walked between two moments as an array, or None when the player started, stopped or turned."""
+        points = [np.array(position_at(trail, t, trail[-1][1:])) for t in (before - self.STEADY, before, when - self.STEADY, when)]
+        steps = points[1] - points[0], points[3] - points[2], points[2] - points[1]
+        lengths = [np.linalg.norm(step) for step in steps]
+        if min(lengths[:2]) < 0.7 * self.STEADY * (self.speed or 0) / 4 or np.linalg.norm(points[3] - points[1]) < self.WALKED:
+            return None
+        ways = [step / length for step, length in zip(steps, lengths) if length]
+        return points[3] - points[1] if all(way @ ways[0] > 0.98 for way in ways) else None
+
+    def _compare(self, speed, walked, earlier, offsets):
+        errors = []
+        for name, x, y in earlier:
+            moved = [(x - tx, y - ty) for label, tx, ty in offsets if label == name]
+            if moved:
+                off = np.linalg.norm(np.array(moved)[:, None] - self.CHOICES[None, :, None] * walked, axis=2).min(axis=0)
+                if off.min() < self.WORST / 2:
+                    errors.append(np.minimum(off, self.WORST))
+        if not errors:
+            return
+        total = self.errors[speed] = self.errors.get(speed, 0) * self.FORGET + np.mean(errors, axis=0)
+        now = int(np.abs(self.CHOICES - self.scales.get(speed, 1.0)).argmin())
+        if total[now] - total.min() >= self.NEEDED:
+            self.scales[speed] = float(self.CHOICES[int(total.argmin())])
+
+
 def confirmed_shift(look, wait):
     """How far the tracked position is off as (x, y), or None. look() measures it from the sprinkler in a new frame, or returns
     None when there is none. The model sometimes takes something else for the sprinkler, mostly while the real one is out
