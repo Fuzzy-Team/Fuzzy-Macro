@@ -387,10 +387,11 @@ class WalkPace:
             self.scales[speed] = float(self.CHOICES[int(total.argmin())])
 
 
-def confirmed_shift(look, wait):
+def confirmed_shift(look, wait, hurry=lambda: False):
     """How far the tracked position is off as (x, y), or None. look() measures it from the sprinkler in a new frame, or returns
     None when there is none. The model sometimes takes something else for the sprinkler, mostly while the real one is out
-    of view, but not on the same spot in two frames. wait() lets a new frame arrive."""
+    of view, but not on the same spot in two frames. wait() lets a new frame arrive. hurry(): whether there is something better
+    to do than a third look."""
     shift = look()
     if shift is None or distance(shift, (0, 0)) <= SPRINKLER_JUMP:
         return shift
@@ -399,6 +400,8 @@ def confirmed_shift(look, wait):
         again = look()
         if again and distance(again, shift) <= SPRINKLER_SAME:
             return again
+        if hurry():
+            break
     return None
 
 

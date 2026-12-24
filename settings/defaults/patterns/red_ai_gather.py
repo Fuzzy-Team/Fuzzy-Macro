@@ -171,6 +171,11 @@ def _scan_once(runtime):
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)
 
 
+def _target_waiting(runtime):
+    with agc.scan_lock_for(runtime):
+        return runtime["red_brain"].target_waiting(_position(runtime), time.monotonic())
+
+
 def _read_precision(runtime, strip):
     """The (stacks, seconds left) of Precision on the buff bar, or None."""
     found = red_ai.find_precision(strip, self.robloxWindow.multi)
@@ -179,7 +184,8 @@ def _read_precision(runtime, strip):
     left, share = found
     stacks = runtime["red_brain"].icon_stacks or 0
     # stacks only go away together with the icon, so a full count needs no second look
-    if stacks < red_ai.PRECISION_FULL and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL:
+    if (stacks < red_ai.PRECISION_FULL and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL
+            and not _target_waiting(runtime)):
         runtime["stacks_read_at"] = time.monotonic()
         try:
             stacks = float(self.buffDetector.getBuffQuantityFromDetectedRect(strip, (left, 0), xOffset=0))
@@ -290,6 +296,9 @@ def _recalibrate(runtime):
     if (now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL
             or not watch.due(now, runtime["movement_count"] >= MOVES_BEFORE_RECALIBRATION)):
         return
+    # a target can have shown up while the buffs were read
+    if now - runtime.get("last_idle_return_time", 0.0) < TARGET_CYCLE_SECONDS and _target_waiting(runtime):
+        return
     runtime["last_idle_return_time"] = now
     time.sleep(0.06)  # let a frame from after the last step arrive
     seen = False
@@ -300,7 +309,7 @@ def _recalibrate(runtime):
         seen = seen or (sign and error is None)
         return error
 
-    shift = red_ai.confirmed_shift(look, lambda: time.sleep(SPRINKLER_LOOK_WAIT))
+    shift = red_ai.confirmed_shift(look, lambda: time.sleep(SPRINKLER_LOOK_WAIT), lambda: _target_waiting(runtime))
     x, y = _position(runtime)
     spot = agc.nearest_sprinkler_spot(runtime, -x, -y)
     seen = seen or shift is not None
@@ -327,9 +336,7 @@ def _recalibrate(runtime):
 def _check_up(runtime):
     """Read the buffs and correct the position, unless there is a target to walk to and it was done a moment ago."""
     now = time.monotonic()
-    with agc.scan_lock_for(runtime):
-        waiting = runtime["red_brain"].target_waiting(_position(runtime), now)
-    if waiting and now - runtime["red_checked_at"] < TARGET_CYCLE_SECONDS:
+    if now - runtime["red_checked_at"] < TARGET_CYCLE_SECONDS and _target_waiting(runtime):
         return
     runtime["red_checked_at"] = now
     _read_buffs(runtime)

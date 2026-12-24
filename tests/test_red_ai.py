@@ -903,3 +903,54 @@ def test_the_player_does_not_stop_for_a_look_while_a_target_waits(pattern, monke
     assert check_up() == 3
     clock[0] = 110
     assert check_up() == 4
+
+
+def test_a_target_that_shows_up_cuts_the_look_at_the_sprinkler_short(pattern):
+    import time
+    runtime = pattern.runtime
+    runtime["red_brain"] = brain(precision=False, now=time.monotonic())
+    find = agc.find_sprinkler
+
+    def target_shows_up(*args, **settings):
+        runtime["red_brain"].observe([(NEAR, 4, 0)], time.monotonic())
+        return find(*args, **settings)
+    agc.find_sprinkler = target_shows_up    # the fixture's monkeypatch puts the real one back
+    different = [(-6.0, 5.0, 0.9), (3.0, 3.0, 0.9), (0.0, 7.0, 0.9), (-7.0, -2.0, 0.9)]
+    pattern.looks[:] = different
+    pattern.run()
+    assert len(pattern.looks) == 2          # one look and one to confirm it
+    assert (runtime["current_x"], runtime["current_y"]) == (2.0, 0.0)
+    # a correction two looks agree on still happens
+    runtime["last_idle_return_time"] = 0.0
+    pattern.looks[:] = [(-6.0, 5.0, 0.9), (-6.1, 5.0, 0.8)]
+    pattern.run()
+    assert runtime["current_x"] == pytest.approx(6.1)
+
+
+def test_a_target_that_shows_up_during_the_buff_check_comes_before_the_sprinkler(pattern):
+    import time
+    runtime = pattern.runtime
+    runtime["red_brain"] = brain(precision=False, now=time.monotonic())
+    pattern.looks[:] = [(-2.0, 0.0, 0.9)] * 2
+    runtime["last_idle_return_time"] = time.time() - 2
+    runtime["red_brain"].observe([(NEAR, 4, 0)], time.monotonic())
+    pattern.run()
+    assert len(pattern.looks) == 2
+    runtime["last_idle_return_time"] = time.time() - 5      # too long ago to trust the position
+    pattern.run()
+    assert len(pattern.looks) == 1
+
+
+def test_the_precision_number_is_not_read_while_a_target_waits(pattern, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    runtime, reads = pattern.runtime, []
+    runtime["red_brain"] = brain(precision=False, now=time.monotonic())
+    owner = pattern.variables["self"]
+    owner.robloxWindow = SimpleNamespace(multi=2)
+    owner.buffDetector = SimpleNamespace(getBuffQuantityFromDetectedRect=lambda *_args, **_kwargs: reads.append(1) or "5")
+    monkeypatch.setattr(red_ai, "find_precision", lambda *_args: (0, 0.5))
+    runtime["red_brain"].observe([(NEAR, 4, 0)], time.monotonic())
+    assert pattern.variables["_read_precision"](runtime, None) == (0, 30.0) and not reads
+    runtime["red_brain"].targets.clear()
+    assert pattern.variables["_read_precision"](runtime, None) == (5, 30.0) and reads
