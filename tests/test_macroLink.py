@@ -307,3 +307,33 @@ def test_saved_settings_keep_an_identity_and_give_a_new_host_a_key():
     assert len(config["key"]) >= macroLink.MIN_KEY_LENGTH
     assert macroLink.load_config() == config
     assert macroLink.config_problem(config) == ""
+
+
+def test_silent_fighters_cannot_be_offered_a_find_after_its_finder_gives_up(network, monkeypatch):
+    monkeypatch.setattr(macroLink, "ANSWER_SECONDS", 2.0)
+    monkeypatch.setattr(macroLink, "ACCEPT_SECONDS", 0.6)
+    monkeypatch.setattr(macroLink.Peer, "_offered", lambda self, channel, data: offered.append(data))
+    offered = []
+    hopper = network.join("Hopper")
+    for name in ("One", "Two", "Three", "Four"):
+        network.join(name, ["vicious"])
+    assert sees(hopper, 5)
+
+    assert hopper.offer("vicious", SERVER)[0] == "none"
+    count = len(offered)
+    time.sleep(1.5)
+
+    assert 0 < count < 4 and len(offered) == count
+
+
+def test_a_find_nobody_could_finish_can_be_reported_again(network):
+    hopper = network.join("Hopper")
+    fighter = network.join("Fighter", ["vicious"])
+    assert sees(hopper, 2)
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+
+    fighter.finish(fighter.next_job(), "failed")
+
+    assert until(lambda: not network.hub.finds)
+    assert until(lambda: all(info["free"] for info in network.hub.roster()))
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"

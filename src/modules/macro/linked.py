@@ -6,6 +6,8 @@ from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 
 SCOUT_SECONDS = 6  # how long a hopper looks for Mondo's health bar before looting as usual
 RETRY_SECONDS = 30  # between tries at getting a hive back
+# these run long and never stop for a linked job, so a find would expire waiting
+UNINTERRUPTIBLE = ("attacking", "coconut_crab", "converting")
 KIND_NAMES = {"vicious": "Vicious Bee", "mondo": "Mondo Chick"}
 
 
@@ -40,7 +42,9 @@ class LinkMixin:
             return "paused", False
         doing = str(self.status.value or "")
         # a fight can outlast a find, so don't take one in the middle of it
-        busy = (self.linkJob or self.viciousFighting or doing == "mondo_buff" or self.mondoHopped or self.questVicHopped
+        busy = (self.linkJob or self.viciousFighting or doing == "mondo_buff" or doing in UNINTERRUPTIBLE
+                or self.mondoHopped or self.questVicHopped
+                or getattr(self, "location", "") == "hive hub"  # there is no hive there to reset to
                 or self.setdat.get("macro_mode") == "night" or doing.startswith("alt_waiting"))
         return doing, not busy
 
@@ -88,12 +92,14 @@ class LinkMixin:
             return False
         ran = False
         while not is_stopped():
+            if not (self.linkAway or self.link.peer.job_waiting()):
+                break
+            if not ran:
+                self.closeQuestMenu()  # can raise on Skip or Reset, so before a job is taken
+                ran = True
             job = self.link.peer.next_job()
             if job is None and not self.linkAway:
                 break
-            if not ran:
-                self.closeQuestMenu()
-                ran = True
             if job is not None:
                 self.linkAway = True
                 self.runLinkJob(job)
@@ -160,8 +166,12 @@ class LinkMixin:
         return "done" if result else "gone"
 
     def linkLootMondo(self):
-        self.mondoSeen = False
+        self.mondoSeen = self.mondoDefeated = False
         result = self.collectMondoBuff()
-        # only damage and loot look for Mondo; idling there counts as done
-        looked = self.setdat.get("mondo_buff_damage") or self.setdat.get("mondo_buff_loot")
-        return "done" if result and (self.mondoSeen or not looked) else "gone"
+        if self.setdat.get("mondo_buff_damage"):
+            done = self.mondoSeen
+        elif self.setdat.get("mondo_buff_loot"):
+            done = self.mondoDefeated  # seeing it isn't enough to loot it
+        else:
+            done = True  # idling never looks for Mondo
+        return "done" if result and done else "gone"

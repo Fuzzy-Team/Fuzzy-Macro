@@ -1525,7 +1525,7 @@ function renderLinkState(state) {
 
   const live = state.live;
   let status = "";
-  if (!config.enabled) status = "Linking is off.";
+  if (!config.enabled) status = state.running && live ? "Stop the macro to close the current link." : "Linking is off.";
   else if (state.problem) status = `${state.problem}.`;
   else if (!state.running) status = "Press Start to link.";
   else if (!live) status = "Starting. If you just turned linking on, stop and start the macro.";

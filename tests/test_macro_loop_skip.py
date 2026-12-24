@@ -54,6 +54,8 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def start(self):
             pass
 
+        linkAway = False
+
         def startLink(self):
             pass
 

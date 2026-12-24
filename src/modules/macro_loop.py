@@ -534,6 +534,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
+            # an interrupted linked join can leave no hive, so finish that before any task
+            if not is_stopped() and macro.linkAway:
+                macro.runLinkJobs()
             if func:
                 returnVal = func(*args)
                 funcFinished = True

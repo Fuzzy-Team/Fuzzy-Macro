@@ -176,3 +176,53 @@ def test_busy_macro_does_not_take_jobs():
     macro.viciousFighting = False
     macro.run.value = 6
     assert macro.linkDescribe() == ("paused", False)
+
+
+@pytest.mark.parametrize("doing", linked.UNINTERRUPTIBLE)
+def test_no_job_during_a_task_that_cannot_stop(doing):
+    macro = Macro(mode="normal")
+    macro.status.value = doing
+    assert not macro.linkDescribe()[1]
+
+
+def test_interrupt_while_closing_the_menu_leaves_the_job_waiting():
+    macro = Macro(job=job())
+
+    def interrupted():
+        raise RuntimeError("skip")
+
+    macro.closeQuestMenu = interrupted
+    with pytest.raises(RuntimeError):
+        macro.runLinkJobs()
+    assert len(macro.jobs) == 1
+
+
+def test_hive_is_recovered_after_an_interrupted_join():
+    macro = Macro(mode="normal", job=job())
+
+    def interrupted(**kwargs):
+        macro.joins.append(kwargs)
+        raise RuntimeError("skip")
+
+    rejoin, macro.rejoin = macro.rejoin, interrupted
+    with pytest.raises(RuntimeError):
+        macro.runLinkJobs()
+    assert macro.linkAway and macro.finished == ["failed"]
+
+    macro.rejoin = rejoin
+    macro.runLinkJobs()
+
+    assert "serverId" not in macro.joins[-1] and macro.hive and not macro.linkAway
+
+
+@pytest.mark.parametrize("defeated, outcome", [(True, "done"), (False, "gone")])
+def test_looting_mondo_needs_a_confirmed_defeat(defeated, outcome):
+    macro = Macro(mode="normal")
+    macro.setdat["mondo_buff_loot"] = True
+
+    def collect():
+        macro.mondoSeen, macro.mondoDefeated = True, defeated
+        return True
+
+    macro.collectMondoBuff = collect
+    assert macro.linkLootMondo() == outcome

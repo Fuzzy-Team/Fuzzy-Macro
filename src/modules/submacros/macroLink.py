@@ -500,7 +500,7 @@ class Hub:
                 return
             del self.peers[ident]
             # its unfinished jobs go to someone else
-            for find in self.finds.values():
+            for find in list(self.finds.values()):
                 if find["fighter"] == ident and not find["closed"]:
                     self._dispatch(find)
 
@@ -544,7 +544,10 @@ class Hub:
         finder keeps it, and the entry stays so a second finder is told it's covered."""
         find["fighter"] = find["deadline"] = None
         age = int(time.monotonic() - find["at"])
-        if age < FIND_SECONDS[find["kind"]]:
+        # a finder that hasn't been answered gives up after ANSWER_SECONDS and takes the find itself,
+        # so don't start an offer that could still be open by then
+        finderGone = find["waiting"] and time.monotonic() - find["at"] + ACCEPT_SECONDS > ANSWER_SECONDS - 1
+        if age < FIND_SECONDS[find["kind"]] and not finderGone:
             busy = {other["fighter"] for other in self.finds.values() if not other["closed"]}
             candidates = sorted(
                 (peer["info"] for ident, peer in self.peers.items()
@@ -560,8 +563,12 @@ class Hub:
                                            "age": age, "sender": sender}):
                     return
                 find["fighter"] = find["deadline"] = None
-        find["closed"] = True
-        self._answer(find, "none")
+        if find["waiting"]:
+            find["closed"] = True
+            self._answer(find, "none")
+        else:
+            # the finder has left and nobody has it, so a later report of this server starts over
+            self.finds.pop((find["kind"], find["server"].lower()), None)
 
     def result(self, ident, ref, outcome):
         with self.lock:
@@ -584,7 +591,7 @@ class Hub:
                 if find["deadline"] and now > find["deadline"]:
                     self._dispatch(find)
                 if now - find["at"] > REMEMBER_SECONDS:
-                    del self.finds[key]
+                    self.finds.pop(key, None)
 
 
 # ---- every macro ----
