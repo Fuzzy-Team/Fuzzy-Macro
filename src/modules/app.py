@@ -822,7 +822,8 @@ def runApp(macroTarget):
                 showRunState(3)
                 continue
             try:
-                if setdat.get("use_1080p_virtual_display", False):
+                # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
+                if sys.platform == "darwin" and setdat.get("use_1080p_virtual_display", False):
                     displaySession.start(setdat.get("virtual_display_resolution", virtual_display.DEFAULT_SIZE))
                 else:
                     displaySession.close()
