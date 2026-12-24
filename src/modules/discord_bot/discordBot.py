@@ -15,16 +15,20 @@ import os
 import re
 import asyncio
 import contextvars
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import json
 import ast
 import math
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, InterruptRequested
 
+from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
+from modules.logging import webhook as logWebhook
 from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
@@ -729,6 +733,7 @@ def _set_shift_lock_mode(mode: str):
 def _read_performance():
     """Machine and macro CPU/RAM. Blocks for one second to sample CPU, so run it in an executor."""
     import psutil
+    from modules.misc.diagnostics import isPython, readUsage
     # The bot's parent is the GUI process. Its Python children are the macro and the
     # multiprocessing manager. The eel Chrome window is a child too, so it is left out.
     gui = psutil.Process(os.getppid())
@@ -736,19 +741,17 @@ def _read_performance():
     macro = []
     for p in [gui] + gui.children():
         try:
-            if p is gui or "python" in p.name().lower():
-                p.cpu_percent(None)
+            if (p is gui or isPython(p)) and readUsage(p):
                 macro.append(p)
         except psutil.NoSuchProcess:
             pass  # exited before sampling started
     system_cpu = psutil.cpu_percent(interval=1)
     macro_cpu = macro_ram = 0
     for p in macro:
-        try:
-            macro_cpu += p.cpu_percent(None)
-            macro_ram += p.memory_info().rss
-        except psutil.NoSuchProcess:
-            pass  # exited during the sample
+        usage = readUsage(p)
+        if usage:  # None when it exited during the sample
+            macro_cpu += usage[0]
+            macro_ram += usage[1]
     ram = psutil.virtual_memory()
     # per-process CPU is out of one core; divide so it is on the same 0-100 scale as the machine
     return system_cpu, ram.total - ram.available, ram.total, ram.percent, macro_cpu / (psutil.cpu_count() or 1), macro_ram
@@ -769,6 +772,43 @@ async def _to_thread(func, *args):
     """Run a blocking function in a worker thread, like asyncio.to_thread, which Python 3.9 added."""
     ctx = contextvars.copy_context()
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
+
+
+# One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
+_fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
+# The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
+_FALLBACK_LIMIT = 100
+_fallbackSlots = threading.BoundedSemaphore(_FALLBACK_LIMIT)
+
+
+def _queue_fallback(data):
+    """Hand a refused message to the one fallback worker, unless too many are already waiting."""
+    if not _fallbackSlots.acquire(blocking=False):
+        print("Warning: Discord fallback webhook queue is full. Dropping refused message.")
+        return False
+    try:
+        sent = _fallbackExecutor.submit(send_with_fallback_webhook, data)
+    except RuntimeError:  # the app is closing
+        _fallbackSlots.release()
+        return False
+    sent.add_done_callback(lambda _: _fallbackSlots.release())
+    return True
+
+
+def send_with_fallback_webhook(data):
+    """Send a message Discord refused from the bot through the user's webhook, then delete its temporary image."""
+    imagePath = data.get("imagePath")
+    try:
+        if logWebhook.webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"],
+                              imagePath if os.path.exists(imagePath or "") else None,
+                              data["ping_user_id"], data["time_format"], data["fields"]):
+            print("Sent it through the webhook instead")
+    finally:
+        if data.get("_temporaryImage"):
+            try:
+                os.remove(data["_temporaryImage"])
+            except OSError:
+                pass
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
@@ -1038,13 +1078,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not channel_id.isdigit():
             print(f"Invalid Discord channel route: {channel_id}")
             return
-        channel = bot.get_channel(int(channel_id))
-        if not channel:
-            channel = await bot.fetch_channel(int(channel_id))
-        if not channel:
-            print(f"Discord channel not found: {channel_id}")
-            return
-
+        channel = None
         content = None
         if data.get("ping_user_id"):
             content = f"<@{data.get('ping_user_id')}>"
@@ -1052,6 +1086,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         image_path = data.get("imagePath")
         file_obj = None
         try:
+            channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
@@ -1060,7 +1095,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
-            print(f"Discord logger send error: {e}")
+            what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
+            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            # Only a refusal is certain not to have posted; after a timeout this could send it twice.
+            if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
+                if _queue_fallback(dict(data)):
+                    data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
@@ -1077,8 +1117,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         
                         if channel_id:
                             await pin_message_by_search(channel_id, search_text)
+                    except InterruptRequested:
+                        raise
                     except Exception as e:
                         print(f"Error processing pin request: {e}")
+            except InterruptRequested:
+                raise
             except Exception as e:
                 print(f"Error in process_pin_requests loop: {e}")
                 await asyncio.sleep(1)
@@ -3336,9 +3380,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
-                    await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
+                    await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
             else:
-                await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
+                await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
 
         except Exception as e:
             await interaction.response.send_message(f"❌ Error getting stream URL: {str(e)}")

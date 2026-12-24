@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import time
 from concurrent.futures import Future
 from pathlib import Path
 
+from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 try:
@@ -59,11 +61,7 @@ _LOST_POSITION_MAX_GAP_S = 2.5
 _LOST_POSITION_SPOT_RADIUS = 1.5
 
 FRAME_POSE_LAG_S = 0.08
-_DEFAULT_WALK_SPEED_TPS = 7.0
-_MIN_TIMED_SEGMENT_TILES = 0.5
 _WALK_HISTORY_MAX_AGE_S = 10.0
-_MIN_OBSERVED_SPEED_TPS = 1.0
-_MAX_OBSERVED_SPEED_TPS = 40.0
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -197,13 +195,17 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
     state = getattr(owner, attr_name, None) if owner is not None else None
-    if isinstance(state, dict):
+    if not isinstance(state, dict):
+        state = globals_dict.get(global_name)
+    elif not state.get("_retired"):
         return state
 
-    state = globals_dict.get(global_name)
     if not isinstance(state, dict):
         state = {}
-        globals_dict[global_name] = state
+    elif state.get("_retired"):
+        # Leave late writes on the old dict. start_runtime closes the old capture session on rebuild.
+        state = {"capture": state.get("capture")}
+    globals_dict[global_name] = state
 
     if owner is not None:
         try:
@@ -387,7 +389,8 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        session = mss.mss()
+        from modules.screen.mss_session import new_mss
+        session = new_mss()
         if width_px <= 0 or height_px <= 0:
             monitor = session.monitors[1]
             left = int(monitor["left"])
@@ -406,7 +409,7 @@ def build_capture(viewport, capture_backend="auto"):
 
     if backend in ("auto", "pil", "pillow") and ImageGrab is not None:
         if width_px <= 0 or height_px <= 0:
-            width_px, height_px = ImageGrab.grab().size
+            width_px, height_px = _grab_pillow({}).size
             left = 0
             top = 0
         return {
@@ -418,6 +421,11 @@ def build_capture(viewport, capture_backend="auto"):
         }
 
     raise RuntimeError(f"No supported capture backend found for '{backend}'. Install mss or Pillow.")
+
+
+def _grab_pillow(capture):
+    from modules.screen.capture_timing import timed
+    return timed("pillow", ImageGrab.grab)(bbox=capture.get("bbox"))
 
 
 def normalize_capture_frame(frame, capture):
@@ -453,7 +461,7 @@ def grab_frame(runtime):
         monitor = capture["monitor"]
         return mss_grab_to_array(capture["session"], monitor, capture=capture)
 
-    image = ImageGrab.grab(bbox=capture.get("bbox"))
+    image = _grab_pillow(capture)
     frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
     return normalize_capture_frame(frame, capture)
 
@@ -563,7 +571,8 @@ def capture_loop(runtime, interval, debug_log_fn=None):
     session = None
     try:
         if capture.get("backend") == "mss" and mss is not None:
-            session = mss.mss()
+            from modules.screen.mss_session import new_mss
+            session = new_mss()
         while stop_event is not None and not stop_event.is_set():
             started = time.time()
             try:
@@ -572,7 +581,7 @@ def capture_loop(runtime, interval, debug_log_fn=None):
                 if session is not None:
                     frame = mss_grab_to_array(session, capture["monitor"], capture=capture)
                 elif capture.get("backend") == "pil" and ImageGrab is not None:
-                    image = ImageGrab.grab(bbox=capture.get("bbox"))
+                    image = _grab_pillow(capture)
                     frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
                     frame = normalize_capture_frame(frame, capture)
                 else:
@@ -1044,115 +1053,56 @@ def _infer_sprinkler_coalesced(runtime, frame):
 
 
 class _WalkHistory:
-    """Cumulative walk trajectory with timestamped knots for frame-time pose lookup."""
+    """The walked path as (time, x, y) points, to look up where a frame was taken."""
 
     def __init__(self):
         self.lock = threading.RLock()
         self.knots = []
         self.cum_x = 0.0
         self.cum_y = 0.0
+        # The part of the path that current_x and current_y already include
         self.counted_x = 0.0
         self.counted_y = 0.0
-        self.active = None
-        self.speed_tps = _DEFAULT_WALK_SPEED_TPS
+        self.segment = None
         self.last_anchor_frame = 0.0
-        # (frame time, x, y): where the last correction placed its frame, read again when the segment ends
-        self.guess = None
-        self.pauses = []
 
-    def on_pause(self, paused):
+    def begin_segment(self, dx, dy):
         with self.lock:
-            now = time.monotonic()
-            if paused:
-                self.pauses.append((now, math.inf))
-            else:
-                self.pauses[-1] = (self.pauses[-1][0], now)
+            self.segment = (self.cum_x, self.cum_y, float(dx), float(dy))
+            self.progress(0.0)
 
-    def walking_seconds(self, start, end):
-        paused = sum(max(0.0, min(end, b) - max(start, a)) for a, b in self.pauses)
-        return max(0.0, end - start - paused)
-
-    def _prune(self, now):
-        cutoff = now - _WALK_HISTORY_MAX_AGE_S
-        while len(self.knots) > 2 and self.knots[1][0] < cutoff:
-            self.knots.pop(0)
-        while self.pauses and self.knots and self.pauses[0][1] < self.knots[0][0]:
-            self.pauses.pop(0)
-
-    def begin_segment(self, dx, dy, now):
+    def progress(self, fraction):
+        """Record how much of the segment is walked. The keyboard calls this on every tick, so a
+        position looked up mid-walk is the same one the finished walk gives for that time."""
+        now = time.monotonic()  # before any wait for the lock, which is not walking
         with self.lock:
-            now = float(now)
-            dx = float(dx)
-            dy = float(dy)
-            point = (now, self.cum_x, self.cum_y)
-            if not self.knots or self.knots[-1] != point:
-                self.knots.append(point)
-            self.active = (now, dx, dy, math.hypot(dx, dy))
-            self.guess = None
-            self._prune(now)
-
-    def end_segment(self, now, completed=True):
-        """Finish the segment. Returns how far off a correction taken during it was, now that its real speed is known."""
-        with self.lock:
-            if self.active is None:
-                return 0.0, 0.0
-            start_t, dx, dy, dist = self.active
-            self.active = None
-            now = float(now)
-            if completed:
-                dt = self.walking_seconds(start_t, now)
-                if dist >= _MIN_TIMED_SEGMENT_TILES and dt > 0.0:
-                    observed = dist / dt
-                    if _MIN_OBSERVED_SPEED_TPS <= observed <= _MAX_OBSERVED_SPEED_TPS:
-                        self.speed_tps = (0.3 * observed) + (0.7 * self.speed_tps)
-                self.cum_x += dx
-                self.cum_y += dy
-                self.knots.append((now, self.cum_x, self.cum_y))
-            error = 0.0, 0.0
-            if completed and self.guess is not None:
-                # Zero for a frame from before this segment. Read before pruning can move old points.
-                when, x, y = self.guess
-                actual_x, actual_y = self.sample(when)
-                error = x - actual_x, y - actual_y
-            self._prune(now)
-            return error
+            x, y, dx, dy = self.segment
+            fraction = min(fraction, 1.0)  # the last tick can run past the end
+            self.cum_x = x + (dx * fraction)
+            self.cum_y = y + (dy * fraction)
+            self.knots.append((now, self.cum_x, self.cum_y))
+            while len(self.knots) > 2 and self.knots[1][0] < now - _WALK_HISTORY_MAX_AGE_S:
+                self.knots.pop(0)
 
     def cancel_walk(self):
         with self.lock:
-            self.active = None
             self.cum_x = self.counted_x
             self.cum_y = self.counted_y
             self.knots.clear()
 
     def sample(self, when):
         with self.lock:
-            when = float(when)
-            if self.active is not None:
-                start_t, dx, dy, dist = self.active
-                if when > start_t:
-                    if dist > 0.0:
-                        frac = min(self.walking_seconds(start_t, when) * self.speed_tps / dist, 1.0)
-                    else:
-                        frac = 1.0
-                    return self.cum_x + (dx * frac), self.cum_y + (dy * frac)
-
             if not self.knots:
                 return self.cum_x, self.cum_y
-            if when <= self.knots[0][0]:
-                return self.knots[0][1], self.knots[0][2]
-            if when >= self.knots[-1][0]:
-                return self.knots[-1][1], self.knots[-1][2]
-
-            for idx in range(len(self.knots) - 1, 0, -1):
-                t0, x0, y0 = self.knots[idx - 1]
-                t1, x1, y1 = self.knots[idx]
-                if t0 <= when <= t1:
-                    span = self.walking_seconds(t0, t1)
-                    if span <= 0.0:
-                        return x1, y1
-                    frac = min(self.walking_seconds(t0, when) / span, 1.0)
-                    return x0 + ((x1 - x0) * frac), y0 + ((y1 - y0) * frac)
-            return self.knots[-1][1], self.knots[-1][2]
+            idx = bisect.bisect_left(self.knots, (float(when),))
+            if idx == 0:
+                return self.knots[0][1:]
+            if idx == len(self.knots):
+                return self.knots[-1][1:]
+            t0, x0, y0 = self.knots[idx - 1]
+            t1, x1, y1 = self.knots[idx]
+            frac = (when - t0) / (t1 - t0)
+            return x0 + ((x1 - x0) * frac), y0 + ((y1 - y0) * frac)
 
 
 def enable_pose_tracking(runtime):
@@ -1485,7 +1435,11 @@ def _shift_position(runtime, dx, dy):
         runtime["latest_targets"] = [shift_target_dict(item, dx, dy) for item in lineup]
 
 
-def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debug_log_fn=None, frame_time=None):
+def apply_sprinkler_anchor_result(
+    runtime, result, *, max_passive_distance, debug_log_fn=None, frame_time=None, history=None
+):
+    """Correct the tracked position from a sprinkler result. history is the walk history from when the scan
+    began, so a result that outlived its gather is dropped."""
     runtime["last_anchor_time"] = time.time()
     if not result:
         return False
@@ -1496,7 +1450,7 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)
-    history = runtime.get("_walk_history")
+    history = history or runtime.get("_walk_history")
     if history is not None and frame_time:
         with scan_lock_for(runtime):
             with history.lock:
@@ -1506,8 +1460,6 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
                 history.last_anchor_frame = frame_time
                 at_x, at_y = pose_at(runtime, frame_time)
                 spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
-                when = frame_time - FRAME_POSE_LAG_S
-                history.guess = (when, *history.sample(when))
                 _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
     else:
         spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
@@ -1544,6 +1496,7 @@ def maybe_apply_sprinkler_anchor(
     force=False,
     debug_log_fn=None,
     frame_time=None,
+    history=None,
     # the shared anchor dict also carries these detection settings, which
     # refresh_sprinkler_anchor uses; a result that is already found does not.
     confidence_threshold=None,
@@ -1564,6 +1517,7 @@ def maybe_apply_sprinkler_anchor(
         max_passive_distance=max_passive_distance,
         debug_log_fn=debug_log_fn,
         frame_time=frame_time,
+        history=history,
     )
 
 
@@ -1590,6 +1544,7 @@ def refresh_sprinkler_anchor(
         force=force,
     ):
         return False
+    history = runtime.get("_walk_history")
     result, used_frame_time = find_sprinkler(
         runtime,
         frame=frame,
@@ -1605,6 +1560,7 @@ def refresh_sprinkler_anchor(
         max_passive_distance=max_passive_distance,
         debug_log_fn=debug_log_fn,
         frame_time=used_frame_time,
+        history=history,
     )
 
 
@@ -1662,8 +1618,8 @@ def tile_multi_walk(keyboard, keys, tiles, **wait_options):
     return True
 
 
-def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles=0.1):
-    """Hold movement keys and walk in small chunks so a stop predicate can abort early.
+def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
+    """Hold movement keys until the distance is covered, Stop is requested or should_stop() returns True.
 
     Returns (tiles_walked, interrupted).
     """
@@ -1676,24 +1632,19 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles
         key_list = [key for key in keys if key]
     if not key_list:
         return 0.0, False
+    if is_stopped() or (should_stop is not None and should_stop()):
+        return 0.0, True
 
-    chunk = max(0.04, float(chunk_tiles))
-    walked = 0.0
-    interrupted = False
+    # One timed walk: a wait per small chunk would add its head start and sleep error every time.
     try:
         for key in key_list:
             keyboard.keyDown(key, False)
-        while walked < tiles - 1e-9:
-            if should_stop is not None and should_stop():
-                interrupted = True
-                break
-            step = min(chunk, tiles - walked)
-            keyboard.tileWait(step)
-            walked += step
+        finished = keyboard.tileWait(tiles, until=should_stop)
     finally:
         for key in reversed(key_list):
             keyboard.keyUp(key, False)
-    return walked, interrupted
+    # Stop can arrive on the final sleep or while releasing the keys.
+    return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
 
 def interruptible_movement(
@@ -1705,9 +1656,9 @@ def interruptible_movement(
     tclrkey,
     afclrkey,
     should_stop=None,
-    chunk_tiles=0.1,
+    chunk_tiles=None,  # no longer used; customised copies of the pattern still pass it
 ):
-    """Walk a relative (tx, ty) move in interruptible chunks.
+    """Walk a relative (tx, ty) move that should_stop() can end early.
 
     Returns (moved_x, moved_y, interrupted).
     """
@@ -1718,8 +1669,6 @@ def interruptible_movement(
     moved_x = 0.0
     moved_y = 0.0
     for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-        if should_stop is not None and should_stop():
-            return moved_x, moved_y, True
         if distance <= 0:
             continue
 
@@ -1739,7 +1688,6 @@ def interruptible_movement(
             keys,
             distance,
             should_stop=should_stop,
-            chunk_tiles=chunk_tiles,
         )
         if distance > 1e-9:
             frac = walked / distance
@@ -1894,13 +1842,14 @@ def sprinkler_scanner_loop(
                 continue
             runtime["sprinkler_last_frame_id"] = frame_id
 
+            history = runtime.get("_walk_history")
             result = find_sprinkler(runtime, frame=frame, frame_time=frame_time, **find_kwargs)
             if stop_event.is_set():
                 return
             if apply_fn is not None:
                 apply_fn(runtime, result)
             else:
-                maybe_apply_sprinkler_anchor(runtime, result, frame_time=frame_time, **anchor_kwargs)
+                maybe_apply_sprinkler_anchor(runtime, result, frame_time=frame_time, history=history, **anchor_kwargs)
         except Exception as exc:
             if debug_log_fn:
                 debug_log_fn(f"sprinkler scanner error: {exc}", min_interval=1.0, key="sprinkler_scanner_error")
@@ -2041,7 +1990,19 @@ def parse_size_and_width(size, sizeword, width):
 
 
 def shutdown_runtime(runtime, debug_log_fn):
+    workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
+    if any(worker is not None and worker.is_alive() for worker in workers):
+        runtime["_retired"] = True
+    elif runtime.get("frame_cond") is not None and runtime.get("latest_frame") is not None:
+        with runtime["frame_cond"]:
+            runtime["latest_frame"] = None
+            runtime["latest_frame_time"] = 0.0
+    runtime["gather_end_offset"] = (
+        coerce_float(runtime.get("current_x", 0.0), 0.0),
+        coerce_float(runtime.get("current_y", 0.0), 0.0),
+    )
     # The next gather starts back at the field's start spot, so its tracked position starts at zero.
     runtime["current_x"] = runtime["current_y"] = 0.0
     # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
@@ -2235,15 +2196,19 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
     if runtime.get("pose_tracking_enabled") and history is None:
         history = _WalkHistory()
         runtime["_walk_history"] = history
+    if history is not None:
+        # The first read after a rest waits on the screen. With the keys down, the player would move before any
+        # position is recorded.
+        keyboard.currentSpeed()
     moved = False
     runtime["movement_active"] = True
     try:
         for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
             if history is not None:
                 seg_dx, seg_dy = _segment_delta(tx, ty, segment_type, distance)
-                history.begin_segment(seg_dx, seg_dy, time.monotonic())
+                history.begin_segment(seg_dx, seg_dy)
             try:
-                wait_options = {"on_pause": history.on_pause} if history is not None else {}
+                wait_options = {"on_progress": history.progress} if history is not None else {}
                 if segment_type == "diagonal":
                     tile_multi_walk(keyboard, keys, distance, **wait_options)
                 else:
@@ -2253,10 +2218,7 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
                     history.cancel_walk()
                 raise
             if history is not None:
-                ended = time.monotonic()  # before any wait for the locks, which is not walking
-                with scan_lock_for(runtime):
-                    with history.lock:
-                        _shift_position(runtime, *history.end_segment(ended))
+                history.progress(1.0)
             moved = True
         if moved:
             if history is not None:
@@ -2278,6 +2240,44 @@ def move_if_far_enough(tx, ty, min_distance, move_fn):
     if math.hypot(tx, ty) <= min_distance:
         return False
     return move_fn(tx, ty)
+
+
+SPRINKLER_RETURN_MIN_TILES = 0.5
+SPRINKLER_RETURN_MAX_TILES = 25.0
+
+
+def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey, is_stopped=None):
+    """Walk back to the gather's starting spot using the offset saved at gather shutdown."""
+    if not isinstance(runtime, dict):
+        return False
+    offset = runtime.pop("gather_end_offset", None)
+    if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+        return False
+    raw_x, raw_y = offset
+    if (
+        isinstance(raw_x, bool)
+        or isinstance(raw_y, bool)
+        or not isinstance(raw_x, (int, float))
+        or not isinstance(raw_y, (int, float))
+    ):
+        return False
+    x, y = float(raw_x), float(raw_y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return False
+    dist = math.hypot(x, y)
+    if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
+        return False
+    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    moved = False
+    for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
+        if is_stopped is not None and is_stopped():
+            break
+        if segment_type == "diagonal":
+            tile_multi_walk(keyboard, keys, distance)
+        else:
+            tile_walk(keyboard, keys[0], distance)
+        moved = True
+    return moved
 
 
 def prepare_recording(runtime, frame, filename_prefix, record_video, record_video_fps, debug_log_fn):

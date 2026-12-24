@@ -16,7 +16,7 @@
       const toolsParent = document.getElementById("tools-autoclicker-tab");
       buildStandardContainer(toolsParent, "Auto Clicker", "Repeatedly left-clicks at a configurable interval", [
         {
-          id: "autoclicker_interval_ms",
+          id: "autoclicker-interval-ms",
           title: "Click Interval (ms)",
           desc: "Time between clicks in milliseconds. Lower values click faster.",
           type: {
@@ -27,7 +27,7 @@
           },
         },
         {
-          id: "autoclicker_start_delay_seconds",
+          id: "autoclicker-start-delay-seconds",
           title: "Start Delay (seconds)",
           desc: "Wait time before the auto clicker begins. Default is 3 seconds.",
           type: {
@@ -429,7 +429,7 @@
 
   <div id="tools-server-hop-tab" class="sub-tab-panel">
     <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Server Hop</h2>
+      <h2>Server Hop<button type="button" class="docs-link" data-docs="tools/standalone-tools" aria-label="Open the guide" title="Open the guide"></button></h2>
       <p>
         Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a night server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
         Roblox must be signed in, and the macro must be stopped. A server can fill up before you get there, and the next one is tried.
@@ -479,7 +479,7 @@
 
   <div id="tools-auto-gifted-basic-bee-tab" class="sub-tab-panel">
     <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Auto Gifted Basic Bee Tool (BETA)</h2>
+      <h2>Auto Gifted Basic Bee Tool (BETA)<button type="button" class="docs-link" data-docs="tools/auto-gifted-basic-bee" aria-label="Open the guide" title="Open the guide"></button></h2>
       <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
         This tool is in early beta and may be buggy. It is recommended to watch the tool run to make sure it doesn't do anything unexpected. If you encounter any issues, please report them on the discord server.
       </p>
@@ -495,6 +495,9 @@
         <span id="auto-gifted-basic-bee-stop-hotkey" style="font-weight:600;">F3</span>.
         You can change this in Config.
       </p>
+      <div class="bond-calc-warning" style="margin:1rem 0;">
+        Turn Auto-Jelly off in Bee Swarm before you start. If it's on, one roll can use up many of your Royal Jellies.
+      </div>
       <div class="seperator"></div>
 
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items:end;">
@@ -573,7 +576,7 @@
       </div>
 
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first, keep Auto-Jelly disabled in-game, and make sure Roblox is visible before starting.
+        Requirements: stop the main macro first, and make sure Roblox is visible before starting.
       </p>
 
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem; font-style: bold; color: #ff6f91;">
@@ -584,7 +587,7 @@
 
   <div id="tools-ssa-roller-tab" class="sub-tab-panel">
     <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>SSA Roller (BETA)</h2>
+      <h2>SSA Roller (BETA)<button type="button" class="docs-link" data-docs="tools/ssa-roller" aria-label="Open the guide" title="Open the guide"></button></h2>
       <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
         Rolls the Supreme Star Amulet generator until a roll has your main passive and stats, then stops with the result left open so you can choose Keep or Replace in-game.
       </p>
@@ -679,6 +682,9 @@
         <span id="mutation-rolling-stop-hotkey" style="font-weight:600;">F3</span>.
         You can change this in Config.
       </p>
+      <div class="bond-calc-warning" style="margin:1rem 0;">
+        Turn Auto-Jelly off in Bee Swarm before you start. If it's on, one roll can use up many of your Royal Jellies.
+      </div>
       <div class="seperator"></div>
 
       <label>Mutations (any ticked mutation that reaches its minimum counts; blank minimum = any value; none ticked = any mutation)</label>
@@ -739,7 +745,7 @@
       </div>
 
       <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first, keep Roblox visible, and keep Auto-Jelly disabled in-game. The tool stops if it can't read a result or the Roblox window changes. It never rolls again after an unreadable result. It reads results with OCR, so watch the first few rolls.
+        Requirements: stop the main macro first, and keep Roblox visible. The tool stops if it can't read a result or the Roblox window changes. It never rolls again after an unreadable result. It reads results with OCR, so watch the first few rolls.
       </p>
     </div>
   </div>

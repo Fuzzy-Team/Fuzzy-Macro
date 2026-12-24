@@ -7,6 +7,7 @@ import fuzzywuzzy.process
 from modules.misc.imageManipulation import average_hash
 import numpy as np
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
@@ -480,6 +481,9 @@ class QuestMixin:
         self.toggleInventory("close")
         if is_stopped():
             return []
+        # Loaded here so the text models don't first download on the scan's worker, and so a
+        # failed load can't leave the quest menu open.
+        ocr.loadOcrEngine()
         self.toggleQuest()
 
         listEnd = ListEnd()
@@ -495,16 +499,26 @@ class QuestMixin:
         sleep(0.4)
         screens = []
         listEnd = ListEnd()
-        for _ in range(maxScreens):
-            if is_stopped():
-                break
-            screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
-            if listEnd.moved(screen):
-                screens.append(screen)
-            elif listEnd.ended:
-                break
-            mouse.scroll(-1, True)
-            time.sleep(0.06)
+        # Read each screen while the scan carries on, so findQuest finds the text waiting
+        self.questReads = {}  # id(screen) -> (screen, its read); holding the screen keeps its id from being reused
+        reader = ThreadPoolExecutor(max_workers=1)
+        try:
+            for _ in range(maxScreens):
+                if is_stopped():
+                    break
+                screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                if listEnd.moved(screen):
+                    screens.append(screen)
+                    self.questReads[id(screen)] = (screen, reader.submit(ocr.ocrRead, screen))
+                elif listEnd.ended:
+                    break
+                mouse.scroll(-1, True)
+                time.sleep(0.06)
+        finally:
+            # Reading on past the scan would only compete with the work that follows
+            for _, read in self.questReads.values():
+                read.cancel()
+            reader.shutdown(wait=False)
 
         if is_stopped():
             return screens
@@ -514,6 +528,11 @@ class QuestMixin:
             self.toggleQuest()
         self.moveMouseToDefault()
         return screens
+
+    def readQuestScreen(self, screen):
+        """The text on a quest screen, from the scan's background read if that one was started."""
+        _, read = getattr(self, "questReads", {}).pop(id(screen), (None, None))
+        return ocr.ocrRead(screen) if read is None or read.cancelled() else read.result()
 
     def captureQuestWatchScreen(self):
         """Capture the visible quest section without scrolling or toggling its UI."""
@@ -903,7 +922,7 @@ class QuestMixin:
             if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
                 ocrResults = ocrCache[cacheKey]
             else:
-                ocrResults = list(ocr.ocrRead(screen))
+                ocrResults = list(self.readQuestScreen(screen))
                 if ocrCache is not None and not manageQuestUi:
                     ocrCache[cacheKey] = ocrResults
             for bbox, (text, _conf) in ocrResults:

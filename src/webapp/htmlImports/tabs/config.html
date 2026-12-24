@@ -6,6 +6,9 @@
     <div id="setting-priorities" class="config-tab-item">
       Task Priorities
     </div>
+    <div id="setting-taskrules" class="config-tab-item">
+      Task Rules
+    </div>
     <div id="setting-rejoin" class="config-tab-item">
       Rejoin &amp; Recovery
     </div>
@@ -135,7 +138,16 @@
         {
           id: "fast_return_paths",
           title: "Faster Walk Home",
-          desc: "Use shorter walks back to the hive from Clover, Coconut, Dandelion, Mountain Top, Mushroom, Pepper, Pine Tree (glider), Rose, Spider, Strawberry, Stump and Sunflower. Tested on Hive 3 only.",
+          desc: "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider.",
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        {
+          id: "blue_hq_return",
+          title: "Walk Home Through the Blue HQ",
+          desc: "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead.",
           type: {
             name: "checkbox",
             triggerFunction: saveProfileTriggerFunction,
@@ -465,6 +477,7 @@
       }, 100);
     </script>
   </div>
+  <div id="taskrules" class="sub-tab-panel" style="display: none"></div>
   <div id="rejoin" class="sub-tab-panel" style="display: none">
     <script>
       const parentRejoin = document.getElementById("rejoin");
@@ -652,7 +665,8 @@
   <div id="other" class="sub-tab-panel" style="display: none">
     <script>
       const parentOther = document.getElementById("other");
-      buildStandardContainer(parentOther, "Display", "", [
+      // only macOS has the virtual display
+      if (isMac) buildStandardContainer(parentOther, "Display", "", [
         {
           id: "use_1080p_virtual_display",
           title: "Use virtual display",
@@ -674,7 +688,7 @@
           },
         },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
+      document.getElementById("use_1080p_virtual_display")?.setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",
@@ -688,7 +702,7 @@
         {
           id: "beesmas_override",
           title: "Force Beesmas On",
-          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts. Changes apply the next time you start the macro.",
+          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
       ]);
@@ -902,8 +916,49 @@
         },
       ]);
 
+      buildStandardContainer(parentOther, "Performance Diagnostics", "Records the CPU and memory Fuzzy uses for a few minutes, so you can compare runs or send the result when asking for help. The result stays on this computer and holds no screenshots or personal details.", [
+        {
+          id: "diagnostics_minutes",
+          title: "Session Length",
+          desc: "The session ends after this long, or sooner if the macro stops or Fuzzy closes.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "2 minutes", value: "2" },
+              { label: "5 minutes", value: "5" },
+              { label: "10 minutes", value: "10" },
+            ],
+            default: "5",
+            triggerFunction: "",
+          },
+        },
+        {
+          id: "diagnostics_capture",
+          title: "Time Screen Captures",
+          desc: "Also count screen captures, how long they take and how many fail.",
+          type: { name: "checkbox", triggerFunction: "" },
+        },
+        {
+          id: "diagnostics_toggle",
+          title: "Record",
+          desc: '<span id="diagnostics_status" role="status">Start the macro first to measure it while it runs. Starting replaces the last result.</span>',
+          type: { name: "button", text: "Start Recording", triggerFunction: "toggleDiagnostics()" },
+        },
+      ]);
+      parentOther.lastElementChild.insertAdjacentHTML("beforeend", `
+        <div id="diagnostics_result" style="display:none; margin-top:1rem;">
+          <textarea id="diagnostics_report" class="modal-textarea" readonly spellcheck="false" aria-label="Performance diagnostics result"></textarea>
+          <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+            <button type="button" id="diagnostics_copy" class="purple-button" onclick="copyDiagnostics()">Copy</button>
+            <button type="button" class="purple-button" onclick="saveDiagnostics()">Save to File</button>
+            <button type="button" class="purple-button" onclick="clearDiagnostics()">Clear Result</button>
+          </div>
+        </div>
+      `);
+      document.getElementById("diagnostics_capture").setAttribute("aria-label", "Time screen captures");
+
       // Standalone Export Debug container
-      buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version and chip info.", [
+      buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version, chip info and the last performance diagnostics result.", [
         {
           id: "export_debug_button",
           title: "Export Debug Folder",
@@ -1216,7 +1271,7 @@
         },
       ]);
 
-      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. Visit the gitbook for instructions on how to set it up", [
+      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
         {
           id: "enable_stream",
           title: "Enable Stream",
@@ -1350,17 +1405,17 @@
       <div class="profiles-header-row">
         <h2>User Profiles</h2>
         <div class="profiles-header-actions">
-          <input type="file" id="import-profile-file" accept=".json" style="display: none" />
+          <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
           <button
             type="button"
             class="import-export-button profiles-import-btn"
             id="import-profile-trigger"
             onclick="document.getElementById('import-profile-file').click()"
-          >Import JSON</button>
+          >Import</button>
         </div>
       </div>
 
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 
