@@ -1654,6 +1654,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if retries:
                 lastTiming = macro.getTiming(collectName)
                 finishedCalls.clear()
+                macro.collectBackedOff = None
             countedBefore, outerTask = countedRuns[taskId], runningTask
             runningTask = taskId
             result = dispatchTask(taskId)
@@ -1667,10 +1668,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if countedRuns[taskId] == countedBefore:
                 return result
             recordRuleRun(taskId)
-            # A collect that finished without starting its cooldown did not happen.
+            # A collect that finished without starting its cooldown did not happen. One that gave up can save a wait of its own.
             collectCalls = {("collect", (collectName,)), ("collectStickerPrinter", ()), ("collectStickerSprout", ())}
             if retries and finishedCalls & collectCalls and not is_stopped():
-                failed = macro.getTiming(collectName) == lastTiming
+                failed = macro.getTiming(collectName) == lastTiming or macro.collectBackedOff == collectName
                 ruleTracker.record_result(taskId, failed, time.time())
                 if failed and ruleTracker.failures[taskId][0] > rules.get("max_retries", float("inf")):
                     macro.logger.webhook("", f"{collectName.replace('_', ' ').title()} is out of retries, leaving it until the macro restarts", "orange")

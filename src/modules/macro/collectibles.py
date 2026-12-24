@@ -636,6 +636,7 @@ class CollectiblesMixin:
             if objective == "coconut_dispenser" and not is_stopped():
                 self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
+                self.collectBackedOff = objective
             updateHourlyTime()
             return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
