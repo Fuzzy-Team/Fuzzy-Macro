@@ -1233,6 +1233,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                            if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
         if percent < planterPlan.nectarThreshold(macro.setdat):
             return True
+        if planterWaitUntil.get(slot, 0) <= time.time():
+            macro.logger.webhook("", f"Planter slot {slot+1} is waiting: {nectar.title()} nectar is at {percent:.0f}%", "dark brown")
         planterWaitUntil[slot] = time.time() + 600
         return False
 

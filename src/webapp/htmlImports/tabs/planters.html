@@ -331,9 +331,9 @@
                 </tr>
                 <tr>
                     <th scope="row">Place and harvest</th>
-                    <td><select id="planter_slot1_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Only to protect a nectar</option><option value="leftover">Only with spare time</option></select></td>
-                    <td><select id="planter_slot2_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Only to protect a nectar</option><option value="leftover">Only with spare time</option></select></td>
-                    <td><select id="planter_slot3_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Only to protect a nectar</option><option value="leftover">Only with spare time</option></select></td>
+                    <td><select id="planter_slot1_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
+                    <td><select id="planter_slot2_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
+                    <td><select id="planter_slot3_rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
                 </tr>
                 <tr>
                     <th scope="row">Harvest schedule</th>
@@ -342,7 +342,7 @@
                     <td><select id="planter_slot3_schedule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="default">Harvest settings</option><option value="timer">Every X hours</option><option value="clock">At set times</option></select><input type="text" id="planter_slot3_hours" class="poppins-regular textbox planter-plan-input" data-input-type="float" data-input-limit="4" aria-label="Hours between harvests" onkeypress="return textboxRestriction(this, event)" onchange="savePlanterPlanSetting(this)"><input type="text" id="planter_slot3_times" class="poppins-regular textbox planter-plan-input" data-input-type="string" placeholder="8:00, 20:30" aria-label="Harvest times of day, 24 hour clock" onchange="savePlanterPlanSetting(this)"></td>
                 </tr>
             </table>
-            <p>"Only to protect a nectar" waits until the field's nectar is under the percentage below. "Only with spare time" waits until no other task is ready. A schedule sets the harvest time when the planter is placed, so changes apply from the next planter. Bonus Loot planters always grow fully.</p>
+            <p>"Protect nectar only" waits until the field's nectar is under the percentage below. "Spare time only" waits until no other task is ready. A schedule sets the harvest time when the planter is placed, so changes apply from the next planter. Bonus Loot planters always grow fully.</p>
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
                     <label>Protect Nectar Below (%)</label>
