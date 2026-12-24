@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
+    "tests/test_desktop_duplication.py",
     "tests/test_diagnostics.py",
     "tests/test_docs.py",
     "tests/test_hive_colors.py",
@@ -16,6 +17,8 @@ PORTABLE_TESTS = [
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_quest_planning.py",
+    "tests/test_run_state.py",
+    "tests/test_fast_capture.py",
     "tests/test_roblox_launcher.py",
     "tests/test_server_hop.py",
     "tests/test_settingsManager.py",

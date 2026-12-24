@@ -30,7 +30,7 @@ from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
 from modules.misc import messageBox
 from modules.task_rules import needs_night_detection
 from modules.screen.robloxWindow import RobloxWindowBounds
-from modules.screen import virtual_display
+from modules.screen import screen_stream, virtual_display
 from modules.screen.screenshot import benchmarkMSS, mssScreenshot
 from modules.submacros.fieldDriftCompensation import (
     fieldDriftCompensation as fieldDriftCompensationClass,
@@ -839,6 +839,8 @@ class macro(
     
         if not benchmarkMSS():
             self.logger.webhook("", "MSS is too slow, switching to pillow", "orange")
+        elif screen_stream.problem():
+            self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         
         if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
             self.hourlyReport.setSessionStats(self.getHoney(), time.time())

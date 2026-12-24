@@ -4,6 +4,7 @@ import eel
 import gevent
 import json
 import multiprocessing
+import os
 import pyautogui as pag
 import signal
 import subprocess
@@ -57,6 +58,31 @@ def isRobloxPlayerRunningMac():
     return False
 
 
+def offerFastCapture():
+    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
+    from modules.misc import settingsManager
+    from modules.screen import screen_stream
+    if not screen_stream.package_missing():
+        return
+    print("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
+    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
+    # nobody may be there to answer when the launcher starts the macro
+    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
+        return
+    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
+    if choice is None:
+        return
+    if not choice:
+        with open(declined, "w") as file:
+            file.write("1")
+        return
+    error = screen_stream.install_package()
+    if error:
+        print(f"Could not install fast screen capture: {error}")
+        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+    else:
+        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -69,7 +95,6 @@ def runApp(macroTarget):
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
-    import os
 
     logModule.installCrashLog()
 
@@ -94,7 +119,8 @@ def runApp(macroTarget):
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
     #6: paused (resume with F2 or /resume)
-    run = manager.Value('i', 3)
+    # Shared memory, because walks read it every 10 ms. It has no lock, so killing a process can't strand one.
+    run = multiprocessing.Value('i', 3, lock=False)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
@@ -377,6 +403,8 @@ def runApp(macroTarget):
                     \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
         except Exception as e:
             print("Error reading Full Keyboard Access:", e)
+
+        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -981,7 +1009,6 @@ def runApp(macroTarget):
             try:
                 print("Generating final report...")
                 from modules.reports.final import FinalReport
-                import os
                 
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())

@@ -509,13 +509,15 @@ class AutoGiftedBasicBeeRunner:
         return bool(setting and self._pause_settings.get(setting))
 
     def _prompt_pause_decision(self, title, body):
+        # None means the dialog could not be shown, so keep the bee: only Cancel may reroll it.
         keep = messageBox.msgBoxOkCancel(title, body)
-        if keep:
+        if keep is not False:
             self._update_status(
                 running=False,
                 state="finished",
                 result="stopped",
-                message="Stopped after a paused result was kept.",
+                message="Stopped after a paused result was kept." if keep
+                else "Stopped and kept the bee because the dialog could not be shown.",
             )
             return True
         return False
