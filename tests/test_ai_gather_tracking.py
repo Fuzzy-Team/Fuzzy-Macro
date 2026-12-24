@@ -166,34 +166,21 @@ def test_in_bounds_drift_corrected_immediately(monkeypatch, drift):
     assert runtime["current_y"] == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize("drift", [6.4, 8.4])
-def test_oob_drift_recovers_on_fourth_distinct_sighting_spanning_window(monkeypatch, drift):
-    clock = _Clock(200.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0)],
-        current_x=drift,
-    )
-
-    for step in range(3):
-        assert _find(runtime, frame_time=200.0 + step * 0.6) is None
-
-    recovered = _find(runtime, frame_time=200.0 + 1.8)
-    assert recovered is not None
-    assert runtime.get("_oob_sprinklers") == []
-    assert agc.apply_sprinkler_anchor_result(
-        runtime, recovered, max_passive_distance=10.0, frame_time=201.8
-    )
-    assert runtime["current_x"] == pytest.approx(0.0)
-    assert runtime["current_y"] == pytest.approx(0.0)
-
-
-@pytest.mark.parametrize('player_x,tx', [(0.0, 6.5), (2.9, 3.2), (7.0, 6.5)])
-def test_steady_neighbor_cannot_pull_player_out_of_field(monkeypatch, player_x, tx):
-    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(tx, 0)], current_x=player_x)
+@pytest.mark.parametrize('player_x,tx', [(0.0, 6.5), (2.9, 3.2), (3.6, 2.9), (7.0, 0.0), (7.0, 6.5)])
+@pytest.mark.parametrize('pose_tracking', [True, False])
+def test_sprinkler_outside_field_is_never_used(monkeypatch, player_x, tx, pose_tracking):
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(tx, 0)], current_x=player_x, pose_tracking=pose_tracking)
     for step in range(8):
         assert _find(runtime, frame_time=200.0 + step * 0.75) is None
+
+
+def test_sprinkler_must_match_confidence_and_label(monkeypatch):
+    # A weak detection only counts right next to a known spot.
+    detections = [_det(4, 0, confidence=0.4), _det(0.5, 0, class_id=1)]
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: detections)
+    assert _find(runtime, frame_time=200.0, target_label="Sprinkler") is None
+    detections.append(_det(1, 0))
+    assert _find(runtime, frame_time=201.0, target_label="Sprinkler")[:2] == (1, 0)
 
 
 def test_old_inference_cannot_reverse_a_newer_anchor(monkeypatch):
@@ -253,117 +240,6 @@ def test_anchor_cannot_move_planned_token_beyond_hard_leash(monkeypatch):
     assert not owner.keyboard.walked
 
 
-def test_oob_burst_within_min_span_does_not_recover(monkeypatch):
-    clock = _Clock(300.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0)],
-        current_x=7.0,
-    )
-
-    for i in range(10):
-        assert _find(runtime, frame_time=300.0 + i * 0.1) is None
-
-
-def test_oob_duplicate_frame_time_counts_as_one_sighting(monkeypatch):
-    clock = _Clock(400.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0)],
-        current_x=7.0,
-    )
-
-    # First distinct frame at t=400.0.
-    assert _find(runtime, frame_time=400.0) is None
-    # Repeated scans of the same frame_time t=401.6 must not accumulate 4 sightings.
-    for _ in range(5):
-        assert _find(runtime, frame_time=401.6) is None
-
-    # Only 2 distinct timestamps exist (400.0 and 401.6), so 402.0 is only the 3rd.
-    assert _find(runtime, frame_time=402.0) is None
-    # 4th distinct timestamp spanning >=1.5s recovers.
-    assert _find(runtime, frame_time=402.5) is not None
-
-
-def test_oob_two_detections_in_same_scan_count_as_one_timestamp(monkeypatch):
-    clock = _Clock(500.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0), _det(0.3, 0.2)],
-        current_x=7.0,
-    )
-
-    # Three scans with 2 detections each = 6 entries, but only 3 distinct timestamps.
-    assert _find(runtime, frame_time=500.0) is None
-    assert _find(runtime, frame_time=500.8) is None
-    assert _find(runtime, frame_time=501.6) is None
-    assert _find(runtime, frame_time=502.4) is not None
-
-
-def test_oob_moving_detections_do_not_recover(monkeypatch):
-    clock = _Clock(600.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    positions = [(0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (6.0, 0.0), (8.0, 0.0)]
-    idx = {"i": 0}
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(*positions[idx["i"]])],
-        current_x=7.0,
-    )
-
-    for i in range(len(positions)):
-        idx["i"] = i
-        assert _find(runtime, frame_time=600.0 + i * 0.6) is None
-
-
-def test_oob_old_sightings_expire_outside_window(monkeypatch):
-    clock = _Clock(700.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0)],
-        current_x=7.0,
-    )
-
-    assert _find(runtime, frame_time=700.0) is None
-    assert _find(runtime, frame_time=701.0) is None
-    assert _find(runtime, frame_time=702.0) is None
-    # Jump beyond OOB_SPRINKLER_WINDOW_S (6.0s) so the earliest sighting expires.
-    assert _find(runtime, frame_time=706.5) is None
-    assert _find(runtime, frame_time=707.2) is None
-    # 702.0, 706.5, 707.2, 707.9 are all inside 6.0s and span >=1.5s.
-    assert _find(runtime, frame_time=707.9) is not None
-
-
-def test_oob_buffer_cleared_on_in_bounds_detection(monkeypatch):
-    clock = _Clock(800.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    det_x = {"x": 7.0}
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0)],
-        current_x=0.0,
-    )
-
-    for step in range(3):
-        runtime["current_x"] = det_x["x"]
-        assert _find(runtime, frame_time=800.0 + step * 0.6) is None
-    assert len(runtime["_oob_sprinklers"]) == 3
-
-    # In-bounds detection clears buffer.
-    runtime["current_x"] = 0.0
-    assert _find(runtime, frame_time=801.8) is not None
-    assert runtime["_oob_sprinklers"] == []
-
-    # Returning out-of-bounds must start accumulating from zero again.
-    runtime["current_x"] = 7.0
-    assert _find(runtime, frame_time=802.2) is None
-    assert len(runtime["_oob_sprinklers"]) == 1
-
-
 def test_multiple_sprinkler_spots_anchors_to_nearest(monkeypatch):
     clock = _Clock(900.0)
     monkeypatch.setattr(agc.time, "monotonic", clock)
@@ -382,26 +258,6 @@ def test_multiple_sprinkler_spots_anchors_to_nearest(monkeypatch):
     )
     assert runtime["current_x"] == pytest.approx(3.8)
     assert runtime["current_y"] == pytest.approx(0.0)
-
-
-def test_oob_respects_confidence_and_target_label(monkeypatch):
-    clock = _Clock(950.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch,
-        lambda: [_det(0.0, 0.0, class_id=0, confidence=0.4), _det(0.0, 0.0, class_id=1, confidence=0.95)],
-        current_x=7.0,
-    )
-
-    for step in range(5):
-        assert _find(
-            runtime,
-            frame_time=950.0 + step * 0.6,
-            confidence_threshold=0.6,
-            target_label="Sprinkler",
-        ) is None
-    assert runtime.get("_oob_sprinklers", []) == []
-
 
 
 def test_mid_walk_anchor_does_not_overwrite_current_position(monkeypatch):
@@ -582,8 +438,6 @@ def test_shutdown_runtime_resets_tracking_fields():
         "current_x": 3.0,
         "current_y": -2.0,
         "_walk_history": agc._WalkHistory(),
-        "_oob_sprinklers": [(1.0, 2.0, 3.0)],
-        "_recalibrate_failed_at": 123.4,
         "_anchor_shift": (1.5, -0.5),
         "pose_tracking_enabled": True,
         "token_frame_time": 456.7,
@@ -594,8 +448,6 @@ def test_shutdown_runtime_resets_tracking_fields():
     assert runtime["current_x"] == 0.0
     assert runtime["current_y"] == 0.0
     assert runtime["_walk_history"] is None
-    assert runtime["_oob_sprinklers"] == []
-    assert runtime["_recalibrate_failed_at"] == 0.0
     assert runtime["_anchor_shift"] == (0.0, 0.0)
     assert runtime["pose_tracking_enabled"] is False
     assert runtime["token_frame_time"] == 0.0
@@ -859,13 +711,6 @@ def test_outage_discards_stale_token_and_sprinkler_frames(monkeypatch):
                                return_frame_time=True)[1] == clock()
 
 
-def test_late_observation_preserves_newer_recovery_evidence(monkeypatch):
-    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(1, 0)], current_x=8)
-    for t in (10, 10.5, 11, 9):
-        assert _find(runtime, frame_time=t) is None
-    assert _find(runtime, frame_time=11.5) is not None
-
-
 def test_recalibration_does_not_walk_to_superseded_anchor(monkeypatch):
     ns, owner = _load_fuzzy_pattern(monkeypatch)
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
@@ -889,7 +734,7 @@ def test_recalibration_shift_applies_to_inflight_scores(monkeypatch):
     assert not runtime['latest_targets']
 
 
-def test_fuzzy_recalibrate_backoff_and_walk_displacement(monkeypatch):
+def test_fuzzy_recalibrate_retries_at_once_and_subtracts_walk(monkeypatch):
     clock = _Clock(1800.0)
     monkeypatch.setattr(agc.time, "monotonic", clock)
     ns, fake_self = _load_fuzzy_pattern(monkeypatch)
@@ -915,15 +760,11 @@ def test_fuzzy_recalibrate_backoff_and_walk_displacement(monkeypatch):
 
     assert not ns["_recalibrate"](runtime)
     assert calls["find"] == 1
-    assert runtime["_recalibrate_failed_at"] == pytest.approx(1800.0)
-
-    # Inside backoff window: returns False without scanning again.
-    clock.advance(agc.RECALIBRATE_RETRY_BACKOFF_S - 0.5)
+    # A miss must not let the next cycle walk on without looking again: drift would build up.
     assert not ns["_recalibrate"](runtime)
-    assert calls["find"] == 1
+    assert calls["find"] == 2
 
-    # Past backoff window: succeeds and subtracts displacement walked since returned frame_time.
-    clock.advance(0.6)
+    # A hit subtracts the displacement walked since the returned frame_time.
     t0 = clock()
     assert agc.walk_tracked(runtime, fake_self.keyboard, 1.0, 0.0, "w", "s", "a", "d")
     captured_frame_time = t0 + agc.FRAME_POSE_LAG_S
@@ -935,8 +776,7 @@ def test_fuzzy_recalibrate_backoff_and_walk_displacement(monkeypatch):
 
     ns["_find_sprinkler_with_retry"] = fake_find_hit
     assert ns["_recalibrate"](runtime)
-    assert calls["find"] == 2
-    assert runtime["_recalibrate_failed_at"] == 0.0
+    assert calls["find"] == 3
     assert len(calls["moves"]) == 1
     assert calls["moves"][0][0] == pytest.approx(-3.0, abs=1e-6)
     assert calls["moves"][0][1] == pytest.approx(0.0, abs=1e-6)
@@ -969,37 +809,6 @@ def test_find_sprinkler_return_frame_time_avoids_shared_slot(monkeypatch):
     assert ft1 == pytest.approx(1899.25)
     assert ft2 == pytest.approx(1899.75)
     assert "sprinkler_frame_time" not in runtime
-
-
-def test_oob_recovery_disabled_without_pose_tracking(monkeypatch):
-    clock = _Clock(2000.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch, lambda: [_det(1.0, 0.0)], current_x=6.4, current_y=0.0, pose_tracking=False
-    )
-    for _ in range(6):
-        assert _find(runtime, frame_time=clock()) is None
-        clock.advance(0.6)
-    assert runtime.get("_oob_sprinklers", []) == []
-
-
-def test_oob_duplicate_frame_time_does_not_evict_earlier_sightings(monkeypatch):
-    clock = _Clock(2100.0)
-    monkeypatch.setattr(agc.time, "monotonic", clock)
-    runtime = _make_sprinkler_runtime(
-        monkeypatch, lambda: [_det(1.0, 0.0)], current_x=6.4, current_y=0.0, pose_tracking=True
-    )
-    t_first = clock()
-    assert _find(runtime, frame_time=t_first) is None
-    for _ in range(150):
-        assert _find(runtime, frame_time=t_first) is None
-    assert len(runtime["_oob_sprinklers"]) == 1
-    clock.advance(0.6)
-    assert _find(runtime, frame_time=clock()) is None
-    clock.advance(0.6)
-    assert _find(runtime, frame_time=clock()) is None
-    clock.advance(0.6)
-    assert _find(runtime, frame_time=clock()) is not None
 
 
 def test_apply_anchor_updates_pose_and_targets_under_scan_lock(monkeypatch):

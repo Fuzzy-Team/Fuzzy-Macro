@@ -749,10 +749,6 @@ def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
 
 
 def _recalibrate(runtime):
-    now = time.time()
-    failed_at = runtime.get("_recalibrate_failed_at", 0.0)
-    if failed_at and 0.0 <= (now - failed_at) < agc.RECALIBRATE_RETRY_BACKOFF_S:
-        return False
     _debug_log(
         f"recalibrating from pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f}) moves={runtime['movement_count']}",
         min_interval=1.0,
@@ -760,11 +756,9 @@ def _recalibrate(runtime):
     )
     result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
     if not result:
-        runtime["_recalibrate_failed_at"] = time.time()
         _debug_log("recalibration failed: no sprinkler found", min_interval=1.0, key="recalibrate_failed")
         return False
 
-    runtime["_recalibrate_failed_at"] = 0.0
     tx, ty, distance, _label, _confidence = result[:5]
     spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
     walked_dx, walked_dy = agc.walk_displacement_since(runtime, frame_time)

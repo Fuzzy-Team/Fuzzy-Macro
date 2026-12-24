@@ -50,12 +50,6 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
-OOB_SPRINKLER_WINDOW_S = 6.0
-OOB_SPRINKLER_MIN_SIGHTINGS = 4
-OOB_SPRINKLER_MIN_SPAN_S = 1.5
-OOB_SPRINKLER_CLUSTER_RADIUS = 1.5
-_OOB_SPRINKLER_MAX_ENTRIES = 128
-RECALIBRATE_RETRY_BACKOFF_S = 2.0
 
 FRAME_POSE_LAG_S = 0.08
 _DEFAULT_WALK_SPEED_TPS = 7.0
@@ -1042,62 +1036,6 @@ def _infer_sprinkler_coalesced(runtime, frame):
             del inflight[key]
 
 
-def _oob_lock_for(runtime):
-    with _RUNTIME_INIT_LOCK:
-        lock = runtime.get("_oob_lock")
-        if lock is None:
-            lock = threading.Lock()
-            runtime["_oob_lock"] = lock
-        return lock
-
-
-def _clear_oob_sprinklers(runtime):
-    with _oob_lock_for(runtime):
-        runtime["_oob_sprinklers"] = []
-
-
-def _recover_oob_sprinkler(runtime, outside, obs_time, at_x, at_y):
-    """Accept an out-of-bounds sprinkler once repeated sightings agree on one world spot."""
-    if not outside:
-        return None
-    with _oob_lock_for(runtime):
-        history = runtime.get("_oob_sprinklers") or []
-        # A retry may finish after a newer scan. Never prune newer evidence with an old frame.
-        if history and obs_time < history[-1][0]:
-            return None
-        kept = [
-            entry for entry in history
-            if 0.0 <= obs_time - entry[0] <= OOB_SPRINKLER_WINDOW_S
-        ]
-        ordered = sorted(outside, key=lambda det: det[2])
-        for det in ordered:
-            wx = at_x + det[0]
-            wy = at_y + det[1]
-            times = {
-                entry[0]
-                for entry in kept
-                if math.hypot(entry[1] - wx, entry[2] - wy) <= OOB_SPRINKLER_CLUSTER_RADIUS
-            }
-            times.add(obs_time)
-            if (
-                len(times) >= OOB_SPRINKLER_MIN_SIGHTINGS
-                and (obs_time - min(times)) >= OOB_SPRINKLER_MIN_SPAN_S
-            ):
-                runtime["_oob_sprinklers"] = []
-                return det
-
-        seen = set(kept)
-        for det in outside:
-            entry = (obs_time, at_x + det[0], at_y + det[1])
-            if entry not in seen:
-                kept.append(entry)
-                seen.add(entry)
-        if len(kept) > _OOB_SPRINKLER_MAX_ENTRIES:
-            kept = kept[-_OOB_SPRINKLER_MAX_ENTRIES:]
-        runtime["_oob_sprinklers"] = kept
-    return None
-
-
 class _WalkHistory:
     """Cumulative walk trajectory with timestamped knots for frame-time pose lookup."""
 
@@ -1330,7 +1268,6 @@ def find_sprinkler(
     best_distance = float("inf")
     best_any = None
     best_any_distance = float("inf")
-    outside = []
     status = "no_detection"
     for box, class_id, confidence in detections:
         label = LABELS_SPRINKLER.get(class_id)
@@ -1351,17 +1288,6 @@ def find_sprinkler(
                 abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
                 or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
             ):
-                # A neighboring field's sprinkler is stationary too. Only recover if
-                # the tracked player is outside the field and the fix puts them back in it.
-                if confidence >= confidence_threshold and (not target_label or label == target_label):
-                    spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
-                    cx, cy = field_center
-                    if (
-                        (abs(at_x - cx) > half_right or abs(at_y - cy) > half_forward)
-                        and abs(spot_x - tx - cx) <= half_right
-                        and abs(spot_y - ty - cy) <= half_forward
-                    ):
-                        outside.append((tx, ty, distance, label, confidence, scaled_box))
                 continue
 
         if confidence < confidence_threshold:
@@ -1382,15 +1308,6 @@ def find_sprinkler(
         if distance < best_distance:
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
-
-    if best is not None:
-        _clear_oob_sprinklers(runtime)
-    elif outside and runtime.get("pose_tracking_enabled"):
-        obs_time = used_frame_time if used_frame_time else time.monotonic()
-        recovered = _recover_oob_sprinkler(runtime, outside, obs_time, at_x, at_y)
-        if recovered is not None:
-            best = recovered
-            best_distance = recovered[2]
 
     overlay_detection = best or best_any
     if overlay_detection:
@@ -2083,8 +2000,6 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_sprinkler_detection": {},
             "last_rejected_tokens": [],
             "_walk_history": None,
-            "_oob_sprinklers": [],
-            "_recalibrate_failed_at": 0.0,
             "_anchor_shift": (0.0, 0.0),
             "pose_tracking_enabled": False,
             "token_frame_time": 0.0,
