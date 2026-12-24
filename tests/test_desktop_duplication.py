@@ -144,6 +144,14 @@ def assertShows(desktop, region, x, y, w, h):
     assert (region[:, :, 3] == 255).all()
 
 
+def grabAfterOpening(*region):
+    """The capture that starts opening the display uses mss. The next one after it opened doesn't."""
+    assert dd.grab(*region) is None
+    with dd._lock:  # held until the display is open
+        pass
+    return dd.grab(*region)
+
+
 def test_regions_follow_the_screen(desktop):
     assert dd.grab(0, 0, 4, 4) is None  # nothing before start()
     assert dd.start()
@@ -168,7 +176,7 @@ def test_lost_access_uses_mss_then_recovers_and_frees_everything(desktop, monkey
     desktop.changed = True
     assert dd.grab(0, 0, 4, 4) is None  # still waiting to retry
     now[0] += dd.RETRY_SECONDS[0]
-    assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+    assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
     assert desktop.references() == held
 
 
@@ -232,7 +240,7 @@ def test_a_display_that_keeps_dropping_waits_longer_between_tries(desktop, monke
         desktop.error = 0
         desktop.changed = True
         now[0] = dd._retryAt
-        assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+        assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
     stopped = [line for line in capsys.readouterr().out.splitlines() if "Desktop Duplication stopped" in line]
     assert len(stopped) == 1, stopped
     now[0] += dd.STABLE_SECONDS  # a display that stayed up this long starts the delays over
@@ -249,6 +257,63 @@ def test_the_log_compares_both_capture_sizes(desktop, capsys):
     assert line.count("waiting for the graphics card") == 2 and line.count("mss 15.0 ms") == 2
 
 
+@pytest.mark.parametrize("full, small, used", [
+    ((70.0, 90.0), (9.0, 1.0), False),
+    ((66.8, 67.2), (2.0, 15.0), True),
+    ((67.2, 66.8), (2.0, 15.0), True),  # a full screen tie
+    ((90.0, 70.0), (2.0, 15.0), False),
+])
+def test_both_capture_sizes_decide(desktop, monkeypatch, full, small, used):
+    speeds = iter([*full, *small])
+    monkeypatch.setattr(dd, "_median_ms", lambda grab: (grab(), next(speeds))[1])
+    assert dd.start() is used
+    assert dd._enabled is used
+
+
+def test_a_capture_does_not_wait_for_the_display_to_reopen(desktop, monkeypatch):
+    dd._enabled = True
+    checking, finish = threading.Event(), threading.Event()
+    openers = []
+    openChecked = dd._open_checked
+
+    def slowOpen():
+        openers.append(threading.current_thread())
+        checking.set()
+        assert finish.wait(5)
+        return openChecked()
+
+    monkeypatch.setattr(dd, "_open_checked", slowOpen)
+    try:
+        assert dd.grab(0, 0, 4, 4) is None  # would hang here if it opened the display itself
+        assert checking.wait(5)
+        assert dd.grab(0, 0, 4, 4) is None
+    finally:
+        finish.set()
+    with dd._lock:
+        pass
+    assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+    assert len(openers) == 1 and openers[0] is not threading.current_thread()
+
+
+def test_speed_checks_stay_out_of_the_diagnostics(monkeypatch):
+    pytest.importorskip("mss")
+    from modules.screen import capture_timing, mss_session
+
+    class Session:
+        def grab(self, region):
+            return np.zeros((region["height"], region["width"], 4), np.uint8)
+
+    recorded = []
+    monkeypatch.setattr(mss_session.mss, "mss", Session)
+    monkeypatch.setattr(mss_session, "_local", threading.local())
+    monkeypatch.setattr(capture_timing, "_session", {"id": "test"})
+    monkeypatch.setattr(capture_timing, "_record", lambda session, backend, **stats: recorded.append(backend))
+    assert dd._mss_grab(0, 0, 4, 2).shape == (2, 4, 4)
+    assert recorded == []
+    mss_session.get_mss().grab({"left": 0, "top": 0, "width": 4, "height": 2})
+    assert recorded == ["screenshot"]
+
+
 def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
     dd._enabled = True
     dd._lock.acquire()
@@ -260,7 +325,7 @@ def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
         assert not thread.is_alive() and results == [None]
     finally:
         dd._lock.release()
-    assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+    assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
 
 
 def test_a_shape_change_while_comparing_is_retried_not_permanent(desktop, monkeypatch):
@@ -274,7 +339,7 @@ def test_a_shape_change_while_comparing_is_retried_not_permanent(desktop, monkey
     monkeypatch.setattr(dd, "_mss_grab", real_grab)
     now[0] += dd.RETRY_SECONDS[0]
     desktop.changed = True
-    assert dd.grab(0, 0, 4, 4) is not None
+    assert grabAfterOpening(0, 0, 4, 4) is not None
     dd._capture.close()
     dd._capture = None
 

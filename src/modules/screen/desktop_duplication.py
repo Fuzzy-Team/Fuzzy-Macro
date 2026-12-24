@@ -6,8 +6,8 @@ the graphics card already has, so only the requested region is copied to memory.
 screen_stream uses this module on Windows. It covers the primary display. grab() returns None
 whenever it can't serve a region, and the caller takes an mss screenshot instead.
 
-A display is only used after its frame matched an mss screenshot and was faster to take. HDR,
-colour management and some virtual machines change one or the other.
+A display is only used after its frame matched an mss screenshot, small areas were faster to take and
+the full screen was not slower. HDR, colour management and some virtual machines change one or the other.
 """
 import ctypes
 import statistics
@@ -26,6 +26,7 @@ MIN_STILL_SHARE = 0.1
 MIN_MATCH_SHARE = 0.98
 SPEED_SAMPLES = 5
 SMALL_AREA = (100, 40)  # about the size of most of the macro's captures
+FULL_SCREEN_MARGIN = 1.1  # full screen times this close to mss are a tie
 
 DXGI_ERROR_NOT_FOUND = 0x887A0002
 DXGI_ERROR_UNSUPPORTED = 0x887A0004
@@ -298,8 +299,8 @@ class _Capture:
 
 
 def _mss_grab(x, y, w, h):
-    from modules.screen.mss_session import get_mss
-    return np.asarray(get_mss().grab({"left": x, "top": y, "width": w, "height": h}))
+    from modules.screen.mss_session import grab_untimed
+    return np.asarray(grab_untimed({"left": x, "top": y, "width": w, "height": h}))
 
 
 def _matches_mss(capture):
@@ -351,9 +352,10 @@ def _open_checked():
             raise NotUsable("its colours differ from mss (HDR or colour management)")
         fast, slow, full = _compare_speed(capture, (0, 0, capture.width, capture.height))
         w, h = min(SMALL_AREA[0], capture.width), min(SMALL_AREA[1], capture.height)
-        small = _compare_speed(capture, ((capture.width - w) // 2, (capture.height - h) // 2, w, h))[2]
+        smallFast, smallSlow, small = _compare_speed(
+            capture, ((capture.width - w) // 2, (capture.height - h) // 2, w, h))
         speeds = f"full screen {capture.width}x{capture.height} {full}; small area {w}x{h} {small}"
-        if fast >= slow:
+        if smallFast >= smallSlow or fast > slow * FULL_SCREEN_MARGIN:
             raise NotUsable(f"it is not faster ({speeds})")
         print(f"[screen stream] Using Desktop Duplication: {speeds}")
         return capture
@@ -386,18 +388,10 @@ def grab(x, y, w, h):
     if not _enabled:
         return None
     if _capture is None:
-        # Opening the display compares it with mss for about a second. Other threads use mss for
-        # that grab instead of waiting for the lock.
-        if not _lock.acquire(blocking=False):
-            return None
-        try:
-            _ready()
-        finally:
-            _lock.release()
-        if _capture is None:
-            return None
+        _open_in_background()
+        return None
     with _lock:
-        if not _ready() or not _capture.covers(x, y, w, h):
+        if _capture is None or not _capture.covers(x, y, w, h):
             return None
         try:
             return _capture.crop(x, y, w, h)
@@ -405,6 +399,23 @@ def grab(x, y, w, h):
             # Normal after a display mode change, a UAC prompt or a locked screen.
             _failed(error)
             return None
+
+
+def _open_in_background():
+    """Opening compares the display with mss, which can take seconds. Captures use mss meanwhile."""
+    if time.monotonic() < _retryAt or not _lock.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            _ready()
+        finally:
+            _lock.release()
+
+    try:
+        threading.Thread(target=run, name="desktop-duplication", daemon=True).start()
+    except RuntimeError:  # no more threads, or the process is exiting
+        _lock.release()
 
 
 def _ready():
