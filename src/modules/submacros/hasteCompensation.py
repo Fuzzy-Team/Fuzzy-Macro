@@ -111,10 +111,11 @@ class HasteCompensationRevamped():
 
     def _loadCountBitmaps(self):
         if self.robloxWindow.isRetina:
-            return [
-                Image.open(f"images/buffs/counts/{value}.png").convert("RGBA")
-                for value in range(2, 11)
-            ]
+            #readRetinaCount recognises these; it needs no others
+            return {
+                value: np.asarray(Image.open(f"images/buffs/counts/{value}.png").convert("L")) > 0
+                for value in range(3, 8)
+            }
 
         scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
         bitmaps = []
@@ -135,10 +136,40 @@ class HasteCompensationRevamped():
 
     def readHasteCount(self, screen, hasteX):
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
+        if self.robloxWindow.isRetina:
+            return self.readRetinaCount(screen, hasteX)
         for i, img in enumerate(self.countBitmaps):
             if bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=38*self.robloxWindow.multi, variance=0):
                 return i+2
         return 1
+
+    def readRetinaCount(self, screen, hasteX):
+        """The number is drawn in #f3f3f3, a shade the icon itself doesn't use."""
+        tile = np.asarray(screen, dtype=np.int16)[:, hasteX:hasteX + 76, :3]
+        white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
+        digits = []
+        for i in range(1, count):
+            x, y, w, h, area = stats[i]
+            if 20 <= h <= 27 and w <= 22 and area >= 60: #the x in front of the number is lower
+                digits.append(labels[y:y+h, x:x+w] == i)
+        if not digits:
+            return 1
+        if len(digits) > 1:
+            return 10
+        digit = digits[0]
+
+        def difference(template):
+            h, w = np.maximum(digit.shape, template.shape)
+            a, b = (np.pad(d, ((0, h - d.shape[0]), (0, w - d.shape[1]))) for d in (digit, template))
+            return (a ^ b).sum() / (a | b).sum()
+
+        best = min(self.countBitmaps, key=lambda value: difference(self.countBitmaps[value]))
+        if difference(self.countBitmaps[best]) <= 0.25:
+            return best
+        #2, 8 and 9 are left, and differ in how many holes they have
+        holes = cv2.connectedComponents(np.pad(~digit, 1, constant_values=True).astype(np.uint8), connectivity=4)[0] - 2
+        return {0: 2, 1: 9}.get(holes, 8)
 
     #similar to natro's implementation for haste detection
     def getHaste(self):
