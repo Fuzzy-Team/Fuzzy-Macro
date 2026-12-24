@@ -1813,6 +1813,7 @@ eel.expose(settingsManager.deleteProfile)
 eel.expose(settingsManager.duplicateProfile)
 eel.expose(settingsManager.exportProfile)
 eel.expose(settingsManager.importProfileContent)
+eel.expose(settingsManager.importNatroConfig)
 
 def updateGUI():
     # Load settings, add missing default task priorities, then load into frontend
