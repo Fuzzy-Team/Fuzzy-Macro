@@ -83,12 +83,16 @@ class ReportMixin:
 
     def getSettledHoney(self):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
-        four reads it is the last one that worked."""
+        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early."""
         last = 0
+        failed = False
         for _ in range(4):
             honey = self.getHoney()
             if honey and abs(honey - last) <= honey * 0.005:
                 return honey
+            if is_stopped() or (failed and not honey):
+                return honey or last
+            failed = not honey
             last = honey or last
         return last
 

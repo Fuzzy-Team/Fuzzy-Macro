@@ -11,6 +11,8 @@ PERMANENT_BUFFS = ("tabby_love", "polar_power", "science_enhancement")
 
 # Readings in a row, one a minute, that must agree before a lower honey level counts as spent honey
 SPENT_HONEY_READS = 5
+# A purchase can also leave what a misread that lost its first digits would (105B to 5B), so that takes a longer run
+SHORT_SPENT_HONEY_READS = 15
 
 
 class FinalReportDrawer(HourlyReportDrawer):
@@ -56,22 +58,30 @@ class FinalReport:
         return snapshot.get("item_timeline") or {}, False
 
     @staticmethod
+    def _lostLastDigits(value, level):
+        """Whether value is level with digits missing from its end (228.4T read as 22.8T)."""
+        missing = len(str(int(level))) - len(str(int(value)))
+        return missing > 0 and abs(value * 10 ** missing - level) <= level * 0.01
+
+    @staticmethod
     def _isShortRead(value, level):
         """Whether value is level with digits missing from its start (228.4T read as 8.4T) or its end."""
         digits, levelDigits = len(str(int(value))), len(str(int(level)))
         if digits >= levelDigits:
             return False
         margin = level * 0.01
-        missingEnd = abs(value * 10 ** (levelDigits - digits) - level) <= margin
-        return missingEnd or any((value - level) % 10 ** kept <= min(margin, 10 ** kept * 0.05) for kept in range(digits, levelDigits))
+        return FinalReport._lostLastDigits(value, level) or any((value - level) % 10 ** kept <= min(margin, 10 ** kept * 0.05) for kept in range(digits, levelDigits))
 
     @staticmethod
     def _isSpentHoney(numericValues, index, level, deltaCap):
         """Whether the drop from level at index is honey that was spent. A misread jumps back up within a few readings."""
         value = numericValues[index]
+        following = [read for read in numericValues[index:] if read > 0]
         if FinalReport._isShortRead(value, level):
-            return False
-        reads = [read for read in numericValues[index:] if read > 0][:SPENT_HONEY_READS]
+            run = following[:SHORT_SPENT_HONEY_READS]
+            if FinalReport._lostLastDigits(value, level) or len(run) < SHORT_SPENT_HONEY_READS or max(run) > (level + value) / 2:
+                return False
+        reads = following[:SPENT_HONEY_READS]
         if len(reads) < SPENT_HONEY_READS:
             return False
         limit = (level - value) / 2
@@ -174,7 +184,7 @@ class FinalReport:
 
         stabilized = [numericValues[0]]
         spent = 0
-        shortDrops = []  # (honey before the drop, amount) for drops to fewer digits, which can still be misreads
+        shortDrops = []  # (honey that undoes the drop, amount) for drops to fewer digits, which can still be misreads
         for i, value in enumerate(numericValues[1:], start=1):
             prev = stabilized[-1]
 
@@ -182,15 +192,24 @@ class FinalReport:
                 stabilized.append(prev)
                 continue
 
-            # Honey that lost a digit for many readings looked spent until one reading put it all back
-            if shortDrops and value >= shortDrops[-1][0] and value + spent - prev >= shortDrops[-1][1] * 0.9:
+            # Honey that lost digits for many readings looked spent until a reading put it all back. The next readings
+            # must not drop back, or it is a misread. The newest one has none, so it has to carry on from the series.
+            nextReads = [read for read in numericValues[i + 1:] if read > 0][:2]
+            while shortDrops:
+                lowest, amount = shortDrops[-1]
+                if value < lowest or value + spent - prev < amount * 0.9 or any(read < value - amount / 2 for read in nextReads):
+                    break
+                if not nextReads and deltaCap is not None and value + spent - amount - prev > deltaCap:
+                    break
                 spent -= shortDrops.pop()[1]
             value += spent
             if value < prev:
                 held = prev - spent
                 if FinalReport._isSpentHoney(numericValues, i, held, deltaCap):
                     if len(str(int(value - spent))) < len(str(int(held))):
-                        shortDrops.append((held, prev - value))
+                        # A purchase during a long misread leaves less than before it once the digits are back
+                        lowest = held * 0.9 if FinalReport._isShortRead(value - spent, held) else held
+                        shortDrops.append((lowest, prev - value))
                     spent += prev - value
                 stabilized.append(prev)
                 continue

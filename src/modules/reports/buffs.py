@@ -396,13 +396,18 @@ class BuffDetector():
             print(f"Could not read the buff bar: {error}")
             return False
 
+    @staticmethod
+    def _stripScale(screen):
+        """Pixels per point in a 45-point buff strip. The game can be on a display with a different scale from the main one."""
+        return max(1, screen.shape[0] // 45)
+
     def buffBarWidth(self, screen):
         """Width of the row of buff tiles at the left of the strip. Everything after it is scenery.
 
         Each tile ends in a straight edge a few pixels above the bottom of the strip. One tile without that edge
         is allowed, because a tile that just changed is briefly drawn larger or smaller. At the end of the row
         such a tile still has a straight right side."""
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
         rows = screen[-7 * scale:, :, :3].astype(int)
         edges = np.abs(rows[2:] - rows[:-2]).sum(axis=2) > 18
@@ -423,7 +428,7 @@ class BuffDetector():
 
     def findFillTile(self, screen, key):
         """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
         height = screen.shape[0]
         colour = np.array([TILE_FILL_COLORS[key] >> shift & 0xFF for shift in (0, 8, 16)])
