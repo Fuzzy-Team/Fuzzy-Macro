@@ -371,7 +371,7 @@ _capture = None
 _failures = 0
 _openFailuresOnly = True  # no display has opened and then failed since the retry delays started over
 _retryAt = 0.0
-_openedAt = 0.0
+_openedAt = 0.0  # 0.0 until a display has opened in this process
 
 
 def start():
@@ -437,8 +437,9 @@ def _ready():
         print(f"[screen stream] Not using Desktop Duplication, {reason}")
         _enabled = False
     except Exception as error:
-        if getattr(error, "code", 0) == DXGI_ERROR_UNSUPPORTED:
+        if getattr(error, "code", 0) == DXGI_ERROR_UNSUPPORTED and not _openedAt:
             # A laptop's display can belong to the other graphics card than the one this process runs on.
+            # Once a display has worked, a locked screen or mode change can cause this too, so retry.
             print(f"[screen stream] Not using Desktop Duplication: {error}")
             _enabled = False
         else:

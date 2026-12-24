@@ -5,7 +5,7 @@ from modules.controls.sleep import pause_hang_watchdog
 if sys.platform == "win32":
     import ctypes
     MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST = 0x0, 0x1, 0x10000, 0x40000
-    IDOK = 1
+    IDOK, IDCANCEL = 1, 2
 
     def _windowsBox(title, text, style):
         pause_hang_watchdog()
@@ -25,9 +25,9 @@ def msgBox(title, text):
     subprocess.run(["osascript", "-e", script])
 
 def msgBoxOkCancel(title, text):
-    #OK/Cancel box; returns True when OK is pressed, False on Cancel, or None if the macOS dialog could not be shown
+    #OK/Cancel box; returns True when OK is pressed, False on Cancel, or None if the dialog could not be shown
     if sys.platform == "win32":
-        return _windowsBox(title, text, MB_OKCANCEL) == IDOK
+        return {IDOK: True, IDCANCEL: False}.get(_windowsBox(title, text, MB_OKCANCEL))
     
     #appleScript
     script = f'''

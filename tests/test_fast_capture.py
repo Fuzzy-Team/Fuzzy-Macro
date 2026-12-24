@@ -24,6 +24,15 @@ def test_cancel_is_still_cancel(monkeypatch):
     assert messageBox.msgBoxOkCancel("Title", "Text") is False
 
 
+@pytest.mark.parametrize("pressed, answer", [(1, True), (2, False), (0, None)])
+def test_a_windows_dialog_that_fails_is_not_taken_as_cancel(monkeypatch, pressed, answer):
+    monkeypatch.setattr(messageBox, "sys", types.SimpleNamespace(platform="win32"))
+    for name, value in {"MB_OKCANCEL": 1, "IDOK": 1, "IDCANCEL": 2}.items():
+        monkeypatch.setattr(messageBox, name, value, raising=False)
+    monkeypatch.setattr(messageBox, "_windowsBox", lambda title, text, style: pressed, raising=False)
+    assert messageBox.msgBoxOkCancel("Title", "Text") is answer
+
+
 def test_install_package_reports_a_missing_objc(monkeypatch):
     original = builtins.__import__
 

@@ -133,7 +133,7 @@ def desktop(monkeypatch):
     speeds = iter([1.0, 15.0] * 10)
     monkeypatch.setattr(dd, "_median_ms", lambda grab: (grab(), next(speeds))[1])
     for name, value in {"_enabled": False, "_capture": None, "_failures": 0, "_openFailuresOnly": True,
-                        "_retryAt": 0.0}.items():
+                        "_retryAt": 0.0, "_openedAt": 0.0}.items():
         monkeypatch.setattr(dd, name, value)
     return fake
 
@@ -325,6 +325,33 @@ def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
         assert not thread.is_alive() and results == [None]
     finally:
         dd._lock.release()
+    assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
+
+
+def test_unsupported_is_only_permanent_before_a_display_has_opened(desktop, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
+    openOk = dd._create_factory
+
+    def unsupported():
+        raise dd.DuplicationError("DuplicateOutput", dd.DXGI_ERROR_UNSUPPORTED)
+
+    monkeypatch.setattr(dd, "_create_factory", unsupported)
+    assert not dd.start()
+    assert not dd._enabled
+
+    monkeypatch.setattr(dd, "_create_factory", openOk)
+    assert dd.start()
+    desktop.error = ACCESS_LOST
+    assert dd.grab(0, 0, 4, 4) is None
+    monkeypatch.setattr(dd, "_create_factory", unsupported)
+    now[0] = dd._retryAt
+    assert grabAfterOpening(0, 0, 4, 4) is None
+    assert dd._enabled and dd._retryAt > now[0]
+
+    monkeypatch.setattr(dd, "_create_factory", openOk)
+    desktop.error, desktop.changed = 0, True
+    now[0] = dd._retryAt
     assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
 
 
