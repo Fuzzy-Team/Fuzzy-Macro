@@ -12,6 +12,7 @@ from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 TILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "haste-x10-retina.png")
 SHEET = os.path.join(os.path.dirname(TILE), "buff-digits-retina.png")     # digits from real buff icons, 20 pixels each
+MELODY = os.path.join(os.path.dirname(TILE), "melody-fading-retina.png")
 DIGITS = "2222333444555666777788999"
 
 
@@ -53,6 +54,16 @@ def test_an_icon_without_a_number_is_one_stack(haste):
 def test_every_way_the_game_draws_a_digit(haste, index):
     digit = np.asarray(Image.open(SHEET))[:, index * 20:index * 20 + 20] > 0
     assert speed(haste, tile_with(digit.astype(np.uint8))) == pytest.approx(29 * (1 + int(DIGITS[index]) / 10))
+
+
+def test_a_melody_icon_that_is_running_out_is_not_haste(haste):
+    melody = np.asarray(Image.open(MELODY).convert("RGB"))     # its whole column of the buff bar
+    bar = np.full((96, 800, 3), (60, 90, 120), np.uint8)
+    bar[:90, 100:176] = melody
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx(29)
+    bar[8:84, 304:380] = tile_with()
+    assert haste.getHaste() == pytest.approx(31.9)      # one stack, and no Coconut Haste
 
 
 @pytest.mark.parametrize("index", range(4))
@@ -186,6 +197,27 @@ def test_an_eight_is_not_read_as_another_digit(monkeypatch, standard_haste, eigh
         haste.findHasteIcons = lambda screen: [152]
         assert haste.getHaste() == pytest.approx(29 * 1.8)
     assert haste.readHasteCount(haste.screenshotBuff(), 152) == 8
+
+
+@pytest.mark.parametrize("coconutFirst", [True, False])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "retina"])
+def test_coconut_haste_does_not_hide_the_haste_stacks(monkeypatch, haste, platform, coconutFirst):
+    if platform == "retina":
+        size, tiles = 76, [tile_with(), np.asarray(Image.open(TILE).convert("RGB"))]
+    else:
+        monkeypatch.setattr("sys.platform", platform)
+        window = types.SimpleNamespace(isRetina=False, multi=1, mx=0, my=0, mw=400, yOffset=0)
+        haste = HasteCompensationRevamped(window, 29)
+        haste.findHasteIcons = lambda screen: [76, 114]
+        size, tiles = 38, [standard_tile(2), standard_tile(2)]
+        tiles[0][18:] = 240
+        tiles[1][18:38, 14:] = 30
+        tiles[1][18:38, 14:38] = standard_tile(10)[18:38, 14:38]
+    bar = np.full((48 * size // 38, 400 * size // 38, 3), (60, 90, 120), np.uint8)
+    top = 4 * size // 38
+    bar[top:top + size, 2 * size:4 * size] = np.hstack(tiles if coconutFirst else tiles[::-1])
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx((29 + 10) * 2)
 
 
 def report_haste(bar, multi):

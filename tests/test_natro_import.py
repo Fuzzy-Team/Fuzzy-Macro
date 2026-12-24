@@ -85,6 +85,14 @@ def test_blender_stays_off_because_its_items_are_not_imported():
     assert data["settings"]["blender_enable"] is False and any("Blender" in note for note in notes)
 
 
+def test_planters_and_bought_ant_passes_are_named_as_not_carried_over():
+    data, notes = natro_import.convert(SAMPLE + "[Planters]\nPlanterMode=2\n[Ants]\nAntPassBuyCheck=1\n")
+    assert data["settings"]["planters_mode"] == 0 and data["settings"]["buy_ant_pass"] is False
+    assert any("Planters" in note for note in notes) and any("Ant Pass" in note for note in notes)
+    _, notes = natro_import.convert(SAMPLE + "[Planters]\nPlanterMode=0\n[Ants]\nAntPassBuyCheck=0\n")
+    assert not any("Planters" in note or "Ant Pass" in note for note in notes)
+
+
 def with_lines(section, *lines):
     return SAMPLE.replace(f"[{section}]\n", f"[{section}]\n" + "".join(line + "\n" for line in lines))
 

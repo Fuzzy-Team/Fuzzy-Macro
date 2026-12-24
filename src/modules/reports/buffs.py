@@ -573,10 +573,13 @@ class BuffDetector():
         x = int(buffRect[0])
         if xOffset is None:
             xOffset = -16 * scale
-        cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
+        # The colour can start at the tile's own edge, and the number to its left would then be read
+        iconX = x + buffRect[2] // 2
+        tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
+        cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
-        right = self._tileCropRight(bgrScreen, cropX, x + buffRect[2] // 2, buff)
+        right = self._tileCropRight(bgrScreen, cropX, iconX, buff)
         tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:right]
         if tile.size == 0:
             return "0"
@@ -638,6 +641,18 @@ class BuffDetector():
             return int(x)
         return None
 
+    def _withoutBalloonAura(self, screen):
+        """The strip with Balloon Aura's tile blanked. It is a blue balloon too, so the Blessing image matched it.
+        Only its background is this yellow."""
+        yellow = np.array([UPTIME_BUFF_COLORS["balloon_aura"][0] >> shift & 0xFF for shift in (0, 8, 16)])
+        isYellow = (np.abs(screen[:, :, :3].astype(int) - yellow) <= UPTIME_BUFF_COLOR_VARIATIONS["balloon_aura"]).all(axis=2)
+        screen = screen.copy()
+        width = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        for left in range(0, screen.shape[1], width):
+            if isYellow[:, left:left + width].mean() > 0.2:
+                screen[:, left:left + width] = 0
+        return screen
+
     def getBuffsWithImage(self, buffs, save=False, screen = None, threshold=0.7):
         buffQuantity = []
         buffs = buffs.items()
@@ -668,7 +683,8 @@ class BuffDetector():
                     iconX = self.findBlessingIconWindows(screen)
                     res = None if iconX is None else (1.0, (iconX, 0))
                 else:
-                    res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
+                    searched = self._withoutBalloonAura(screen) if buff == "blessing" else screen
+                    res = locateTransparentImage(buffTemplate, searched, threshold, colour=colourMatch)
 
                 if not res: 
                     finalBuffValues.append(0)
