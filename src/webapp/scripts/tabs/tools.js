@@ -459,11 +459,26 @@ async function refreshToolStopHotkey() {
 }
 
 function onAutoClickerIntervalChange() {
-  getAutoClickerInterval();
+  saveToolInput("autoclicker_interval_ms", getAutoClickerInterval());
 }
 
 function onAutoClickerStartDelayChange() {
-  getAutoClickerStartDelay();
+  saveToolInput("autoclicker_start_delay_seconds", getAutoClickerStartDelay());
+}
+
+// The Auto Clicker and Auto Gifted Basic Bee inputs saved with the profile. An id with _ for - is the setting's name.
+const TOOL_INPUTS = "#autoclicker_interval_ms, #autoclicker_start_delay_seconds, #auto-gifted-basic-bee-delay, [id^='auto-gifted-basic-bee-pause-']";
+const toolInputSetting = (id) => id.replace(/-/g, "_");
+
+function saveToolInput(id, value) {
+  eel.saveProfileSetting(toolInputSetting(id), value)().catch((error) => console.error(`Failed to save ${id}:`, error));
+}
+
+function fillToolInputs(settings) {
+  document.querySelectorAll(TOOL_INPUTS).forEach((input) => {
+    const value = settings[toolInputSetting(input.id)];
+    if (value !== undefined) input[input.type === "checkbox" ? "checked" : "value"] = value;
+  });
 }
 
 function renderAutoClickerStatus(status) {
@@ -692,9 +707,13 @@ async function stopAutoGiftedBasicBeeTool() {
 
 function initializeAutoGiftedBasicBeeTool() {
   const delayInput = document.getElementById("auto-gifted-basic-bee-delay");
-  if (delayInput && !delayInput.value) {
-    delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+  if (delayInput) {
+    if (!delayInput.value) delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+    delayInput.addEventListener("change", () => saveToolInput(delayInput.id, getAutoGiftedBasicBeeDelay()));
   }
+  document.querySelectorAll("[id^='auto-gifted-basic-bee-pause-']").forEach((box) => {
+    box.addEventListener("change", () => saveToolInput(box.id, box.checked));
+  });
 
   refreshAutoGiftedBasicBeeStatus();
 }
@@ -750,7 +769,9 @@ async function restoreSsaRollerSettings() {
 
   let saved = {};
   try {
-    saved = (await loadAllSettings()).ssa_roller_settings || {};
+    const settings = await loadAllSettings();
+    fillToolInputs(settings);
+    saved = settings.ssa_roller_settings || {};
   } catch (error) {
     // Keep the current form when settings cannot be read; clearing it would turn
     // a temporary RPC failure into data loss on the next edit.
