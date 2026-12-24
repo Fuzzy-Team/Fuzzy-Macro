@@ -931,7 +931,8 @@ def load_onnx_model(model_path):
     if cv2 is None:
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
-    model = cv2.dnn.readNetFromONNX(str(model_path))
+    from modules.misc import ort_backend
+    model = ort_backend.read_net(model_path)
     # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
     # models are read at their raw head and decode_detections does the top-k. The head's layer
     # name is the "output" for ONNX models; None means run the whole network.
@@ -1218,6 +1219,8 @@ def find_sprinkler(
         return (None, 0.0) if return_frame_time else None
 
     if frame is None:
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(runtime["sprinkler_session"])
         frame, _, frame_time = get_latest_frame(runtime, copy=False)
         if frame is None:
             frame = _fallback_frame(runtime)
@@ -1806,6 +1809,7 @@ def sprinkler_scanner_loop(
     apply_fn=None,
 ):
     """Independent sprinkler loop reading frames from the capture mailbox."""
+    from modules.misc import ort_backend
     stop_event = runtime.get("sprinkler_scanner_stop_event")
     while stop_event is not None and not stop_event.is_set():
         scan_started = time.time()
@@ -1825,6 +1829,7 @@ def sprinkler_scanner_loop(
                 time.sleep(max(interval, 0.05))
                 continue
 
+            ort_backend.wait_turn(runtime["sprinkler_session"])
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
             frame, frame_id, frame_time = wait_for_latest_frame(
                 runtime,
@@ -2077,6 +2082,9 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
 
 def next_scan_frame(runtime, scan_interval):
     """Newest captured frame, or a direct grab when the capture thread has nothing new."""
+    from modules.misc import ort_backend
+    ort_backend.wait_turn(runtime.get("token_session"))
+    ort_backend.wait_turn(runtime.get("bloom_session"))
     after_id = int(runtime.get("token_last_frame_id", 0))
     frame, frame_id, frame_time = wait_for_latest_frame(
         runtime,

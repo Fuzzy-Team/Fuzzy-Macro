@@ -337,6 +337,29 @@
         settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
+      // the Mac runs these models through Core ML
+      if (!isMac) buildStandardContainer(parentOther, "AI Detection", "", [
+        {
+          id: "inference_backend",
+          title: "Run AI models on",
+          desc: "Auto uses the graphics card when it can, and the processor otherwise. Run install_dependencies.bat once to add graphics card support. Applies from the next macro start.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Auto", value: "auto" },
+              { label: "Graphics Card", value: "gpu" },
+              { label: "Processor", value: "cpu" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "max_model_fps",
+          title: "Max Model FPS",
+          desc: "Most times per second each model runs on the graphics card. Lower it if Roblox stutters while gathering. 0 means no limit.",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
       buildStandardContainer(parentOther, "Beesmas", "", [
         settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
       ]);

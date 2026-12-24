@@ -133,7 +133,8 @@ class fieldDriftCompensation():
                 self._sprinkler_use_float16 = False
                 return True
             if has_onnx:
-                self._sprinkler_session = cv2.dnn.readNetFromONNX(str(model_path_onnx))
+                from modules.misc import ort_backend
+                self._sprinkler_session = ort_backend.read_net(model_path_onnx)
                 self._sprinkler_model_kind = "opencv_onnx"
                 self._sprinkler_input_name = None
                 self._sprinkler_output_name = None
@@ -243,6 +244,8 @@ class fieldDriftCompensation():
     def getSprinklerLocation(self):
         if self._sprinkler_model_failed:
             return self.getSaturatorLocation()
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(self._sprinkler_session)
         screenshot = cv2.cvtColor(
             mssScreenshotNP(
                 self.robloxWindow.mx,
@@ -411,6 +414,9 @@ class fieldDriftCompensation():
         st = time.time()
         saturatorLocation = locator()
         timing = time.time()-st
+        # The fast version holds the keys while it waits for the next frame, so a low frame cap needs the slow one too.
+        if locator == self.getSprinklerLocation:
+            timing = max(timing, getattr(self._sprinkler_session, "interval", 0))
         if timing > 0.25:
             self.slowFieldDriftCompensation(saturatorLocation, locator, fieldDimensions)
         else:

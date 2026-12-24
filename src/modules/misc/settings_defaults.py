@@ -493,6 +493,8 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
 }
 
 DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
+ 'inference_backend': 'auto',
+ 'max_model_fps': 30,
  'ai_detection_overlay': False,
  'virtual_display_resolution': '1920x1080',
  'beesmas_override': False,
