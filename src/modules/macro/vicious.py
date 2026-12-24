@@ -477,13 +477,22 @@ class ViciousMixin:
         kill_ys = []
         rewards = []
         field = getattr(self, "viciousField", None)
+
+        def isNextLine(box, other):
+            """Whether other is directly below box, so a timer or chat line nearby isn't taken for the rest of a wrapped line."""
+            (left, right), (top, bottom) = [(min(values), max(values)) for values in zip(*box)]
+            (otherLeft, otherRight), (otherTop, _) = [(min(values), max(values)) for values in zip(*other)]
+            return (top + bottom) / 2 < otherTop <= 2 * bottom - top and otherLeft < right and left < otherRight
+
         # An empty read comes back as a placeholder row with no box, so skip rows without text.
         items = sorted((item for item in ocrRead(image) if item[1][0]), key=lambda item: (min(point[1] for point in item[0]), min(point[0] for point in item[0])))
         for index, item in enumerate(items):
             text = " ".join(item[1][0].lower().split())
             # The attack popup wraps onto a second line holding the player and field.
-            if re.search(r"vicious bee is attacking\b", text) and not re.search(r"\b(?:field|patch)\b", text) and index + 1 < len(items):
-                text += " " + " ".join(items[index + 1][1][0].lower().split())
+            if re.search(r"vicious bee is attacking\b", text) and not re.search(r"\b(?:field|patch)\b", text):
+                nextLine = next((other for other in items[index + 1:] if isNextLine(item[0], other[0])), None)
+                if nextLine:
+                    text += " " + " ".join(nextLine[1][0].lower().split())
             # Warning icons can OCR as L, TA, or other short prefixes, after the "[" that now opens system chat lines.
             # Colons identify player chat rather than a system announcement.
             if re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee is attacking\b", text):

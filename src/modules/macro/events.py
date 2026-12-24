@@ -318,7 +318,7 @@ class EventDetectionMixin:
             return
         self.lastBlueTextScan = now
 
-        text = self.readBlueText()
+        text = self.readBlueText(includePopups=True)
         if generation != self.serverGeneration:
             return
         for detect, _ in detectors:
