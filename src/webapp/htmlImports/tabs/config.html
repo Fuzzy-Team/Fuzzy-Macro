@@ -688,6 +688,29 @@
         },
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
+      // the Mac runs these models through Core ML
+      if (!isMac) buildStandardContainer(parentOther, "AI Detection", "", [
+        {
+          id: "inference_backend",
+          title: "Run AI models on",
+          desc: "Auto uses the graphics card when it can, and the processor otherwise. Run install_dependencies.bat once to add graphics card support. Applies from the next macro start.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Auto", value: "auto" },
+              { label: "Graphics Card", value: "gpu" },
+              { label: "Processor", value: "cpu" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "max_model_fps",
+          title: "Max Model FPS",
+          desc: "Most times per second each model runs on the graphics card. Lower it if Roblox stutters while gathering. 0 means no limit.",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
+        },
+      ]);
       buildStandardContainer(parentOther, "Beesmas", "", [
         {
           id: "beesmas_override",

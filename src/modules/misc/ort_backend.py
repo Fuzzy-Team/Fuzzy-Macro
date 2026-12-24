@@ -1,0 +1,136 @@
+"""Windows: run the ONNX detection models on the graphics card with ONNX Runtime's DirectML provider.
+
+read_net(path) returns an object with the setInput / forward / getLayerNames calls of an OpenCV DNN net, so the
+"opencv_onnx" code paths work unchanged. Without DirectML it returns OpenCV's own net.
+"""
+import functools
+import sys
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+# Laptops list the built-in graphics first, so ask for the fast card. Without this option Windows' first one is used.
+DML_OPTIONS = ({"performance_preference": "high_performance", "device_filter": "gpu"}, {})
+# ai_gather_common reads an end2end export at this layer, because OpenCV's TopK is broken. ONNX Runtime's works, so
+# forward() turns the finished result back into that layer's layout.
+END2END_HEAD = "onnx_node!/model.23/Concat_3"
+# Two DirectML runs at once from different threads of one process fail ("DmlCommandRecorder ... Unspecified error").
+_gpu_lock = threading.Lock()
+
+
+@functools.lru_cache(maxsize=None)
+def _print_once(message):
+    print(message)
+
+
+def read_settings():
+    """(backend, max_fps). A cap below 1 would leave a scan sleeping too long to stop; 0 means no cap."""
+    from modules.misc import settingsManager
+    settings = settingsManager.loadAllSettings()
+    try:
+        max_fps = float(settings.get("max_model_fps", 30))
+    except (TypeError, ValueError):
+        max_fps = 30.0
+    return settings.get("inference_backend", "auto"), max(max_fps, 1.0) if max_fps > 0 else 0.0
+
+
+def end2end_to_head(output):
+    """[1, K, 6] rows of x1, y1, x2, y2, conf, class -> [1, 4+nc, K] head layout, one class score per row."""
+    rows = np.asarray(output, dtype=np.float32).reshape(-1, 6)
+    classes = np.clip(np.rint(rows[:, 5]).astype(np.int64), 0, None)
+    head = np.zeros((len(rows), 5 + classes.max(initial=0)), dtype=np.float32)
+    head[:, :4] = rows[:, :4]
+    head[np.arange(len(rows)), 4 + classes] = rows[:, 4]
+    return head.T[None]
+
+
+def dml_compatible_model(data):
+    """The model with opset 22 relabelled 21. DirectML has no opset-22 Conv and MaxPool, so the bloom models would run
+    those on the CPU. 22 only added bfloat16 to them. The version is written near the end, after the weights."""
+    at = data.rfind(b"\x42\x02\x10\x16", max(len(data) - 4096, 0))
+    return data if at < 0 else data[:at + 3] + b"\x15" + data[at + 4:]
+
+
+def _directml_session(path):
+    """An ONNX Runtime session on the graphics card, or None when DirectML isn't there or doesn't start."""
+    import onnxruntime as ort
+    if "DmlExecutionProvider" not in ort.get_available_providers():
+        return None
+    options = ort.SessionOptions()
+    # DirectML needs these two (ONNX Runtime's DirectML notes).
+    options.enable_mem_pattern = False
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.log_severity_level = 3
+    model = dml_compatible_model(Path(path).read_bytes())
+    for dml in DML_OPTIONS:
+        try:
+            session = ort.InferenceSession(model, options, providers=[("DmlExecutionProvider", dml), "CPUExecutionProvider"])
+        except Exception:
+            if not dml:
+                raise
+            continue
+        # ONNX Runtime can quietly move to its own CPU mode, which is slower here than OpenCV
+        if session.get_providers()[0] == "DmlExecutionProvider":
+            return session
+    return None
+
+
+class OrtNet:
+    """An ONNX Runtime session behind OpenCV DNN's setInput / forward calls."""
+
+    def __init__(self, path, session, max_fps):
+        self.path = str(path)
+        self.session = session
+        self.end2end = session.get_outputs()[0].shape[2:] == [6]
+        self.interval = 1 / max_fps if max_fps else 0
+        self.next_run = 0
+        self.cpu_net = None  # OpenCV's net, once the GPU has failed
+
+    def getLayerNames(self):
+        # load_onnx_model asks for the head of end2end exports only when it sees TopK.
+        return ["TopK", END2END_HEAD] if self.end2end else []
+
+    def setInput(self, blob):
+        self.blob = np.ascontiguousarray(blob, dtype=np.float32)
+
+    def forward(self, head=None):
+        wait_turn(self)
+        if self.interval:
+            # Windows' sleep wakes up to 15.6 ms late, so count from when this run was due, not from when it woke.
+            now = time.perf_counter()
+            self.next_run = (self.next_run if now - self.next_run < self.interval else now) + self.interval
+        if self.cpu_net is None:
+            try:
+                with _gpu_lock:
+                    output = self.session.run(None, {self.session.get_inputs()[0].name: self.blob})[0]
+                return end2end_to_head(output) if head is not None and self.end2end else output
+            except Exception as exc:
+                # A driver reset or a full card loses the session for good, so the rest runs on the CPU.
+                print(f"[Inference] {Path(self.path).name} failed on the GPU ({exc}); using the CPU.")
+                self.cpu_net = cv2.dnn.readNetFromONNX(self.path)
+        self.cpu_net.setInput(self.blob)
+        return self.cpu_net.forward(head) if head is not None else self.cpu_net.forward()
+
+
+def wait_turn(net):
+    """Wait until the frame cap allows the next run. Call it before a screenshot, so the model sees a new one."""
+    if isinstance(net, OrtNet) and net.next_run > time.perf_counter():
+        time.sleep(max(net.next_run - time.perf_counter(), 0))
+
+
+def read_net(path):
+    """A DirectML net where the setting and the machine allow it, else OpenCV's net."""
+    backend, max_fps = read_settings()
+    if sys.platform == "win32" and backend != "cpu":
+        name = Path(path).name
+        try:
+            session = _directml_session(path)
+            _print_once(f"[Inference] {name} runs on the {'GPU (DirectML)' if session else 'CPU, DirectML is not available'}")
+            if session:
+                return OrtNet(path, session, max_fps)
+        except Exception as exc:
+            _print_once(f"[Inference] Could not load {name} on the GPU ({exc}); using the CPU.")
+    return cv2.dnn.readNetFromONNX(str(path))

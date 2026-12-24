@@ -133,7 +133,8 @@ class fieldDriftCompensation():
                 self._sprinkler_use_float16 = False
                 return True
             if has_onnx:
-                self._sprinkler_session = cv2.dnn.readNetFromONNX(str(model_path_onnx))
+                from modules.misc import ort_backend
+                self._sprinkler_session = ort_backend.read_net(model_path_onnx)
                 self._sprinkler_model_kind = "opencv_onnx"
                 self._sprinkler_input_name = None
                 self._sprinkler_output_name = None

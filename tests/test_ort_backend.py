@@ -1,0 +1,142 @@
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from modules.misc import ai_gather_common as agc
+from modules.misc import ort_backend, settingsManager
+
+BLOB = np.zeros((1, 3, 8, 8))
+
+
+class FakeClock:
+    """Replaces the time module in ort_backend, so machine load can't change the pacing tests."""
+
+    def __init__(self, tick=0.0001):
+        self.now = 100.0
+        self.tick = tick
+
+    def perf_counter(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += np.ceil(seconds / self.tick) * self.tick
+
+
+def make_net(output=np.zeros((1, 6, 4), dtype=np.float32), max_fps=0):
+    """An OrtNet around a stand-in for an ONNX Runtime session. net.runs holds the time of each run."""
+    session = MagicMock()
+    session.get_outputs.return_value = [SimpleNamespace(shape=list(output.shape))]
+    net = ort_backend.OrtNet("model.onnx", session, max_fps)
+    net.runs = []
+    session.run.side_effect = lambda *_: net.runs.append(ort_backend.time.perf_counter()) or [output]
+    net.setInput(BLOB)
+    return net
+
+
+def end2end_rows():
+    rows = np.zeros((1, 300, 6), dtype=np.float32)
+    rows[0, 0] = [10, 20, 50, 60, 0.9, 3]
+    rows[0, 1] = [100, 120, 140, 170, 0.6, 0]
+    rows[0, 2] = [5, 5, 9, 9, 0.2, 1]  # below the threshold used below
+    return rows
+
+
+def test_end2end_models_decode_like_the_coreml_path():
+    rows = end2end_rows()
+    net = make_net(rows)
+    assert agc.ONNX_END2END_HEAD in net.getLayerNames()
+    head = net.forward(agc.ONNX_END2END_HEAD)
+    assert head.shape == (1, 4 + 4, 300)
+    found = agc.postprocess_head([head], 0.3)
+    assert found == agc.postprocess_tokens([rows], 0.3) and [d[1] for d in found] == [3, 0]
+
+
+def test_other_models_pass_through_unchanged():
+    raw = np.random.default_rng(0).random((1, 6, 50)).astype(np.float32)  # [1, 4+nc, N] with nc = 2
+    net = make_net(raw)
+    assert net.getLayerNames() == [] and np.array_equal(net.forward(), raw)
+
+
+@pytest.mark.parametrize("tick", [0.0001, 0.0156])  # a fine timer, and Windows' coarse sleep
+def test_max_fps_spaces_out_runs(monkeypatch, tick):
+    monkeypatch.setattr(ort_backend, "time", FakeClock(tick))
+    net = make_net(max_fps=50)
+    for _ in range(101):
+        net.forward()
+    assert (net.runs[-1] - net.runs[0]) / 100 == pytest.approx(1 / 50, abs=0.0005)
+
+
+def test_max_fps_does_not_burst_after_a_stall(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = make_net(max_fps=50)
+    net.forward()
+    clock.now += 1.0
+    net.forward()
+    net.forward()
+    assert net.runs[2] - net.runs[1] >= 0.0199
+
+
+def test_the_frame_cap_is_waited_out_before_the_screenshot(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = make_net(max_fps=10)
+    net.forward()
+    taken = []
+    monkeypatch.setattr(agc, "wait_for_latest_frame", lambda *a, **k: taken.append(clock.now) or ("frame", 1, 0))
+    agc.next_scan_frame({"token_session": net}, 0.02)
+    net.forward()
+    assert taken == [pytest.approx(100.1, abs=0.001)] and net.runs[1] == taken[0]  # nothing left to wait for
+
+
+def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch):
+    cpu = MagicMock()
+    load = MagicMock(return_value=cpu)
+    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", load)
+    net = make_net()
+    net.session.run.side_effect = RuntimeError("device removed")
+    assert net.forward("head") is cpu.forward.return_value and net.forward() is cpu.forward.return_value
+    assert [call.args for call in cpu.forward.call_args_list] == [("head",), ()]
+    load.assert_called_once_with("model.onnx")
+
+
+@pytest.mark.parametrize("backend, platform, providers, starts, tries", [
+    ("auto", "win32", ["DmlExecutionProvider"], lambda options: True, 1),
+    ("gpu", "win32", ["DmlExecutionProvider"], lambda options: not options, 2),  # no fast-card option here
+    ("auto", "win32", ["DmlExecutionProvider"], lambda options: False, 2),
+    ("auto", "win32", ["CPUExecutionProvider"], None, 0),
+    ("cpu", "win32", ["DmlExecutionProvider"], None, 0),
+    ("gpu", "darwin", ["DmlExecutionProvider"], None, 0),
+])
+def test_opencv_is_used_unless_directml_starts(monkeypatch, tmp_path, backend, platform, providers, starts, tries):
+    path = tmp_path / "m.onnx"
+    path.write_bytes(b"")
+    tried = []
+
+    def session(model, options, providers):
+        tried.append(providers[0][1])
+        started = "DmlExecutionProvider" if starts(tried[-1]) else "CPUExecutionProvider"
+        return MagicMock(get_providers=lambda: [started])
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock(InferenceSession=session, get_available_providers=lambda: providers))
+    monkeypatch.setattr(ort_backend, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(ort_backend, "read_settings", lambda: (backend, 30))
+    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", lambda p: "opencv-net")
+    net = ort_backend.read_net(path)
+    assert (net == "opencv-net") is not (tries > 0 and starts(tried[-1]))
+    assert len(tried) == tries
+
+
+def test_opset_22_is_relabelled_21():
+    model = b"\x08\x0a" + bytes(9000) + b"\x42\x02\x10%c" + b"r\x07end2end"
+    assert ort_backend.dml_compatible_model(model % 22) == model % 21
+    assert ort_backend.dml_compatible_model(model % 17) == model % 17
+
+
+@pytest.mark.parametrize("saved, used", [("12", 12), ("x", 30), (0.001, 1), (0, 0), (-5, 0), ("nan", 0)])
+def test_the_frame_cap_is_always_usable(monkeypatch, saved, used):
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"inference_backend": "gpu", "max_model_fps": saved})
+    assert ort_backend.read_settings() == ("gpu", used)
