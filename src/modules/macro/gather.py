@@ -1125,6 +1125,8 @@ class GatherMixin:
                     pass
                 self.logger.webhook("",f"Walking back to hive: {field.title()}", "light blue")
                 fastReturn = self.setdat.get("fast_return_paths", False) or (field == "pine tree" and self.setdat.get("pine_tree_fast_return", False))
+                if field in ("bamboo", "blue flower"):
+                    fastReturn = self.setdat.get("blue_hq_return", False) # the HQ's door needs 4 types of blue bees
                 if fastReturn and os.path.isfile(f"../paths/field_to_hive_fast/{field}.py"):
                     pathResult = self.runPath(f"field_to_hive_fast/{field}")
                 else:
