@@ -52,6 +52,13 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
+# and that sprinkler has been seen in one place for this long with none inside the field.
+LOST_POSITION_MARGIN = 1.0
+LOST_POSITION_CONFIRM_S = 3.0
+LOST_POSITION_MIN_SIGHTINGS = 4
+_LOST_POSITION_MAX_GAP_S = 2.5
+_LOST_POSITION_SPOT_RADIUS = 1.5
 
 FRAME_POSE_LAG_S = 0.08
 _WALK_HISTORY_MAX_AGE_S = 10.0
@@ -1168,6 +1175,29 @@ def shift_target_dict(target, dx, dy):
     return updated
 
 
+def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
+    """True once repeated sightings show that the tracked position is wrong, not that the sprinkler
+    belongs to another field. seen_x and seen_y are where the tracked position puts the sprinkler."""
+    with _RUNTIME_INIT_LOCK:
+        seen = runtime.get("_lost_sprinkler")
+        if seen is not None:
+            gap = when - seen["last"]
+            if gap < 0:
+                return False
+            if gap > _LOST_POSITION_MAX_GAP_S or math.hypot(seen_x - seen["x"], seen_y - seen["y"]) > _LOST_POSITION_SPOT_RADIUS:
+                seen = None
+        if seen is None:
+            # Only asked at the first sighting: the gather walks back towards the field straight away.
+            if tracked_outside:
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+            else:
+                runtime.pop("_lost_sprinkler", None)
+            return False
+        if when > seen["last"]:
+            seen.update(last=when, count=seen["count"] + 1)
+        return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
+
+
 def find_sprinkler(
     runtime,
     frame=None,
@@ -1235,6 +1265,7 @@ def find_sprinkler(
     best_distance = float("inf")
     best_any = None
     best_any_distance = float("inf")
+    outside = []
     status = "no_detection"
     for box, class_id, confidence in detections:
         label = LABELS_SPRINKLER.get(class_id)
@@ -1255,6 +1286,8 @@ def find_sprinkler(
                 abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
                 or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
             ):
+                if confidence >= confidence_threshold and (not target_label or label == target_label):
+                    outside.append((tx, ty, distance, label, confidence, scaled_box))
                 continue
 
         if confidence < confidence_threshold:
@@ -1275,6 +1308,30 @@ def find_sprinkler(
         if distance < best_distance:
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
+
+    if best_any is not None:
+        runtime.pop("_lost_sprinkler", None)
+    # Without pose tracking, a frame taken mid-walk cannot be placed.
+    elif outside and (history is not None or not runtime.get("movement_active")):
+        spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
+        # With one sprinkler placed, two in view means at least one is not ours.
+        if len(outside) == 1 or len(spots) > 1:
+            tx, ty, distance = min(outside, key=lambda item: item[2])[:3]
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+            half_forward, half_right = field_bounds
+            center_x, center_y = field_center
+            # Believing it must put the player back where a gather can walk.
+            if (
+                abs(spot_x - tx - center_x) <= half_right + FIELD_BOUND_MARGIN
+                and abs(spot_y - ty - center_y) <= half_forward + FIELD_BOUND_MARGIN
+                and _confirm_lost_position(
+                    runtime, at_x + tx, at_y + ty, used_frame_time or time.monotonic(),
+                    abs(at_x - center_x) > half_right + LOST_POSITION_MARGIN
+                    or abs(at_y - center_y) > half_forward + LOST_POSITION_MARGIN,
+                )
+            ):
+                best = min(outside, key=lambda item: item[2])
+                status = "target_match"
 
     overlay_detection = best or best_any
     if overlay_detection:
@@ -1414,6 +1471,8 @@ def apply_sprinkler_anchor_result(
         spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
         runtime["current_x"] = spot_x - tx
         runtime["current_y"] = spot_y - ty
+    # Sightings collected against the old position say nothing about the new one.
+    runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],
@@ -1958,6 +2017,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_sprinkler_detection": {},
             "last_rejected_tokens": [],
             "_walk_history": None,
+            "_lost_sprinkler": None,
             "_anchor_shift": (0.0, 0.0),
             "pose_tracking_enabled": False,
             "token_frame_time": 0.0,

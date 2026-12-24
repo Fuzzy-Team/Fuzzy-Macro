@@ -745,6 +745,7 @@ def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
                         sy + reset_spot[1] - runtime["current_y"],
                     )
                     runtime["current_x"], runtime["current_y"] = reset_spot
+                    runtime.pop("_lost_sprinkler", None)
         runtime.update(latest_target=None, latest_targets=[], locked_target=None)
 
 
