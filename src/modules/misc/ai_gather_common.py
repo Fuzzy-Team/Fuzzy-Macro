@@ -1465,6 +1465,8 @@ def apply_sprinkler_anchor_result(
         spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
         runtime["current_x"] = spot_x - tx
         runtime["current_y"] = spot_y - ty
+    # Sightings collected against the old position say nothing about the new one.
+    runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],

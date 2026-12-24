@@ -228,6 +228,25 @@ def test_lost_position_recovers_from_a_steady_sprinkler(monkeypatch, player_x, t
     assert runtime["current_x"] == pytest.approx(-tx)
 
 
+@pytest.mark.parametrize("recalibrate", [False, True])
+def test_correcting_the_position_forgets_the_lost_sightings(monkeypatch, recalibrate):
+    ns, owner = _load_fuzzy_pattern(monkeypatch)
+    detections = [_det(0, 0)]
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: list(detections), current_x=6.0)
+    owner._fuzzy_ai_gather_state = runtime
+    recovered = _sightings(runtime, 5)[-1]
+    if recalibrate:
+        ns["_find_sprinkler_with_retry"] = lambda *_args, **_kwargs: (recovered, 203.0)
+        assert ns["_recalibrate"](runtime)
+    else:
+        assert agc.apply_sprinkler_anchor_result(runtime, recovered, max_passive_distance=8.0, frame_time=203.0)
+    assert runtime["current_x"] == pytest.approx(0.0)
+
+    runtime["current_x"] = 1.0  # walked a tile; a neighbour's sprinkler now lands on the old spot
+    detections[:] = [_det(5, 0)]
+    assert _find(runtime, frame_time=203.75) is None
+
+
 def test_lost_position_streak_restarts_after_an_in_field_sprinkler_or_a_gap(monkeypatch):
     detections = [_det(0, 0)]
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: list(detections), current_x=7.0)
