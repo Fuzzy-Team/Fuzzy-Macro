@@ -511,6 +511,7 @@ class CollectiblesMixin:
         self.toggleInventory("close")
 
     def collect(self, objective):
+        self.collectBackedOff = None  # cleared here because a Reset runs collect again within the same task
         self.set_task_status(objective, activity=objective)
         reached = None
         objectiveData = mergedCollectData[objective]

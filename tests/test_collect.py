@@ -15,10 +15,12 @@ def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monk
     macro = MagicMock()
     macro.setdat = {}
     macro.collectCooldowns = {objective: 100}
+    macro.collectBackedOff = objective  # left by a failed try that a Reset cut short
     macro.cdTextToSecs.return_value = 4800
     macro.isBesideE.side_effect = lambda words, *_a, **_k: prompt if any(word in prompt for word in words) else False
     collectibles.CollectiblesMixin.collect(macro, objective)
     assert macro.runPath.call_count == 1  # no second trip
+    assert macro.collectBackedOff is None
     macro.keyboard.walk.assert_not_called()
     # a cooldown read off the prompt is saved as the time left
     expected = {} if maxed else {"remaining": 4800}
