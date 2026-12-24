@@ -742,6 +742,8 @@ class GatherMixin:
                 # serialize input state here, never wait for the inventory operation.
                 with self._gatherInputLock:
                     self.isGathering = False
+                    # An inventory timer can leave the gather click held when the loop exits before its next pair.
+                    mouse.mouseUp()
                     if isGatherPaused():
                         return
                     if self._gatherShiftLockEnabled:
@@ -799,6 +801,9 @@ class GatherMixin:
                 # Tap a Stump star in place before the cooldown check, so the star can't end a gather in Stump
                 if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
                     self.useHotbar(tapping=True)
+
+                if not isHiveHubField:
+                    self.useInventoryTimers()
 
                 if stopWhen and stopWhen():
                     keepGathering = False
@@ -1221,6 +1226,7 @@ class GatherMixin:
                     #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                     if walkToHive(convertAtHive=False):
                         self.location = "spawn"
+                        self.clear_task_status()
                 else:
                     self.reset(convert=False)
                 gooTimerActive = False

@@ -208,6 +208,8 @@ class HiveMixin:
                 if not self.setdat.get("disable_tool_at_hive", False):
                     mouse.click()
 
+                self.useInventoryTimers()
+
                 if (
                     self.vicFields
                     and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
