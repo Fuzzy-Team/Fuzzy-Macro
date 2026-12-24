@@ -1,62 +1,61 @@
 # Starts at the cannon, before it fires. Ends on the edge of the hideout's last stair.
 # The vines in front of the hideout must already be cut by hand (they never regrow).
-# A tile is 4 studs, so n tiles take n / 7 seconds at the base speed of 28.
-def tiles(n):
-    return n / 7
 
-# fly: forward-left the whole way, a second jump in the air, then left only, then turn left twice
-self.keyboard.slowPress("e")
-sleep(0.4)
-self.keyboard.keyDown("a")
-try:
-    self.keyboard.keyDown("w")
+# fly to the Wealth Clock
+self.runPath("collect/wealth_clock")
+
+# Times below were walked at 29.7 movespeed.
+# walk() counts in seconds at 28 movespeed
+def walked(seconds):
+    return seconds * 29.7 / 28
+
+# hold forward, jumping partway through. Both times stretch for a slower character so the
+# jump starts and ends at the same spots.
+def jump(hold, delay, keyboard=self.keyboard, scale=29.7 / ws):
+    keyboard.keyDown("w", False)
     try:
-        sleep(1.05)
-        self.keyboard.slowPress("space")
-        self.keyboard.slowPress("space")
-        sleep(5.85)
+        sleep(delay * scale)
+        keyboard.press("space", 0.12)
+        sleep(max(0, (hold - delay) * scale - 0.12))
     finally:
-        self.keyboard.keyUp("w")
-    sleep(0.75)
-    self.keyboard.slowPress("space")
-    self.keyboard.press(",")
-    self.keyboard.press(",")
-    sleep(1.5)
-finally:
-    self.keyboard.keyUp("a")
-self.keyboard.walk("s", tiles(4))
-self.keyboard.walk("a", tiles(4.5))
+        keyboard.keyUp("w", False)
 
-# lined up with the stairs
-self.keyboard.walk("a", tiles(10))
-sleep(0.05)
-self.keyboard.walk("d", tiles(6))
-sleep(0.05)
-self.keyboard.walk("a", tiles(2))
-sleep(0.05)
-self.keyboard.walk("w", tiles(7))
-sleep(0.75)
+# off the ledge corner into the blue wall, which lines the character up
+self.keyboard.press(".")
+self.keyboard.walk("w", walked(2.78))
 
-# up the stairs, one jump per flight. Below 34 movespeed each flight is a tile longer.
-firstFlight = 5.5 if ws < 34 else 4.5
-flight = 6 if ws < 34 else 5
-self.keyboard.press("space")
-self.keyboard.walk("w", tiles(firstFlight))
-sleep(0.75)
-for _ in range(3):
-    self.keyboard.press("space")
-    self.keyboard.walk("w", tiles(flight))
-    sleep(0.75)
-self.keyboard.walk("w", tiles(1))
-self.keyboard.press("space")
-self.keyboard.walk("w", tiles(6))
+# face the stairs and walk up to the lava gap
+self.keyboard.press(".")
+self.keyboard.press(".")
+sleep(0.5)
+self.keyboard.walk("w", walked(0.88))
+sleep(0.35)
+self.keyboard.walk("w", walked(0.17))
+sleep(0.3)
+self.keyboard.walk("w", walked(0.08))
+sleep(0.85)
+
+# up the stairs
+jump(0.38, 0.08)
+sleep(1.05)
+jump(0.81, 0.23)
+sleep(0.15)
+self.keyboard.walk("w", walked(0.15))
+sleep(0.3)
+jump(0.45, 0.09)
+sleep(0.3)
+self.keyboard.walk("w", walked(0.15))
+sleep(0.3)
+jump(0.65, 0.09)
+sleep(0.35)
+jump(1.0, 0.26)
 sleep(0.75)
 
 # step into the hideout, back out, and settle on the edge of the last stair
-self.keyboard.walk("w", tiles(5))
+self.keyboard.walk("w", 5 / 7)
 sleep(0.05)
-self.keyboard.walk("s", tiles(9))
+self.keyboard.walk("s", 5 / 7)
 sleep(4)
 self.keyboard.press("space")
-self.keyboard.walk("s", tiles(0.5))
+self.keyboard.walk("s", 0.5 / 7)
 sleep(1.5)
