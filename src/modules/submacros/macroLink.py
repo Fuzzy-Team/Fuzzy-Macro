@@ -204,7 +204,7 @@ SCHEMAS = {
     "host": {
         "roster": {"peers": _ROSTER},
         "job": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER, "field": _one_of(FIELDS),
-                "age": _number, "sender": _NAME},
+                "age": _number, "sender": _NAME, "others": lambda value: type(value) is bool},
         "answer": {"ref": _REF, "answer": _one_of(ANSWERS), "by": _text(24, r"[0-9A-Za-z _.-]*")},
     },
 }
@@ -554,13 +554,15 @@ class Hub:
                  if ident not in find["tried"] and ident not in busy
                  and peer["info"]["free"] and find["kind"] in peer["info"]["takes"]),
                 key=lambda info: info["counts"]["taken"])
-            for info in candidates:
+            for place, info in enumerate(candidates, 1):
                 find["tried"].add(info["id"])
                 find["fighter"], find["deadline"] = info["id"], time.monotonic() + ACCEPT_SECONDS
                 sender = self.peers.get(find["finder"], {}).get("info", {}).get("name", "Macro")
                 if self._send(info["id"], {"type": "job", "ref": find["ref"], "kind": find["kind"],
                                            "server": find["server"], "field": find["field"],
-                                           "age": age, "sender": sender}):
+                                           "age": age, "sender": sender,
+                                           # whether it could go to someone else if given back
+                                           "others": place < len(candidates)}):
                     return
                 find["fighter"] = find["deadline"] = None
         if find["waiting"]:
@@ -740,11 +742,10 @@ class Peer:
             channel.close()
             return False
 
-    def has_fighter(self, kind, but=None):
-        """Whether another macro is free for this kind, leaving out any called `but`."""
+    def has_fighter(self, kind):
         with self.lock:
-            return any(peer["id"] != self.config["id"] and peer["name"] != but and peer["free"]
-                       and kind in peer["takes"] for peer in self.peers)
+            return any(peer["id"] != self.config["id"] and peer["free"] and kind in peer["takes"]
+                       for peer in self.peers)
 
     def offer(self, kind, server, field=""):
         """Hand a find to another macro. Returns (answer, name); "none" means handle it yourself."""

@@ -57,7 +57,7 @@ class Macro(linked.LinkMixin):
 
 
 def job(kind="vicious"):
-    return {"kind": kind, "server": SERVER, "field": "cactus" if kind == "vicious" else "", "sender": "Hopper", "ref": "a"}
+    return {"kind": kind, "server": SERVER, "field": "cactus" if kind == "vicious" else "", "sender": "Hopper", "others": False, "ref": "a"}
 
 
 @pytest.mark.parametrize("answer, handed", [("assigned", True), ("duplicate", True), ("none", False)])
@@ -238,5 +238,4 @@ def test_looting_mondo_needs_a_confirmed_defeat(defeated, outcome):
 def test_which_waiting_jobs_are_given_back(doing, another, back):
     macro = Macro()
     macro.status.value = doing
-    macro.link.peer.has_fighter = lambda kind, but: another
-    assert macro.linkStuck(job()) is back
+    assert macro.linkStuck({**job(), "others": another}) is back

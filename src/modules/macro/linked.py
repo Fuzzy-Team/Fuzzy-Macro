@@ -54,9 +54,7 @@ class LinkMixin:
         """Whether to give back a job that's waiting to start. Read from the link's thread."""
         doing = self.status.value
         # converting is often short, so only give the job up if another macro can take it now
-        # the host never offers a find back to the macro that sent it, so that one doesn't count
-        return doing in LONG_FIGHTS or (doing == "converting"
-                                        and self.link.peer.has_fighter(job["kind"], job["sender"]))
+        return doing in LONG_FIGHTS or (doing == "converting" and job["others"])
 
     def linkJobWaiting(self):
         return bool(self.link and self.link.peer.job_waiting())

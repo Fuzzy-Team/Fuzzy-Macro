@@ -244,7 +244,7 @@ def test_unsigned_message_after_the_handshake_is_refused(network):
 
 def test_server_from_the_host_is_checked_too():
     job = {"type": "job", "ref": "ab", "kind": "vicious", "server": SERVER + "&x=1", "field": "",
-           "age": 0, "sender": "Host"}
+           "age": 0, "sender": "Host", "others": False}
     with pytest.raises(macroLink.LinkError):
         macroLink.parse(json.dumps(job).encode(), "host")
     job["server"] = OTHER_SERVER
@@ -355,10 +355,18 @@ def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(netwo
     assert first.counts["taken"] == 0
 
 
-def test_the_sender_does_not_count_as_another_fighter(network):
-    hopper = network.join("Hopper", ["vicious"])
-    fighter = network.join("Fighter", ["vicious"])
-    assert sees(fighter, 2)
+def test_a_job_says_whether_anyone_else_could_take_it(network):
+    hopper = network.join("Hopper", ["vicious"])  # never offered its own find
+    first = network.join("First", ["vicious"])
+    second = network.join("Second", ["vicious"])
+    second.counts["taken"] = 1  # so First is offered it first
+    assert sees(hopper, 3)
+    assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
+    assert hopper.offer("vicious", SERVER) == ("assigned", "First")
 
-    assert until(lambda: fighter.has_fighter("vicious"))
-    assert not fighter.has_fighter("vicious", "Hopper")
+    job = first.next_job()
+    assert job["others"]
+    first.finish(job, "failed")
+
+    assert until(second.job_waiting)
+    assert not second.next_job()["others"]  # First looks free again, but has had its turn
