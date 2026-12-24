@@ -547,14 +547,17 @@ class HourlyReport():
     
     def _repairStartHoney(self):
         """Put back leading digits the start read lost, such as 8.45T for 228.45T, using the session's first minutes.
-        The digits that were read still have to match, so a start that was right stays as it is."""
+        The digits that were read still have to match, so a start that was right stays as it is. It waits for five
+        readings, because a wrong correction could not be undone."""
         start = self.hourlyReportStats["start_honey"]
         early = [honey for honey in self.sessionReportStats["honey_per_min"] if honey > 0][:5]
-        if not start or len(early) < 3:
+        if not start or len(early) < 5:
             return
-        level = sorted(early)[(len(early) - 1) // 2]
-        gain = (level - start) % 10 ** len(str(start))
-        if start < level and gain <= level * 0.01:
+        level = sorted(early)[2]
+        unit = 10 ** len(str(start))
+        gain = (level - start) % unit
+        # The second limit keeps a small start from matching any much larger honey
+        if start < level and gain <= min(level * 0.01, unit * 0.05):
             self.hourlyReportStats["start_honey"] = level - gain
 
     def setSessionStats(self, start_honey, start_time):
