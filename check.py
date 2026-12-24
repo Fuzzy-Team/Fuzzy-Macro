@@ -13,6 +13,7 @@ PORTABLE_TESTS = [
     "tests/test_docs.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
+    "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_ort_backend.py",
     "tests/test_quest_planning.py",

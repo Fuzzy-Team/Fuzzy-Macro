@@ -31,7 +31,6 @@ const gatherFieldProperties = [
   "goo_interval",
   "pine_dupe_detection",
 ];
-let gatherPatternMetadata = {};
 let activeGatherFieldData = {};
 let activeGatherPattern = "";
 
@@ -459,10 +458,6 @@ async function loadGatherPatterns() {
   const settings = await loadAllSettings();
   hiddenGatherPatterns = settings.hidden_patterns || [];
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
-  gatherPatternMetadata = {};
-  gatherPatterns.forEach((pattern) => {
-    gatherPatternMetadata[pattern.value || pattern.name || pattern] = pattern;
-  });
 }
 
 // Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
@@ -500,25 +495,9 @@ function updateInfiniteGatherUI() {
   });
 }
 
-//settings rows are flex forms, so they hide with display none and show with flex
-function showGatherRow(id, show) {
-  const row = document.getElementById(id)?.closest("form");
-  if (row) row.style.display = show ? "flex" : "none";
-}
-
-//rows for gather controls the selected pattern doesn't read are hidden; null controls means the macro can't tell, so all show
-function updateGatherPatternControls(pattern) {
-  const controls = gatherPatternMetadata[pattern]?.controls;
-  ["size", "width", "alignment", "repetitions"].forEach((id) => showGatherRow(id, controls == null || controls.includes(id)));
-  //AI patterns set up their own camera
-  const aiPattern = Boolean(DEFAULT_AI_PATTERN_PRESETS[pattern]);
-  ["camera_tilt", "camera_zoom"].forEach((id) => showGatherRow(id, !aiPattern));
-}
-
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
-  updateGatherPatternControls(pattern);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";

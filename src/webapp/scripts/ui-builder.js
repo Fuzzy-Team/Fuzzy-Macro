@@ -105,7 +105,10 @@ function toggleMultiCheckOption(option, event) {
   const willCheck = !input.checked;
   if (willCheck && maxSelections > 0) {
     const selected = Array.from(list.querySelectorAll("input[type='checkbox']:checked"));
-    if (selected.length >= maxSelections) return;
+    if (selected.length >= maxSelections) {
+      alert(`You can pick up to ${maxSelections} here. Unpick one first.`);
+      return;
+    }
   }
   input.checked = willCheck;
   input.dispatchEvent(new Event("change"));

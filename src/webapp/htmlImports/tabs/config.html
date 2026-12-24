@@ -138,7 +138,16 @@
         {
           id: "fast_return_paths",
           title: "Faster Walk Home",
-          desc: "Use shorter walks back to the hive from Clover, Coconut, Dandelion, Mountain Top, Mushroom, Pepper, Pine Tree (glider), Rose, Spider, Strawberry, Stump and Sunflower. Tested on Hive 3 only.",
+          desc: "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider.",
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        {
+          id: "blue_hq_return",
+          title: "Walk Home Through the Blue HQ",
+          desc: "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead.",
           type: {
             name: "checkbox",
             triggerFunction: saveProfileTriggerFunction,
@@ -656,7 +665,8 @@
   <div id="other" class="sub-tab-panel" style="display: none">
     <script>
       const parentOther = document.getElementById("other");
-      buildStandardContainer(parentOther, "Display", "", [
+      // only macOS has the virtual display
+      if (isMac) buildStandardContainer(parentOther, "Display", "", [
         {
           id: "use_1080p_virtual_display",
           title: "Use virtual display",
@@ -678,7 +688,7 @@
           },
         },
       ]);
-      document.getElementById("use_1080p_virtual_display").setAttribute("aria-label", "Use virtual display");
+      document.getElementById("use_1080p_virtual_display")?.setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
         {
           id: "ai_detection_overlay",
@@ -715,7 +725,7 @@
         {
           id: "beesmas_override",
           title: "Force Beesmas On",
-          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts. Changes apply the next time you start the macro.",
+          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
       ]);
@@ -1418,17 +1428,17 @@
       <div class="profiles-header-row">
         <h2>User Profiles</h2>
         <div class="profiles-header-actions">
-          <input type="file" id="import-profile-file" accept=".json" style="display: none" />
+          <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
           <button
             type="button"
             class="import-export-button profiles-import-btn"
             id="import-profile-trigger"
             onclick="document.getElementById('import-profile-file').click()"
-          >Import JSON</button>
+          >Import</button>
         </div>
       </div>
 
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 

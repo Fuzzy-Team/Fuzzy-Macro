@@ -170,6 +170,9 @@ class macro(
         self.night = False
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
         self.beesmas = False   # set by checkBeesmas() when the macro starts
+        self.beesmasKnownOff = False # the online check answered that it is off
+        self.beesmasSkipNoted = False
+        self.beesmasCheckedAt = 0
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
@@ -786,7 +789,7 @@ class macro(
         time.sleep(0.15)
         newX = mouse.getPos()[0]
         if sys.platform == "darwin" and originalX == newX:
-            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nDetailed instructions: ' + docsUrl('setup/terminal-permissions') + '\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
+            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always.\n\nDetailed instructions: ' + docsUrl('setup/terminal-permissions') + '\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
         time.sleep(1)
 
     def start(self):

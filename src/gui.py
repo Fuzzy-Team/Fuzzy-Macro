@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS, pattern_controls
+from modules.gather_session import PATTERN_FIELDS
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -852,7 +852,6 @@ def getPatterns():
                     "requires_models": metadata.get("requires_models", False),
                     "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
-                    "controls": pattern_controls(os.path.join(patterns_dir, x)),
                 }
             )
     except Exception:
@@ -1524,7 +1523,12 @@ def usesLegacyDiscordBot():
     return sys.version_info < (3, 8)
 
 @eel.expose
-def startAutoClickerTool(interval_ms=100, start_delay_seconds=3):
+def startAutoClickerTool(interval_ms=None, start_delay_seconds=None):
+    # a hotkey start has no form, so it uses the settings saved with the profile
+    if interval_ms is None or start_delay_seconds is None:
+        settings = settingsManager.loadAllSettings()
+        interval_ms = settings.get("autoclicker_interval_ms", 100)
+        start_delay_seconds = settings.get("autoclicker_start_delay_seconds", 3)
     result = _auto_clicker_runner.start(interval_ms, start_delay_seconds, getRunState())
     if result.get("ok"):
         _set_tool_presence("tool_auto_clicker")
@@ -1545,7 +1549,16 @@ def getAutoClickerStatus():
     return _auto_clicker_runner.get_status()
 
 @eel.expose
-def startAutoGiftedBasicBeeTool(capture_delay_seconds=3, pause_settings=None):
+def startAutoGiftedBasicBeeTool(capture_delay_seconds=None, pause_settings=None):
+    # a hotkey start has no form, so it uses the settings saved with the profile
+    if capture_delay_seconds is None:
+        settings = settingsManager.loadAllSettings()
+        capture_delay_seconds = settings.get("auto_gifted_basic_bee_delay", 3)
+        pause_settings = {
+            "pause_on_gifted_other": settings.get("auto_gifted_basic_bee_pause_gifted_other", True),
+            "pause_on_legendary": settings.get("auto_gifted_basic_bee_pause_legendary", False),
+            "pause_on_mythic": settings.get("auto_gifted_basic_bee_pause_mythic", True),
+        }
     return _auto_gifted_basic_bee_runner.start(capture_delay_seconds, getRunState(), pause_settings)
 
 @eel.expose
@@ -1814,6 +1827,7 @@ eel.expose(settingsManager.deleteProfile)
 eel.expose(settingsManager.duplicateProfile)
 eel.expose(settingsManager.exportProfile)
 eel.expose(settingsManager.importProfileContent)
+eel.expose(settingsManager.importNatroConfig)
 
 def updateGUI():
     # Load settings, add missing default task priorities, then load into frontend
