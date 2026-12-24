@@ -12,7 +12,7 @@ import os
 import tempfile
 import subprocess
 from modules.screen.screenData import getScreenData
-from modules.screen import virtual_display, screen_stream
+from modules.screen import virtual_display, screen_stream, capture_timing
 from modules.screen.mss_session import get_mss
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
@@ -52,6 +52,8 @@ def pillowGrab(x,y,w,h):
             os.unlink(filepath)
         except OSError:
             pass
+
+pillowGrab = capture_timing.timed("screencapture", pillowGrab)
 
 #returns an NP array, useful for cv2
 def mssScreenshotNP(x,y,w,h, save = False):

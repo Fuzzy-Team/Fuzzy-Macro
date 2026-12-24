@@ -742,6 +742,10 @@ class MacroProfileStore:
             if property_name == "backpack" and number > 100:
                 raise MacroProfileValidationError(setting, "must be between 1 and 100, or Auto")
 
+        if setting in ("task_rules", "task_groups") and (not isinstance(value, dict)
+                                                         or not all(isinstance(entry, dict) for entry in value.values())):
+            raise MacroProfileValidationError(setting, "expected rules by name")
+
         if setting == "fields_settings" and (not isinstance(value, list)
                                              or not all(isinstance(entry, dict) for entry in value)):
             raise MacroProfileValidationError(setting, "expected a list of field settings")

@@ -4,14 +4,17 @@ import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
 from geventwebsocket.websocket import WebSocket
+import re
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.server_list as serverList
+from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
 import os
 import modules.misc.update as updateModule
+import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
@@ -188,7 +191,7 @@ def _handle_ssa_roller_event(event_name, payload=None):
                 "SSA Roller Review",  # the Discord bot adds buttons to messages with this title
                 f"Roll {rolls} matches. Approve to stop here and keep this result open, or deny to keep rolling.\n"
                 f"{payload['text']}\n"
-                "Use the buttons, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
+                "Use the buttons if there are any, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
                 "purple", image_path=payload["image"], route_category="default",  # OCR text must not pick the channel
             )
         else:
@@ -674,6 +677,15 @@ def openInteractiveReport(kind="hourly"):
         return False
     kind = "session" if kind == "session" else "hourly"
     webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report#{kind}", new=2)
+    return True
+
+
+@eel.expose
+def openDocs(page):
+    """Open a docs page in the default browser; the page is a path, never a full URL."""
+    if not re.fullmatch(r"[a-z0-9-]+(/[a-z0-9-]+)*", str(page)):
+        return False
+    webbrowser.open(docsUrl(page), new=2)
     return True
 
 
@@ -1287,6 +1299,14 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
+            # Add the saved performance diagnostics, if any
+            try:
+                performance = diagnostics.savedReport()
+                if performance:
+                    zf.writestr("performance_diagnostics.txt", performance.encode("utf-8"))
+            except Exception as e:
+                zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
+
             # Add system info
             try:
                 machine = platform.machine() or "unknown"
@@ -1322,6 +1342,28 @@ def exportDebugZip(profile_name=None):
         return True, b64, filename
     except Exception as e:
         return False, str(e)
+
+@eel.expose
+def startDiagnostics(minutes, capture):
+    try:
+        diagnostics.start(minutes, capture)
+    except Exception as e:
+        print(f"Could not start performance diagnostics: {e}")
+    return diagnostics.status()
+
+@eel.expose
+def stopDiagnostics():
+    diagnostics.stop()
+    return diagnostics.status()
+
+@eel.expose
+def getDiagnostics():
+    return diagnostics.status()
+
+@eel.expose
+def clearDiagnostics():
+    diagnostics.clear()
+    return diagnostics.status()
 
 @eel.expose
 def importFieldSettings(field_name, json_settings, entry_index=None):

@@ -599,3 +599,105 @@ def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags
     with pytest.raises(MacroProfileError):
         settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
     assert settingsManager.loadSettings()["fields"][0] == "clover"
+
+
+MAIN_WEBHOOK = "https://discord.com/api/webhooks/1/main"
+REPORTS_WEBHOOK = "https://discord.com/api/webhooks/2/reports"
+
+
+@pytest.mark.parametrize("category, routes, enableWebhook, expected", [
+    ("macro_status", {"route_macro_status": "123"}, True, MAIN_WEBHOOK),
+    ("macro_status", {"route_macro_status": "123"}, False, ""),
+    # an hourly report is sent as "reports", so it goes to that webhook before the default one
+    ("reports", {"route_hourly_reports": "123", "route_final_reports": REPORTS_WEBHOOK}, True, REPORTS_WEBHOOK),
+    # the stream link opens the user's screen, so it stays where they put it
+    ("stream", {"route_stream": "123"}, True, ""),
+])
+def test_bot_messages_carry_the_webhook_to_use_if_discord_refuses_the_bot(category, routes, enableWebhook, expected):
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "both", "discord_bot_token": "token", **routes}
+    queue = Queue()
+    logger = log(Queue(), enableWebhook, MAIN_WEBHOOK, False, discordMessageQueue=queue,
+                 enableDiscordBot=not enableWebhook, routeSettings=build_route_settings(settings))
+    logger.webhook("Title", "", "purple", route_category=category)
+    data = queue.get_nowait()
+    assert (data["channel_id"], data["fallback_webhook"]) == ("123", expected)
+
+
+def _runBotMessage(monkeypatch, error, image, send):
+    """Run the bot's real message loop on one queued message whose channel raises error."""
+    import asyncio
+    from queue import Queue
+    from modules.discord_bot import discordBot as module
+
+    class Channel:
+        async def send(self, **kwargs):
+            raise error
+
+    def run(self, *args, **kwargs):
+        # on_ready starts the loops; take the message loop out of its closure instead of logging in
+        loops.extend(cell.cell_contents for cell in self.on_ready.__closure__
+                     if getattr(cell.cell_contents, "__name__", "") == "process_discord_messages")
+
+    async def drain():
+        try:
+            await asyncio.wait_for(loops[0](), 1.8)
+        except asyncio.TimeoutError:
+            pass  # The message loop never returns, so the timeout is how it ends
+
+    loops, queue = [], Queue()
+    queue.put({"channel_id": "123", "title": "Hourly Report", "desc": "", "time": "10:00:00", "color": "FFFFFF",
+               "ping_user_id": None, "time_format": 24, "fields": None, "fallback_webhook": MAIN_WEBHOOK,
+               "imagePath": str(image), "_temporaryImage": str(image)})
+    monkeypatch.setattr(module.logWebhook, "webhook", send)
+    monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: Channel())
+    monkeypatch.setattr(module.commands.Bot, "run", run)
+    module.discordBot("token", None, None, None, discord_message_queue=queue)
+    asyncio.run(drain())
+    assert queue.empty()
+
+
+def test_a_refused_message_goes_through_the_webhook_without_holding_up_the_queue(monkeypatch, tmp_path):
+    import threading
+    import time
+    import discord
+    from types import SimpleNamespace
+
+    image = tmp_path / "copy.png"
+    image.write_bytes(b"image")
+    release, sent = threading.Event(), []
+
+    def slowSend(url, title, desc, *args):
+        release.wait(10)
+        sent.append((url, title, image.exists()))
+
+    refusal = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+    _runBotMessage(monkeypatch, refusal, image, slowSend)
+    # the message loop has moved on while the webhook is still sending
+    assert sent == [] and image.exists()
+    release.set()
+    deadline = time.time() + 5
+    while image.exists() and time.time() < deadline:
+        time.sleep(0.01)
+    assert sent == [(MAIN_WEBHOOK, "Hourly Report", True)]
+    assert not image.exists()
+
+
+def test_a_timeout_is_not_resent(monkeypatch, tmp_path):
+    """The bot's message may have been posted before the timeout, so sending it again could double it."""
+    import asyncio
+
+    sent = []
+    _runBotMessage(monkeypatch, asyncio.TimeoutError(), tmp_path / "gone.png", lambda *args: sent.append(args))
+    assert sent == []
+
+
+def test_streamurl_missing_stream_points_to_the_stream_guide():
+    import inspect
+    from modules.discord_bot import discordBot
+
+    source = inspect.getsource(discordBot)
+    assert 'docsUrl("troubleshooting/reports")' not in source
+    assert source.count('docsUrl("discord-setup/stream-setup")') == 2
