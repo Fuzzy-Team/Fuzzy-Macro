@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS, pattern_controls
+from modules.gather_session import PATTERN_FIELDS
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -852,7 +852,6 @@ def getPatterns():
                     "requires_models": metadata.get("requires_models", False),
                     "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
-                    "controls": pattern_controls(os.path.join(patterns_dir, x)),
                 }
             )
     except Exception:
