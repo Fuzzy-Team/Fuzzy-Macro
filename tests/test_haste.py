@@ -10,6 +10,8 @@ from PIL import Image
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 TILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "haste-x10-retina.png")
+SHEET = os.path.join(os.path.dirname(TILE), "buff-digits-retina.png")     # digits from real buff icons, 20 pixels each
+DIGITS = "2222333444555666777788999"
 
 
 @pytest.fixture
@@ -38,17 +40,6 @@ def tile_with(digit=None):
     return tile
 
 
-def drawn(*strokes):
-    """A 17x24 digit from (centre, axes, start angle, end angle) arcs and ((x, y), (x, y)) lines."""
-    mask = np.zeros((24, 17), np.uint8)
-    for stroke in strokes:
-        if len(stroke) == 4:
-            cv2.ellipse(mask, stroke[0], stroke[1], 0, stroke[2], stroke[3], 1, 3)
-        else:
-            cv2.line(mask, *stroke, 1, 3)
-    return mask
-
-
 def test_ten_stacks_on_a_real_icon(haste):
     assert speed(haste, np.asarray(Image.open(TILE).convert("RGB"))) == pytest.approx(58)
 
@@ -57,16 +48,7 @@ def test_an_icon_without_a_number_is_one_stack(haste):
     assert speed(haste, tile_with()) == pytest.approx(31.9)
 
 
-@pytest.mark.parametrize("stacks", range(3, 8))
-def test_known_digits(haste, stacks):
-    digit = haste.countBitmaps[stacks].astype(np.uint8)
-    assert speed(haste, tile_with(digit)) == pytest.approx(29 * (1 + stacks / 10))
-
-
-@pytest.mark.parametrize("stacks, digit", [
-    (2, drawn(((8, 7), (6, 5), 180, 380), ((13, 10), (2, 21)), ((2, 21), (15, 21)))),
-    (8, drawn(((8, 6), (5, 4), 0, 360), ((8, 16), (6, 5), 0, 360))),
-    (9, drawn(((8, 8), (6, 6), 0, 360), ((14, 9), (7, 21)))),
-])
-def test_digits_told_by_their_holes(haste, stacks, digit):
-    assert speed(haste, tile_with(digit)) == pytest.approx(29 * (1 + stacks / 10))
+@pytest.mark.parametrize("index", range(len(DIGITS)))
+def test_every_way_the_game_draws_a_digit(haste, index):
+    digit = np.asarray(Image.open(SHEET))[:, index * 20:index * 20 + 20] > 0
+    assert speed(haste, tile_with(digit.astype(np.uint8))) == pytest.approx(29 * (1 + int(DIGITS[index]) / 10))

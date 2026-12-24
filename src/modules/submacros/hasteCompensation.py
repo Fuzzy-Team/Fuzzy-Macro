@@ -1,4 +1,5 @@
 import base64
+import itertools
 import sys
 import cv2
 import numpy as np
@@ -111,10 +112,10 @@ class HasteCompensationRevamped():
 
     def _loadCountBitmaps(self):
         if self.robloxWindow.isRetina:
-            #readRetinaCount recognises these; it needs no others
+            #a number with two digits is always 10, so these are all readRetinaCount needs
             return {
                 value: np.asarray(Image.open(f"images/buffs/counts/{value}.png").convert("L")) > 0
-                for value in range(3, 8)
+                for value in range(2, 10)
             }
 
         scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
@@ -157,19 +158,21 @@ class HasteCompensationRevamped():
             return 1
         if len(digits) > 1:
             return 10
-        digit = digits[0]
+        #the same digit is drawn a little differently depending on where the icon is, so the closest one counts
+        digit = np.pad(digits[0], 1)
 
         def difference(template):
-            h, w = np.maximum(digit.shape, template.shape)
-            a, b = (np.pad(d, ((0, h - d.shape[0]), (0, w - d.shape[1]))) for d in (digit, template))
-            return (a ^ b).sum() / (a | b).sum()
-
-        best = min(self.countBitmaps, key=lambda value: difference(self.countBitmaps[value]))
-        if difference(self.countBitmaps[best]) <= 0.25:
+            best = 1.0
+            for top, left in itertools.product(range(3), repeat=2):
+                shifted = np.pad(template, ((top, 0), (left, 0)))
+                h, w = np.maximum(digit.shape, shifted.shape)
+                a, b = (np.pad(d, ((0, h - d.shape[0]), (0, w - d.shape[1]))) for d in (digit, shifted))
+                best = min(best, (a ^ b).sum() / (a | b).sum())
             return best
-        #2, 8 and 9 are left, and differ in how many holes they have
-        holes = cv2.connectedComponents(np.pad(~digit, 1, constant_values=True).astype(np.uint8), connectivity=4)[0] - 2
-        return {0: 2, 1: 9}.get(holes, 8)
+
+        differences = {value: difference(template) for value, template in self.countBitmaps.items()}
+        closest = min(differences, key=differences.get)
+        return closest if differences[closest] < 0.45 else 1
 
     #similar to natro's implementation for haste detection
     def getHaste(self):
