@@ -942,6 +942,12 @@ select:focus {
   text-decoration: underline;
 }
 
+.docs-link:focus-visible,
+.log-docs-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .standard-container label,
 .standard-container h3 {
   margin-top: 0.5rem;
