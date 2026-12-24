@@ -717,7 +717,7 @@ class BuffDetector():
 
     def balloonAuraShare(self, screen, x):
         """How much of the tile holding x is Balloon Aura's yellow. The yellow hive only shows through parts of a tile."""
-        width = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        width = BUFF_TILE_WIDTH * self._stripScale(screen)
         left = int(x) // width * width
         return self._isBalloonAuraYellow(screen[:, left:left + width]).mean()
 

@@ -81,6 +81,26 @@ def test_one_high_misread_does_not_undo_spent_honey(after):
     assert values[-1] - START == pytest.approx(real - 10 * B, abs=5 * B)
 
 
+def test_an_extra_digit_in_the_newest_reading_does_not_undo_spent_honey():
+    series = [200 * B] * 6 + [10 * B + minute * B // 2 for minute in range(21)] + [200 * B]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert values[-1] - spent == pytest.approx(20 * B, abs=5 * B)
+
+
+def test_a_conversion_the_size_of_a_small_purchase_is_earned():
+    series = [100 * B] * 5 + [90 * B + minute * B // 2 for minute in range(19)] + [109 * B + minute * B // 2 for minute in range(10)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
+    assert (values[-1] - series[0], spent) == (23.5 * B, 10 * B)
+
+
+def test_a_short_read_with_a_wrong_last_digit_is_not_spent_honey():
+    series = [10509 * B // 100 + minute * B // 100 for minute in range(10)] + [508 * B // 100 + minute * B // 100 for minute in range(8)]
+    series += [7527 * B // 100 + minute * B // 100 for minute in range(20)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
+    assert values[-1] - spent == series[-1]
+    assert values[-1] - series[0] < B
+
+
 def test_a_round_price_that_drops_a_digit_is_spent_honey():
     series = [105 * B + minute * B // 100 for minute in range(10)] + [51 * B // 10 + minute * B // 100 for minute in range(50)]
     values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
@@ -137,6 +157,12 @@ def test_the_bar_is_read_at_the_scale_it_was_captured_at(tiles):
     screen[:, :tiles * 38] = cv2.resize(retina, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)[:, :tiles * 38]
     assert detector().buffBarWidth(screen) == tiles * 38
     assert (detector().findFillTile(screen, "puppy_love") or [None])[0] == (11 * 38 if tiles == 12 else None)
+
+
+def test_balloon_aura_is_measured_on_its_own_tile_at_the_captured_scale():
+    screen = np.zeros((45, 836, 3), np.uint8)
+    screen[:, :38] = [buffs.UPTIME_BUFF_COLORS["balloon_aura"][0] >> shift & 0xFF for shift in (0, 8, 16)]
+    assert [detector().balloonAuraShare(screen, x) for x in (10, 50)] == [1, 0]
 
 
 def test_scenery_without_tiles_has_no_buff_bar():

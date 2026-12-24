@@ -70,7 +70,9 @@ class FinalReport:
         if digits >= levelDigits:
             return False
         margin = level * 0.01
-        return FinalReport._lostLastDigits(value, level) or any((value - level) % 10 ** kept <= min(margin, 10 ** kept * 0.05) for kept in range(digits, levelDigits))
+        return FinalReport._lostLastDigits(value, level) or any(
+            min((value - level) % 10 ** kept, (level - value) % 10 ** kept) <= min(margin, 10 ** kept * 0.05)
+            for kept in range(digits, levelDigits))
 
     @staticmethod
     def _isSpentHoney(numericValues, index, level, deltaCap):
@@ -199,14 +201,15 @@ class FinalReport:
                 lowest, amount = shortDrops[-1]
                 if value < lowest or value + spent - prev < amount * 0.9 or any(read < value - amount / 2 for read in nextReads):
                     break
-                if not nextReads and deltaCap is not None and value + spent - amount - prev > deltaCap:
+                if not nextReads and deltaCap is not None and not 0 <= value + spent - amount - prev <= deltaCap:
                     break
                 spent -= shortDrops.pop()[1]
             value += spent
             if value < prev:
                 held = prev - spent
                 if FinalReport._isSpentHoney(numericValues, i, held, deltaCap):
-                    if len(str(int(value - spent))) < len(str(int(held))):
+                    # Losing first digits always takes more than half of the number, give or take what the series missed
+                    if value - spent < held * 0.6 and len(str(int(value - spent))) < len(str(int(held))):
                         # A purchase during a long misread leaves less than before it once the digits are back
                         lowest = held * 0.9 if FinalReport._isShortRead(value - spent, held) else held
                         shortDrops.append((lowest, prev - value))
