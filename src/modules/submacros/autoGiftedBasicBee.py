@@ -169,9 +169,9 @@ class AutoGiftedBasicBeeRunner:
 
     def stop(self):
         self._stop_event.set()
-        self._update_status(message="Stopping after the current step.")
         thread = self._thread
         if thread and thread.is_alive():
+            self._update_status(message="Stopping after the current step.")
             thread.join(timeout=0.5)
         return {"ok": True, "message": "Stop requested."}
 
