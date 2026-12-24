@@ -1049,6 +1049,8 @@ class _WalkHistory:
         self.active = None
         self.speed_tps = _DEFAULT_WALK_SPEED_TPS
         self.last_anchor_frame = 0.0
+        # (frame time, x, y): where the last correction placed its frame, read again when the segment ends
+        self.guess = None
         self.pauses = []
 
     def on_pause(self, paused):
@@ -1079,12 +1081,14 @@ class _WalkHistory:
             if not self.knots or self.knots[-1] != point:
                 self.knots.append(point)
             self.active = (now, dx, dy, math.hypot(dx, dy))
+            self.guess = None
             self._prune(now)
 
     def end_segment(self, now, completed=True):
+        """Finish the segment. Returns how far off a correction taken during it was, now that its real speed is known."""
         with self.lock:
             if self.active is None:
-                return
+                return 0.0, 0.0
             start_t, dx, dy, dist = self.active
             self.active = None
             now = float(now)
@@ -1097,7 +1101,14 @@ class _WalkHistory:
                 self.cum_x += dx
                 self.cum_y += dy
                 self.knots.append((now, self.cum_x, self.cum_y))
+            error = 0.0, 0.0
+            if completed and self.guess is not None:
+                # Zero for a frame from before this segment. Read before pruning can move old points.
+                when, x, y = self.guess
+                actual_x, actual_y = self.sample(when)
+                error = x - actual_x, y - actual_y
             self._prune(now)
+            return error
 
     def cancel_walk(self):
         with self.lock:
@@ -1400,6 +1411,23 @@ def sprinkler_anchor_should_run(
     return True
 
 
+def _shift_position(runtime, dx, dy):
+    """Move the tracked position and every pending target. Call with the scan and history locks held."""
+    if not (dx or dy):
+        return
+    runtime["current_x"] = float(runtime.get("current_x", 0.0)) + dx
+    runtime["current_y"] = float(runtime.get("current_y", 0.0)) + dy
+    sx, sy = runtime.get("_anchor_shift", (0.0, 0.0))
+    runtime["_anchor_shift"] = (sx + dx, sy + dy)
+    if isinstance(runtime.get("latest_target"), dict):
+        runtime["latest_target"] = shift_target_dict(runtime["latest_target"], dx, dy)
+    if isinstance(runtime.get("locked_target"), dict):
+        runtime["locked_target"] = shift_target_dict(runtime["locked_target"], dx, dy)
+    lineup = runtime.get("latest_targets")
+    if isinstance(lineup, list):
+        runtime["latest_targets"] = [shift_target_dict(item, dx, dy) for item in lineup]
+
+
 def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debug_log_fn=None, frame_time=None):
     runtime["last_anchor_time"] = time.time()
     if not result:
@@ -1421,20 +1449,9 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
                 history.last_anchor_frame = frame_time
                 at_x, at_y = pose_at(runtime, frame_time)
                 spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
-                dx = (spot_x - tx) - at_x
-                dy = (spot_y - ty) - at_y
-                runtime["current_x"] = float(runtime.get("current_x", 0.0)) + dx
-                runtime["current_y"] = float(runtime.get("current_y", 0.0)) + dy
-            if dx or dy:
-                sx, sy = runtime.get("_anchor_shift", (0.0, 0.0))
-                runtime["_anchor_shift"] = (sx + dx, sy + dy)
-                if isinstance(runtime.get("latest_target"), dict):
-                    runtime["latest_target"] = shift_target_dict(runtime["latest_target"], dx, dy)
-                if isinstance(runtime.get("locked_target"), dict):
-                    runtime["locked_target"] = shift_target_dict(runtime["locked_target"], dx, dy)
-                lineup = runtime.get("latest_targets")
-                if isinstance(lineup, list):
-                    runtime["latest_targets"] = [shift_target_dict(item, dx, dy) for item in lineup]
+                when = frame_time - FRAME_POSE_LAG_S
+                history.guess = (when, *history.sample(when))
+                _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
     else:
         spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
         runtime["current_x"] = spot_x - tx
@@ -2178,7 +2195,10 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
                     history.cancel_walk()
                 raise
             if history is not None:
-                history.end_segment(time.monotonic(), completed=True)
+                ended = time.monotonic()  # before any wait for the locks, which is not walking
+                with scan_lock_for(runtime):
+                    with history.lock:
+                        _shift_position(runtime, *history.end_segment(ended))
             moved = True
         if moved:
             if history is not None:

@@ -322,6 +322,134 @@ def test_mid_walk_anchor_corrects_drift_and_shifts_targets_without_mutating(monk
     assert orig_lineup[0]["future_x"] == pytest.approx(6.0)
 
 
+def _walk_with_scans(monkeypatch, speed, walk, scans, *, offset=0.0):
+    """Walk straight at `speed` while the tracker still expects 7 tiles/s. Each scan is (seen_at, applied_at):
+    seconds into the walk when a sprinkler frame was rendered and when its result arrived.
+    The player really is `offset` tiles further along the walk than the tracker thinks."""
+    clock = _Clock(1500.0)
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
+    runtime["latest_target"] = {"future_x": 3.0, "future_y": 1.0}
+    length = math.hypot(*walk)
+    along = (walk[0] / length, walk[1] / length)
+    start = clock()
+    pending = sorted(scans, key=lambda scan: scan[1])
+
+    class Keyboard(_FakeKeyboard):
+        def tileWait(self, tiles, on_pause=None):
+            end = clock() + tiles / speed
+            while pending and start + pending[0][1] <= end:
+                seen_at, applied_at = pending.pop(0)
+                clock.now = start + applied_at
+                true_x, true_y = (part * (offset + min(speed * seen_at, length)) for part in along)
+                assert agc.apply_sprinkler_anchor_result(
+                    runtime, (-true_x, -true_y, math.hypot(true_x, true_y), "Sprinkler", 0.95),
+                    max_passive_distance=12.0, frame_time=start + seen_at + agc.FRAME_POSE_LAG_S)
+            clock.now = end
+
+    assert agc.walk_tracked(runtime, Keyboard(clock=clock), *walk, "w", "s", "a", "d")
+    assert not pending
+    return runtime, start
+
+
+@pytest.mark.parametrize("speed", [3.5, 14.0])
+@pytest.mark.parametrize("offset", [0.0, 1.0])
+@pytest.mark.parametrize("ux,uy", [(1, 0), (0, -1)])
+def test_mid_walk_correction_survives_a_wrong_speed_estimate(monkeypatch, speed, offset, ux, uy):
+    seen_at = 2.0 / speed
+    runtime, start = _walk_with_scans(monkeypatch, speed, (4.0 * ux, 4.0 * uy), [(seen_at, seen_at)], offset=offset)
+
+    def along(distance):
+        return pytest.approx((ux * distance, uy * distance), abs=1e-9)
+
+    assert (runtime["current_x"], runtime["current_y"]) == along(4.0 + offset)
+    assert agc.pose_at(runtime, start + seen_at + agc.FRAME_POSE_LAG_S) == along(2.0 + offset)
+    # Targets move with the position, by the real drift only.
+    target = runtime["latest_target"]
+    assert (target["future_x"], target["future_y"]) == pytest.approx((3.0 + ux * offset, 1.0 + uy * offset))
+    assert runtime.get("_anchor_shift", (0.0, 0.0)) == along(offset)
+
+
+def test_mid_walk_correction_is_redone_under_the_scan_lock(monkeypatch):
+    shift, held = agc._shift_position, []
+
+    def record(runtime, dx, dy):
+        held.append(agc.scan_lock_for(runtime).locked())
+        shift(runtime, dx, dy)
+
+    monkeypatch.setattr(agc, "_shift_position", record)
+    _walk_with_scans(monkeypatch, 14.0, (4.0, 0.0), [(0.1, 0.1)])
+    assert held == [True, True]
+
+
+def test_waiting_for_the_scan_lock_is_not_counted_as_walking(monkeypatch):
+    clock = _Clock(1800.0)
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
+
+    class Busy:
+        def __enter__(self):
+            clock.advance(0.5)
+
+        def __exit__(self, *_args):
+            pass
+
+    runtime["scan_lock"] = Busy()
+    assert agc.walk_tracked(runtime, _FakeKeyboard(clock=clock, speed_tps=14.0), 4.0, 0.0, "w", "s", "a", "d")
+    assert runtime["_walk_history"].speed_tps == pytest.approx(0.3 * 14 + 0.7 * 7)
+
+
+def test_only_the_newest_mid_walk_correction_is_redone(monkeypatch):
+    runtime, _ = _walk_with_scans(monkeypatch, 14.0, (4.0, 0.0), [(0.05, 0.06), (0.2, 0.21)], offset=1.0)
+    assert runtime["current_x"] == pytest.approx(5.0)
+    assert runtime["latest_target"]["future_x"] == pytest.approx(4.0)
+
+
+def test_correction_for_a_finished_segment_is_not_redone(monkeypatch):
+    # (6, 2) is a diagonal of 2*sqrt(2) tiles then 4 tiles right; the result arrives during the second.
+    first = 2 * math.sqrt(2) / 14.0
+    clock = _Clock(1600.0)
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
+    start = clock()
+    seen = []
+
+    class Keyboard(_FakeKeyboard):
+        def tileWait(self, tiles, on_pause=None):
+            if seen:
+                clock.advance(0.05)
+                assert agc.apply_sprinkler_anchor_result(
+                    runtime, (-2.0, -1.0, math.hypot(2, 1), "Sprinkler", 0.95),
+                    max_passive_distance=12.0, frame_time=start + first / 2 + agc.FRAME_POSE_LAG_S)
+                clock.advance(tiles / 14.0 - 0.05)
+            else:
+                seen.append(True)
+                clock.advance(tiles / 14.0)
+
+    assert agc.walk_tracked(runtime, Keyboard(clock=clock), 6.0, 2.0, "w", "s", "a", "d")
+    # Seen at (2, 1) when the estimate said (1, 1): one tile of real drift.
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((7.0, 2.0))
+
+
+def test_cancelled_walk_forgets_its_correction(monkeypatch):
+    clock = _Clock(1700.0)
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
+
+    class Stopped(_FakeKeyboard):
+        def tileWait(self, tiles, on_pause=None):
+            clock.advance(0.2)
+            agc.apply_sprinkler_anchor_result(runtime, (-1.0, 0.0, 1.0, "Sprinkler", 0.95),
+                                              max_passive_distance=12.0, frame_time=clock())
+            raise RuntimeError("walk interrupted")
+
+    with pytest.raises(RuntimeError):
+        agc.walk_tracked(runtime, Stopped(clock=clock), 4.0, 0.0, "w", "s", "a", "d")
+    before = runtime["current_x"]
+    assert agc.walk_tracked(runtime, _FakeKeyboard(clock=clock), 1.0, 0.0, "w", "s", "a", "d")
+    assert runtime["current_x"] == pytest.approx(before + 1.0)
+
+
 def test_diagonal_plus_cardinal_two_segment_interpolation(monkeypatch):
     clock = _Clock(1200.0)
     monkeypatch.setattr(agc.time, "monotonic", clock)
@@ -514,8 +642,9 @@ def test_pause_freezes_live_anchor_and_finished_segment(monkeypatch):
 
     assert agc.walk_tracked(runtime, keys, 4, 0, 'w', 's', 'a', 'd')
     assert paused and not keys.held
-    assert runtime['current_x'] == pytest.approx(4)
-    assert agc.pose_at(runtime, 1003) == pytest.approx((1, 0), abs=0.02)
+    # The keyboard's head start makes the timed walk a hair shorter than 4 tiles at 7 tiles/s.
+    assert runtime['current_x'] == pytest.approx(4, abs=0.02)
+    assert agc.pose_at(runtime, 1003) == pytest.approx((1, 0))
     assert agc.walk_displacement_since(runtime, 1003) == pytest.approx((3, 0), abs=0.02)
 
 
