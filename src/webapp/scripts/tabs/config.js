@@ -51,7 +51,7 @@ async function loadConfig() {
   initializeQuickActions();
 }
 
-async function saveHiddenPatterns(ele) {
+async function savePatternSelectorSetting(ele) {
   await saveSetting(ele, "general");
   await loadGatherPatterns();
   showGatherPatternOptions(getSelectedGatherPattern());

@@ -17,6 +17,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
+from modules.misc.docs import docsUrl
 
 
 class _TunnelLaunch:
@@ -649,6 +650,9 @@ class cloudflaredStream:
                     except Exception as error:
                         print(f"Interactive report data failed: {error}")
                         self._send(500, "application/json", b'{"error": "report data unavailable"}')
+                elif path == "/report/statistics":
+                    from modules.reports.statistics import payload
+                    self._send(200, "application/json", json.dumps(payload()).encode())
                 elif path == "/report/history":
                     from modules.reports.interactive import listHistory
                     self._send(200, "application/json", json.dumps(listHistory()).encode())
@@ -1128,7 +1132,7 @@ class cloudflaredStream:
             with self._cfLock:
                 if self.cfToken is token:
                     self.cfToken = None
-            print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works)")
+            print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works). Guide: " + docsUrl("discord-setup/stream-setup"))
             # No worker runs for this start and it can never publish a URL, so it is
             # finished here rather than left for a waiter to time out on.
             launch.failed = True

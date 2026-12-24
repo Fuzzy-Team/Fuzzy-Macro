@@ -10,6 +10,7 @@ import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
+from modules.misc.docs import guide
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
@@ -730,7 +731,7 @@ class RejoinMixin:
             if not gameLoaded and rejoinSuccess:
                 self.logger.webhook(
                     "",
-                    f"Game load was not confirmed within {loadTimeout} seconds; trying the next rejoin target ({launchedAttempts}/{len(attempts)}).",
+                    f"Game load was not confirmed within {loadTimeout} seconds; trying the next rejoin target ({launchedAttempts}/{len(attempts)})." + guide("troubleshooting/rejoining"),
                     "red",
                     "screen",
                     ping_category="ping_disconnects",
@@ -810,7 +811,7 @@ class RejoinMixin:
                     self.logger.webhook(
                         "Hive claim failing",
                         f"Missed the hive {HIVE_CLAIM_MISS_LIMIT} times in a row (last: {reason}). "
-                        f"Waiting {HIVE_CLAIM_BACKOFF_SECS // 60} minutes before trying again.",
+                        f"Waiting {HIVE_CLAIM_BACKOFF_SECS // 60} minutes before trying again." + guide("troubleshooting/rejoining"),
                         "red", "screen", ping_category="ping_critical_errors")
                     backoffEnd = time.time() + HIVE_CLAIM_BACKOFF_SECS
                     while time.time() < backoffEnd:

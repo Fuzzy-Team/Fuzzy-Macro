@@ -14,7 +14,7 @@ FALLBACK_PATTERN = "e_lol"
 PATTERN_FIELDS = {
     "pineskirt": {"pine tree"},
     "bamb_dupe": {"bamboo"},
-    "bambe": {"bamboo"},
+    "bambe": {"bamboo", "spider"},
     "bambootiquev2": {"bamboo"},
     "hive_hub": {"hive hub"},
     "pine_dupe": {"pine tree"},
