@@ -26,10 +26,11 @@ def test_tier_comes_from_the_row_title_not_the_next_row(title_tier, next_tier):
 @given(st.text(max_size=40))
 @example("grandmaster total")
 @example("grandmast4r total")
+@example("grand master total")
 def test_complete_text_is_claimable_unless_grandmaster_shows_its_total(text):
     """Only a Grandmaster section with a total is done, and parsing never crashes."""
     status, _ = _Badge()._parseBadgeStatus(text + " complete!", "title")
-    finished = "grandmast" in text.lower() and "total" in text.lower()
+    finished = "grandmast" in text.lower().replace(" ", "") and "total" in text.lower()
     assert status == ("done" if finished else "claimable")
 
 

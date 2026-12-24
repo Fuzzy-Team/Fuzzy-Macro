@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from modules.reports.buffs import UPTIME_BUFF_COLORS, UPTIME_BUFF_COLOR_VARIATIONS, BuffDetector
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 TILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "haste-x10-retina.png")
@@ -135,3 +136,25 @@ def test_standard_counts_built_from_real_digits(standard_haste, count):
             tile[18:38, 21:26] = standard_tile(10)[18:38, 21:26]
             tile[18:38, 31:36] = standard_tile(31)[18:38, 31:36]
     assert standard_count(standard_haste, tile) == count
+
+
+def report_haste(bar, multi):
+    """Where the report's sampler finds the first haste icon."""
+    color, size = UPTIME_BUFF_COLORS["haste"]
+    detector = BuffDetector(types.SimpleNamespace(multi=multi, isRetina=multi == 2))
+    return detector.detectBuffColorInImage(bar[:, :, ::-1], color, size, y1=30 * multi,
+                                           variation=UPTIME_BUFF_COLOR_VARIATIONS["haste"], searchDirection=6)
+
+
+def test_report_finds_haste_and_not_the_numbers_on_other_buffs():
+    """The white digits of x529, x1000 and x31 were taken for haste, and x31 read as 11 stacks."""
+    bar = np.asarray(Image.open(os.path.join(os.path.dirname(TILE), "buff-bar-retina.png")).convert("RGB"))
+    assert report_haste(bar, 2)[0] == 836
+    assert not report_haste(bar[:, :836], 2)
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_report_finds_real_standard_haste_icons(count):
+    bar = np.zeros((45, 200, 3), np.uint8)
+    bar[4:42, 76:114] = standard_tile(count)
+    assert report_haste(bar, 1)[0] == 76

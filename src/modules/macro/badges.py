@@ -30,8 +30,8 @@ def _readBadgeText(image, multi):
 
 
 def _tierIn(text):
-    """The tier named in lowercase text. Fast OCR can garble the end of "grandmaster"."""
-    if "grandmast" in text:
+    """The tier named in lowercase text. OCR can garble the end of "grandmaster" or split it into "grand master"."""
+    if "grandmast" in text.replace(" ", ""):
         return "grandmaster"
     return next((name for name in BADGE_TIERS if name in text), None)
 

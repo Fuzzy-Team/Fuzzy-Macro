@@ -242,7 +242,8 @@ def normalizeHourlyBuffSelection(rawBuffs, fallback=None):
 # Pixel-colour detection for buffs on the buff bar: key -> [colour (ARGB), minimum blob size].
 UPTIME_BUFF_COLORS = {
     "baby_love":    [0xff8de4f3, (5, 1)],
-    "haste":        [0xfff0f0f0, (5, 1)],
+    # wider than the digits on other buffs, which are nearly the same white
+    "haste":        [0xfff0f0f0, (20, 1)],
     "melody":       [0xff242424, (3, 2)],
     "focus":        [0xff22ff06, (5, 1)],
     "bomb_combo":   [0xff272727, (5, 1)],
