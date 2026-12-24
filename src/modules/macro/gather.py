@@ -321,7 +321,7 @@ class GatherMixin:
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
-            if not self.setdat.get("wreath", False):
+            if not self.setdat.get("wreath", False) or self.beesmasSkips("wreath"):
                 return False
 
             fields_enabled = list(self.setdat.get("fields_enabled", []))

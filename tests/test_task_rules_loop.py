@@ -58,6 +58,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     for attribute, value in {
         "getTiming": lambda self, name: timings.get(name, 0),
         "questWantsCollect": lambda self, name: False,
+        "beesmasSkips": lambda self, name: False,
         "backOffFailedQuestCollect": lambda self, name: None,
         "questItemIsShort": lambda self, objective: False,
         "fireflyField": lambda self, field: None,

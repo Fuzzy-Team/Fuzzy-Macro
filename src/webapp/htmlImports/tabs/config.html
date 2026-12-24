@@ -702,7 +702,7 @@
         {
           id: "beesmas_override",
           title: "Force Beesmas On",
-          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts. Changes apply the next time you start the macro.",
+          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
       ]);

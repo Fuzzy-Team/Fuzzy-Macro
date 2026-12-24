@@ -583,3 +583,7 @@ PING_SETTING_KEYS = [
     "ping_crafting",
     "ping_stream",
 ]
+
+# Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
+BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",
+                              "lid_art", "candles", "gummy_beacon", "winter_memory_match"})
