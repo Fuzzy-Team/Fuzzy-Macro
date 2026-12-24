@@ -600,13 +600,13 @@ class Peer:
     """One macro's connection to the host. Reconnects on its own and never raises into the macro."""
 
     def __init__(self, config, host, port, running=lambda: True, describe=lambda: ("", True), counts=None,
-                 stuck=lambda kind: False):
+                 stuck=lambda job: False):
         self.config = config
         self.host = host
         self.port = port
         self.running = running
         self.describe = describe  # () -> (what the macro is doing, whether it can take a job now)
-        self.stuck = stuck  # (kind) -> True when a job that hasn't started should go back to the host
+        self.stuck = stuck  # (job) -> True when a job that hasn't started should go back to the host
         self.counts = {name: (counts or {}).get(name, 0) for name in COUNTS}
         if not _COUNTS(self.counts):
             self.counts = dict.fromkeys(COUNTS, 0)
@@ -690,7 +690,7 @@ class Peer:
                 sentAt = now
                 channel.send({"type": "status", **self._info()})
             job = self._job
-            if job and self.stuck(job["kind"]):
+            if job and self.stuck(job):
                 self._give_back(channel)
             line = channel.receive()
             if line is None:
@@ -740,10 +740,11 @@ class Peer:
             channel.close()
             return False
 
-    def has_fighter(self, kind):
+    def has_fighter(self, kind, but=None):
+        """Whether another macro is free for this kind, leaving out any called `but`."""
         with self.lock:
-            return any(peer["id"] != self.config["id"] and peer["free"] and kind in peer["takes"]
-                       for peer in self.peers)
+            return any(peer["id"] != self.config["id"] and peer["name"] != but and peer["free"]
+                       and kind in peer["takes"] for peer in self.peers)
 
     def offer(self, kind, server, field=""):
         """Hand a find to another macro. Returns (answer, name); "none" means handle it yourself."""
@@ -792,7 +793,7 @@ class Peer:
 class Link:
     """What the macro process runs: the peer, the hub when hosting, and the status file for the GUI."""
 
-    def __init__(self, config, running, describe, stuck=lambda kind: False):
+    def __init__(self, config, running, describe, stuck=lambda job: False):
         self.config = config
         self.running = running
         self.hub = None

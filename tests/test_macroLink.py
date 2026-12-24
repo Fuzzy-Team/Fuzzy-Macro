@@ -348,8 +348,17 @@ def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(netwo
     assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
     assert hopper.offer("vicious", SERVER) == ("assigned", "First")
 
-    first.stuck = lambda kind: True
+    first.stuck = lambda job: True
 
     assert until(second.job_waiting)
     assert not first.job_waiting()
     assert first.counts["taken"] == 0
+
+
+def test_the_sender_does_not_count_as_another_fighter(network):
+    hopper = network.join("Hopper", ["vicious"])
+    fighter = network.join("Fighter", ["vicious"])
+    assert sees(fighter, 2)
+
+    assert until(lambda: fighter.has_fighter("vicious"))
+    assert not fighter.has_fighter("vicious", "Hopper")

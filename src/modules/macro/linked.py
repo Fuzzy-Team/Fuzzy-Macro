@@ -50,11 +50,13 @@ class LinkMixin:
                 or self.setdat.get("macro_mode") == "night" or doing.startswith("alt_waiting"))
         return doing, not busy
 
-    def linkStuck(self, kind):
+    def linkStuck(self, job):
         """Whether to give back a job that's waiting to start. Read from the link's thread."""
         doing = self.status.value
         # converting is often short, so only give the job up if another macro can take it now
-        return doing in LONG_FIGHTS or (doing == "converting" and self.link.peer.has_fighter(kind))
+        # the host never offers a find back to the macro that sent it, so that one doesn't count
+        return doing in LONG_FIGHTS or (doing == "converting"
+                                        and self.link.peer.has_fighter(job["kind"], job["sender"]))
 
     def linkJobWaiting(self):
         return bool(self.link and self.link.peer.job_waiting())
