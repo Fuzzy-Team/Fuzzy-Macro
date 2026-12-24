@@ -112,58 +112,61 @@ B = 10 ** 9
 FULL = 228_451_234_567_890
 
 
-@pytest.mark.parametrize("start, before_converting, later, expected", [
-    (8_451_234_567_890, FULL, FULL + 5 * B, FULL),  # lost its first two digits
-    (51_234_567_890, 200_051_234_567_890, 200_052 * B, 200_051_234_567_890),  # and the zeros after them
-    (503_897_495_412, 5_038_974_954_126, 5_038_975_248_153, 5_038_974_954_126),  # lost its last digit
-    (8_451_234_567_890, FULL, 0, 8_451_234_567_890),  # not confirmed yet
-    (503_897_495_412, 503_897_495_412, 5_038_974_954_126, 503_897_495_412),  # real honey after a correct start
-    (100 * B, 100 * B, 1000 * B, 100 * B),
-    (100 * B, 1000 * B, 1001 * B, 100 * B),
-    (FULL, FULL, FULL + 5 * B, FULL),  # nothing lost
-    (FULL, 8_451_234_567_890, FULL + 5 * B, FULL),  # the second read lost them
-    (FULL, 0, FULL + 5 * B, FULL),  # the second read failed
-    (FULL, 1_228_451_234_567_890, FULL + 5 * B, FULL),  # the second read gained a digit
-    (FULL, FULL + 3 * B, FULL + 5 * B, FULL),  # honey arrived in between
-    (9_990 * B, 10_010 * B, 10_020 * B, 9_990 * B),  # and grew it by a digit
-    (100_000_000, 100_000_000, 1_100_000_000, 100_000_000),  # a big conversion after a small start
-    (100_000_000, 1_100_000_000, 1_100_500_000, 100_000_000),  # a round reward before it
-    (0, FULL, FULL + 5 * B, 0),  # no start read at all
-])
-def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeypatch, start, before_converting, later, expected):
-    monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
-    report = HourlyReport()
-    report.setSessionStats(start, 1)
-    report.checkStartHoney(before_converting)
-    for honey in (0, later, later + B):
-        report.addHourlyStat("honey_per_min", honey if later else 0)
-    assert report.hourlyReportStats["start_honey"] == expected
-
-
 @pytest.mark.parametrize("pollen", [True, False])
-def test_start_honey_is_checked_once_before_converting(monkeypatch, pollen):
+@pytest.mark.parametrize("start, reads, expected", [
+    (8_451_234_567_890, [FULL], FULL),  # lost its first two digits
+    (51_234_567_890, [200_051_234_567_890], 200_051_234_567_890),  # and the zeros after them
+    (503_897_495_412, [5_038_974_954_126], 5_038_974_954_126),  # lost its last digit
+    (503_897_495_412, [0, 503_897_495_412, 5_038_974_954_126], 5_038_974_954_126),  # with bad reads before two good ones
+    (FULL, [FULL], FULL),  # nothing lost
+    (FULL, [8_451_234_567_890], FULL),  # the second read lost them
+    (FULL, [0], FULL),  # the second read failed
+    (1_234_567_891, [11_234_567_891, 1_234_567_891], 1_234_567_891),  # one read gained a digit
+    (FULL, [FULL + 3 * B], FULL),  # honey arrived in between
+    (9_990 * B, [10_010 * B], 9_990 * B),  # and grew it by a digit
+    (100 * B, [1000 * B], 100 * B),
+    (100_000_000, [1_100_000_000], 100_000_000),  # a round reward after a small start
+    (0, [FULL], 0),  # no start read at all
+])
+def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeypatch, start, reads, expected, pollen):
     pytest.importorskip("mss")
-    from modules.macro import hive
+    from modules.macro import hive, reports
+    monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
-    events = []
+    monkeypatch.setattr(reports, "is_stopped", lambda: False)
+    startAtPress = []
 
     class Started(Exception):
         pass
 
-    def started(*args, **kwargs):
-        raise Started
+    class Host(hive.HiveMixin, reports.ReportMixin):
+        startHoneyUnchecked = True
+        hourlyReport = HourlyReport()
+        keyboard = SimpleNamespace(press=lambda key: startAtPress.append(host.hourlyReport.hourlyReportStats["start_honey"]))
 
-    host = hive.HiveMixin()
-    host.startHoneyUnchecked = True
-    host.getHoney = lambda: 5
-    host.hourlyReport = SimpleNamespace(checkStartHoney=lambda honey: events.append(honey))
-    host.keyboard = SimpleNamespace(press=events.append)
-    host.isBesideEImage = lambda name: pollen
-    host.isBesideE = started
+        def getHoney(self):
+            return reads.pop(0) if len(reads) > 1 else reads[0]
+
+        def isBesideEImage(self, name):
+            return pollen
+
+        def isBesideE(self, *args, **kwargs):
+            raise Started
+
+    reads = list(reads)
+    host = Host()
+    host.hourlyReport.setSessionStats(start, 1)
     for _ in range(2):
         if pollen:
             with pytest.raises(Started):
                 host.convert()
         else:
             assert host.convert() is False
-    assert events == ([5, "e", "e"] if pollen else [5])
+        reads = [10 ** 15 + expected]  # it is checked only once
+    assert startAtPress == ([expected] * 2 if pollen else [])
+    for honey in (start, expected + 20 * B, 10 ** 15 + expected):  # a late reading, then a big conversion
+        host.hourlyReport.addHourlyStat("honey_per_min", honey)
+    saved = HourlyReport()
+    saved.loadHourlyReportData()
+    for report in (host.hourlyReport, saved):
+        assert (report.hourlyReportStats["start_honey"], report.hourlyReportStats["start_time"]) == (expected, 1)

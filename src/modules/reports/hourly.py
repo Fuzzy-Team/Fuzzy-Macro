@@ -144,7 +144,6 @@ class HourlyReport():
         self.latestNectarQuantity = []
         self.lastEmbedFields = None
         self.itemMonitorSnapshot = None
-        self._fullStartHoney = 0  # what the start should be, until the next reading confirms it
         self._saveLock = threading.RLock()
         self._dirty = False
         self._lastSave = 0.0
@@ -496,7 +495,6 @@ class HourlyReport():
                 self.vicCompletedTotals[key] = self.vicCompletedTotals.get(key, 0) + self.sessionReportStats.get(key, 0)
         self.hourlyReportStats["start_time"] = 0
         self.hourlyReportStats["start_honey"] = 0
-        self._fullStartHoney = 0
         self.sessionReportStats = self._defaultSessionReportStats()
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
         self.sessionBuffGatherIntervals = []
@@ -525,10 +523,6 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
-        if stat == "honey_per_min" and value and self._fullStartHoney:
-            if value >= self._fullStartHoney:
-                self.hourlyReportStats["start_honey"] = self._fullStartHoney
-            self._fullStartHoney = 0
         statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
@@ -538,12 +532,12 @@ class HourlyReport():
     
     def checkStartHoney(self, honey):
         """Compare the start with a second read taken before any pollen is converted. If that is the same number with
-        more digits in front or at the end, the start lost them. The next reading of the session has to agree before
-        the start is changed. Small and round starts are left alone, because real honey could add up to the same thing."""
+        more digits in front or at the end, the start lost them, so it is corrected. Small and round starts are left
+        alone, because real honey could add up to the same thing."""
         start = self.hourlyReportStats["start_honey"]
         if start >= 10 ** 9 and start % 1000 and honey > start and (
                 str(honey).endswith(str(start)) or str(honey).startswith(str(start))):
-            self._fullStartHoney = honey
+            self.setSessionStats(honey, self.hourlyReportStats["start_time"])
 
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey

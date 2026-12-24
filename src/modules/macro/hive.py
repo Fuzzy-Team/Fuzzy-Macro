@@ -95,7 +95,7 @@ class HiveMixin:
         if self.startHoneyUnchecked:
             # Pressing E adds honey, so this has to come first
             self.startHoneyUnchecked = False
-            self.hourlyReport.checkStartHoney(self.getHoney())
+            self.hourlyReport.checkStartHoney(self.getSettledHoney())
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
