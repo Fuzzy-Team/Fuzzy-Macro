@@ -1,6 +1,7 @@
 import base64
 import itertools
 import sys
+import time
 import cv2
 import numpy as np
 from PIL import Image
@@ -44,11 +45,42 @@ class HasteCompensationRevamped():
         # On Windows a plain white line also matches hive art, pads and name tags far from the buffs,
         # so haste is recognised by the running figure on its icon instead.
         self.hasteFigure = None
+        self.windowsDigitTemplates = []
+        self._lastSteadyHaste = 0
+        self._lastSteadyIcons = 0
+        self._lastSteadyTime = 0.0
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
+            self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
 
         self.prevHaste = 0
         self.endTime = 0
+
+    def _loadWindowsDigitTemplates(self):
+        kernel = np.ones((3, 3), np.uint8)
+        templates = []
+        for value in range(2, 11):
+            alpha = np.asarray(
+                Image.open(f"./images/buffs/counts/{value}.png").convert("RGBA"),
+                dtype=np.float32,
+            )[:, :, 3] / 255.0
+            ys, xs = np.nonzero(alpha > 0.2)
+            crop = alpha[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            padded = np.pad(crop, 4, mode="constant")
+            scaled = cv2.resize(padded, (0, 0), fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            fgMask = (scaled >= 0.45).astype(np.uint8)
+            ringMask = cv2.dilate(fgMask, kernel) & (1 - fgMask)
+            bgMask = (scaled < 0.2).astype(np.uint8)
+            fg = fgMask.astype(np.float32)
+            ring = ringMask.astype(np.float32)
+            bg = bgMask.astype(np.float32)
+            templates.append((
+                value,
+                fg / fg.sum(),
+                ring / ring.sum(),
+                bg / bg.sum(),
+            ))
+        return templates
 
     def _loadHasteFigure(self):
         icon = np.asarray(Image.open("./images/buffs/haste-icon-windows.png").convert("RGB"), dtype=np.int16)
@@ -89,8 +121,11 @@ class HasteCompensationRevamped():
         level = np.median(grey, axis=2)[:, :, None, None]
         around = strip[tops + surroundY, columns + surroundX]
         outline = (np.abs(around - level).max(axis=3) > 18).mean(axis=2)
-        # saved frames: haste scores at least 0.53 and 0.83; nothing else with the bar scores anywhere near
-        score = np.where((bodyFit >= 0.45) & (outline >= 0.8), bodyFit + outline, 0).max(axis=0)
+        # Melody can match just under half the body. Between 38 px slots, a dimmed runner
+        # still matches about 69%, but partial silhouettes can reach 66%.
+        onGrid = np.minimum(xs % 38, -xs % 38) <= 2
+        minBodyFit = np.where(onGrid, 0.5, 0.67)
+        score = np.where((bodyFit >= minBodyFit) & (outline >= 0.8), bodyFit + outline, 0).max(axis=0)
 
         icons = []
         for i in np.argsort(-score):
@@ -111,14 +146,14 @@ class HasteCompensationRevamped():
         return bitmap
 
     def _loadCountBitmaps(self):
-        def digitMasks(suffix=""):
+        def digitMasks(suffix):
             return {
                 value: np.asarray(Image.open(f"images/buffs/counts/{value}{suffix}.png").convert("L")) > 0
                 for value in (0, *range(2, 10))
             }
 
         if self.robloxWindow.isRetina:
-            return digitMasks()
+            return digitMasks("-retina")
         self.digitMasks = digitMasks("-standard")
 
         scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
@@ -217,6 +252,37 @@ class HasteCompensationRevamped():
         closest = min(differences, key=differences.get)
         return closest if differences[closest] < 0.45 else None
 
+    def readWindowsStackCount(self, screen, iconX):
+        """Read the anti-aliased white-on-dark stack digit on a Windows buff tile."""
+        strip = np.asarray(screen)[:, :, :3]
+        h, w = strip.shape[:2]
+        y0, y1 = 23, min(h, 44)
+        x0, x1 = max(0, iconX + 21), min(w, iconX + 40)
+        if y1 <= y0 or x1 <= x0:
+            return 1
+
+        roi = strip[y0:y1, x0:x1]
+        white = ((roi.min(axis=2) >= 160) & (np.ptp(roi, axis=2) <= 45)).astype(np.float32)
+        dark = (roi.max(axis=2) <= 135).astype(np.float32)
+
+        bestCount = 1
+        bestScore = float("-inf")
+        for value, fg, ring, bg in self.windowsDigitTemplates:
+            th, tw = fg.shape
+            if roi.shape[0] < th or roi.shape[1] < tw:
+                continue
+            score = (
+                cv2.matchTemplate(white, fg, cv2.TM_CCORR)
+                + cv2.matchTemplate(dark, ring, cv2.TM_CCORR)
+                - 0.6 * cv2.matchTemplate(white, ring, cv2.TM_CCORR)
+                - 0.3 * cv2.matchTemplate(white, bg, cv2.TM_CCORR)
+            )
+            candidate = float(score.max())
+            if candidate > bestScore:
+                bestScore = candidate
+                bestCount = value
+        return bestCount if bestScore >= 1.15 else 1
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -246,7 +312,25 @@ class HasteCompensationRevamped():
 
         #haste found, get count
         if hasteIcons:
-            haste = self.readHasteCount(screen, hasteX)
+            if self.hasteFigure is not None:
+                haste = self.readStandardCount(screen, hasteX)
+                if haste == 1:
+                    haste = self.readWindowsStackCount(screen, hasteX)
+            else:
+                haste = self.readHasteCount(screen, hasteX)
+
+        if self.hasteFigure is not None:
+            now = time.monotonic()
+            if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
+                haste = self._lastSteadyHaste
+                # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
+                # Remember the last icon count actually seen, so a later miss does not go back to an older count.
+                self._lastSteadyIcons = hasteIcons or self._lastSteadyIcons
+                hasteIcons = self._lastSteadyIcons
+            else:
+                self._lastSteadyHaste = haste
+                self._lastSteadyIcons = hasteIcons
+                self._lastSteadyTime = now
         
         #search for bear morphs
         bearmorphSpeed = 0

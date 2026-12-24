@@ -138,6 +138,28 @@ def test_standard_counts_built_from_real_digits(standard_haste, count):
     assert standard_count(standard_haste, tile) == count
 
 
+@pytest.mark.parametrize("count", (2, 3, 4, 6, 7, 9, 10, 11, 12))
+def test_windows_movement_reads_the_new_number_font(monkeypatch, standard_haste, count):
+    """The Windows digits come from the old font, so x4 was read as one stack and x11 and x12 as x3 and x2."""
+    monkeypatch.setattr("sys.platform", "win32")
+    windows = HasteCompensationRevamped(standard_haste.robloxWindow, 29)
+    if count <= 10:
+        tile = standard_tile(count)
+    else:
+        tile = standard_tile(2)
+        if count == 12:
+            tile[18:38, 20:26] = standard_tile(10)[18:38, 20:26]
+        else:
+            tile[18:38, 15:38] = 30
+            tile[18:38, 21:26] = standard_tile(10)[18:38, 21:26]
+            tile[18:38, 31:36] = standard_tile(31)[18:38, 31:36]
+    bar = np.full((48, 400, 3), (60, 90, 120), np.uint8)
+    bar[4:42, 152:190] = tile
+    windows.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    windows.findHasteIcons = lambda screen: [152]
+    assert windows.getHaste() == pytest.approx(29 * (1 + count / 10))
+
+
 def report_haste(bar, multi):
     """Where the report's sampler finds the first haste icon."""
     color, size = UPTIME_BUFF_COLORS["haste"]
