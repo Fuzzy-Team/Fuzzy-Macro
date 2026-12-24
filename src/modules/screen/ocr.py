@@ -13,6 +13,9 @@ useLangPref = False
 _ocrDispatch = None
 _engineLoaded = False
 _engineLoadLock = threading.Lock()
+# The ONNX and EasyOCR readers run on shared engine state from any thread (a quest scan's
+# background read can outlive the scan), so reads take turns instead of running together.
+_ocrSerialLock = threading.Lock()
 mac_version = tuple(int(part) for part in platform.mac_ver()[0].split(".")[:2] if part.isdigit())
 
 
@@ -264,12 +267,14 @@ def ocrMac_(img):
 
 def ocrOnnx(img):
     from modules.screen import onnx_ocr
-    return [[box, (text, confidence)] for box, text, confidence in onnx_ocr.readText(img)]
+    with _ocrSerialLock:
+        return [[box, (text, confidence)] for box, text, confidence in onnx_ocr.readText(img)]
 
 def ocrEasy(img):
-    img = np.asarray(img)
-    result = easyocrReader.readtext(img)
-    return [[(x[0]), (x[1], x[2])] for x in result]
+    with _ocrSerialLock:
+        img = np.asarray(img)
+        result = easyocrReader.readtext(img)
+        return [[(x[0]), (x[1], x[2])] for x in result]
 
 #read the blue notification text in the bottom right of the screen
 def readBlueText():

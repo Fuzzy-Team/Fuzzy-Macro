@@ -4,6 +4,7 @@ import eel
 import gevent
 import json
 import multiprocessing
+import os
 import pyautogui as pag
 import signal
 import subprocess
@@ -16,6 +17,7 @@ from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.misc import messageBox
+from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
@@ -56,6 +58,31 @@ def isRobloxPlayerRunningMac():
     return False
 
 
+def offerFastCapture():
+    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
+    from modules.misc import settingsManager
+    from modules.screen import screen_stream
+    if not screen_stream.package_missing():
+        return
+    print("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
+    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
+    # nobody may be there to answer when the launcher starts the macro
+    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
+        return
+    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
+    if choice is None:
+        return
+    if not choice:
+        with open(declined, "w") as file:
+            file.write("1")
+        return
+    error = screen_stream.install_package()
+    if error:
+        print(f"Could not install fast screen capture: {error}")
+        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+    else:
+        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -65,9 +92,9 @@ def runApp(macroTarget):
     import modules.logging.log as logModule
     import modules.misc.appManager as appManager
     import modules.misc.settingsManager as settingsManager
+    import modules.misc.diagnostics as diagnostics
     from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
-    import os
 
     logModule.installCrashLog()
 
@@ -84,6 +111,7 @@ def runApp(macroTarget):
     from modules.controls.interrupt_slot import register_interrupt_slot
     register_interrupt_slot()
     manager = multiprocessing.Manager()
+    diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
     #value to control if macro main loop is running
     #0: stop (terminate process)
     #1: start (start process)
@@ -91,7 +119,8 @@ def runApp(macroTarget):
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
     #6: paused (resume with F2 or /resume)
-    run = manager.Value('i', 3)
+    # Shared memory, because walks read it every 10 ms. It has no lock, so killing a process can't strand one.
+    run = multiprocessing.Value('i', 3, lock=False)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
@@ -128,6 +157,10 @@ def runApp(macroTarget):
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
     settingsManager.initializeMacroProfile()
+    try:
+        diagnostics.recover()
+    except Exception as error:
+        print(f"Could not close the last diagnostics session: {error}")
 
     #convert ahk pattern
     patterns_dir = settingsManager.getPatternsDir()
@@ -212,6 +245,11 @@ def runApp(macroTarget):
             print(f"Failed to release mouse during shutdown: {e}")
 
     def onExit():
+        try:
+            # before the children go, so they can hand over their last capture totals
+            diagnostics.stop("app closed", wait=True)
+        except Exception as error:
+            print(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -254,6 +292,8 @@ def runApp(macroTarget):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
+        if macroProc:
+            diagnostics.stop("macro stopped")
         if macroProc and macroProc.is_alive():
             # Give the macro process a chance to observe run.value == 0 and run
             # gather cleanup hooks, including AI gather video finalization.
@@ -280,6 +320,7 @@ def runApp(macroTarget):
     def startMacroProcess():
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
         proc.start()
+        diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
             try:
                 # Watch the worker so Stop, crashes and forced termination release the assertion.
@@ -362,6 +403,8 @@ def runApp(macroTarget):
                     \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
         except Exception as e:
             print("Error reading Full Keyboard Access:", e)
+
+        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -467,7 +510,7 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
+        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
         return False
 
     def retireUnpublishedReport(launch):
@@ -705,6 +748,7 @@ def runApp(macroTarget):
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
+            diagnostics.labelProcess(discordBotProc.pid, "discord bot")
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
             print("Discord bot mode disabled, stopping bot process")
             discordBotProc.terminate()
@@ -798,14 +842,16 @@ def runApp(macroTarget):
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
                 if "Accessibility" in missingPerms:
-                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
+                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
+                text += guide("setup/terminal-permissions")
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
                 run.value = 3
                 showRunState(3)
                 continue
             try:
-                if setdat.get("use_1080p_virtual_display", False):
+                # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
+                if sys.platform == "darwin" and setdat.get("use_1080p_virtual_display", False):
                     displaySession.start(setdat.get("virtual_display_resolution", virtual_display.DEFAULT_SIZE))
                 else:
                     displaySession.close()
@@ -839,6 +885,11 @@ def runApp(macroTarget):
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
+            if sys.platform == "win32":
+                from modules.misc import roblox_launcher
+                appManager.noteOpenRoblox()
+                if roblox_launcher.performance_stats_visible():
+                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
@@ -958,7 +1009,6 @@ def runApp(macroTarget):
             try:
                 print("Generating final report...")
                 from modules.reports.final import FinalReport
-                import os
                 
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
@@ -1103,6 +1153,7 @@ def runApp(macroTarget):
                 if crashRestartCount > len(CRASH_RESTART_DELAYS):
                     print(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
                     logger.webhook("", f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.", "red", ping_category="ping_critical_errors")
+                    diagnostics.stop("macro stopped after repeated crashes")
                     macroProc = None
                     macroProcStartedAt = 0.0
                     nextRestartAt = 0.0

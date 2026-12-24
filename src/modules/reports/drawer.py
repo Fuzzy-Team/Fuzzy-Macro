@@ -12,6 +12,7 @@ from modules.reports.buffs import (
     MAX_HOURLY_BUFF_OPTIONS,
     MAX_UPTIME_BUFF_OPTIONS,
     normalizeHourlyBuffSelection,
+    uptimeChartMax,
 )
 from modules.reports.card_layout import CardLayoutMixin
 from modules.reports.theme import DEFAULT_THEME, THEMES
@@ -43,17 +44,13 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.cardLayout = cardLayout
         t = THEMES.get(theme, THEMES[DEFAULT_THEME])
         self.backgroundColor = t["bg"]
-        self.sideBarBackground = t["sidebar_bg"]
-        self.cardBackground = t["card_bg"]
         self.bodyColor = t["text_primary"]
         self.subtleColor = t["text_secondary"]
-        self.gridColor = t["grid"]
         self.gatherColor = t["gather"]
         self.convertColor = t["convert"]
         self.otherColor = t["other"]
         self.honeyColor = t["honey"]
         self.accentColor = t["accent"]
-        self.accentColorDim = tuple(max(0, int(c * 0.35)) for c in self.accentColor)
         self.baseBackgroundColor = t["canvas"]
         self.panelColor     = t["panel"]
         self.panelOutline   = t["panel_outline"]
@@ -68,7 +65,6 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.sidebarWidth = 1650
         self.leftPadding = 150
         self.sidebarPadding = 110
-        self.availableSpace = self.canvasW - self.sidebarWidth - self.leftPadding*2
         self.time_format = time_format
         self.hour = datetime.now().hour
         if self.hour == 0:
@@ -463,7 +459,9 @@ class HourlyReportDrawer(CardLayoutMixin):
         rowH = max(95, (h - 235 - bottomSpace) / max(len(uptimeBuffList), 1))
         for idx, key in enumerate(uptimeBuffList):
             cfg = BUFF_RENDER_CONFIG[key]
-            chartType, maxY, colorInfo, asset = cfg
+            chartType, _, colorInfo, asset = cfg
+            dataKeys = [dataKey for dataKey, _ in colorInfo] if chartType == "multi" else [key]
+            maxY = uptimeChartMax(key, [uptimeBuffsValues.get(dataKey) for dataKey in dataKeys])
             gy = int(top + idx * rowH)
             gh = int(rowH - 8)
             graph = (graphX, gy, graphW, gh)
@@ -567,7 +565,7 @@ class HourlyReportDrawer(CardLayoutMixin):
 
             self._drawActivityCard(statRegions["session"], "SESSION", sessionRows, sessionHoneyGraphData, sessionHoneyGraphLabels)
             x, y, w, _ = statRegions["session"]
-            currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+            currentHoney = hourlyReportStats.get("current_honey", onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0)
             sessionLines = [
                 ("Starting Honey", millify(startHoney, "report")),
                 ("Current Honey", millify(currentHoney, "report")),

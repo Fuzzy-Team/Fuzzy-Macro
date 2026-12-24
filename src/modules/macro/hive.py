@@ -79,16 +79,21 @@ def _restore_reset_state_on_interrupt(func):
 
 
 class HiveMixin:
+    conversions = 0 #finished conversions, for the "after converting" task rule
+
     def isBalloonEveryDue(self):
         conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
         return conv_setting == "every" and self.hasRespawned("convert_balloon", int(self.setdat.get("convert_balloon_every", 30))*60)
 
     def convert(self, bypass = False, forced_convert_balloon=None):
+        return bool(self._tryConvert(bypass, forced_convert_balloon))
+
+    def _tryConvert(self, bypass=False, forced_convert_balloon=None):
+        """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
         self.location = "spawn"
-        if not bypass:
-            if not self.isBesideEImage("makehoney"): 
-                self.alreadyConverted = False
-                return False
+        if not bypass and not self.isBesideEImage("makehoney"):
+            self.alreadyConverted = False
+            return None
         #start convert
         #check that the game has started converting
         for _ in range(3):  #must always be an odd number
@@ -205,6 +210,8 @@ class HiveMixin:
                 # to leave it idle while they are at their hive instead.
                 if not self.setdat.get("disable_tool_at_hive", False):
                     mouse.click()
+
+                self.useInventoryTimers()
 
                 if (
                     self.vicFields
@@ -371,6 +378,7 @@ class HiveMixin:
             self.converting = False
             if not timedOut:
                 self.lastConvertTime = time.time()
+                self.conversions += 1
             # reset() clears this, and one can run during the conversion (Glitter ran out and sent the
             # player back to the hive). The bag is converted now, so the next gather must not wait for
             # the bees again.

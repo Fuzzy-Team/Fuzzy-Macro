@@ -17,12 +17,12 @@
 <br>
 Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon) & Windows 10+. Free, open source, and actively maintained!<br>
 <br>
-[Discord](https://discord.gg/rGRVG8Rpsb) - [Existance vs. Fuzzy Macro Comparison](https://fuzzy-team.gitbook.io/fuzzy-macro/getting-started/fuzzy-macro-vs-existance-macro) - [Gitbook](https://fuzzy-team.gitbook.io/fuzzy-macro) - [Our Website](https://fuzzymacro.com)
+[Discord](https://discord.gg/rGRVG8Rpsb) - [Existance vs. Fuzzy Macro Comparison](https://www.fuzzymacro.com/docs/about/fuzzy-vs-existance) - [Docs](https://www.fuzzymacro.com/docs) - [Our Website](https://fuzzymacro.com)
 </div>
 
 ## Getting Started
 
-Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to get started, if you have any questions or need help feel free to [join our discord](https://discord.gg/rGRVG8Rpsb).
+Follow our [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-install) to get started, if you have any questions or need help feel free to [join our discord](https://discord.gg/rGRVG8Rpsb).
 
 ## Contributing
 
@@ -100,7 +100,7 @@ Follow our [installation guide](https://fuzzy-team.gitbook.io/fuzzy-macro) to ge
 - Pause/Resume functionality
 - Hourly reports with statistics
 - Death detection and recovery
-- Screen resolution detection (See [Display Settings](https://fuzzy-team.gitbook.io/fuzzy-macro/system-settings/display-settings))
+- Screen resolution detection (See [Display Settings](https://www.fuzzymacro.com/docs/setup/display-settings))
 
 ## Credits
 ### Macro Inspiration:

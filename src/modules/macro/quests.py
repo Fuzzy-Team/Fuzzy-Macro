@@ -7,6 +7,7 @@ import fuzzywuzzy.process
 from modules.misc.imageManipulation import average_hash
 import numpy as np
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
@@ -24,6 +25,18 @@ from modules.screen.screenshot import mssScreenshot, mssScreenshotNP, mssScreens
 # What the OCR tends to read in place of the number at the end of a numbered title ("Star Journey 3").
 DIGIT_LOOKALIKES = {"l": "1", "i": "1", "|": "1", "!": "1", "j": "1", "7": "1", "z": "2", "8": "3",
                     "s": "5", "b": "6", "g": "6"}
+
+
+def screenshotQuest(window, screenshotHeight, mode="gray"):
+    mode = mode.lower()
+    if mode == "rgba":
+        screenshotFunction = mssScreenshotPillowRGBA
+    else:
+        screenshotFunction = mssScreenshotNP
+    screen = screenshotFunction(window.mx, window.my+150, 300, min(screenshotHeight, window.mh-150))
+    if mode == "gray":
+        screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2GRAY)
+    return screen
 
 
 def findLogEnd(scanScreen):
@@ -466,20 +479,12 @@ class QuestMixin:
         quest givers without reopening and rescrolling the quest UI.
         keepOpen leaves the menu open at the bottom of the list for the work that follows.
         """
-        def screenshotQuest(screenshotHeight, mode="gray"):
-            mode = mode.lower()
-            if mode == "rgba":
-                screenshotFunction = mssScreenshotPillowRGBA
-            else:
-                screenshotFunction = mssScreenshotNP
-            screen = screenshotFunction(self.robloxWindow.mx, self.robloxWindow.my+150, 300, min(screenshotHeight, self.robloxWindow.mh-150))
-            if mode == "gray":
-                screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2GRAY)
-            return screen
-
         self.toggleInventory("close")
         if is_stopped():
             return []
+        # Loaded here so the text models don't first download on the scan's worker, and so a
+        # failed load can't leave the quest menu open.
+        ocr.loadOcrEngine()
         self.toggleQuest()
 
         listEnd = ListEnd()
@@ -488,23 +493,33 @@ class QuestMixin:
                 break
             mouse.scroll(100)
             sleep(0.08)
-            listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA"))
+            listEnd.moved(screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA"))
             if listEnd.ended:
                 break
 
         sleep(0.4)
         screens = []
         listEnd = ListEnd()
-        for _ in range(maxScreens):
-            if is_stopped():
-                break
-            screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
-            if listEnd.moved(screen):
-                screens.append(screen)
-            elif listEnd.ended:
-                break
-            mouse.scroll(-1, True)
-            time.sleep(0.06)
+        # Read each screen while the scan carries on, so findQuest finds the text waiting
+        self.questReads = {}  # id(screen) -> (screen, its read); holding the screen keeps its id from being reused
+        reader = ThreadPoolExecutor(max_workers=1)
+        try:
+            for _ in range(maxScreens):
+                if is_stopped():
+                    break
+                screen = screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA")
+                if listEnd.moved(screen):
+                    screens.append(screen)
+                    self.questReads[id(screen)] = (screen, reader.submit(ocr.ocrRead, screen))
+                elif listEnd.ended:
+                    break
+                mouse.scroll(-1, True)
+                time.sleep(0.06)
+        finally:
+            # Reading on past the scan would only compete with the work that follows
+            for _, read in self.questReads.values():
+                read.cancel()
+            reader.shutdown(wait=False)
 
         if is_stopped():
             return screens
@@ -514,6 +529,11 @@ class QuestMixin:
             self.toggleQuest()
         self.moveMouseToDefault()
         return screens
+
+    def readQuestScreen(self, screen):
+        """The text on a quest screen, from the scan's background read if that one was started."""
+        _, read = getattr(self, "questReads", {}).pop(id(screen), (None, None))
+        return ocr.ocrRead(screen) if read is None or read.cancelled() else read.result()
 
     def captureQuestWatchScreen(self):
         """Capture the visible quest section without scrolling or toggling its UI."""
@@ -881,17 +901,6 @@ class QuestMixin:
         if not questGiver in questGiverShort:
             raise Exception(f"Unknown Quest Giver: {questGiver}")
         
-        def screenshotQuest(screenshotHeight, mode = "gray"):
-            mode = mode.lower()
-            if mode == "rgba":
-                screenshotFunction = mssScreenshotPillowRGBA
-            else:
-                screenshotFunction = mssScreenshotNP
-            screen = screenshotFunction(self.robloxWindow.mx, self.robloxWindow.my+150, 300, min(screenshotHeight, self.robloxWindow.mh-150))
-            if mode == "gray":
-                screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2GRAY)
-            return screen
-
         # What the title search read, so a miss can say how close it came.
         titleSearch = {"lines": 0, "score": 0.0, "text": ""}
 
@@ -903,7 +912,7 @@ class QuestMixin:
             if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
                 ocrResults = ocrCache[cacheKey]
             else:
-                ocrResults = list(ocr.ocrRead(screen))
+                ocrResults = list(self.readQuestScreen(screen))
                 if ocrCache is not None and not manageQuestUi:
                     ocrCache[cacheKey] = ocrResults
             for bbox, (text, _conf) in ocrResults:
@@ -988,7 +997,7 @@ class QuestMixin:
                     return
                 mouse.scroll(100)
                 sleep(0.08)
-                listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA"))
+                listEnd.moved(screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA"))
                 if listEnd.ended:
                     break
             self.questMenuStep = 0
@@ -1047,7 +1056,7 @@ class QuestMixin:
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
                 break
-            screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+            screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA")
 
             ocrMatch = ocrQuestTitleFromScreen(screen)
             if ocrMatch:
@@ -1106,7 +1115,7 @@ class QuestMixin:
                 mouse.scroll(-1, True)
                 self.questMenuStep += 1
                 time.sleep(0.06)
-                listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA"))
+                listEnd.moved(screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA"))
                 if listEnd.ended:
                     break
 
@@ -1157,7 +1166,7 @@ class QuestMixin:
                 if manageQuestUi:
                     mouse.scroll(-1, True)
                     time.sleep(0.06)
-                    scrolledScreen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                    scrolledScreen = screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA")
                 else:
                     scrolledScreen = next(followingScreens, None)
                     if scrolledScreen is None:
@@ -1455,13 +1464,13 @@ class QuestMixin:
                 yield from screensAfterTitle
                 return
             listEnd = ListEnd()
-            listEnd.moved(screenshotQuest(self.robloxWindow.mh, mode="RGBA"))
+            listEnd.moved(screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA"))
             for _ in range(60):
                 if is_stopped():
                     return
                 mouse.scroll(-1, True)
                 time.sleep(0.06)
-                scrolledScreen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                scrolledScreen = screenshotQuest(self.robloxWindow, self.robloxWindow.mh, mode="RGBA")
                 if not listEnd.moved(scrolledScreen):
                     if listEnd.ended:
                         return

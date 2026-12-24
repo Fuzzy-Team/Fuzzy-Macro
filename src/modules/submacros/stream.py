@@ -1,6 +1,5 @@
 import cv2
 import numpy as np
-import mss
 import json
 import threading
 import subprocess
@@ -18,6 +17,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from modules.misc.cooldowns import get_cooldown_rows
+from modules.misc.docs import docsUrl
 
 
 class _TunnelLaunch:
@@ -94,7 +94,6 @@ class cloudflaredStream:
         self.viewers_lock = threading.Lock()
         
         self.fps_history = deque(maxlen=60)
-        self.last_fps_check = time.time()
         self.current_fps = 0
         
         self.resolution = 1.0
@@ -443,10 +442,11 @@ class cloudflaredStream:
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
         from modules.screen import screen_stream, virtual_display
+        from modules.screen.mss_session import new_mss
         if videoKey is None:
             videoKey = self.videoKey
         last_error = None
-        with mss.mss(with_cursor=True) as sct:
+        with new_mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
 
@@ -1131,7 +1131,7 @@ class cloudflaredStream:
             with self._cfLock:
                 if self.cfToken is token:
                     self.cfToken = None
-            print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works)")
+            print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works). Guide: " + docsUrl("discord-setup/stream-setup"))
             # No worker runs for this start and it can never publish a URL, so it is
             # finished here rather than left for a waiter to time out on.
             launch.failed = True

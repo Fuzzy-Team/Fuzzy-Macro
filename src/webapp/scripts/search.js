@@ -110,7 +110,6 @@ function showSearchResult({ row, path }) {
   let active = -1;
 
   //Command on macOS, Control everywhere else (the Windows key is Meta there and shouldn't count)
-  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   input.placeholder = `Search settings… ${isMac ? "⌘K" : "Ctrl+K"}`;
   input.setAttribute("aria-keyshortcuts", isMac ? "Meta+K" : "Control+K");
 

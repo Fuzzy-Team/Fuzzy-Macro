@@ -6,6 +6,11 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
+set "ONNX_DIR=%VENV_PATH%\onnx-download"
+:: Written when the graphics card package can't load on this PC, so later runs keep the CPU one. Delete it to try again.
+set "ONNX_CPU_ONLY=%VENV_PATH%\onnx-cpu-only.txt"
+set "ONNX_PACKAGE=onnxruntime-directml"
+if exist "%ONNX_CPU_ONLY%" set "ONNX_PACKAGE=onnxruntime"
 set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
@@ -35,6 +40,15 @@ if errorlevel 1 (
     goto :failed
 )
 
+:: If a switch below was interrupted with neither onnxruntime package installed, put one back from the saved
+:: download first. The rest needs internet, and text reading shouldn't stay broken without it.
+if not exist "%ONNX_DIR%" goto :onnx_recovered
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 goto :onnx_recovered
+"%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" %ONNX_PACKAGE%
+if errorlevel 1 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime
+:onnx_recovered
+
 "%PYTHON_EXE%" -m pip install --upgrade pip "setuptools<82" wheel
 if errorlevel 1 goto :failed
 :: Uninstalling another OpenCV variant can leave headless metadata intact but remove shared cv2 files.
@@ -42,7 +56,23 @@ if errorlevel 1 goto :failed
 if not errorlevel 1 "%PYTHON_EXE%" -I -c "import cv2; cv2.matchTemplate; cv2.dnn.readNetFromONNX" >nul 2>&1
 if errorlevel 1 "%PYTHON_EXE%" -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
 if errorlevel 1 goto :failed
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+
+:: onnxruntime-directml runs the AI models on the graphics card and still has the CPU provider for text reading.
+:: It shares its files with the CPU-only package, so removing that one breaks it. Remove both, then install it again.
+:: Download both first: a failed download leaves the working package alone, and the CPU one can be put back.
+if exist "%ONNX_CPU_ONLY%" goto :onnx_clean
+"%PYTHON_EXE%" -m pip show onnxruntime >nul 2>&1
+if errorlevel 1 goto :onnx_clean
+"%PYTHON_EXE%" -m pip download --only-binary=:all: --default-timeout=100 -d "%ONNX_DIR%" "numpy<2" onnxruntime
+if errorlevel 1 goto :failed
+"%PYTHON_EXE%" -m pip download --only-binary=:all: --default-timeout=100 -d "%ONNX_DIR%" "numpy<2" onnxruntime-directml
+if errorlevel 1 goto :failed
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime onnxruntime-directml
+if errorlevel 1 goto :onnx_restore
+"%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
+if errorlevel 1 goto :onnx_restore
+:onnx_clean
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
@@ -50,11 +80,18 @@ if errorlevel 1 goto :failed
 if not errorlevel 1 goto :onnx_ok
 call :install_vc_runtime
 "%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
+if not errorlevel 1 goto :onnx_ok
+:: The graphics card version can't load on this PC. Text reading and the AI models still work on the CPU.
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
+if exist "%ONNX_DIR%" "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime
+if not exist "%ONNX_DIR%" "%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 onnxruntime
+"%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
 if errorlevel 1 (
     echo Text reading needs the Microsoft Visual C++ Redistributable. Install it from
     echo https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this again.
     goto :failed
 )
+echo onnxruntime-directml could not load on this PC.>"%ONNX_CPU_ONLY%"
 :onnx_ok
 :: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).
 "%PYTHON_EXE%" -m pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja networkx imageio tifffile lazy_loader
@@ -71,6 +108,8 @@ if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
 
+:: run_macro.bat takes this folder as a sign that an installation is running or was interrupted, so delete it last.
+call :clear_onnx_download
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 :: --after-install stops the macro from starting this installer again if it still cannot load a library.
@@ -103,7 +142,23 @@ if defined PYTHON_CMD exit /b 0
 if not errorlevel 1 set "PYTHON_CMD=%*"
 exit /b 0
 
+:clear_onnx_download
+if exist "%ONNX_DIR%" rmdir /s /q "%ONNX_DIR%" >nul 2>&1
+exit /b 0
+
+:onnx_restore
+:: This can be temporary, such as a file in use, so the next installation tries the switch again.
+echo Could not switch to the graphics card package. Putting the CPU package back.
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
+"%PYTHON_EXE%" -m pip install --force-reinstall --no-deps --no-index --find-links "%ONNX_DIR%" onnxruntime
+if errorlevel 1 goto :failed
+set "ONNX_PACKAGE=onnxruntime"
+goto :onnx_clean
+
 :failed
+:: Keep the download while neither package is installed, so run_macro.bat finishes this on the next start.
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 call :clear_onnx_download
 echo Dependency installation failed. See the error above.
 pause
 exit /b 1

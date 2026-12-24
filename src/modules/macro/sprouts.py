@@ -55,6 +55,7 @@ class SproutMixin:
                 self.skipTask is not None
                 and not self.stickerSproutInterruptRequested
                 and self.status.value != "collect_sticker_sprout"
+                and not self.taskHeld("collect_sticker_sprout")
                 and self.stickerSproutReady()
             ):
                 self.stickerSproutInterruptRequested = True
@@ -140,10 +141,6 @@ class SproutMixin:
 
     def sproutReplantFallbackSeconds(self, rarity):
         return SPROUT_REPLANT_FALLBACK_SECONDS.get(rarity or "", 120)
-
-    def blueSproutMessageVisible(self):
-        text = self.readBlueText()
-        return "sprout" in text
 
     def buildSproutTokenPriority(self, field):
         configuredPriority = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
@@ -277,6 +274,9 @@ class SproutMixin:
         self.stickerSproutDetectedAt = 0
         self.stickerSproutInterruptRequested = False
         settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
+        noteWork = getattr(self, "noteWork", None)
+        if callable(noteWork):
+            noteWork("sticker_sprout")
         self.collectCooldowns["sticker_sprout"] = 3 * 60 * 60
         self.logger.webhook(
             "Sticker Sprout",

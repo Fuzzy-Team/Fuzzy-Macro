@@ -244,32 +244,26 @@ def resolve_route(route_settings, category, legacy_webhook_url=""):
     return "", category, None
 
 
-def resolve_webhook_route(route_settings, category, legacy_webhook_url=""):
+def _resolve_kind_route(route_settings, category, kind, legacy_route=""):
     route_settings = route_settings or {}
     category = normalize_route_category(category) or "default"
     candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
     for candidate in candidates:
         route = str(route_settings.get(candidate, "") or "").strip()
-        if route_type(route) == "webhook":
-            return route, candidate, "webhook"
-    legacy = str(legacy_webhook_url or "").strip()
-    if route_type(legacy) == "webhook":
-        return legacy, "default", "webhook"
+        if route_type(route) == kind:
+            return route, candidate, kind
+    legacy = str(legacy_route or "").strip()
+    if route_type(legacy) == kind:
+        return legacy, "default", kind
     return "", category, None
+
+
+def resolve_webhook_route(route_settings, category, legacy_webhook_url=""):
+    return _resolve_kind_route(route_settings, category, "webhook", legacy_webhook_url)
 
 
 def resolve_bot_route(route_settings, category, legacy_route=""):
-    route_settings = route_settings or {}
-    category = normalize_route_category(category) or "default"
-    candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
-    for candidate in candidates:
-        route = str(route_settings.get(candidate, "") or "").strip()
-        if route_type(route) == "bot":
-            return route, candidate, "bot"
-    legacy = str(legacy_route or "").strip()
-    if route_type(legacy) == "bot":
-        return legacy, "default", "bot"
-    return "", category, None
+    return _resolve_kind_route(route_settings, category, "bot", legacy_route)
 
 
 def getLogDir():
@@ -501,9 +495,14 @@ class log:
         except (EOFError, OSError, NotImplementedError):
             return True  # The put below reports a broken queue.
 
-    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False):
+    @staticmethod
+    def _warn_bot_unavailable(title, desc):
+        print(f"Warning: Discord bot is off or its queue is full. Skipping message: {title} {desc}")
+
+    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False, fallbackWebhook=""):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
+            self._warn_bot_unavailable(title, desc)
             return None
         # the bot reads the file after the macro has moved on, so give it its own copy
         imageCopy = self._snapshot_image(imagePath, fallback=not temporaryImage)
@@ -517,6 +516,7 @@ class log:
             "ping_user_id": ping_user_id,
             "time_format": time_format if time_format is not None else self.webhookTimeFormat,
             "fields": fields,
+            "fallback_webhook": fallbackWebhook,
         }
         if imageCopy != imagePath:
             data["_temporaryImage"] = imageCopy
@@ -557,6 +557,17 @@ class log:
             route, resolved_category, resolved_type = resolve_route(self.routeSettings, category, "")
             if not route:
                 route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
+        # The stream link opens the user's screen. In "both" mode, if the channel picked for it needs
+        # a bot that isn't set up, keep that route so the link is skipped, not sent to another webhook.
+        if (
+            category == "stream"
+            and "http" in (desc or "")
+            and resolved_type == "webhook"
+            and self.routeSettings.get("_delivery_mode") == "both"
+        ):
+            picked = resolve_route(self.routeSettings, category, "")
+            if picked[2] == "bot":
+                return picked
         return route, resolved_category, resolved_type
 
     def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, temporaryImage=False):
@@ -591,7 +602,13 @@ class log:
             self.webhookQueue.add_to_queue(webhookData)
             return
         if resolved_type == "bot":
-            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage)
+            # The bot process sends the message here if Discord refuses the bot in its channel. The stream
+            # link opens the user's screen, so it never moves to a channel they didn't pick for it.
+            category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
+            fallbackWebhook = ""
+            if self.enableWebhook and category != "stream":
+                fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
+            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage, fallbackWebhook=fallbackWebhook)
             return
         print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
@@ -619,6 +636,8 @@ class log:
             if not self._can_deliver_route(route, resolved_type):
                 if not route:
                     print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+                elif resolved_type == "bot":
+                    self._warn_bot_unavailable(title, desc)
                 return
 
         webhookImgPath = self._capture_image(ss, imagePath)

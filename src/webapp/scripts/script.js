@@ -254,6 +254,8 @@ function getInputValueFromElement(ele) {
     return String(value).toLowerCase();
   } else if (ele.tagName == "SELECT") {
     return ele.value;
+  } else if (ele.tagName == "DIV" && ele.className.includes("activity-timers")) {
+    return readActivityTimers(ele);
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
     const inverted = ele.dataset.inverted === "true";
     const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
@@ -618,6 +620,53 @@ function generateSettingObject(properties) {
   return out;
 }
 
+function getCategory(taskId) {
+  // Chip colour follows the chip word. config.html uses this mapping too.
+  if (taskId === "planters") return "planters";
+  if (taskId === "mondo_buff") return "kill";
+  if (taskId === "ant_challenge") return "collect";
+  if (
+    taskId === "collect_blue_booster" ||
+    taskId === "collect_red_booster" ||
+    taskId === "collect_mountain_booster" ||
+    taskId === "collect_sticker_stack" ||
+    taskId === "auto_field_boost"
+  ) {
+    return "boost";
+  }
+  if (taskId.startsWith("gather_")) return "gather";
+  if (taskId.startsWith("collect_")) return "collect";
+  if (taskId.startsWith("kill_")) return "kill";
+  if (taskId.startsWith("quest_")) return "quest";
+  if (taskId.startsWith("badge_")) return "badge";
+  return "special";
+}
+
+function getCategoryBadge(category, taskId) {
+  const badges = {
+    gather: "GATHER",
+    collect: "COLLECT",
+    kill: "KILL",
+    quest: "QUEST",
+    badge: "BADGE",
+    special: "SPECIAL",
+    planters: "PLANTERS",
+  };
+  // For these tasks the chip text follows the settings tab they live under.
+  // getCategory() returns a matching category so the colour follows too.
+  const tabBadges = {
+    collect_blue_booster: "BOOST",
+    collect_red_booster: "BOOST",
+    collect_mountain_booster: "BOOST",
+    collect_sticker_stack: "BOOST",
+    auto_field_boost: "BOOST",
+    mondo_buff: "KILL",
+    ant_challenge: "COLLECT",
+  };
+  if (tabBadges[taskId]) return tabBadges[taskId];
+  return badges[category] || "";
+}
+
 function loadDragListOrder(dragListElement, orderArray, settings) {
   if (!orderArray || !Array.isArray(orderArray)) return;
 
@@ -703,53 +752,6 @@ function loadDragListOrder(dragListElement, orderArray, settings) {
     }
 
     return false;
-  }
-
-  function getCategory(taskId) {
-    // Chip colour follows the chip word: config.html mirrors this mapping.
-    if (taskId === "planters") return "planters";
-    if (taskId === "mondo_buff") return "kill";
-    if (taskId === "ant_challenge") return "collect";
-    if (
-      taskId === "collect_blue_booster" ||
-      taskId === "collect_red_booster" ||
-      taskId === "collect_mountain_booster" ||
-      taskId === "collect_sticker_stack" ||
-      taskId === "auto_field_boost"
-    ) {
-      return "boost";
-    }
-    if (taskId.startsWith("gather_")) return "gather";
-    if (taskId.startsWith("collect_")) return "collect";
-    if (taskId.startsWith("kill_")) return "kill";
-    if (taskId.startsWith("quest_")) return "quest";
-    if (taskId.startsWith("badge_")) return "badge";
-    return "special";
-  }
-
-  function getCategoryBadge(category, taskId) {
-    const badges = {
-      gather: "GATHER",
-      collect: "COLLECT",
-      kill: "KILL",
-      quest: "QUEST",
-      badge: "BADGE",
-      special: "SPECIAL",
-      planters: "PLANTERS",
-    };
-    // For these tasks the chip text follows the settings tab they live under.
-    // getCategory() returns a matching category so the colour follows too.
-    const tabBadges = {
-      collect_blue_booster: "BOOST",
-      collect_red_booster: "BOOST",
-      collect_mountain_booster: "BOOST",
-      collect_sticker_stack: "BOOST",
-      auto_field_boost: "BOOST",
-      mondo_buff: "KILL",
-      ant_challenge: "COLLECT",
-    };
-    if (tabBadges[taskId]) return tabBadges[taskId];
-    return badges[category] || "";
   }
 
   // Exposed so other code can update enabled/disabled states
@@ -922,6 +924,8 @@ function loadInputs(obj, save = "") {
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
       loadDragListOrder(ele, v, obj);
+    } else if (ele.className.includes("activity-timers")) {
+      showActivityTimers(ele, v);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
       if (!Array.isArray(v) && typeof v === "string") {

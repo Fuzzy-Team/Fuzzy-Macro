@@ -1,3 +1,6 @@
 pytest
 hypothesis
+psutil
 requests
+numpy<2
+opencv-python-headless<4.11

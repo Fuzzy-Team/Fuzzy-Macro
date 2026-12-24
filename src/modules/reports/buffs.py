@@ -61,15 +61,45 @@ BUFF_RENDER_CONFIG = {
     "scorching_star": ("binary",   1,   (255, 52,  0),   "scorching_star_buff"),
     "gummy_star":    ("binary",    1,   (241, 145, 255), "gummy_star_buff"),
     "guiding":       ("binary",    1,   (255, 255, 128), "guiding_buff"),
+    "puppy_love":    ("binary",    1,   (251, 220, 135), "puppy_love_buff"),
+    "festive_blessing": ("binary", 1,   (23,  181, 45),  "festive_blessing_buff"),
+    "beesmas_cheer": ("binary",    1,   (23,  181, 45),  "beesmas_cheer_buff"),
 }
 
 
-# The most stacks each recorded uptime series can have; a higher reading is a misread.
+# The usual most stacks of each recorded uptime series, without hive combos.
 UPTIME_BUFF_MAX_VALUES = {
     dataKey: maxY
     for key, (chartType, maxY, colorInfo, _) in BUFF_RENDER_CONFIG.items()
     for dataKey in ([k for k, _ in colorInfo] if chartType == "multi" else [key])
 }
+
+
+# Stacks that hive combos can add on top of the usual cap, with every combo for that buff active at once.
+# Colour boosts share Limit Breakers (+1) and Bet It All On Boosts (+3).
+HIVE_COMBO_EXTRA_STACKS = {
+    "red_boost": 6,    # + The Radicals (+1), Red Faction (+1)
+    "blue_boost": 5,   # + The Non-Chalanters (+1)
+    "white_boost": 4,
+    "focus": 3,        # Locked In (+1), Fleeting Focus (+2)
+    "haste": 2,        # The Sprinters
+    "bomb_combo": 1,   # Detonation Team
+    "pine_tree_boost": 1, "bamboo_boost": 1, "blue_flower_boost": 1,  # Fertile Fields
+    "honey_mark": 2, "pollen_mark": 2,  # Fleeting Marks
+}
+
+
+def capUptimeStacks(key, value):
+    """The stacks to record for a reading. More than hive combos allow is a misread, so it counts as the usual cap."""
+    cap = UPTIME_BUFF_MAX_VALUES.get(key)
+    if cap is None or value <= cap + HIVE_COMBO_EXTRA_STACKS.get(key, 0):
+        return value
+    return cap
+
+
+def uptimeChartMax(key, seriesList):
+    """Top of a buff's chart: its usual cap, or the highest recorded stack when a hive combo raised it."""
+    return max([BUFF_RENDER_CONFIG[key][1], *(value or 0 for series in seriesList for value in series or [])])
 
 
 # Names shown on report cards
@@ -81,6 +111,8 @@ BUFF_LABELS = {
     "scorching_star": "Scorching Star", "gummy_star": "Gummy Star", "melody": "Melody", "bear": "Bear Morph",
     "baby_love": "Baby Love", "jb_share": "Jelly Bean Share", "guiding": "Guiding Star", "mondo": "Mondo Chick",
     "blessing": "Balloon Blessing", "bloat": "Bloat", "tide_blessing": "Tide Blessing", "wealth_clock": "Wealth Clock",
+    "puppy_love": "Puppy Love", "festive_blessing": "Festive Blessing", "beesmas_cheer": "Beesmas Cheer",
+    "science_enhancement": "Science Enhancement",
 }
 
 
@@ -98,6 +130,7 @@ HOURLY_BUFF_ASSETS = {
     "bloat":         "bloat_buff",
     "tide_blessing": "tide_blessing_buff",
     "mondo":         "mondo_buff",
+    "science_enhancement": "science_enhancement_buff",
 }
 
 
@@ -108,6 +141,7 @@ HOURLY_BUFF_OCR_MAX_VALUES = {
     "bloat": 6,
     "tide_blessing": 1.2,
     "mondo": 10,
+    "science_enhancement": 35,
 }
 
 
@@ -118,6 +152,24 @@ ICON_UPTIME_BUFFS = ("mondo", "wealth_clock")
 # Grayscale matching ignores contrast, so at 1x a faded copy of the Tabby icon and dark blobs on a bright
 # background score as high as the real tile. These two have 1x icons that are matched in colour instead.
 COLOUR_MATCHED_BUFFS = ("tabby_love", "blessing")
+
+
+# Buff tiles are 38px wide at 1x and sit side by side from the left edge of the buff bar.
+BUFF_TILE_WIDTH = 38
+
+# Buffs found by the colour along the bottom of their tile, which is the last part to drain: key -> RGB.
+# Bomb Combo's dark colour is also in Melody's note and in the scenery, so only the bottom of a tile counts.
+TILE_FILL_COLORS = {
+    "bomb_combo": 0x272727,
+    "puppy_love": 0xfbdc87,
+    "festive_blessing": 0x17b52d,
+    "beesmas_cheer": 0x17b52d,
+    "science_enhancement": 0xf4a90d,
+}
+
+# Stacks shown with a decimal point. Their crops are left wide: a narrower strip can make the reader
+# lose the point (x1.32 read as 21, then repaired to 2.1).
+DECIMAL_STACK_BUFFS = ("bloat", "tide_blessing")
 
 
 # Ordered main/important buffs first, situational ones last (shown top-to-bottom in the grid)
@@ -207,7 +259,8 @@ def normalizeHourlyBuffSelection(rawBuffs, fallback=None):
 # Pixel-colour detection for buffs on the buff bar: key -> [colour (ARGB), minimum blob size].
 UPTIME_BUFF_COLORS = {
     "baby_love":    [0xff8de4f3, (5, 1)],
-    "haste":        [0xfff0f0f0, (5, 1)],
+    # wider than the digits on other buffs, which are nearly the same white
+    "haste":        [0xfff0f0f0, (20, 1)],
     "melody":       [0xff242424, (3, 2)],
     "focus":        [0xff22ff06, (5, 1)],
     "bomb_combo":   [0xff272727, (5, 1)],
@@ -230,6 +283,7 @@ UPTIME_BUFF_COLORS = {
     "scorching_star": [0xffff3400, (5, 1)],
     "gummy_star":   [0xfff191ff, (5, 1)],
     "guiding":      [0xffffff80, (5, 1)],
+    **{key: [0xff000000 | TILE_FILL_COLORS[key], (5, 1)] for key in ("puppy_love", "festive_blessing", "beesmas_cheer")},
 }
 
 
@@ -288,7 +342,6 @@ class BuffDetector():
             "refreshing": [[np.array([50, 144, 70]), np.array([70, 151, 75])], (-2,2)],
             "satisfying": [[np.array([130, 163, 36]), np.array([140, 168, 40])], (-2,0)]
         }
-        self.nectarKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
         self._preprocessedTileCache = OrderedDict()
         self._preprocessedTileCacheMax = 128
         self._tileCacheLock = Lock()
@@ -342,6 +395,79 @@ class BuffDetector():
         except Exception as error:
             print(f"Could not read the buff bar: {error}")
             return False
+
+    @staticmethod
+    def _stripScale(screen):
+        """Pixels per point in a 45-point buff strip. The game can be on a display with a different scale from the main one."""
+        return max(1, screen.shape[0] // 45)
+
+    def buffBarWidth(self, screen):
+        """Width of the row of buff tiles at the left of the strip. Everything after it is scenery.
+
+        Each tile ends in a straight edge a few pixels above the bottom of the strip. One tile without that edge
+        is allowed, because a tile that just changed is briefly drawn larger or smaller. At the end of the row
+        such a tile still has a straight right side."""
+        scale = self._stripScale(screen)
+        width = BUFF_TILE_WIDTH * scale
+        rows = screen[-7 * scale:, :, :3].astype(int)
+        edges = np.abs(rows[2:] - rows[:-2]).sum(axis=2) > 18
+        end = missed = 0
+        for left in range(0, screen.shape[1] - width + 1, width):
+            if edges[:, left + scale:left + width - scale].mean(axis=1).max() >= 0.85:
+                end, missed = left + width, 0
+            else:
+                missed += 1
+                if missed > 1:
+                    break
+        if end:
+            sides = screen[12 * scale:32 * scale, end + width // 4:end + width + 12 * scale, :3].astype(int)
+            isSide = (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean(axis=0) >= 0.9
+            if isSide.any():
+                end += width // 4 + int(np.flatnonzero(isSide)[-1]) + 1
+        return end
+
+    def findFillTile(self, screen, key):
+        """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
+        scale = self._stripScale(screen)
+        width = BUFF_TILE_WIDTH * scale
+        height = screen.shape[0]
+        colour = np.array([TILE_FILL_COLORS[key] >> shift & 0xFF for shift in (0, 8, 16)])
+        for left in range(0, self.buffBarWidth(screen), width):
+            tile = screen[max(0, height - 41 * scale):height - 3 * scale, left:left + width, :3]
+            bottom = tile[-2 * scale:, 2 * scale:-2 * scale].astype(int)
+            if (np.abs(bottom - colour).max(axis=2) <= 8).mean(axis=1).max() < 0.25:
+                continue
+            if key in ("festive_blessing", "beesmas_cheer"):
+                # Both are the same green. Only the polar bear on Festive Blessing is mostly white.
+                hsv = cv2.cvtColor(tile[:22 * scale], cv2.COLOR_BGR2HSV)
+                isBear = ((hsv[:, :, 1] < 45) & (hsv[:, :, 2] > 130)).mean() > 0.2
+                if isBear != (key == "festive_blessing"):
+                    continue
+            return (left, height - 41 * scale, width, 38 * scale)
+        return None
+
+    def getFillTileStacks(self, screen, key):
+        """Stack count on a TILE_FILL_COLORS buff's tile, or "0" when it is not on the bar."""
+        screen = self._ensureBgrBuffScreen(screen)
+        tile = self.findFillTile(screen, key)
+        return self.getBuffQuantityFromDetectedRect(screen, tile, xOffset=0, buff=key) if tile else "0"
+
+    def _tileCropRight(self, screen, cropX, iconX, buff=None):
+        """Column where the stack-count crop of the tile holding iconX ends.
+
+        The crop from the icon is wider than what is left of the tile, and the next tile's edge or
+        icon then reads as extra digits (Blessing x29 read as 62). It is cut at the tile's edge only
+        where that edge shows in the image: a tile whose stack just changed is briefly drawn larger,
+        with its number running past the usual edge."""
+        scale = self.robloxWindow.multi
+        width = BUFF_TILE_WIDTH * scale
+        right = cropX + self.buffSize + 5
+        edge = (int(iconX) // width + 1) * width
+        if buff not in DECIMAL_STACK_BUFFS and edge < min(right, screen.shape[1]):
+            sides = screen[-41 * scale:-3 * scale, edge - 1:edge + 1, :3].astype(int)
+            if (np.abs(sides[:, 1] - sides[:, 0]).sum(axis=1) > 18).mean() >= 0.9:
+                return edge
+        return right
 
     def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _ocrCache=None):
         #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
@@ -421,9 +547,9 @@ class BuffDetector():
         cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), self.robloxWindow.multi)
         mask = self._getCachedTile(cacheKey)
         if mask is None:
-            # A buff tile is 38px wide at 1x. The tile crop runs a few pixels into the next tile, whose
+            # A crop that was not cut at the tile's edge runs a few pixels into the next tile, whose
             # bright edge reads as a stray digit (x523 read as x5231).
-            img = bgrImg[:, :38 * self.robloxWindow.multi]
+            img = bgrImg[:, :BUFF_TILE_WIDTH * self.robloxWindow.multi]
             if crop:
                 h, *_ = img.shape
                 img = img[int(h * 0.50):, :]
@@ -521,10 +647,14 @@ class BuffDetector():
         x = int(buffRect[0])
         if xOffset is None:
             xOffset = -16 * scale
-        cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
+        # The colour can start at the tile's own edge, and the number to its left would then be read
+        iconX = x + buffRect[2] // 2
+        tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
+        cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
-        tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
+        right = self._tileCropRight(bgrScreen, cropX, iconX, buff)
+        tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:right]
         if tile.size == 0:
             return "0"
         return self.getBuffQuantityFromImgOcrRobust(tile, transform, buff=buff)
@@ -585,6 +715,27 @@ class BuffDetector():
             return int(x)
         return None
 
+    def balloonAuraShare(self, screen, x):
+        """How much of the tile holding x is Balloon Aura's yellow. The yellow hive only shows through parts of a tile."""
+        width = BUFF_TILE_WIDTH * self._stripScale(screen)
+        left = int(x) // width * width
+        return self._isBalloonAuraYellow(screen[:, left:left + width]).mean()
+
+    def _isBalloonAuraYellow(self, screen):
+        yellow = np.array([UPTIME_BUFF_COLORS["balloon_aura"][0] >> shift & 0xFF for shift in (0, 8, 16)])
+        return (np.abs(screen[:, :, :3].astype(int) - yellow) <= UPTIME_BUFF_COLOR_VARIATIONS["balloon_aura"]).all(axis=2)
+
+    def _withoutBalloonAura(self, screen):
+        """The strip with Balloon Aura's tile blanked. It is a blue balloon too, so the Blessing image matched it.
+        Only its background is this yellow."""
+        isYellow = self._isBalloonAuraYellow(screen)
+        screen = screen.copy()
+        width = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        for left in range(0, screen.shape[1], width):
+            if isYellow[:, left:left + width].mean() > 0.2:
+                screen[:, left:left + width] = 0
+        return screen
+
     def getBuffsWithImage(self, buffs, save=False, screen = None, threshold=0.7):
         buffQuantity = []
         buffs = buffs.items()
@@ -595,6 +746,9 @@ class BuffDetector():
 
         for buff,v in buffs:
             templatePosition, transform, stackable = v
+            if buff in TILE_FILL_COLORS:
+                buffQuantity.append(self.getFillTileStacks(screen, buff))
+                continue
 
             #find the buff
             try:
@@ -615,7 +769,8 @@ class BuffDetector():
                     iconX = self.findBlessingIconWindows(screen)
                     res = None if iconX is None else (1.0, (iconX, 0))
                 else:
-                    res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
+                    searched = self._withoutBalloonAura(screen) if buff == "blessing" else screen
+                    res = locateTransparentImage(buffTemplate, searched, threshold, colour=colourMatch)
 
                 if not res: 
                     finalBuffValues.append(0)
@@ -640,7 +795,8 @@ class BuffDetector():
                     # Tiles sit on the bottom row of the strip, and the swaying Blessing balloon can pull the match above it
                     cropY = imgHeight - self.buffSize - 2
                 
-                tileRaw = screen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
+                right = self._tileCropRight(screen, cropX, res[1][0] + w // 2, buff)
+                tileRaw = screen[cropY:cropY+self.buffSize+2, cropX:right]
 
                 #buff is not stackable, no need to extract text
                 if not stackable:
@@ -841,8 +997,14 @@ class BuffDetector():
 
 
     def getNectars(self):
-        nectarQuantity = []
-        screen = self.screenshotBuffArea()
-        for nectar in self.nectars:
-            nectarQuantity.append(self.getNectar(nectar, screen))
-        return nectarQuantity
+        # one missed icon would show an active nectar as 0%, so look again for the ones not found
+        nectarQuantity = dict.fromkeys(self.nectars, 0)
+        for attempt in range(3):
+            if attempt:
+                time.sleep(0.5)
+            screen = self.screenshotBuffArea()
+            for nectar in [name for name, quantity in nectarQuantity.items() if not quantity]:
+                nectarQuantity[nectar] = self.getNectar(nectar, screen)
+            if all(nectarQuantity.values()):
+                break
+        return list(nectarQuantity.values())

@@ -12,7 +12,7 @@ import os
 import tempfile
 import subprocess
 from modules.screen.screenData import getScreenData
-from modules.screen import virtual_display, screen_stream
+from modules.screen import virtual_display, screen_stream, capture_timing
 from modules.screen.mss_session import get_mss
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
@@ -52,6 +52,8 @@ def pillowGrab(x,y,w,h):
             os.unlink(filepath)
         except OSError:
             pass
+
+pillowGrab = capture_timing.timed("screencapture", pillowGrab)
 
 #returns an NP array, useful for cv2
 def mssScreenshotNP(x,y,w,h, save = False):
@@ -131,6 +133,8 @@ def screenshotRobloxWindow(filename = None, regionMultipliers = None):
 
 def benchmarkMSS():
     global usePillow
+    if sys.platform == "win32":
+        screen_stream.start()
     if sys.platform != "darwin":  # the slow capture and the screencapture fallback are macOS-only
         return True
     try:
@@ -147,6 +151,7 @@ def benchmarkMSS():
             print(f"MSS is fast enough: {duration:.2f}s")
             if not virtual_display.active():
                 screen_stream.start()
+                screen_stream.grab(0, 0, 8, 8)  # open the stream now, so a failure is known at startup
             return True
     except Exception as e:
         print(f"[ERROR] MSS failed: {e} — switching to Pillow.")
