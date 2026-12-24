@@ -288,3 +288,46 @@ def test_two_haste_icons_add_coconut_haste_and_read_first_count(monkeypatch):
     monkeypatch.setattr(comp, "screenshotBuff", lambda: screen)
     assert comp.findHasteIcons(screen) == [38, 114]
     assert comp.getHaste() == pytest.approx((28 + 10) * (1 + 0.1 * 7))
+
+
+def _makeHasteTimeline(monkeypatch, **screens):
+    comp = _makeWindowsComp(monkeypatch, baseMoveSpeed=28)
+    _stubExtraBuffs(monkeypatch)
+    images = {}
+    for name, tiles in screens.items():
+        strip = _makeStrip(width=200)
+        for iconX, count in tiles:
+            _placeHasteTile(strip, iconX, count=count)
+        images[name] = _toRgbaImage(strip)
+
+    def read(now, name):
+        monkeypatch.setattr(hc.time, "monotonic", lambda: now)
+        monkeypatch.setattr(comp, "screenshotBuff", lambda: images[name])
+        return comp.getHaste()
+
+    return read
+
+
+def test_windows_hold_keeps_coconut_haste_when_both_icons_are_missed(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)], neither=[])
+    assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
+    assert read(100.1, "neither") == pytest.approx((28 + 10) * 2.0)
+    assert read(100.35, "neither") == pytest.approx(28)
+
+    # Coconut Haste that ended before the miss must not come back.
+    assert read(101.0, "both") == pytest.approx((28 + 10) * 2.0)
+    assert read(101.1, "haste") == pytest.approx(28 * 2.0)
+    assert read(101.2, "neither") == pytest.approx(28 * 2.0)
+
+
+def test_windows_hold_does_not_add_coconut_haste_when_one_icon_is_left(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], coconut=[(114, 1)])
+    assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
+    assert read(100.1, "coconut") == pytest.approx(28 * 2.0)
+    assert read(100.35, "coconut") == pytest.approx(28 * 1.1)
+
+
+def test_windows_first_read_after_a_quiet_spell_is_not_held(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, haste=[(38, 10)], neither=[])
+    assert read(100.0, "haste") == pytest.approx(28 * 2.0)
+    assert read(130.0, "neither") == pytest.approx(28)

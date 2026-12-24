@@ -46,6 +46,7 @@ class HasteCompensationRevamped():
         self.hasteFigure = None
         self.windowsDigitTemplates = []
         self._lastSteadyHaste = 0
+        self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
@@ -243,8 +244,11 @@ class HasteCompensationRevamped():
             now = time.monotonic()
             if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
                 haste = self._lastSteadyHaste
+                # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
+                hasteIcons = hasteIcons or self._lastSteadyIcons
             else:
                 self._lastSteadyHaste = haste
+                self._lastSteadyIcons = hasteIcons
                 self._lastSteadyTime = now
         
         #search for bear morphs
