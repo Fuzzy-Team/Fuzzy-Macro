@@ -722,12 +722,18 @@ function gatherPreviewLayout(canvas, preview) {
   const { width: fieldWidth, height: fieldHeight, walls } = preview.map;
   const width = canvas.clientWidth;
   const [sx, sy] = gatherPreviewInside(preview.start, preview.map);
+  //rocks can sit past the field edge, so their extent is part of the fit too
+  const solids = preview.map.solids || [];
+  const solidLeft = Math.min(0, ...solids.map(([west]) => west));
+  const solidRight = Math.max(0, ...solids.map(([, , east]) => east));
+  const solidBottom = Math.min(0, ...solids.map(([, south]) => south));
+  const solidTop = Math.max(0, ...solids.map(([, , , north]) => north));
   const wall = (side) => (side in walls ? Math.max(0, walls[side]) + GATHER_PREVIEW_WALL : 0);
   const fitInto = (roomWidth, roomHeight) => {
     //the arrow ahead of the character needs room at every edge of the field, and an offset can put them outside it
     const arrow = GATHER_PREVIEW_KNOB + 12;
-    const right = Math.max(fieldWidth / 2, sx), left = Math.max(fieldWidth / 2, -sx);
-    const top = Math.max(fieldHeight / 2, sy), bottom = Math.max(fieldHeight / 2, -sy);
+    const right = Math.max(fieldWidth / 2, sx, solidRight), left = Math.max(fieldWidth / 2, -sx, -solidLeft);
+    const top = Math.max(fieldHeight / 2, sy, solidTop), bottom = Math.max(fieldHeight / 2, -sy, -solidBottom);
     const axis = (room, low, high, wallLow, wallHigh) => {
       //whichever of the wall and the arrow needs more room on each side sets the scale
       let scale = Infinity;
@@ -1210,7 +1216,7 @@ function setupGatherPreview() {
       handle,
       layout,
       start,
-      grab: [x - gatherPreview.start[0], y - gatherPreview.start[1]],
+      grab: [x - start[0], y - start[1]],
       origin: gatherPreviewStartLocation(gatherPreview),
     };
     canvas.classList.add("dragging");
@@ -1232,9 +1238,10 @@ function setupGatherPreview() {
   });
   const endDrag = () => {
     if (!gatherPreviewDrag) return;
+    // Redraw with the drag's own layout so the map does not rescale the moment the pointer lifts.
+    drawGatherPreview();
     gatherPreviewDrag = null;
     canvas.classList.remove("dragging");
-    drawGatherPreview();
     saveField();
   };
   canvas.addEventListener("pointerup", endDrag);
