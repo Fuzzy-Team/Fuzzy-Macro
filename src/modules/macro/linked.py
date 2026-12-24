@@ -7,7 +7,8 @@ from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 SCOUT_SECONDS = 6  # how long a hopper looks for Mondo's health bar before looting as usual
 RETRY_SECONDS = 30  # between tries at getting a hive back
 # these run long and never stop for a linked job, so a find would expire waiting
-UNINTERRUPTIBLE = ("attacking", "coconut_crab", "converting")
+LONG_FIGHTS = ("attacking", "coconut_crab")
+UNINTERRUPTIBLE = LONG_FIGHTS + ("converting",)
 KIND_NAMES = {"vicious": "Vicious Bee", "mondo": "Mondo Chick"}
 
 
@@ -30,7 +31,8 @@ class LinkMixin:
                 self.logger.webhook("Linked Macros", f"Not started. {problem}.", "orange", route_category="system")
                 return
             run = self.run
-            self.link = macroLink.Link(config, lambda: run is None or run.value not in (0, 3), self.linkDescribe)
+            self.link = macroLink.Link(config, lambda: run is None or run.value not in (0, 3), self.linkDescribe,
+                                       lambda: self.status.value in LONG_FIGHTS)
             self.link.start()
         except Exception as error:  # a broken link must never stop the macro
             self.link = None

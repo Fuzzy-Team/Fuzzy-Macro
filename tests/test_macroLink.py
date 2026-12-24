@@ -337,3 +337,19 @@ def test_a_find_nobody_could_finish_can_be_reported_again(network):
     assert until(lambda: not network.hub.finds)
     assert until(lambda: all(info["free"] for info in network.hub.roster()))
     assert hopper.offer("vicious", SERVER)[0] == "assigned"
+
+
+def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(network):
+    hopper = network.join("Hopper")
+    first = network.join("First", ["vicious"])
+    second = network.join("Second", ["vicious"])
+    second.counts["taken"] = 1  # so First is offered it first
+    assert sees(hopper, 3)
+    assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
+    assert hopper.offer("vicious", SERVER) == ("assigned", "First")
+
+    first.stuck = lambda: True
+
+    assert until(second.job_waiting)
+    assert not first.job_waiting()
+    assert first.counts["taken"] == 0

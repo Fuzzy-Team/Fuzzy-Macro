@@ -599,12 +599,14 @@ class Hub:
 class Peer:
     """One macro's connection to the host. Reconnects on its own and never raises into the macro."""
 
-    def __init__(self, config, host, port, running=lambda: True, describe=lambda: ("", True), counts=None):
+    def __init__(self, config, host, port, running=lambda: True, describe=lambda: ("", True), counts=None,
+                 stuck=lambda: False):
         self.config = config
         self.host = host
         self.port = port
         self.running = running
         self.describe = describe  # () -> (what the macro is doing, whether it can take a job now)
+        self.stuck = stuck  # () -> True once the macro is in something too long to hold a job through
         self.counts = {name: (counts or {}).get(name, 0) for name in COUNTS}
         if not _COUNTS(self.counts):
             self.counts = dict.fromkeys(COUNTS, 0)
@@ -687,6 +689,8 @@ class Peer:
             if now - sentAt >= SEND_EVERY:
                 sentAt = now
                 channel.send({"type": "status", **self._info()})
+            if self._job and self.stuck():
+                self._give_back(channel)
             line = channel.receive()
             if line is None:
                 if time.monotonic() - heard > SILENT_SECONDS:
@@ -714,6 +718,15 @@ class Peer:
                 self._job = dict(data, deadline=time.monotonic() + FIND_SECONDS[data["kind"]] - data["age"])
                 self.counts["taken"] += 1
         channel.send({"type": "result", "ref": data["ref"], "outcome": "accepted" if accept else "busy"})
+
+    def _give_back(self, channel):
+        """Return a job that hasn't started, so the host can offer it to someone else."""
+        with self.lock:
+            job, self._job = self._job, None
+            if job:
+                self.counts["taken"] -= 1
+        if job:
+            channel.send({"type": "result", "ref": job["ref"], "outcome": "busy"})
 
     def _report(self, message):
         channel = self._channel
@@ -778,7 +791,7 @@ class Peer:
 class Link:
     """What the macro process runs: the peer, the hub when hosting, and the status file for the GUI."""
 
-    def __init__(self, config, running, describe):
+    def __init__(self, config, running, describe, stuck=lambda: False):
         self.config = config
         self.running = running
         self.hub = None
@@ -789,7 +802,7 @@ class Link:
         if config["role"] == "host":
             self.hub = Hub(config["key"], port, open_)
             host = "127.0.0.1"
-        self.peer = Peer(config, host, port, open_, describe, read_status().get("counts"))
+        self.peer = Peer(config, host, port, open_, describe, read_status().get("counts"), stuck)
 
     def start(self):
         if self.hub:
