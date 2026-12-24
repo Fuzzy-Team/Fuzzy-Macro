@@ -12,6 +12,7 @@ from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 TILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "haste-x10-retina.png")
 SHEET = os.path.join(os.path.dirname(TILE), "buff-digits-retina.png")     # digits from real buff icons, 20 pixels each
+MELODY = os.path.join(os.path.dirname(TILE), "melody-fading-retina.png")
 DIGITS = "2222333444555666777788999"
 
 
@@ -53,6 +54,16 @@ def test_an_icon_without_a_number_is_one_stack(haste):
 def test_every_way_the_game_draws_a_digit(haste, index):
     digit = np.asarray(Image.open(SHEET))[:, index * 20:index * 20 + 20] > 0
     assert speed(haste, tile_with(digit.astype(np.uint8))) == pytest.approx(29 * (1 + int(DIGITS[index]) / 10))
+
+
+def test_a_melody_icon_that_is_running_out_is_not_haste(haste):
+    melody = np.asarray(Image.open(MELODY).convert("RGB"))     # its whole column of the buff bar
+    bar = np.full((96, 800, 3), (60, 90, 120), np.uint8)
+    bar[:90, 100:176] = melody
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx(29)
+    bar[8:84, 304:380] = tile_with()
+    assert haste.getHaste() == pytest.approx(31.9)      # one stack, and no Coconut Haste
 
 
 @pytest.mark.parametrize("index", range(4))
