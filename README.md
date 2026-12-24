@@ -46,7 +46,7 @@ Follow our [installation guide](https://www.fuzzymacro.com/docs/getting-started/
 
 ### Mob & Boss Combat
 - **Regular Mobs**: Ladybugs, Rhino Beetles, Scorpions, Mantises, Spiders, Werewolf
-- **Boss Mobs**:  Stump Snail, Coconut Crab, King Beetle, and Tunnel Bear
+- **Boss Mobs**:  Stump Snail, Coconut Crab, King Beetle, Tunnel Bear, and Commando Chick
 - **Stinger Hunt**: Automated Vicious Bee hunting during night
 - Respawn time tracking with bonuses (Gifted Vicious, Stick Bug Amulet, Icicles Beequip)
 - Automatic looting patterns

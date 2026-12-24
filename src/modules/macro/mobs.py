@@ -1,4 +1,5 @@
 import contextlib
+import os
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -1162,4 +1163,82 @@ class MobMixin:
             self.logger.webhook("", "Defeated: Tunnel Bear", "bright green", "screen", ping_category="ping_mob_events")
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
         self.saveTiming("tunnel_bear")
+        self.reset()
+
+    def commandoChickReady(self):
+        """On, 30 minutes since the last visit, and its recorded walk (cannon to the edge of the hideout's
+        last stair) exists. A missing walk is reported once and keeps the task from running."""
+        if not self.setdat.get("commando_chick", False):
+            return False
+        walk = "../paths/boss/commando_chick"
+        if not (os.path.isfile(walk + ".py") or os.path.exists(walk + ".workflow")):
+            if not self.commandoWalkWarned:
+                self.commandoWalkWarned = True
+                self.logger.webhook("", "Commando Chick: paths/boss/commando_chick.py is missing, so it won't run", "red")
+            return False
+        return self.hasRespawned("commando_chick", 30*60)
+
+    def commandoChick(self):
+        self.set_task_status("commando_chick", activity="commando_chick")
+        try:
+            maxFightTime = max(1, float(self.setdat.get("commando_chick_max_kill_time", 15))) * 60
+        except (TypeError, ValueError):
+            maxFightTime = 15 * 60
+        st = time.time()
+        for attempt in range(2):
+            self.logger.webhook("","Travelling: Commando Chick","light blue")
+            if not self.travelViaCannon("Commando Chick"):
+                self.clear_task_status()
+                return
+            # travelViaCannon resets to hive when away from spawn, which clears task status.
+            self.set_task_status("commando_chick", activity="commando_chick")
+            self.runPath("boss/commando_chick")
+            # The walk ends away from the cannon, so the next travel resets first
+            self.location = "commando chick"
+            if is_stopped():
+                self.clear_task_status()
+                return
+            self.died = False
+            self.bossStatus = None
+            fightDeadline = time.time() + maxFightTime
+            try:
+                while self.bossStatus is None and not self.died and not is_stopped():
+                    if time.time() >= fightDeadline:
+                        self.bossStatus = "timelimit"
+                        break
+                    screen = self.blueTextScreen()
+                    if self.blueTextImageSearch("defeated", screen=screen):
+                        self.bossStatus = "defeated"
+                        self.hourlyReport.addHourlyStat("bosses", 1)
+                        break
+                    if self.blueTextImageSearch("died", screen=screen):
+                        self.died = True
+                        break
+                    mouse.click()
+                    sleep(0.25)
+            finally:
+                mouse.mouseUp()
+
+            if is_stopped():
+                self.clear_task_status()
+                return
+            if self.died:
+                self.logger.webhook("", "Died to Commando Chick", "red", ping_category="ping_character_deaths")
+                if attempt == 0:
+                    self.reset(convert=False)
+                    if is_stopped():
+                        self.clear_task_status()
+                        return
+                self.died = False
+            elif self.bossStatus is not None:
+                break
+
+        if self.bossStatus == "timelimit":
+            # Its health is kept when it flees, so the next visit carries on from here
+            self.logger.webhook("", f"Commando Chick: time limit ({maxFightTime / 60:g} minutes), leaving", "orange", "screen")
+        elif self.bossStatus == "defeated":
+            self.logger.webhook("", "Defeated: Commando Chick", "bright green", "screen", ping_category="ping_mob_events")
+        self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
+        # A visit that ended without a capture still waits out the 30 minutes before the next one
+        self.saveTiming("commando_chick")
         self.reset()

@@ -131,7 +131,8 @@
     "scorpion": "scorpion",
     "mantis": "mantis",
     "king_beetle": "king_beetle",
-    "tunnel_bear": "tunnel_bear"
+    "tunnel_bear": "tunnel_bear",
+    "commando_chick": "commando_chick"
   },
   "exact": {
     "idle_main_menu": {
@@ -337,6 +338,22 @@
       "large_text": "Fuzzy Macro",
       "small_image": null,
       "small_text": "Tunnel Bear"
+    },
+    "commando_chick": {
+      "state": "Fighting Commando Chick",
+      "details": "Boss battle",
+      "large_image": "fuzzy_macro",
+      "large_text": "Fuzzy Macro",
+      "small_image": null,
+      "small_text": "Commando Chick"
+    },
+    "commando chick": {
+      "state": "Fighting Commando Chick",
+      "details": "Boss battle",
+      "large_image": "fuzzy_macro",
+      "large_text": "Fuzzy Macro",
+      "small_image": null,
+      "small_text": "Commando Chick"
     },
     "planter": {
       "state": "Managing planters",

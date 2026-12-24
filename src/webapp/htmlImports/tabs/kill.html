@@ -276,6 +276,29 @@
         },
       ]);
 
+      buildStandardContainer(bossMobsParent, "Commando Chick", "", [
+        {
+          id: "commando_chick",
+          title: "Enable Task",
+          desc: "Fight the Commando Chick at its hideout. Cut the vines in front of the hideout by hand first, they never grow back. Its health is kept when it leaves, so a short fight isn't lost. It comes back 30 minutes after a capture. Untested in game.",
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        {
+          id: "commando_chick_max_kill_time",
+          title: "Commando Chick Max Kill Time (Mins)",
+          desc: "Leave the Commando Chick after this many minutes and come back to it 30 minutes later.",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+      ]);
+
       buildStandardContainer(bossMobsParent, "Mondo Buff 🐣", "", [
         {
           id: "mondo_buff",
