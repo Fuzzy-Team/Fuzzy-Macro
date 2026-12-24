@@ -245,7 +245,9 @@ class HasteCompensationRevamped():
             if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
                 haste = self._lastSteadyHaste
                 # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
-                hasteIcons = hasteIcons or self._lastSteadyIcons
+                # Remember the last icon count actually seen, so a later miss does not go back to an older count.
+                self._lastSteadyIcons = hasteIcons or self._lastSteadyIcons
+                hasteIcons = self._lastSteadyIcons
             else:
                 self._lastSteadyHaste = haste
                 self._lastSteadyIcons = hasteIcons

@@ -321,9 +321,11 @@ def test_windows_hold_keeps_coconut_haste_when_both_icons_are_missed(monkeypatch
 
 
 def test_windows_hold_does_not_add_coconut_haste_when_one_icon_is_left(monkeypatch):
-    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], coconut=[(114, 1)])
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], coconut=[(114, 1)], neither=[])
     assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
     assert read(100.1, "coconut") == pytest.approx(28 * 2.0)
+    # A miss right after the one-icon reading keeps that reading; Coconut Haste must not come back.
+    assert read(100.2, "neither") == pytest.approx(28 * 2.0)
     assert read(100.35, "coconut") == pytest.approx(28 * 1.1)
 
 
