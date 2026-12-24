@@ -15,6 +15,7 @@ import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
 from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
+from modules.macro.quest_screen_reads import QuestScreenReads
 from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -495,16 +496,24 @@ class QuestMixin:
         sleep(0.4)
         screens = []
         listEnd = ListEnd()
-        for _ in range(maxScreens):
-            if is_stopped():
-                break
-            screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
-            if listEnd.moved(screen):
-                screens.append(screen)
-            elif listEnd.ended:
-                break
-            mouse.scroll(-1, True)
-            time.sleep(0.06)
+        # Read each screen while the scan carries on, so findQuest finds the text waiting
+        reads = QuestScreenReads(ocr.ocrRead)
+        self.questScreenReads = reads
+        try:
+            for _ in range(maxScreens):
+                if is_stopped():
+                    break
+                screen = screenshotQuest(self.robloxWindow.mh, mode="RGBA")
+                if listEnd.moved(screen):
+                    screens.append(screen)
+                    reads.add(screen)
+                elif listEnd.ended:
+                    break
+                mouse.scroll(-1, True)
+                time.sleep(0.06)
+        finally:
+            # Reading on past the scan would only compete with the work that follows
+            reads.stop()
 
         if is_stopped():
             return screens
@@ -514,6 +523,13 @@ class QuestMixin:
             self.toggleQuest()
         self.moveMouseToDefault()
         return screens
+
+    def readQuestScreen(self, screen):
+        """The text on a quest screen. A screen from the last scan was already read in the
+        background, or is being read, so this takes that text instead of reading it again."""
+        reads = getattr(self, "questScreenReads", None)
+        text = reads.get(screen) if reads is not None else None
+        return text if text is not None else ocr.ocrRead(screen)
 
     def captureQuestWatchScreen(self):
         """Capture the visible quest section without scrolling or toggling its UI."""
@@ -903,7 +919,7 @@ class QuestMixin:
             if ocrCache is not None and not manageQuestUi and cacheKey in ocrCache:
                 ocrResults = ocrCache[cacheKey]
             else:
-                ocrResults = list(ocr.ocrRead(screen))
+                ocrResults = list(self.readQuestScreen(screen))
                 if ocrCache is not None and not manageQuestUi:
                     ocrCache[cacheKey] = ocrResults
             for bbox, (text, _conf) in ocrResults:
