@@ -144,6 +144,7 @@ class HourlyReport():
         self.latestNectarQuantity = []
         self.lastEmbedFields = None
         self.itemMonitorSnapshot = None
+        self._fullStartHoney = 0  # what the start should be, until the next reading confirms it
         self._saveLock = threading.RLock()
         self._dirty = False
         self._lastSave = 0.0
@@ -495,6 +496,7 @@ class HourlyReport():
                 self.vicCompletedTotals[key] = self.vicCompletedTotals.get(key, 0) + self.sessionReportStats.get(key, 0)
         self.hourlyReportStats["start_time"] = 0
         self.hourlyReportStats["start_honey"] = 0
+        self._fullStartHoney = 0
         self.sessionReportStats = self._defaultSessionReportStats()
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
         self.sessionBuffGatherIntervals = []
@@ -523,8 +525,10 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
-        if stat == "honey_per_min":
-            self._repairStartHoney()
+        if stat == "honey_per_min" and value and self._fullStartHoney:
+            if value >= self._fullStartHoney:
+                self.hourlyReportStats["start_honey"] = self._fullStartHoney
+            self._fullStartHoney = 0
         statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
@@ -532,20 +536,13 @@ class HourlyReport():
             if time.time() - self._lastSave >= 30:
                 self.saveHourlyReportData()
     
-    def _repairStartHoney(self):
-        """Put back leading digits the start read lost, such as 8.45T for 228.45T, using the session's first minutes.
-        The digits that were read still have to match, so a start that was right stays as it is. It waits for five
-        readings, because a wrong correction could not be undone."""
+    def checkStartHoney(self, honey):
+        """Compare the start with a second read taken before any pollen is converted. If only the first digits differ,
+        the start lost them. The next reading of the session has to agree before the start is changed.
+        Below 1B a round reward could add up to the same thing, so those starts are left alone."""
         start = self.hourlyReportStats["start_honey"]
-        early = [honey for honey in self.sessionReportStats["honey_per_min"] if honey > 0][:5]
-        if not start or len(early) < 5:
-            return
-        level = sorted(early)[2]
-        unit = 10 ** len(str(start))
-        gain = (level - start) % unit
-        # The second limit keeps a small start from matching any much larger honey
-        if start < level and gain <= min(level * 0.01, unit * 0.05):
-            self.hourlyReportStats["start_honey"] = level - gain
+        if start >= 10 ** 9 and honey > start and str(honey).endswith(str(start)):
+            self._fullStartHoney = honey
 
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey

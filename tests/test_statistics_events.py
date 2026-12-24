@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -107,24 +108,58 @@ def test_every_report_theme_has_a_bug_run_color():
     assert _themeColors({}).get("bug", "").startswith("#")
 
 
-T = 10 ** 12
+B = 10 ** 9
+FULL = 228_451_234_567_890
 
 
-@pytest.mark.parametrize("start, readings, expected", [
-    (8.45, [228.46, 228.47, 228.48, 228.49, 228.5], 228.45),  # lost its first two digits
-    (9.99, [230.01, 230.02, 230.03, 230.04, 230.05], 229.99),  # the lost digits went up since
-    (8.45, [0, 228.46, 28.47, 228.48, 228.49, 228.5], 228.45),  # failed and short reads along the way
-    (228.45, [228.46, 228.47, 228.48, 228.49, 228.5], 228.45),  # nothing lost
-    (9.99, [10.01, 10.02, 10.03, 10.04, 10.05], 9.99),  # grew by a digit for real
-    (8.45, [14.1, 14.2, 14.3, 14.4, 14.5], 8.45),  # a difference lost digits don't explain
-    (0.0123, [10.06, 10.07, 10.08, 10.09, 10.1], 0.0123),  # a small start and a big conversion
-    (228.45, [228.46, 1228.47, 1228.48, 228.49, 228.5], 228.45),  # two readings with an extra digit
-    (0, [228.46, 228.47, 228.48, 228.49, 228.5], 0),  # no start read at all
+@pytest.mark.parametrize("start, before_converting, later, expected", [
+    (8_451_234_567_890, FULL, FULL + 5 * B, FULL),  # lost its first two digits
+    (51_234_567_890, 200_051_234_567_890, 200_052 * B, 200_051_234_567_890),  # and the zeros after them
+    (8_451_234_567_890, FULL, 0, 8_451_234_567_890),  # not confirmed yet
+    (FULL, FULL, FULL + 5 * B, FULL),  # nothing lost
+    (FULL, 8_451_234_567_890, FULL + 5 * B, FULL),  # the second read lost them
+    (FULL, 0, FULL + 5 * B, FULL),  # the second read failed
+    (FULL, 1_228_451_234_567_890, FULL + 5 * B, FULL),  # the second read gained a digit
+    (FULL, FULL + 3 * B, FULL + 5 * B, FULL),  # honey arrived in between
+    (9_990 * B, 10_010 * B, 10_020 * B, 9_990 * B),  # and grew it by a digit
+    (100_000_000, 100_000_000, 1_100_000_000, 100_000_000),  # a big conversion after a small start
+    (100_000_000, 1_100_000_000, 1_100_500_000, 100_000_000),  # a round reward before it
+    (0, FULL, FULL + 5 * B, 0),  # no start read at all
 ])
-def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeypatch, start, readings, expected):
+def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeypatch, start, before_converting, later, expected):
     monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     report = HourlyReport()
-    report.setSessionStats(round(start * T), 1)
-    for honey in readings:
-        report.addHourlyStat("honey_per_min", round(honey * T))
-    assert report.hourlyReportStats["start_honey"] == round(expected * T)
+    report.setSessionStats(start, 1)
+    report.checkStartHoney(before_converting)
+    for honey in (0, later, later + B):
+        report.addHourlyStat("honey_per_min", honey if later else 0)
+    assert report.hourlyReportStats["start_honey"] == expected
+
+
+@pytest.mark.parametrize("pollen", [True, False])
+def test_start_honey_is_checked_once_before_converting(monkeypatch, pollen):
+    pytest.importorskip("mss")
+    from modules.macro import hive
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
+    events = []
+
+    class Started(Exception):
+        pass
+
+    def started(*args, **kwargs):
+        raise Started
+
+    host = hive.HiveMixin()
+    host.startHoneyUnchecked = True
+    host.getHoney = lambda: 5
+    host.hourlyReport = SimpleNamespace(checkStartHoney=lambda honey: events.append(honey))
+    host.keyboard = SimpleNamespace(press=events.append)
+    host.isBesideEImage = lambda name: pollen
+    host.isBesideE = started
+    for _ in range(2):
+        if pollen:
+            with pytest.raises(Started):
+                host.convert()
+        else:
+            assert host.convert() is False
+    assert events == ([5, "e", "e"] if pollen else [5])

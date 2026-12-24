@@ -80,6 +80,7 @@ def _restore_reset_state_on_interrupt(func):
 
 class HiveMixin:
     conversions = 0 #finished conversions, for the "after converting" task rule
+    startHoneyUnchecked = False #True from reading the session's starting honey until the hive is reached
 
     def isBalloonEveryDue(self):
         conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
@@ -91,6 +92,10 @@ class HiveMixin:
     def _tryConvert(self, bypass=False, forced_convert_balloon=None):
         """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
         self.location = "spawn"
+        if self.startHoneyUnchecked:
+            # Pressing E adds honey, so this has to come first
+            self.startHoneyUnchecked = False
+            self.hourlyReport.checkStartHoney(self.getHoney())
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
