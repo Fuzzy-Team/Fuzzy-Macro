@@ -92,6 +92,7 @@ def runApp(macroTarget):
     import modules.logging.log as logModule
     import modules.misc.appManager as appManager
     import modules.misc.settingsManager as settingsManager
+    import modules.misc.diagnostics as diagnostics
     from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
 
@@ -110,6 +111,7 @@ def runApp(macroTarget):
     from modules.controls.interrupt_slot import register_interrupt_slot
     register_interrupt_slot()
     manager = multiprocessing.Manager()
+    diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
     #value to control if macro main loop is running
     #0: stop (terminate process)
     #1: start (start process)
@@ -155,6 +157,10 @@ def runApp(macroTarget):
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
     settingsManager.initializeMacroProfile()
+    try:
+        diagnostics.recover()
+    except Exception as error:
+        print(f"Could not close the last diagnostics session: {error}")
 
     #convert ahk pattern
     patterns_dir = settingsManager.getPatternsDir()
@@ -239,6 +245,11 @@ def runApp(macroTarget):
             print(f"Failed to release mouse during shutdown: {e}")
 
     def onExit():
+        try:
+            # before the children go, so they can hand over their last capture totals
+            diagnostics.stop("app closed", wait=True)
+        except Exception as error:
+            print(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -281,6 +292,8 @@ def runApp(macroTarget):
         nonlocal macroProc
         releaseInputsSafely()
         releaseInputsSafely()
+        if macroProc:
+            diagnostics.stop("macro stopped")
         if macroProc and macroProc.is_alive():
             # Give the macro process a chance to observe run.value == 0 and run
             # gather cleanup hooks, including AI gather video finalization.
@@ -307,6 +320,7 @@ def runApp(macroTarget):
     def startMacroProcess():
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
         proc.start()
+        diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
             try:
                 # Watch the worker so Stop, crashes and forced termination release the assertion.
@@ -734,6 +748,7 @@ def runApp(macroTarget):
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
+            diagnostics.labelProcess(discordBotProc.pid, "discord bot")
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
             print("Discord bot mode disabled, stopping bot process")
             discordBotProc.terminate()
@@ -1132,6 +1147,7 @@ def runApp(macroTarget):
                 if crashRestartCount > len(CRASH_RESTART_DELAYS):
                     print(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
                     logger.webhook("", f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.", "red", ping_category="ping_critical_errors")
+                    diagnostics.stop("macro stopped after repeated crashes")
                     macroProc = None
                     macroProcStartedAt = 0.0
                     nextRestartAt = 0.0

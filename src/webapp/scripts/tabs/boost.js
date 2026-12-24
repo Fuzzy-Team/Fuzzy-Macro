@@ -41,6 +41,45 @@ const boostHotbarItemOptions = [
     })),
 ]
 
+//what a slot can have its own timer for, matching ACTIVITIES in modules/macro/hotbar.py
+const hotbarActivities = [
+    { label: "Gathering", value: "gathering" },
+    { label: "Converting", value: "converting" },
+    { label: "Travelling", value: "travelling" },
+    { label: "Returning to Hive", value: "returning" },
+    { label: "Full Bag", value: "full_bag" },
+    { label: "Fighting Mondo", value: "mondo" },
+]
+
+//one setting holding {activity: {every, format}}; script.js reads and fills it through the two functions below
+function buildActivityTimers(id) {
+    const save = "saveSetting(this.closest('.activity-timers'), 'profile')"
+    return `<div id="${id}" class="activity-timers">${hotbarActivities.map(({ label, value }) => `
+        <div class="activity-timer" data-activity="${value}">
+            <span>${label}</span>
+            <input type="text" class="poppins-regular textbox" data-input-type="float" data-input-limit="0" aria-label="${label} interval" placeholder="Use Every" onkeypress="return textboxRestriction(this, event)" onchange="${save}">
+            ${buildInput(`${id}_${value}_format`, { name: "dropdown", data: ["Secs", "Mins"], triggerFunction: save, length: 6 })}
+        </div>`).join("")}
+    </div>`
+}
+
+function readActivityTimers(ele) {
+    const timers = {}
+    ele.querySelectorAll(".activity-timer").forEach((row) => {
+        const every = parseFloat(row.querySelector("input").value)
+        if (every > 0) timers[row.dataset.activity] = { every, format: String(getDropdownValue(row.querySelector(".custom-select"))).toLowerCase() }
+    })
+    return timers
+}
+
+function showActivityTimers(ele, timers) {
+    ele.querySelectorAll(".activity-timer").forEach((row) => {
+        const timer = timers?.[row.dataset.activity]
+        row.querySelector("input").value = timer?.every ?? ""
+        setDropdownValue(row.querySelector(".custom-select"), timer?.format ?? "secs")
+    })
+}
+
 //show the picked item's icon on the slot button and the slot panel
 function updateBoostHotbarIcons() {
     for (let slot = 1; slot <= 7; slot++) {
@@ -66,14 +105,27 @@ function updateBoostHotbarIcons() {
             const nextDisplay = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
             if (fieldForm.style.display !== nextDisplay) fieldForm.style.display = nextDisplay
         }
+        //From Inventory needs an item that can be searched for by name
+        const inventoryForm = document.getElementById(`hotbar${slot}_from_inventory`)?.closest("form")
+        if (inventoryForm) {
+            const nextDisplay = ["", "none", "other", "sprinkler builder"].includes(nextKey) ? "none" : ""
+            if (inventoryForm.style.display !== nextDisplay) inventoryForm.style.display = nextDisplay
+        }
     }
 }
 
 //save the picked item and set the slot's timer to the item's buff time. The timer can still be edited afterwards.
 async function pickBoostHotbarItem(dropdown) {
     if (!(await saveSetting(dropdown, "profile"))) return
+    updateBoostHotbarIcons()
     const slot = dropdown.id.match(/\d+/)[0]
     const item = boostHotbarItems.find((x) => x.value === getDropdownValue(dropdown))
+    const nextKey = item ? item.value : ""
+    const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)
+    if (fromInventory && fromInventory.checked && ["", "none", "other", "sprinkler builder"].includes(nextKey)) {
+        fromInventory.checked = false
+        if (!(await saveSetting(fromInventory, "profile"))) return
+    }
     if (!item || !item.every) return
     const valueEle = document.getElementById(`hotbar${slot}_use_every_value`)
     const formatEle = document.getElementById(`hotbar${slot}_use_every_format`)

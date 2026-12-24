@@ -17,6 +17,8 @@ import sys
 import threading
 import time
 
+from modules.screen import capture_timing
+
 _lock = threading.Lock()
 _enabled = False
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
@@ -111,6 +113,9 @@ def grab(x, y, w, h):
     return stream.crop(x, y, w, h) if stream else None
 
 
+grab = capture_timing.timed("screen stream", grab)
+
+
 def grab_without_notifications(x, y, w, h):
     """BGRA array of a global-coordinate region with notification banners left out, or None.
 
@@ -134,7 +139,11 @@ def grab_without_notifications(x, y, w, h):
         return np.frombuffer(pixels, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
     except Exception as error:
         print(f"[screen stream] Could not leave notifications out of a capture: {error}")
+        capture_timing.failed("no-banner", error)
         return None
+
+
+grab_without_notifications = capture_timing.timed("no-banner", grab_without_notifications)
 
 
 def _compositeWindows(ids, x, y, w, h):
