@@ -493,3 +493,58 @@ def test_gather_clears_stale_offset_before_loop():
     assert "gather_end_offset" not in ns_state
     assert "whirligigUsed = self.useItemInInventory(\"whirligig\")" in source
     assert "walkToHive(returnToSprinkler=not whirligigUsed)" in source
+
+
+class _TimedKeyboard:
+    """The real keyboard at 28 studs per second (7 tiles) on a fake clock. Counts the tiles the keys were held for."""
+
+    def __init__(self, monkeypatch, overshoot):
+        import modules.controls.keyboard as controls
+
+        self.now, self.keys, self.tiles, self.stopped = 0.0, set(), 0.0, False
+        monkeypatch.setattr(controls, "time", types.SimpleNamespace(perf_counter=lambda: self.now, sleep=self._sleep))
+        monkeypatch.setattr(controls, "check_run_state", lambda: (self.stopped, False))
+        self.kb = controls.keyboard(28, False, None)
+        self.kb.keyDown = lambda key, *_: self.keys.add(key)
+        self.kb.keyUp = lambda key, *_: self.keys.discard(key)
+        self.overshoot = overshoot
+
+    def _sleep(self, seconds):
+        seconds = max(seconds, 0.0) + self.overshoot
+        self.now += seconds
+        self.tiles += seconds * 7 if self.keys else 0
+
+    def patrol(self, tx, ty, should_stop=None):
+        return agc.interruptible_movement(self.kb, tx, ty, "w", "s", "a", "d", should_stop=should_stop)
+
+
+@pytest.mark.parametrize("overshoot", [0.0005, 0.0015, 0.015])
+@pytest.mark.parametrize("tiles", [1.2, 1.35, 5.0])
+def test_patrol_records_the_distance_it_really_walked(monkeypatch, overshoot, tiles):
+    timed = _TimedKeyboard(monkeypatch, overshoot)
+    x, y, interrupted = timed.patrol(tiles, 0)
+    # The keys are held 1/32 tile less than recorded, the head start tileWait allows for.
+    assert (x, y, interrupted) == pytest.approx((timed.tiles + 1 / 32, 0, False))
+    # At most one late sleep over the distance asked for, not one per chunk.
+    assert tiles <= x + 1e-9 and x < tiles + 0.001 + overshoot * 7
+    assert not timed.keys
+
+
+def test_patrol_cut_short_records_only_what_it_walked(monkeypatch):
+    timed = _TimedKeyboard(monkeypatch, 0.0005)
+    x, y, interrupted = timed.patrol(0, -5, should_stop=lambda: timed.now > 0.3)
+    assert interrupted and x == 0 and y == pytest.approx(-timed.tiles, abs=0.04) and -2.3 < y < -2
+    assert not timed.keys
+
+    timed = _TimedKeyboard(monkeypatch, 0.0005)
+
+    def stop_midway():
+        timed.stopped = timed.now > 0.3
+        return False
+
+    x, _, interrupted = timed.patrol(5, 0, should_stop=stop_midway)
+    assert not interrupted and x == pytest.approx(timed.tiles, abs=0.04) and x < 2.3
+
+    # Already stopped: nothing left over from an earlier, finished walk may be reported.
+    timed.kb.walkLeft = 0
+    assert timed.patrol(5, 0)[0] == pytest.approx(0, abs=0.04)

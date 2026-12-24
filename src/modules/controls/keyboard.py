@@ -94,6 +94,8 @@ class keyboard:
         self._speed = 0
         self._speedWanted = 0
         self._speedThread = None
+        #studs the last distance walk still had to go: above 0 if it ended early, below 0 if it ran over
+        self.walkLeft = 0
 
     def currentSpeed(self):
         """The movespeed from the buff bar. A background thread reads it while walks keep asking,
@@ -122,6 +124,7 @@ class keyboard:
         the rest takes. The walk runs until the distance is covered, however slow.
         until() is checked on every tick and ends the walk early when it returns True.
         Returns False if until() ended it."""
+        self.walkLeft = distance
         last = time.perf_counter()
         speed = self.currentSpeed()
         while distance > 0:
@@ -139,6 +142,7 @@ class keyboard:
             time.sleep(min(WALK_TICK, distance / speed))
             now = time.perf_counter()
             distance -= speed * (now - last)
+            self.walkLeft = distance
             last = now
             speed = self.currentSpeed()
         return True

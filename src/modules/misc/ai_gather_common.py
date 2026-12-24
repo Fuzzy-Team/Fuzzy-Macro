@@ -1345,8 +1345,8 @@ def tile_multi_walk(keyboard, keys, tiles):
     return True
 
 
-def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles=0.1):
-    """Hold movement keys and walk in small chunks so a stop predicate can abort early.
+def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
+    """Hold movement keys and walk until the distance is covered or should_stop() returns True.
 
     Returns (tiles_walked, interrupted).
     """
@@ -1360,23 +1360,15 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles
     if not key_list:
         return 0.0, False
 
-    chunk = max(0.04, float(chunk_tiles))
-    walked = 0.0
-    interrupted = False
+    # One timed walk: a wait per small chunk would add its head start and sleep error every time.
     try:
         for key in key_list:
             keyboard.keyDown(key, False)
-        while walked < tiles - 1e-9:
-            if should_stop is not None and should_stop():
-                interrupted = True
-                break
-            step = min(chunk, tiles - walked)
-            keyboard.tileWait(step)
-            walked += step
+        finished = keyboard.tileWait(tiles, until=should_stop)
     finally:
         for key in reversed(key_list):
             keyboard.keyUp(key, False)
-    return walked, interrupted
+    return tiles - keyboard.walkLeft / 4, not finished
 
 
 def interruptible_movement(
@@ -1388,9 +1380,9 @@ def interruptible_movement(
     tclrkey,
     afclrkey,
     should_stop=None,
-    chunk_tiles=0.1,
+    chunk_tiles=None,  # no longer used; customised copies of the pattern still pass it
 ):
-    """Walk a relative (tx, ty) move in interruptible chunks.
+    """Walk a relative (tx, ty) move that should_stop() can end early.
 
     Returns (moved_x, moved_y, interrupted).
     """
@@ -1422,7 +1414,6 @@ def interruptible_movement(
             keys,
             distance,
             should_stop=should_stop,
-            chunk_tiles=chunk_tiles,
         )
         if distance > 1e-9:
             frac = walked / distance
