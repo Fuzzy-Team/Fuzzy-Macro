@@ -250,6 +250,7 @@ def ensureUserFile(filename):
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
         "hourly_report_main.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)),
         "hourly_report_bg.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_BG)),
+        "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
         "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),
     }
     writer = writers.get(filename)
