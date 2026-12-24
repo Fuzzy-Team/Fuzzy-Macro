@@ -1,7 +1,6 @@
 """Collect hourly and session stats and build the hourly report."""
 import ast
 import copy
-import numpy as np
 import os
 import pickle
 import tempfile
@@ -225,25 +224,6 @@ class HourlyReport():
             for buffName, values in self.sessionUptimeBuffsValues.items():
                 self.sessionUptimeBuffsValues[buffName] = values[::2]
             self.sessionUptimeStride *= 2
-
-    def filterOutliers(self, values, threshold=3):
-        nonZeroValues = [x for x in values if x]
-        
-        if len(nonZeroValues) < 2:
-            return values
-        
-        mean = np.mean(nonZeroValues)
-        std_dev = np.std(nonZeroValues)
-
-        #standard deviation is 0, no outliers, prevent division by zero
-        if std_dev == 0:
-            return values 
-        
-        z_scores = [(x - mean) / std_dev for x in values]
-        
-        filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
-        
-        return filtered_values
 
     def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
         """Build old-style Discord embed text fields for hybrid embed+image output."""

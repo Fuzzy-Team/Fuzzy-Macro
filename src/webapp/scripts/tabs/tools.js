@@ -1,3 +1,17 @@
+async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = []) {
+  if (!window.eel || typeof eel[methodName] !== "function") return;
+  try {
+    const result = await eel[methodName](...args)();
+    const message = document.getElementById(messageId);
+    if (message && result && result.message) {
+      message.textContent = result.message;
+    }
+    await refreshFn();
+  } catch (error) {
+    console.error(errorLabel, error);
+  }
+}
+
 let autoClickerTimer = null;
 let toolSessionSynced = false;
 const TOOL_SESSION_ID = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -660,34 +674,17 @@ async function refreshAutoGiftedBasicBeeStatus() {
 
 async function startAutoGiftedBasicBeeTool() {
   if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function") return;
-  const delay = getAutoGiftedBasicBeeDelay();
-  const pauseSettings = getAutoGiftedBasicBeePauseSettings();
-
-  try {
-    const result = await eel.startAutoGiftedBasicBeeTool(delay, pauseSettings)();
-    const message = document.getElementById("auto-gifted-basic-bee-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshAutoGiftedBasicBeeStatus();
-  } catch (error) {
-    console.error("Failed to start Auto Gifted Basic Bee tool:", error);
-  }
+  await runToolCall(
+    "startAutoGiftedBasicBeeTool",
+    "auto-gifted-basic-bee-message",
+    refreshAutoGiftedBasicBeeStatus,
+    "Failed to start Auto Gifted Basic Bee tool:",
+    [getAutoGiftedBasicBeeDelay(), getAutoGiftedBasicBeePauseSettings()],
+  );
 }
 
 async function stopAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.stopAutoGiftedBasicBeeTool !== "function") return;
-
-  try {
-    const result = await eel.stopAutoGiftedBasicBeeTool()();
-    const message = document.getElementById("auto-gifted-basic-bee-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshAutoGiftedBasicBeeStatus();
-  } catch (error) {
-    console.error("Failed to stop Auto Gifted Basic Bee tool:", error);
-  }
+  await runToolCall("stopAutoGiftedBasicBeeTool", "auto-gifted-basic-bee-message", refreshAutoGiftedBasicBeeStatus, "Failed to stop Auto Gifted Basic Bee tool:");
 }
 
 function initializeAutoGiftedBasicBeeTool() {
@@ -1095,33 +1092,11 @@ async function refreshHotbarBuffStatus() {
 }
 
 async function startHotbarBuffTool() {
-  if (!window.eel || typeof eel.startHotbarBuffTool !== "function") return;
-
-  try {
-    const result = await eel.startHotbarBuffTool()();
-    const message = document.getElementById("hotbar-buff-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshHotbarBuffStatus();
-  } catch (error) {
-    console.error("Failed to start hotbar buff tool:", error);
-  }
+  await runToolCall("startHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to start hotbar buff tool:");
 }
 
 async function stopHotbarBuffTool() {
-  if (!window.eel || typeof eel.stopHotbarBuffTool !== "function") return;
-
-  try {
-    const result = await eel.stopHotbarBuffTool()();
-    const message = document.getElementById("hotbar-buff-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshHotbarBuffStatus();
-  } catch (error) {
-    console.error("Failed to stop hotbar buff tool:", error);
-  }
+  await runToolCall("stopHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to stop hotbar buff tool:");
 }
 
 async function toggleHotbarBuffPause() {

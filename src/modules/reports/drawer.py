@@ -44,17 +44,13 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.cardLayout = cardLayout
         t = THEMES.get(theme, THEMES[DEFAULT_THEME])
         self.backgroundColor = t["bg"]
-        self.sideBarBackground = t["sidebar_bg"]
-        self.cardBackground = t["card_bg"]
         self.bodyColor = t["text_primary"]
         self.subtleColor = t["text_secondary"]
-        self.gridColor = t["grid"]
         self.gatherColor = t["gather"]
         self.convertColor = t["convert"]
         self.otherColor = t["other"]
         self.honeyColor = t["honey"]
         self.accentColor = t["accent"]
-        self.accentColorDim = tuple(max(0, int(c * 0.35)) for c in self.accentColor)
         self.baseBackgroundColor = t["canvas"]
         self.panelColor     = t["panel"]
         self.panelOutline   = t["panel_outline"]
@@ -69,7 +65,6 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.sidebarWidth = 1650
         self.leftPadding = 150
         self.sidebarPadding = 110
-        self.availableSpace = self.canvasW - self.sidebarWidth - self.leftPadding*2
         self.time_format = time_format
         self.hour = datetime.now().hour
         if self.hour == 0:

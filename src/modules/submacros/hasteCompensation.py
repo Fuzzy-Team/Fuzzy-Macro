@@ -53,7 +53,6 @@ class HasteCompensationRevamped():
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
 
-        self.prevHaste = 0
         self.endTime = 0
 
     def _loadWindowsDigitTemplates(self):

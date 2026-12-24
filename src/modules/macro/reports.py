@@ -32,8 +32,8 @@ class ReportMixin:
             and not self.setdat.get("only_send_hourly_report", False)
         )
 
-    def createLiveGatherReport(self, route_category="gathering"):
-        return LiveGatherReport(
+    def _live_report_args(self, route_category):
+        return (
             logModule.get_default_delivery_route(self.setdat),
             self.robloxWindow,
             self.setdat.get("live_gather_report_interval", 10),
@@ -45,31 +45,18 @@ class ReportMixin:
             route_category,
         )
 
+    def createLiveGatherReport(self, route_category="gathering"):
+        return LiveGatherReport(*self._live_report_args(route_category))
+
     def createLiveQuestProgressReport(self):
         return LiveQuestProgressReport(
-            logModule.get_default_delivery_route(self.setdat),
-            self.robloxWindow,
-            self.setdat.get("live_gather_report_interval", 10),
-            self.setdat.get("webhook_time_format", 24),
-            logModule.build_route_settings(self.setdat),
-            self.setdat.get("discord_bot_token", ""),
-            None,
-            logModule.get_delivery_mode(self.setdat),
-            "quests",
+            *self._live_report_args("quests"),
             capture_quest_screen=self.captureQuestWatchScreen,
         )
 
     def createLiveBadgeProgressReport(self):
         return LiveBadgeProgressReport(
-            logModule.get_default_delivery_route(self.setdat),
-            self.robloxWindow,
-            self.setdat.get("live_gather_report_interval", 10),
-            self.setdat.get("webhook_time_format", 24),
-            logModule.build_route_settings(self.setdat),
-            self.setdat.get("discord_bot_token", ""),
-            None,
-            logModule.get_delivery_mode(self.setdat),
-            "badges",
+            *self._live_report_args("badges"),
             capture_badge_screen=self.captureBadgeWatchScreen,
         )
 

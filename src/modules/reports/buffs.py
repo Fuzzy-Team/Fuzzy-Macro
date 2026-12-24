@@ -324,7 +324,6 @@ class BuffDetector():
             "refreshing": [[np.array([50, 144, 70]), np.array([70, 151, 75])], (-2,2)],
             "satisfying": [[np.array([130, 163, 36]), np.array([140, 168, 40])], (-2,0)]
         }
-        self.nectarKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
         self._preprocessedTileCache = OrderedDict()
         self._preprocessedTileCacheMax = 128
         self._tileCacheLock = Lock()

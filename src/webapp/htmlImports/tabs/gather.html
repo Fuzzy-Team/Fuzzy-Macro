@@ -14,244 +14,48 @@
       patternMetadata.className = "poppins-regular gather-pattern-notice";
       parentElement.appendChild(patternMetadata);
       buildStandardContainer(parentElement, "Gather Field", "", [
-        {
-          id: "field_enable",
-          title: "Enable Task",
-          desc: "Enable gathering in this field",
-          type: {
-            name: "checkbox",
-            triggerFunction: "updateFieldEnable(this)",
-          },
-        },
-        {
-          id: "field",
-          title: "Field",
-          desc: "Which field to gather in",
-          type: {
-            name: "dropdown",
-            data: fieldData,
-            length: 13,
-            triggerFunction: "loadAndSaveField(this)",
-          },
-        },
-        {
-          id: "shift_lock",
-          title: "Use Shift Lock",
-          desc: "Enable shift lock switch when gathering",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "field_drift_compensation",
-          title: "Field Drift Compensation",
-          desc: "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
+        settingCheckbox("field_enable", "Enable Task", "Enable gathering in this field", "updateFieldEnable(this)"),
+        settingDropdown("field", "Field", "Which field to gather in", fieldData, "loadAndSaveField(this)", 13),
+        settingCheckbox("shift_lock", "Use Shift Lock", "Enable shift lock switch when gathering", triggerFunction),
+        settingCheckbox("field_drift_compensation", "Field Drift Compensation", "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns", triggerFunction),
       ]);
       buildStandardContainer(parentElement, "Pattern", "", [
-        {
-          id: "shape",
-          title: "Shape",
-          desc: "The movement pattern",
-          type: {
-            name: "dropdown",
-            data: [],
-            triggerFunction: patternTriggerFunction,
-          },
-        },
-        {
-          id: "size",
-          title: "Size",
-          desc: "Affects each pattern differently. Generally affects the overall area covered by the pattern",
-          type: {
-            name: "dropdown",
-            data: ["XS", "S", "M", "L", "XL"],
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "width",
-          title: "Width",
-          desc: "Affects each pattern differently. Generally affects the number of repetitions of each loop. For cornerx patterns, also affects the distance the macro travels to the corner",
-          type: {
-            name: "dropdown",
-            data: [1, 2, 3, 4, 5, 6, 7, 8],
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "alignment",
-          title: "Alignment",
-          desc: "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "repetitions",
-          title: "Repetitions",
-          desc: "Times the pattern repeats before it aligns. Only for patterns that align",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "invert_lr",
-          title: "Invert Left/Right",
-          desc: "Invert left and right of the pattern. Instead of going left, it will go right and vice versa",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "invert_fb",
-          title: "Invert Forward/Back",
-          desc: "Invert forwards and backwards of the pattern. Instead of going forwards, it will go backwards and vice versa",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
+        settingDropdown("shape", "Shape", "The movement pattern", [], patternTriggerFunction),
+        settingDropdown("size", "Size", "Affects each pattern differently. Generally affects the overall area covered by the pattern", ["XS", "S", "M", "L", "XL"], triggerFunction),
+        settingDropdown("width", "Width", "Affects each pattern differently. Generally affects the number of repetitions of each loop. For cornerx patterns, also affects the distance the macro travels to the corner", [1, 2, 3, 4, 5, 6, 7, 8], triggerFunction),
+        settingTextbox("alignment", "Alignment", "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align", "int", 3, triggerFunction),
+        settingTextbox("repetitions", "Repetitions", "Times the pattern repeats before it aligns. Only for patterns that align", "int", 2, triggerFunction),
+        settingCheckbox("invert_lr", "Invert Left/Right", "Invert left and right of the pattern. Instead of going left, it will go right and vice versa", triggerFunction),
+        settingCheckbox("invert_fb", "Invert Forward/Back", "Invert forwards and backwards of the pattern. Instead of going forwards, it will go backwards and vice versa", triggerFunction),
       ]);
       buildStandardContainer(
         parentElement,
         "Camera",
         "How to set the camera before gathering. Tilt and zoom are undone when the gather ends",
         [
-          {
-            id: "turn",
-            title: "Direction",
-            desc: "Direction to turn the camera in. The starting direction varies from field to field",
-            type: {
-              name: "dropdown",
-              data: ["None", "Left", "Right"],
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "turn_times",
-            title: "Turn X times",
-            desc: "Number of times to turn in a direction. Does nothing if direction is set to 'none'",
-            type: {
-              name: "dropdown",
-              data: [1, 2, 3, 4],
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "camera_tilt",
-            title: "Tilt",
-            desc: "Steps to tilt the camera up or down from where it is",
-            type: {
-              name: "dropdown",
-              data: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
-                value: step,
-                label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
-              })),
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "camera_zoom",
-            title: "Zoom In",
-            desc: "Steps to zoom the camera in from where it is",
-            type: {
-              name: "dropdown",
-              data: [0, 1, 2, 3, 4, 5].map((step) => ({ value: step, label: step === 0 ? "None" : String(step) })),
-              triggerFunction: triggerFunction,
-            },
-          },
+          settingDropdown("turn", "Direction", "Direction to turn the camera in. The starting direction varies from field to field", ["None", "Left", "Right"], triggerFunction),
+          settingDropdown("turn_times", "Turn X times", "Number of times to turn in a direction. Does nothing if direction is set to 'none'", [1, 2, 3, 4], triggerFunction),
+          settingDropdown("camera_tilt", "Tilt", "Steps to tilt the camera up or down from where it is", [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
+            value: step,
+            label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
+          })), triggerFunction),
+          settingDropdown("camera_zoom", "Zoom In", "Steps to zoom the camera in from where it is", [0, 1, 2, 3, 4, 5].map((step) => ({ value: step, label: step === 0 ? "None" : String(step) })), triggerFunction),
         ]
       );
       buildStandardContainer(parentElement, "Gather Until", "", [
-        {
-          id: "infinite_gather",
-          title: "Infinite Gathering",
-          desc: "Ignore the time and backpack limits and keep gathering until interrupted",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "mins",
-          title: "Mins",
-          desc: "Maximum number of minutes to gather for",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "backpack",
-          title: "Backpack%",
-          desc: "Maximum backpack capacity to gather until. It is recommended not to set it to 100, use 95 instead",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "return",
-          title: "Return To Hive",
-          desc: "The method used to return to hive",
-          type: {
-            name: "dropdown",
-            data: ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"],
-            triggerFunction: triggerFunction,
-          },
-        },
-        {
-          id: "use_whirlwig_fallback",
-          title: "Use Whirlwig Fallback",
-          desc: "If walking fails to find the hive, attempt a whirligig before resetting",
-          type: {
-            name: "checkbox",
-            triggerFunction: triggerFunction,
-          },
-        },
+        settingCheckbox("infinite_gather", "Infinite Gathering", "Ignore the time and backpack limits and keep gathering until interrupted", triggerFunction),
+        settingTextbox("mins", "Mins", "Maximum number of minutes to gather for", "float", 4, triggerFunction),
+        settingTextbox("backpack", "Backpack%", "Maximum backpack capacity to gather until. It is recommended not to set it to 100, use 95 instead", "int", 3, triggerFunction),
+        settingDropdown("return", "Return To Hive", "The method used to return to hive", ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"], triggerFunction),
+        settingCheckbox("use_whirlwig_fallback", "Use Whirlwig Fallback", "If walking fails to find the hive, attempt a whirligig before resetting", triggerFunction),
       ]);
       buildStandardContainer(
         parentElement,
         "Goo Settings",
         "Use goo when gathering in this field",
         [
-          {
-            id: "goo",
-            title: "Use Goo",
-            desc: "Use goo to increase pollen collection rate when gathering in this field",
-            type: {
-              name: "checkbox",
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "goo_interval",
-            title: "Goo Interval (seconds)",
-            desc: "How often to use goo while gathering (minimum: 3 seconds, default: 3 seconds)",
-            type: {
-              name: "textbox",
-              inputType: "int",
-              inputLimit: 3,
-              triggerFunction: triggerFunction,
-            },
-          },
+          settingCheckbox("goo", "Use Goo", "Use goo to increase pollen collection rate when gathering in this field", triggerFunction),
+          settingTextbox("goo_interval", "Goo Interval (seconds)", "How often to use goo while gathering (minimum: 3 seconds, default: 3 seconds)", "int", 3, triggerFunction),
         ]
       );
       buildStandardContainer(
@@ -259,60 +63,20 @@
         "Start location",
         "Which part of the field the macro should start gathering in",
         [
-          {
-            id: "start_location",
-            title: "Start Location",
-            desc: "Area of the field to farm in",
-            type: {
-              name: "dropdown",
-              data: [
-                "Center",
-                "Upper Right",
-                "Right",
-                "Lower Right",
-                "Bottom",
-                "Lower Left",
-                "Left",
-                "Upper Left",
-                "Top",
-              ],
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "distance",
-            title: "Distance",
-            desc: "Distance to travel in the direction of the start location. Does nothing if start location is set to center",
-            type: {
-              name: "dropdown",
-              data: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "sprinkler_offset_x",
-            title: "Sprinkler Offset X",
-            desc: "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center",
-            type: {
-              name: "textbox",
-              inputType: "float",
-              inputLimit: 6,
-              allowNegative: true,
-              triggerFunction: triggerFunction,
-            },
-          },
-          {
-            id: "sprinkler_offset_y",
-            title: "Sprinkler Offset Y",
-            desc: "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)",
-            type: {
-              name: "textbox",
-              inputType: "float",
-              inputLimit: 6,
-              allowNegative: true,
-              triggerFunction: triggerFunction,
-            },
-          },
+          settingDropdown("start_location", "Start Location", "Area of the field to farm in", [
+            "Center",
+            "Upper Right",
+            "Right",
+            "Lower Right",
+            "Bottom",
+            "Lower Left",
+            "Left",
+            "Upper Left",
+            "Top",
+          ], triggerFunction),
+          settingDropdown("distance", "Distance", "Distance to travel in the direction of the start location. Does nothing if start location is set to center", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
+          settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
+          settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
         ]
       );
 
@@ -380,16 +144,7 @@
         "PineDupe",
         "",
         [
-          {
-            id: "pine_dupe_detection",
-            title: "Dupe Detection",
-            desc: "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead.",
-            type: {
-              name: "dropdown",
-              data: ["Pixel", "AI"],
-              triggerFunction: triggerFunction,
-            },
-          },
+          settingDropdown("pine_dupe_detection", "Dupe Detection", "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead.", ["Pixel", "AI"], triggerFunction),
         ]
       );
 

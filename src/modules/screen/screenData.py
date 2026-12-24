@@ -28,16 +28,6 @@ def _get_reference_scale(screen_data=None):
     )
 
 
-def scaleX(value, screen_data=None):
-    scale_x, _ = _get_reference_scale(screen_data)
-    return int(round(value * scale_x))
-
-
-def scaleY(value, screen_data=None):
-    _, scale_y = _get_reference_scale(screen_data)
-    return int(round(value * scale_y))
-
-
 def setScreenData():
     if virtual_display.active():
         return
