@@ -291,13 +291,7 @@ class HasteCompensationRevamped():
     def getHaste(self):
         screen = self.screenshotBuff()
         haste = 0
-        hasteX = None
-        hasteIcons = 0
-
-        if self.hasteFigure is not None:
-            icons = self.findHasteIcons(screen)
-            hasteIcons = len(icons)
-            hasteX = icons[0] if icons else None
+        icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
         x = 0
         #locate haste. It shares the same color as melody
@@ -308,20 +302,20 @@ class HasteCompensationRevamped():
             x = res[0]
             #can't find melody, so its haste
             if not bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2):
-                if hasteX is None:
-                    hasteX = res[0]
-                hasteIcons += 1
+                icons.append(res[0])
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
 
-        #haste found, get count
-        if hasteIcons:
+        #haste found, get count. Coconut Haste looks the same without a number and can come first
+        for hasteX in icons:
             if self.hasteFigure is not None:
-                haste = self.readStandardCount(screen, hasteX)
-                if haste == 1:
-                    haste = self.readWindowsStackCount(screen, hasteX)
+                count = self.readStandardCount(screen, hasteX)
+                if count == 1:
+                    count = self.readWindowsStackCount(screen, hasteX)
             else:
-                haste = self.readHasteCount(screen, hasteX)
+                count = self.readHasteCount(screen, hasteX)
+            haste = max(haste, count)
+        hasteIcons = len(icons)
 
         if self.hasteFigure is not None:
             now = time.monotonic()

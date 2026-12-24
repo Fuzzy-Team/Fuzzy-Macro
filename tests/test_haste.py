@@ -188,6 +188,27 @@ def test_an_eight_is_not_read_as_another_digit(monkeypatch, standard_haste, eigh
     assert haste.readHasteCount(haste.screenshotBuff(), 152) == 8
 
 
+@pytest.mark.parametrize("coconutFirst", [True, False])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "retina"])
+def test_coconut_haste_does_not_hide_the_haste_stacks(monkeypatch, haste, platform, coconutFirst):
+    if platform == "retina":
+        size, tiles = 76, [tile_with(), np.asarray(Image.open(TILE).convert("RGB"))]
+    else:
+        monkeypatch.setattr("sys.platform", platform)
+        window = types.SimpleNamespace(isRetina=False, multi=1, mx=0, my=0, mw=400, yOffset=0)
+        haste = HasteCompensationRevamped(window, 29)
+        haste.findHasteIcons = lambda screen: [76, 114]
+        size, tiles = 38, [standard_tile(2), standard_tile(2)]
+        tiles[0][18:] = 240
+        tiles[1][18:38, 14:] = 30
+        tiles[1][18:38, 14:38] = standard_tile(10)[18:38, 14:38]
+    bar = np.full((48 * size // 38, 400 * size // 38, 3), (60, 90, 120), np.uint8)
+    top = 4 * size // 38
+    bar[top:top + size, 2 * size:4 * size] = np.hstack(tiles if coconutFirst else tiles[::-1])
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx((29 + 10) * 2)
+
+
 def report_haste(bar, multi):
     """Where the report's sampler finds the first haste icon."""
     color, size = UPTIME_BUFF_COLORS["haste"]

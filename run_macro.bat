@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 set "PYTHONUTF8=1"
+set "FUZZY_LAUNCHER_STARTED=1"
 
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
@@ -35,6 +36,10 @@ powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process; $waited 
 :: Force Python to use certifi for SSL (fixes Discord/aiohttp)
 if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%VENV_PATH%\Lib\site-packages\certifi\cacert.pem"
 
+:: An update can replace this file while the older copy is waiting on main.py. cmd then carries on from the same
+:: position in the new file, so stop here unless this copy ran from the top.
+if not defined FUZZY_LAUNCHER_STARTED exit /b 0
+
 cd /d "%PROJECT_ROOT%src"
-"%PYTHON_EXE%" main.py
-if errorlevel 1 pause
+:: One line, so cmd has nothing left to read from this file once the macro closes.
+"%PYTHON_EXE%" main.py & (if errorlevel 1 pause) & exit /b
