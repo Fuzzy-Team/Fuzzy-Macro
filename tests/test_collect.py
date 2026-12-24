@@ -45,4 +45,7 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     assert macro.runPath.call_count == 3
     macro.saveTiming.assert_called_once_with("coconut_dispenser", remaining=60 * 60)
     assert macro.collectBackedOff == "coconut_dispenser"  # the retry rules count it as a failure
+    macro.travelToField.return_value = False  # a Reset runs collect again, and the cannon can't be reached
+    collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
+    assert macro.collectBackedOff == "coconut_dispenser"
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time

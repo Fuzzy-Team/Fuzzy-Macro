@@ -511,7 +511,6 @@ class CollectiblesMixin:
         self.toggleInventory("close")
 
     def collect(self, objective):
-        self.collectBackedOff = None  # cleared here because a Reset runs collect again within the same task
         self.set_task_status(objective, activity=objective)
         reached = None
         objectiveData = mergedCollectData[objective]
@@ -635,11 +634,13 @@ class CollectiblesMixin:
         if not reached:
             # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
             if objective == "coconut_dispenser" and not is_stopped():
-                self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
+                self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
                 self.collectBackedOff = objective
             updateHourlyTime()
             return
+        # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
+        self.collectBackedOff = None
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
             kind = objective.split("_")[0]
