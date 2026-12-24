@@ -380,18 +380,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         return [giver for giver in quest_giver_order(macro.setdat)
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
-    def emptyAutoPlanterSlot():
-        return {
-            "planter": "",
-            "nectar": "",
-            "field": "",
-            "harvest_time": 0,
-            "nectar_est_percent": 0,
-            "placed_time": 0,
-            "grow_duration": 0,
-            "natural_grow_duration": 0,
-            "bonus": False,
-        }
+    emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
     def clearCollectedPlanterState(command):
         nonlocal planterDataRaw

@@ -1027,28 +1027,41 @@ class MobMixin:
         self.saveTiming("coconut_crab")
         self.reset()
 
-    def kingBeetle(self):
+    def _collectKingBeetleLoot(self):
+        self.keyboard.walk("a", 1)
+        self.keyboard.walk("w", 3)
+        for i in range(3):
+            self.keyboard.walk("a", 0.25)
+            self.keyboard.walk("s", 2)
+            self.keyboard.walk("a", 0.25)
+            self.keyboard.walk("w", 2)
+        sleep(1)
+
+    def _collectTunnelBearLoot(self):
+        self.keyboard.walk("d", 2.5)
+        self.keyboard.walk("a", 5)
+        sleep(1)
+
+    def _runSimpleBoss(self, field, field_key, label, path, timeout, timing_key, collect_loot):
         st = time.time()
         for attempt in range(2):
-            if not self.travelToField("blue flower", "King Beetle"):
+            if not self.travelToField(field, label):
                 return
-            self.logger.webhook("","Travelling: King Beetle","light blue")
-            self.goToField("blue_flower")
+            self.logger.webhook("", f"Travelling: {label}", "light blue")
+            self.goToField(field_key)
             if is_stopped():
                 self.clear_task_status()
                 return
             self.died = False
             self.bossStatus = None
-            self.runPath("boss/king_beetle")
+            self.runPath(path)
             if is_stopped():
                 self.clear_task_status()
                 return
+            deadline = time.time() + timeout
 
-            kingBeetleDeadline = time.time() + 15*60
-
-            # Continue the movement pattern and check for defeat
             while self.bossStatus is None and not self.died and not is_stopped():
-                if time.time() >= kingBeetleDeadline:
+                if time.time() >= deadline:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
@@ -1067,19 +1080,11 @@ class MobMixin:
                 self.clear_task_status()
                 return
 
-            # Collect rewards if defeated
             if self.bossStatus == "defeated":
-                self.keyboard.walk("a", 1)
-                self.keyboard.walk("w", 3)
-                for i in range(3):
-                    self.keyboard.walk("a", 0.25)
-                    self.keyboard.walk("s", 2)
-                    self.keyboard.walk("a", 0.25)
-                    self.keyboard.walk("w", 2)
-                sleep(1)
+                collect_loot()
 
             if self.died:
-                self.logger.webhook("", "Died to King Beetle", "red", ping_category="ping_character_deaths")
+                self.logger.webhook("", f"Died to {label}", "red", ping_category="ping_character_deaths")
                 if attempt == 0:
                     self.reset(convert=False)
                     if is_stopped():
@@ -1093,76 +1098,15 @@ class MobMixin:
             self.clear_task_status()
             return
         if self.bossStatus == "timelimit":
-            self.logger.webhook("", "Time Limit: King Beetle", "red", "screen", ping_category="ping_critical_errors")
+            self.logger.webhook("", f"Time Limit: {label}", "red", "screen", ping_category="ping_critical_errors")
         elif self.bossStatus == "defeated":
-            self.logger.webhook("", "Defeated: King Beetle", "bright green", "screen", ping_category="ping_mob_events")
+            self.logger.webhook("", f"Defeated: {label}", "bright green", "screen", ping_category="ping_mob_events")
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
-        self.saveTiming("king_beetle")
+        self.saveTiming(timing_key)
         self.reset()
+
+    def kingBeetle(self):
+        self._runSimpleBoss("blue flower", "blue_flower", "King Beetle", "boss/king_beetle", 15*60, "king_beetle", self._collectKingBeetleLoot)
 
     def tunnelBear(self):
-        st = time.time()
-        for attempt in range(2):
-            if not self.travelToField("pineapple", "Tunnel Bear"):
-                return
-            self.logger.webhook("","Travelling: Tunnel Bear","light blue")
-            self.goToField("pineapple")
-            if is_stopped():
-                self.clear_task_status()
-                return
-            self.died = False
-            self.bossStatus = None
-            self.runPath("boss/tunnel_bear")
-            if is_stopped():
-                self.clear_task_status()
-                return
-            tunnelBearDeadline = time.time() + 150
-
-            # Continue the movement pattern and check for defeat
-            while self.bossStatus is None and not self.died and not is_stopped():
-                if time.time() >= tunnelBearDeadline:
-                    self.bossStatus = "timelimit"
-                    break
-                screen = self.blueTextScreen()
-                if self.blueTextImageSearch("defeated", screen=screen):
-                    self.bossStatus = "defeated"
-                    # Record the confirmed kill before reward collection can be interrupted.
-                    self.hourlyReport.addHourlyStat("bosses", 1)
-                    break
-                if self.blueTextImageSearch("died", screen=screen):
-                    self.died = True
-                    break
-                self.keyboard.walk("d", 0.25)
-                sleep(0.75)
-
-            if is_stopped():
-                self.clear_task_status()
-                return
-
-            # Collect rewards if defeated
-            if self.bossStatus == "defeated":
-                self.keyboard.walk("d", 2.5)
-                self.keyboard.walk("a", 5)
-                sleep(1)
-
-            if self.died:
-                self.logger.webhook("", "Died to Tunnel Bear", "red", ping_category="ping_character_deaths")
-                if attempt == 0:
-                    self.reset(convert=False)
-                    if is_stopped():
-                        self.clear_task_status()
-                        return
-                self.died = False
-            elif self.bossStatus is not None:
-                break
-
-        if is_stopped():
-            self.clear_task_status()
-            return
-        if self.bossStatus == "timelimit":
-            self.logger.webhook("", "Time Limit: Tunnel Bear", "red", "screen", ping_category="ping_critical_errors")
-        elif self.bossStatus == "defeated":
-            self.logger.webhook("", "Defeated: Tunnel Bear", "bright green", "screen", ping_category="ping_mob_events")
-        self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
-        self.saveTiming("tunnel_bear")
-        self.reset()
+        self._runSimpleBoss("pineapple", "pineapple", "Tunnel Bear", "boss/tunnel_bear", 150, "tunnel_bear", self._collectTunnelBearLoot)

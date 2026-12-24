@@ -9,6 +9,7 @@ import pyautogui as pag
 from modules.screen.robloxWindow import RobloxWindowBounds
 import os
 from modules.misc.modelManager import CoreMLModel, ensure_missing_models, import_coreml
+from modules.misc.ai_gather_common import postprocess
 try:
     from PIL import Image
 except Exception:
@@ -36,7 +37,6 @@ class fieldDriftCompensation():
         self._sprinkler_target_label = None
         self._sprinkler_input_size = 736
         self._sprinkler_confidence_threshold = 0.6
-        self._sprinkler_nms_threshold = 0.5
         self._sprinkler_label_map = {
             0: "Sprinkler",
             1: "Supreme",
@@ -166,43 +166,7 @@ class fieldDriftCompensation():
         return out
 
     def _postprocess_sprinkler_output(self, output):
-        outputs = np.squeeze(output[0])
-        if outputs.ndim != 2 or outputs.shape[0] < 5:
-            return []
-
-        class_probs = outputs[4:, :]
-        confidences = np.max(class_probs, axis=0)
-        mask = confidences > self._sprinkler_confidence_threshold
-        if not np.any(mask):
-            return []
-
-        filtered_confidences = confidences[mask]
-        class_ids = np.argmax(class_probs[:, mask], axis=0)
-        boxes_data = outputs[:4, mask]
-        cx, cy, box_w, box_h = boxes_data
-        x1 = cx - box_w / 2.0
-        y1 = cy - box_h / 2.0
-        boxes = np.stack((x1, y1, box_w, box_h), axis=1)
-
-        indices = cv2.dnn.NMSBoxes(
-            boxes.tolist(),
-            filtered_confidences.tolist(),
-            self._sprinkler_confidence_threshold,
-            self._sprinkler_nms_threshold,
-        )
-
-        detections = []
-        if len(indices) > 0:
-            for index in np.array(indices).flatten():
-                bx, by, bw, bh = boxes[index]
-                detections.append(
-                    (
-                        (bx, by, bx + bw, by + bh),
-                        int(class_ids[index]),
-                        float(filtered_confidences[index]),
-                    )
-                )
-        return detections
+        return postprocess(output, self._sprinkler_confidence_threshold)
 
     def _target_sprinkler_label(self):
         # The correction loop re-detects every 20 ms and loadAllSettings re-reads and re-parses

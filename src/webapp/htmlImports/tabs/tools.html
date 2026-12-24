@@ -15,28 +15,8 @@
     <script>
       const toolsParent = document.getElementById("tools-autoclicker-tab");
       buildStandardContainer(toolsParent, "Auto Clicker", "Repeatedly left-clicks at a configurable interval", [
-        {
-          id: "autoclicker-interval-ms",
-          title: "Click Interval (ms)",
-          desc: "Time between clicks in milliseconds. Lower values click faster.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 4,
-            triggerFunction: "onAutoClickerIntervalChange(this)",
-          },
-        },
-        {
-          id: "autoclicker-start-delay-seconds",
-          title: "Start Delay (seconds)",
-          desc: "Wait time before the auto clicker begins. Default is 3 seconds.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: "onAutoClickerStartDelayChange(this)",
-          },
-        },
+        settingTextbox("autoclicker-interval-ms", "Click Interval (ms)", "Time between clicks in milliseconds. Lower values click faster.", "int", 4, "onAutoClickerIntervalChange(this)"),
+        settingTextbox("autoclicker-start-delay-seconds", "Start Delay (seconds)", "Wait time before the auto clicker begins. Default is 3 seconds.", "int", 2, "onAutoClickerStartDelayChange(this)"),
         {
           id: "autoclicker_start",
           title: "Start Auto Clicker",

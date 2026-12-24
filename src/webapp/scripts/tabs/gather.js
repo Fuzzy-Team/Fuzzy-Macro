@@ -241,10 +241,6 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames.filter((token) =>
-  token.startsWith("Duped ")
-).concat(["Bloom", "Honey Token", "Blueberry"]);
-
 function parseFuzzyAITokenList(value) {
   if (!value) return [];
   return value

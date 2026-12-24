@@ -103,7 +103,6 @@
   --text-dim: #A0A0A0;
   --border: #333333;
   --active-text: #ffffff;
-  --active-img: none;
   --drag-item-bg: #262626;
   --textbox-bg: #2b2b2b;
   /* Config > App Settings > Appearance: the window font, and text size as a multiple (themes.js sets both) */
@@ -2762,23 +2761,6 @@ select:focus {
 
 .profiles-modal-error[hidden] {
   display: none;
-}
-
-/* Kept for shared modals (e.g. update prompt in script.js) */
-.profile-input {
-  background-color: var(--textbox-bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.6rem;
-  color: var(--text-main);
-  font-family: inherit;
-  transition: border-color 0.2s;
-  flex-grow: 1;
-}
-
-.profile-input:focus {
-  outline: none;
-  border-color: var(--primary);
 }
 
 .profile-btn {

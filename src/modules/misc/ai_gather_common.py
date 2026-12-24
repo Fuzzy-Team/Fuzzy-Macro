@@ -618,19 +618,25 @@ def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
         debug_log_fn("continuous capture thread started", min_interval=1.0, key="capture_started")
 
 
-def stop_capture_thread(runtime=None):
+def _stop_runtime_thread(runtime, thread_key, stop_key):
     if not isinstance(runtime, dict):
         return
-    stop_event = runtime.get("capture_stop_event")
+    stop_event = runtime.get(stop_key)
     if stop_event is not None:
         stop_event.set()
-    thread = runtime.get("capture_thread")
+    thread = runtime.get(thread_key)
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
         try:
             thread.join(timeout=1)
         except Exception:
             pass
-    runtime["capture_thread"] = None
+    runtime[thread_key] = None
+
+
+def stop_capture_thread(runtime=None):
+    _stop_runtime_thread(runtime, "capture_thread", "capture_stop_event")
+    if not isinstance(runtime, dict):
+        return
     if runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
         # A new field must wait for its own capture, not the previous field's last frame.
         with runtime["frame_cond"]:
@@ -1729,20 +1735,7 @@ def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_erro
 
 
 def stop_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["scanner_thread"] = None
+    _stop_runtime_thread(runtime, "scanner_thread", "scanner_stop_event")
 
 
 def sprinkler_scanner_loop(
@@ -1835,20 +1828,7 @@ def ensure_sprinkler_scanner_thread(
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("sprinkler_scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("sprinkler_scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["sprinkler_scanner_thread"] = None
+    _stop_runtime_thread(runtime, "sprinkler_scanner_thread", "sprinkler_scanner_stop_event")
 
 
 def stop_all_scanner_threads(runtime=None):

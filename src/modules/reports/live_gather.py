@@ -12,8 +12,6 @@ from modules.logging.log import resolve_bot_route, resolve_route, resolve_webhoo
 
 
 class LiveGatherReport:
-    REFERENCE_WINDOW_WIDTH = 1920
-    REFERENCE_WINDOW_HEIGHT = 1080
     REFERENCE_CAPTURE = (650, 100)
     REFERENCE_CAPTURE_LEFT_OFFSET = -320
     REFERENCE_HUD_CARDS = (
@@ -85,7 +83,7 @@ class LiveGatherReport:
                     return
 
             try:
-                self._send_or_edit(field, gather_time_limit, get_elapsed_seconds(), activity)
+                self._publish_current(field, gather_time_limit, get_elapsed_seconds(), activity)
             except Exception as e:
                 # Connection errors embed the webhook URL (and its token) in their text.
                 print(f"Live Gather Report Error: {e if isinstance(e, requests.HTTPError) or not isinstance(e, requests.RequestException) else type(e).__name__}")
@@ -93,15 +91,21 @@ class LiveGatherReport:
             if self.stop_event.wait(self.interval):
                 break
 
-    def _send_or_edit(self, field, gather_time_limit, elapsed_seconds, activity="Gathering"):
+    def _publish_current(self, field, gather_time_limit, elapsed_seconds, activity="Gathering"):
         embed = self._build_embed(field, gather_time_limit, elapsed_seconds, activity)
         image_bytes = self._capture_honey_pollen()
         if self.route_kind == "bot":
-            self._send_or_edit_bot(embed, image_bytes)
+            create_url = f"https://discord.com/api/channels/{self.channel_id}/messages"
+            edit_url = f"{create_url}/{self.message_id}" if self.message_id else None
+            headers = {"Authorization": f"Bot {self.bot_token}"}
         else:
-            self._send_or_edit_webhook(embed, image_bytes)
+            webhook = f"https://discord.com/api/webhooks/{self.webhook_id}/{self.webhook_token}"
+            create_url = f"{webhook}?wait=true"
+            edit_url = f"{webhook}/messages/{self.message_id}" if self.message_id else None
+            headers = None
+        self._send_or_edit(embed, image_bytes, create_url, edit_url, headers)
 
-    def _send_or_edit_webhook(self, embed, image_bytes):
+    def _send_or_edit(self, embed, image_bytes, create_url, edit_url, headers=None):
         files = {
             "files[0]": (self.image_filename, image_bytes, "image/png"),
         }
@@ -112,66 +116,18 @@ class LiveGatherReport:
         if self.ping_user_id:
             payload["content"] = f"<@{self.ping_user_id}>"
 
-        if self.message_id:
-            url = f"https://discord.com/api/webhooks/{self.webhook_id}/{self.webhook_token}/messages/{self.message_id}"
-            response = requests.patch(
-                url,
-                data={"payload_json": json.dumps(payload)},
-                files=files,
-                timeout=15,
-            )
-        else:
-            url = f"https://discord.com/api/webhooks/{self.webhook_id}/{self.webhook_token}?wait=true"
-            response = requests.post(
-                url,
-                data={"payload_json": json.dumps(payload)},
-                files=files,
-                timeout=15,
-            )
-
-        if response.status_code >= 400:
-            if response.status_code == 404 and self.message_id:
-                self.message_id = None  # the report was deleted; post a new one next time
-            raise requests.HTTPError(
-                f"{response.status_code} Client Error: {response.text}",
-                response=response,
-            )
-        if not self.message_id:
-            try:
-                self.message_id = response.json().get("id")
-            except Exception:
-                self.message_id = None
-
-    def _send_or_edit_bot(self, embed, image_bytes):
-        headers = {"Authorization": f"Bot {self.bot_token}"}
-        files = {
-            "files[0]": (self.image_filename, image_bytes, "image/png"),
+        request_kwargs = {
+            "data": {"payload_json": json.dumps(payload)},
+            "files": files,
+            "timeout": 15,
         }
-        payload = {
-            "embeds": [embed],
-            "attachments": [{"id": 0, "filename": self.image_filename}],
-        }
-        if self.ping_user_id:
-            payload["content"] = f"<@{self.ping_user_id}>"
+        if headers:
+            request_kwargs["headers"] = headers
 
-        if self.message_id:
-            url = f"https://discord.com/api/channels/{self.channel_id}/messages/{self.message_id}"
-            response = requests.patch(
-                url,
-                headers=headers,
-                data={"payload_json": json.dumps(payload)},
-                files=files,
-                timeout=15,
-            )
+        if edit_url:
+            response = requests.patch(edit_url, **request_kwargs)
         else:
-            url = f"https://discord.com/api/channels/{self.channel_id}/messages"
-            response = requests.post(
-                url,
-                headers=headers,
-                data={"payload_json": json.dumps(payload)},
-                files=files,
-                timeout=15,
-            )
+            response = requests.post(create_url, **request_kwargs)
 
         if response.status_code >= 400:
             if response.status_code == 404 and self.message_id:

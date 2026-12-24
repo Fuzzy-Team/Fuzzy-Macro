@@ -26,39 +26,12 @@
     <script>
       const parentBSS = document.getElementById("bss");
       buildStandardContainer(parentBSS, "Hive", "", [
-        {
-          id: "preferred_hive_slot",
-          title: "Preferred Hive Slot",
-          desc: "The preferred hive to claim first. If taken, the macro takes the open slot closest to the red cannon (hive 1). 1 is closest to cannon and 6 is furthest.",
-          type: {
-            name: "dropdown",
-            data: [1, 2, 3, 4, 5, 6],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "hive_number",
-          title: "Hive Slot",
-          desc: "The hive you own. Always Rejoin is off, so the macro won't claim one at startup. Set this to your hive slot. 1 is closest to the red cannon and 6 is furthest.",
-          type: {
-            name: "dropdown",
-            data: [1, 2, 3, 4, 5, 6],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "hive_claim_method",
-          title: "Hive Claim Method",
-          desc: "Detect zooms out and finds open hives from spawn, then checks slots if it can't see any. Check walks from spawn to your preferred hive slot, then scans neighboring pads if it's taken.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Detect", value: "detect" },
-              { label: "Check", value: "check" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingDropdown("preferred_hive_slot", "Preferred Hive Slot", "The preferred hive to claim first. If taken, the macro takes the open slot closest to the red cannon (hive 1). 1 is closest to cannon and 6 is furthest.", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
+        settingDropdown("hive_number", "Hive Slot", "The hive you own. Always Rejoin is off, so the macro won't claim one at startup. Set this to your hive slot. 1 is closest to the red cannon and 6 is furthest.", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
+        settingDropdown("hive_claim_method", "Hive Claim Method", "Detect zooms out and finds open hives from spawn, then checks slots if it can't see any. Check walks from spawn to your preferred hive slot, then scans neighboring pads if it's taken.", [
+          { label: "Detect", value: "detect" },
+          { label: "Check", value: "check" },
+        ], saveGeneralTriggerFunction),
         {
           id: "hive_exclude_slot",
           title: "Exclude Hive Slot On Private-Server Rejoin",
@@ -77,201 +50,39 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        {
-          id: "disable_tool_at_hive",
-          title: "Disable Tool at Hive",
-          desc: "Stops mouse clicking while converting at your hive, so your equipped tool is not used.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "movespeed",
-          title: "Movespeed",
-          desc: "Your movespeed without any haste",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 5,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "bees",
-          title: "Bees",
-          desc: "The number of bees in your hive",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "haste_compensation",
-          title: "Enable Haste Compensation",
-          desc: "Adjust the macro's movements based on the amount of haste the player has. This is done by searching for haste and bear morph buffs on the screen",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "pine_tree_fast_return",
-          title: "Fast Return Path",
-          desc: "Use an alternate glider path when returning from Pine Tree field to the hive. Faster than the default walk path",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "walk_to_fields",
-          title: "Walk to Fields",
-          desc: "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "fast_return_paths",
-          title: "Faster Walk Home",
-          desc: "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "blue_hq_return",
-          title: "Walk Home Through the Blue HQ",
-          desc: "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("disable_tool_at_hive", "Disable Tool at Hive", "Stops mouse clicking while converting at your hive, so your equipped tool is not used.", saveGeneralTriggerFunction),
+        settingTextbox("movespeed", "Movespeed", "Your movespeed without any haste", "float", 5, saveGeneralTriggerFunction),
+        settingTextbox("bees", "Bees", "The number of bees in your hive", "int", 2, saveGeneralTriggerFunction),
+        settingCheckbox("haste_compensation", "Enable Haste Compensation", "Adjust the macro's movements based on the amount of haste the player has. This is done by searching for haste and bear morph buffs on the screen"),
+        settingCheckbox("pine_tree_fast_return", "Fast Return Path", "Use an alternate glider path when returning from Pine Tree field to the hive. Faster than the default walk path"),
+        settingCheckbox("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks."),
+        settingCheckbox("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider."),
+        settingCheckbox("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead."),
       ]);
 
       if (!topNav) buildStandardContainer(parentBSS, "Hotbar Items", "", hotbarItemSettings());
 
       buildStandardContainer(parentBSS, "Converting", "", [
-        {
-          id: "convert_balloon",
-          title: "Convert Balloon",
-          desc: "How often the macro should convert the balloon",
-          type: {
-            name: "dropdown",
-            data: ["Always", "Every", "Every Gather", "Balloon Blessing", "Never"],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "convert_balloon_min_blessing",
-          title: "Min Blessing: x",
-          desc: "Minimum Balloon Blessing stack for Balloon Blessing conversion mode",
-          type: { name: "textbox", inputType: "int", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_balloon_always_after",
-          title: "Always Convert After (m)",
-          desc: "In Balloon Blessing mode, convert at the next hive visit after this many minutes, even below the minimum stack",
-          type: { name: "textbox", inputType: "int", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_balloon_every",
-          title: "Convert Balloon Every X Mins",
-          desc: "Convert the balloon every X mins. Only applies if convert balloon is set to 'every'",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "convert_max_backpack",
-          title: "Always Convert At Backpack %",
-          desc: "After a gather, always go back to convert when the backpack is at least this full. Set to 0 to convert after every gather",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_min_backpack",
-          title: "Min Backpack % To Convert",
-          desc: "Below the always-convert %, the backpack must be at least this full before the macro converts on the timer",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_min_minutes",
-          title: "Min Mins Between Converts",
-          desc: "Below the always-convert %, wait at least this many minutes after the last convert before converting again",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_max_minutes",
-          title: "Max Mins Between Converts",
-          desc: "Below the always-convert %, convert once this many minutes have passed since the last convert and the backpack is at the minimum %. Set to 0 to turn this timer off",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "convert_wait",
-          title: "Wait X secs after converting",
-          desc: "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "max_convert_time",
-          title: "Max Convert Time (Mins)",
-          desc: "If the macro has been converting for over X minutes, it will trigger the timeout behavior.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "convert_timeout_behavior",
-          title: "Timeout Behavior",
-          desc: "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.",
-          type: {
-            name: "dropdown",
-            data: ["Move On", "Rejoin"],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingDropdown("convert_balloon", "Convert Balloon", "How often the macro should convert the balloon", ["Always", "Every", "Every Gather", "Balloon Blessing", "Never"]),
+        settingTextbox("convert_balloon_min_blessing", "Min Blessing: x", "Minimum Balloon Blessing stack for Balloon Blessing conversion mode", "int"),
+        settingTextbox("convert_balloon_always_after", "Always Convert After (m)", "In Balloon Blessing mode, convert at the next hive visit after this many minutes, even below the minimum stack", "int"),
+        settingTextbox("convert_balloon_every", "Convert Balloon Every X Mins", "Convert the balloon every X mins. Only applies if convert balloon is set to 'every'", "int"),
+        settingTextbox("convert_max_backpack", "Always Convert At Backpack %", "After a gather, always go back to convert when the backpack is at least this full. Set to 0 to convert after every gather", "int", 3),
+        settingTextbox("convert_min_backpack", "Min Backpack % To Convert", "Below the always-convert %, the backpack must be at least this full before the macro converts on the timer", "int", 3),
+        settingTextbox("convert_min_minutes", "Min Mins Between Converts", "Below the always-convert %, wait at least this many minutes after the last convert before converting again", "float", 4),
+        settingTextbox("convert_max_minutes", "Max Mins Between Converts", "Below the always-convert %, convert once this many minutes have passed since the last convert and the backpack is at the minimum %. Set to 0 to turn this timer off", "float", 4),
+        settingTextbox("convert_wait", "Wait X secs after converting", "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen", "int", 3, saveGeneralTriggerFunction),
+        settingTextbox("max_convert_time", "Max Convert Time (Mins)", "If the macro has been converting for over X minutes, it will trigger the timeout behavior.", "int", 2, saveGeneralTriggerFunction),
+        settingDropdown("convert_timeout_behavior", "Timeout Behavior", "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentBSS, "AI Models", "", [
-        {
-          id: "use_sprinkler_model_for_drift_compensation",
-          title: "Use Sprinkler Model For Field Drift Compensation",
-          desc: "Use AI to detect your sprinkler for field drift compensation instead of the color-based method. If the model cannot run, the macro falls back automatically.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "blooms_ai_model",
-          title: "BloomsAI Model",
-          desc: "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.",
-          type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Light (Faster)", value: "Light" },
-              { label: "Mini (Fastest)", value: "Mini" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("use_sprinkler_model_for_drift_compensation", "Use Sprinkler Model For Field Drift Compensation", "Use AI to detect your sprinkler for field drift compensation instead of the color-based method. If the model cannot run, the macro falls back automatically.", saveGeneralTriggerFunction),
+        settingDropdown("blooms_ai_model", "BloomsAI Model", "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.", [
+          "Standard",
+          { label: "Light (Faster)", value: "Light" },
+          { label: "Mini (Fastest)", value: "Mini" },
+        ], saveGeneralTriggerFunction),
       ]);
 
       parentBSS.insertAdjacentHTML("beforeend", `
@@ -295,52 +106,6 @@
   <div id="priorities" class="sub-tab-panel" style="display: none">
     <script>
       const parentPriorities = document.getElementById("priorities");
-
-      function getTaskCategory(taskId) {
-        // Keep these in step with getCategory() in script.js.
-        if (taskId === "planters") return "planters";
-        if (taskId === "mondo_buff") return "kill";
-        if (taskId === "ant_challenge") return "collect";
-        if (
-          taskId === "collect_blue_booster" ||
-          taskId === "collect_red_booster" ||
-          taskId === "collect_mountain_booster" ||
-          taskId === "collect_sticker_stack" ||
-          taskId === "auto_field_boost"
-        ) {
-          return "boost";
-        }
-        if (taskId.startsWith("gather_")) return "gather";
-        if (taskId.startsWith("collect_")) return "collect";
-        if (taskId.startsWith("kill_")) return "kill";
-        if (taskId.startsWith("quest_")) return "quest";
-        if (taskId.startsWith("badge_")) return "badge";
-        return "special";
-      }
-
-      function getCategoryBadge(category, taskId) {
-        const badges = {
-          gather: "GATHER",
-          collect: "COLLECT",
-          kill: "KILL",
-          quest: "QUEST",
-          badge: "BADGE",
-          special: "SPECIAL",
-          planters: "PLANTERS",
-        };
-        // Same tab-word chips as the script.js copy; getTaskCategory() matches.
-        const tabBadges = {
-          collect_blue_booster: "BOOST",
-          collect_red_booster: "BOOST",
-          collect_mountain_booster: "BOOST",
-          collect_sticker_stack: "BOOST",
-          auto_field_boost: "BOOST",
-          mondo_buff: "KILL",
-          ant_challenge: "COLLECT",
-        };
-        if (tabBadges[taskId]) return tabBadges[taskId];
-        return badges[category] || "";
-      }
 
       // Laid out like the Profiles tab: header, filter and count, then the rows
       parentPriorities.innerHTML += `
@@ -449,7 +214,7 @@
             const taskId = item.getAttribute("data-id");
             if (!taskId || item.getAttribute("data-category")) return;
 
-            const category = getTaskCategory(taskId);
+            const category = getCategory(taskId);
             const badge = getCategoryBadge(category, taskId);
             item.setAttribute("data-category", category);
 
@@ -491,25 +256,8 @@
             triggerFunction: `${saveGeneralTriggerFunction}; updateDependentFields()`,
           },
         },
-        {
-          id: "private_server_link",
-          title: "Private Server Link (Optional)",
-          desc: "The link of a private server for the macro to join.<br>If left blank, the macro will join a public server instead",
-          type: {
-            name: "textbox",
-            inputType: "string",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "hive_hub_private_server",
-          title: "Use Private Server for Hive Hub",
-          desc: "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingTextbox("private_server_link", "Private Server Link (Optional)", "The link of a private server for the macro to join.<br>If left blank, the macro will join a public server instead", "string", undefined, saveGeneralTriggerFunction),
+        settingCheckbox("hive_hub_private_server", "Use Private Server for Hive Hub", "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.", saveGeneralTriggerFunction),
         {
           id: "manage-fallback-private-servers-button",
           title: "Fallback Private Servers",
@@ -521,140 +269,35 @@
             triggerFunction: "openFallbackPrivateServersPopup()",
           },
         },
-        {
-          id: "rejoin_attempts",
-          title: "Rejoin Attempts Per Private Server",
-          desc: "Number of attempts the macro makes on each private server link before moving on to the next one, then to a public server. Raise it if your connection can stay down for a while.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        ...(isMac ? [] : [{
-          id: "roblox_version",
-          title: "Roblox Version",
-          desc: "Which installed Roblox opens join links. Last Used is the version that was open last. Windows Default is the one Windows uses for roblox links.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Last Used", value: "auto" },
-              { label: "Website", value: "website" },
-              { label: "Microsoft Store", value: "store" },
-              { label: "Windows Default", value: "windows" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        }]),
+        settingTextbox("rejoin_attempts", "Rejoin Attempts Per Private Server", "Number of attempts the macro makes on each private server link before moving on to the next one, then to a public server. Raise it if your connection can stay down for a while.", "int", 2, saveGeneralTriggerFunction),
+        ...(isMac ? [] : [settingDropdown("roblox_version", "Roblox Version", "Which installed Roblox opens join links. Last Used is the version that was open last. Windows Default is the one Windows uses for roblox links.", [
+          { label: "Last Used", value: "auto" },
+          { label: "Website", value: "website" },
+          { label: "Microsoft Store", value: "store" },
+          { label: "Windows Default", value: "windows" },
+        ], saveGeneralTriggerFunction)]),
       ]);
 
       buildStandardContainer(parentRejoin, "Scheduled Rejoin", "", [
-        {
-          id: "rejoin_schedule_type",
-          title: "Scheduled Rejoin Mode",
-          desc: "Choose whether the macro rejoins after a set number of hours or once per day at a specific time.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Every X Hours", value: "hours" },
-              { label: "Daily Time", value: "daily" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "rejoin_every",
-          title: "Rejoin Every X hours",
-          desc: "How often the macro should rejoin when Scheduled Rejoin Mode is Every X Hours. Set it as 0 to disable interval rejoining.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "rejoin_at_time",
-          title: "Rejoin At Time",
-          desc: "Daily time for scheduled rejoin when Scheduled Rejoin Mode is Daily Time. Use 24-hour HH:MM format, for example 00:00.",
-          type: {
-            name: "textbox",
-            inputType: "string",
-            inputLimit: 5,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "rejoin_timezone",
-          title: "Rejoin Time Zone",
-          desc: "Choose whether Rejoin At Time is interpreted as your local time or UTC.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Local", value: "local" },
-              { label: "UTC", value: "utc" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingDropdown("rejoin_schedule_type", "Scheduled Rejoin Mode", "Choose whether the macro rejoins after a set number of hours or once per day at a specific time.", [
+          { label: "Every X Hours", value: "hours" },
+          { label: "Daily Time", value: "daily" },
+        ], saveGeneralTriggerFunction),
+        settingTextbox("rejoin_every", "Rejoin Every X hours", "How often the macro should rejoin when Scheduled Rejoin Mode is Every X Hours. Set it as 0 to disable interval rejoining.", "float", 4, saveGeneralTriggerFunction),
+        settingTextbox("rejoin_at_time", "Rejoin At Time", "Daily time for scheduled rejoin when Scheduled Rejoin Mode is Daily Time. Use 24-hour HH:MM format, for example 00:00.", "string", 5, saveGeneralTriggerFunction),
+        settingDropdown("rejoin_timezone", "Rejoin Time Zone", "Choose whether Rejoin At Time is interpreted as your local time or UTC.", [
+          { label: "Local", value: "local" },
+          { label: "UTC", value: "utc" },
+        ], saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentRejoin, "Failsafes", "", [
-        {
-          id: "max_cannon_attempts",
-          title: "Max Cannon Attempts Before Rejoin",
-          desc: "Number of attempts the macro will try to reach the cannon before rejoining.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "cannon_hive_resync_attempts",
-          title: "Cannon Misses Before Hive Slot Recheck",
-          desc: "After this many missed cannon attempts, reset to the hive, recheck the hive slot number, and try the cannon again before rejoining. Set to 0 to disable.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "inactive_honey_reset",
-          title: "Inactive Honey Reset (Beta)",
-          desc: "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "inactive_honey_timeout",
-          title: "Inactive Honey Timeout (secs)",
-          desc: "With Inactive Honey Reset on, how long a gather can go without making honey before it stops",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
-        },
-        {
-          id: "full_bag_timeout",
-          title: "Full Bag Timeout (secs)",
-          desc: "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it",
-          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveGeneralTriggerFunction },
-        },
-        {
-          id: "auto_stop_after",
-          title: "Stop Macro After X Hours",
-          desc: "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 5,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingTextbox("max_cannon_attempts", "Max Cannon Attempts Before Rejoin", "Number of attempts the macro will try to reach the cannon before rejoining.", "int", 2, saveGeneralTriggerFunction),
+        settingTextbox("cannon_hive_resync_attempts", "Cannon Misses Before Hive Slot Recheck", "After this many missed cannon attempts, reset to the hive, recheck the hive slot number, and try the cannon again before rejoining. Set to 0 to disable.", "int", 2, saveGeneralTriggerFunction),
+        settingCheckbox("inactive_honey_reset", "Inactive Honey Reset (Beta)", "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.", saveGeneralTriggerFunction),
+        settingTextbox("inactive_honey_timeout", "Inactive Honey Timeout (secs)", "With Inactive Honey Reset on, how long a gather can go without making honey before it stops", "int", 3, saveGeneralTriggerFunction),
+        settingTextbox("full_bag_timeout", "Full Bag Timeout (secs)", "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it", "int", 4, saveGeneralTriggerFunction),
+        settingTextbox("auto_stop_after", "Stop Macro After X Hours", "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.", "float", 5, saveGeneralTriggerFunction),
       ]);
 
       parentRejoin.insertAdjacentHTML("beforeend", `
@@ -682,44 +325,20 @@
       const parentOther = document.getElementById("other");
       // only macOS has the virtual display
       if (isMac) buildStandardContainer(parentOther, "Display", "", [
-        {
-          id: "use_1080p_virtual_display",
-          title: "Use virtual display",
-          desc: "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-        },
-        {
-          id: "virtual_display_resolution",
-          title: "Virtual Display Resolution",
-          desc: "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "1920×1080", value: "1920x1080" },
-              { label: "1600×900", value: "1600x900" },
-              { label: "1366×768", value: "1366x768" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("use_1080p_virtual_display", "Use virtual display", "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
+        settingDropdown("virtual_display_resolution", "Virtual Display Resolution", "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.", [
+          { label: "1920×1080", value: "1920x1080" },
+          { label: "1600×900", value: "1600x900" },
+          { label: "1366×768", value: "1366x768" },
+        ], saveGeneralTriggerFunction),
       ]);
       document.getElementById("use_1080p_virtual_display")?.setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
-        {
-          id: "ai_detection_overlay",
-          title: "Show AI detections over Roblox",
-          desc: "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-        },
+        settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
       buildStandardContainer(parentOther, "Beesmas", "", [
-        {
-          id: "beesmas_override",
-          title: "Force Beesmas On",
-          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-        },
+        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
       ]);
       buildStandardContainer(parentOther, "Appearance", "", [
         {
@@ -728,16 +347,7 @@
           desc: "Show the tabs in a bar across the top instead of the sidebar. The window reloads when you change this.",
           type: { name: "checkbox", triggerFunction: "saveTopNav(this)" },
         },
-        {
-          id: "gui_theme",
-          title: "GUI Theme",
-          desc: "Colors for the macro and its reports",
-          type: {
-            name: "dropdown",
-            data: GUI_THEMES,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingDropdown("gui_theme", "GUI Theme", "Colors for the macro and its reports", GUI_THEMES, saveGeneralTriggerFunction),
         {
           id: "gui_font",
           title: "Font",
@@ -806,12 +416,7 @@
           desc: "Keep the mini window above other windows, including Roblox. On macOS this needs the WebKit package, which the installer adds.",
           type: { name: "checkbox", triggerFunction: "eel.setMiniWindowOnTop(this.checked)" },
         },
-        {
-          id: "hide_on_run",
-          title: "Hide on Run",
-          desc: "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.",
-          type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-        },
+        settingCheckbox("hide_on_run", "Hide on Run", "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("mini_window_on_top").setAttribute("aria-label", "Mini window always on top");
       document.getElementById("hide_on_run").setAttribute("aria-label", "Hide on run");
@@ -900,19 +505,10 @@
             triggerFunction: "startUpdate()",
           },
         }] : []),
-        {
-          id: "update_channel",
-          title: "Update Channel",
-          desc: "Stable: Only stable releases | Beta: Includes pre-release versions for testing",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Stable Releases", value: "stable" },
-              { label: "Beta Releases", value: "beta" },
-            ],
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingDropdown("update_channel", "Update Channel", "Stable: Only stable releases | Beta: Includes pre-release versions for testing", [
+          { label: "Stable Releases", value: "stable" },
+          { label: "Beta Releases", value: "beta" },
+        ], saveGeneralTriggerFunction),
         {
           id: "beta_update_row",
           title: "Beta Testing",
@@ -1065,45 +661,13 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        {
-          id: "discord_rich_presence",
-          title: "Enable Discord Rich Presence",
-          desc: "Show macro activity in your Discord status",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("discord_rich_presence", "Enable Discord Rich Presence", "Show macro activity in your Discord status", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentDiscord, "Messages", "", [
-        {
-          id: "send_screenshot",
-          title: "Send Screenshots",
-          desc: "Attach game screenshots to Discord notifications",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "only_send_hourly_report",
-          title: "Only Send Reports",
-          desc: "Disable regular status messages and only send hourly and session reports",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "live_gather_report",
-          title: "Enable Live Gather Report",
-          desc: "While gathering, edit one Discord message every 10 seconds with a honey/pollen screenshot and gather timer",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("send_screenshot", "Send Screenshots", "Attach game screenshots to Discord notifications", saveGeneralTriggerFunction),
+        settingCheckbox("only_send_hourly_report", "Only Send Reports", "Disable regular status messages and only send hourly and session reports", saveGeneralTriggerFunction),
+        settingCheckbox("live_gather_report", "Enable Live Gather Report", "While gathering, edit one Discord message every 10 seconds with a honey/pollen screenshot and gather timer", saveGeneralTriggerFunction),
         {
           id: "webhook_time_format",
           title: "Webhook Time Format",
@@ -1129,24 +693,8 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        {
-          id: "hourly_report_card_layout",
-          title: "Card Report Layout",
-          desc: "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "item_monitor",
-          title: "Item Monitor",
-          desc: "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
+        settingCheckbox("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
         {
           id: "hourly_report_uptime_buffs",
           title: "Buff Uptime Options",
@@ -1184,127 +732,22 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        {
-          id: "ping_critical_errors",
-          title: "Critical Errors",
-          desc: "Ping when a critical error is sent",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_disconnects",
-          title: "Disconnects",
-          desc: "Ping for reconnect and connection issue messages",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_character_deaths",
-          title: "Character Deaths",
-          desc: "Ping when the character dies",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_emergency_balloon",
-          title: "Emergency Balloon",
-          desc: "Ping when the balloon hasn't been converted by the emergency time. Pings once per balloon",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "emergency_balloon_mins",
-          title: "Emergency Balloon Time (m)",
-          desc: "Minutes since the last balloon conversion before the emergency ping is sent. Set it higher than the convert balloon settings",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_hourly_reports",
-          title: "Hourly/Session Reports",
-          desc: "Ping when hourly or session reports are sent",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_unusual_sprouts",
-          title: "Unusual Sprouts",
-          desc: "Ping when a Moon, Gummy, Festive, Epic, Legendary, or Supreme Sprout announcement is detected",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_windy_bee",
-          title: "Windy Bee Spawn",
-          desc: "Ping when a Windy Bee spawn announcement is detected",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_gummyball",
-          title: "Gummyball Buff",
-          desc: "Ping when the 8x or 9x Gummyball buff appears",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_guiding_star",
-          title: "Guiding Star",
-          desc: "Ping when a Guiding Star field announcement is detected",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "ping_night",
-          title: "Night Detected",
-          desc: "Ping when night is detected (requires Stinger Hunt)",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("ping_critical_errors", "Critical Errors", "Ping when a critical error is sent", saveGeneralTriggerFunction),
+        settingCheckbox("ping_disconnects", "Disconnects", "Ping for reconnect and connection issue messages", saveGeneralTriggerFunction),
+        settingCheckbox("ping_character_deaths", "Character Deaths", "Ping when the character dies", saveGeneralTriggerFunction),
+        settingCheckbox("ping_emergency_balloon", "Emergency Balloon", "Ping when the balloon hasn't been converted by the emergency time. Pings once per balloon", saveGeneralTriggerFunction),
+        settingTextbox("emergency_balloon_mins", "Emergency Balloon Time (m)", "Minutes since the last balloon conversion before the emergency ping is sent. Set it higher than the convert balloon settings", "int", undefined, saveGeneralTriggerFunction),
+        settingCheckbox("ping_hourly_reports", "Hourly/Session Reports", "Ping when hourly or session reports are sent", saveGeneralTriggerFunction),
+        settingCheckbox("ping_unusual_sprouts", "Unusual Sprouts", "Ping when a Moon, Gummy, Festive, Epic, Legendary, or Supreme Sprout announcement is detected", saveGeneralTriggerFunction),
+        settingCheckbox("ping_windy_bee", "Windy Bee Spawn", "Ping when a Windy Bee spawn announcement is detected", saveGeneralTriggerFunction),
+        settingCheckbox("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
+        settingCheckbox("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
+        settingCheckbox("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
-        {
-          id: "enable_stream",
-          title: "Enable Stream",
-          desc: "Automatically start streaming",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "pin_stream_url",
-          title: "Pin Stream URL in Discord",
-          desc: "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("enable_stream", "Enable Stream", "Automatically start streaming", saveGeneralTriggerFunction),
+        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled", saveGeneralTriggerFunction),
       ]);
 
       parentDiscord.insertAdjacentHTML("beforeend", `
