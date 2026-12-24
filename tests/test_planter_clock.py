@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ def clock(tmp_path, monkeypatch):
     monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
     monkeypatch.setattr(settingsManager, "loadSettings", lambda: {planter_clock.SETTING: state.hold})
     monkeypatch.setattr(planter_clock, "time", SimpleNamespace(time=lambda: state.now))
+    monkeypatch.setattr(planter_clock, "_lastHeld", 0.0)
     return state
 
 
@@ -63,8 +65,63 @@ def test_turning_holding_off_keeps_time_already_held(clock):
     clock.now += HOUR
     run_macro(clock, 60)
     clock.hold = False
+    run_macro(clock, 60)
     clock.now += HOUR
     assert planter_clock.heldSeconds() == HOUR
+
+
+@pytest.mark.parametrize("broken", ["{", "[1]", '{"held": "lots"}'])
+def test_an_unreadable_clock_is_not_saved_over_or_read_as_zero(clock, tmp_path, broken):
+    run_macro(clock, 60)
+    clock.now += HOUR
+    run_macro(clock, 60)
+    assert planter_clock.heldSeconds() == HOUR
+    path = tmp_path / planter_clock.CLOCK_FILE
+    path.write_text(broken)
+    assert planter_clock.heldSeconds() == HOUR
+    with pytest.raises(Exception):
+        planter_clock.beat(resumed=True)
+    assert path.read_text() == broken
+
+
+def test_an_empty_clock_file_starts_again(clock, tmp_path):
+    (tmp_path / planter_clock.CLOCK_FILE).write_text("")
+    run_macro(clock, 60)
+    assert planter_clock.heldSeconds() == 0
+
+
+@pytest.mark.parametrize("wasOn", [True, False])
+def test_a_gap_uses_the_holding_setting_it_started_with(clock, wasOn):
+    clock.hold = wasOn
+    run_macro(clock, 60)
+    clock.hold = not wasOn
+    clock.now += HOUR
+    held = HOUR if wasOn else 0
+    assert planter_clock.heldSeconds() == held
+    planter_clock.beat(resumed=True)
+    assert planter_clock.heldSeconds() == held
+
+
+def test_a_clock_saved_without_the_setting_uses_the_current_one(clock):
+    settingsManager.saveUserJson(planter_clock.CLOCK_FILE, {"held": 0, "seen": clock.now - HOUR})
+    assert planter_clock.heldSeconds() == HOUR
+    clock.hold = False
+    assert planter_clock.heldSeconds() == 0
+
+
+def test_beats_take_turns(clock, tmp_path, monkeypatch):
+    events = []
+
+    @contextmanager
+    def lock(path, timeout):
+        events.append("lock")
+        yield
+        events.append("unlock")
+
+    monkeypatch.setattr(planter_clock, "fileLock", lock)
+    monkeypatch.setattr(settingsManager, "saveUserJson", lambda name, data: events.append("save"))
+    planter_clock.beat(resumed=True)
+    assert events == ["lock", "save", "unlock"]
 
 
 def test_a_slow_beat_while_running_is_not_held(clock):
@@ -80,9 +137,9 @@ def test_the_keeper_does_not_record_a_paused_macro(clock, monkeypatch):
     clock.now += HOUR
     monkeypatch.setattr(planter_clock.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
     planter_clock.start(SimpleNamespace(value=6))
-    assert planter_clock._load() == {"held": 0, "seen": seen}
+    assert planter_clock._load() == {"held": 0, "seen": seen, "hold": True}
     planter_clock.start(SimpleNamespace(value=2))
-    assert planter_clock._load() == {"held": HOUR, "seen": clock.now}
+    assert planter_clock._load() == {"held": HOUR, "seen": clock.now, "hold": True}
 
 
 def test_the_keeper_writes_every_few_seconds_and_once_on_stopping(clock, monkeypatch):
