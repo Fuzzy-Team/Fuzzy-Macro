@@ -17,6 +17,8 @@ SETTING = "planter_timers_hold"
 # Longer than a beat, so a running macro is never read as held
 GRACE_SECONDS = 10
 BEAT_SECONDS = 1
+# The file is written less often than the run state is checked, still well inside the grace period
+SAVE_SECONDS = 5
 # Run states in which the macro isn't running: stopping, stopped, paused
 IDLE_STATES = (0, 3, 6)
 
@@ -63,19 +65,21 @@ def beat(resumed):
 def start(run):
     '''Keep the clock for as long as the macro process lives'''
     wasRunning = False
+    savedAt = 0.0
 
     def tick():
-        nonlocal wasRunning
+        nonlocal wasRunning, savedAt
         try:
             running = run.value not in IDLE_STATES
         except Exception:
             return  # the app is shutting down
-        if not running:
-            wasRunning = False
+        # also write once on going idle, so the held time starts from when it stopped
+        if (not running and not wasRunning) or (running and wasRunning and time.time() - savedAt < SAVE_SECONDS):
             return
         try:
-            beat(resumed=not wasRunning)
-            wasRunning = True
+            beat(resumed=running and not wasRunning)
+            wasRunning = running
+            savedAt = time.time()
         except Exception as error:
             print(f"Could not update the planter clock: {error}")
 
