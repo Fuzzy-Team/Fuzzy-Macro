@@ -135,9 +135,23 @@ class HasteCompensationRevamped():
 
     def readHasteCount(self, screen, hasteX):
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
+        iconWidth = 38*self.robloxWindow.multi
         for i, img in enumerate(self.countBitmaps):
-            if bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=38*self.robloxWindow.multi, variance=0):
-                return i+2
+            found = bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=iconWidth, variance=0)
+            if not found:
+                continue
+            count = i+2
+            # A hive combo raises the cap to 12. At 1x the "10" bitmap is only its 1, which is also in 11 and 12.
+            if not self.robloxWindow.isRetina and count in (2, 10):
+                tens = self.countBitmaps[-1]
+                if count == 2:
+                    if bitmap_matcher.find_bitmap_cython(screen, tens, x=hasteX, w=found[0]-hasteX, variance=0):
+                        return 12
+                else:
+                    afterTens = found[0]+tens.width
+                    if bitmap_matcher.find_bitmap_cython(screen, tens, x=afterTens, w=hasteX+iconWidth-afterTens, variance=0):
+                        return 11
+            return count
         return 1
 
     #similar to natro's implementation for haste detection

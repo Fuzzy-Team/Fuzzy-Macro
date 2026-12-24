@@ -520,7 +520,7 @@ function drawChartBase(ch, r, th, ents, sideAll, w, h, dpr, W, H, v0, v1, key) {
     for (const e of ents) {
       const row = e.buffs.rows.find((x) => x.key === cmp.buff);
       if (!row) continue;
-      yMax = row.max;
+      yMax = Math.max(yMax, row.max);
       sets.push({ t0: e.buffs.t0, step: e.buffs.step, arr: combine(row), color: e.color, stepped: true });
     }
     ticks = [[0, "0"], [yMax / 2, "\u00d7" + yMax / 2], [yMax, "\u00d7" + yMax]];

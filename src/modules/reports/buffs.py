@@ -64,12 +64,39 @@ BUFF_RENDER_CONFIG = {
 }
 
 
-# The most stacks each recorded uptime series can have; a higher reading is a misread.
+# The usual most stacks of each recorded uptime series, without hive combos.
 UPTIME_BUFF_MAX_VALUES = {
     dataKey: maxY
     for key, (chartType, maxY, colorInfo, _) in BUFF_RENDER_CONFIG.items()
     for dataKey in ([k for k, _ in colorInfo] if chartType == "multi" else [key])
 }
+
+
+# Stacks that hive combos can add on top of the usual cap, with every combo for that buff active at once.
+# Colour boosts share Limit Breakers (+1) and Bet It All On Boosts (+3).
+HIVE_COMBO_EXTRA_STACKS = {
+    "red_boost": 6,    # + The Radicals (+1), Red Faction (+1)
+    "blue_boost": 5,   # + The Non-Chalanters (+1)
+    "white_boost": 4,
+    "focus": 3,        # Locked In (+1), Fleeting Focus (+2)
+    "haste": 2,        # The Sprinters
+    "bomb_combo": 1,   # Detonation Team
+    "pine_tree_boost": 1, "bamboo_boost": 1, "blue_flower_boost": 1,  # Fertile Fields
+    "honey_mark": 2, "pollen_mark": 2,  # Fleeting Marks
+}
+
+
+def capUptimeStacks(key, value):
+    """The stacks to record for a reading. More than hive combos allow is a misread, so it counts as the usual cap."""
+    cap = UPTIME_BUFF_MAX_VALUES.get(key)
+    if cap is None or value <= cap + HIVE_COMBO_EXTRA_STACKS.get(key, 0):
+        return value
+    return cap
+
+
+def uptimeChartMax(key, seriesList):
+    """Top of a buff's chart: its usual cap, or the highest recorded stack when a hive combo raised it."""
+    return max([BUFF_RENDER_CONFIG[key][1], *(value or 0 for series in seriesList for value in series or [])])
 
 
 # Names shown on report cards
