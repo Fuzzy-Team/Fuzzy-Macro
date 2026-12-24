@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,8 +40,13 @@ def test_beesmas_tasks_run_unless_it_is_known_to_be_off(monkeypatch, answer, ove
     assert not check(monkeypatch, answer, override).beesmasSkips("feast")
 
 
-def test_every_beesmas_task_is_a_collect_task():
-    assert game_data.BEESMAS_COLLECTS <= set(game_data.collectData)
+def test_every_beesmas_task_is_covered():
+    page = (Path(__file__).parents[1] / "src/webapp/htmlImports/tabs/collect.html").read_text(encoding="utf-8")
+    section = page.split('buildStandardContainer(parentCollectSeasonal, "Beesmas', 1)[1].split("]);", 1)[0]
+    shown = set(re.findall(r'id: "(\w+)"', section)) & set(game_data.collectData)
+    assert {"feast", "gummy_beacon"} <= shown
+    # Winter Memory Match is listed with the other Memory Match boards
+    assert game_data.BEESMAS_COLLECTS == shown | {"winter_memory_match"}
 
 
 def test_a_running_macro_notices_beesmas_starting(monkeypatch):
@@ -51,9 +58,10 @@ def test_a_running_macro_notices_beesmas_starting(monkeypatch):
     assert not macro.beesmasSkips("feast") and macro.beesmas
 
 
-def test_a_failed_recheck_keeps_the_last_answer(monkeypatch):
+@pytest.mark.parametrize("reply", [{"side_effect": OSError("offline")}, {"return_value": MagicMock(text="<html>")}])
+def test_a_failed_recheck_keeps_the_last_answer(monkeypatch, reply):
     macro = check(monkeypatch, "false")
-    monkeypatch.setattr(events.requests, "get", MagicMock(side_effect=OSError("offline")))
+    monkeypatch.setattr(events.requests, "get", MagicMock(**reply))
     macro.beesmasCheckedAt -= events.BEESMAS_RECHECK
     assert macro.beesmasSkips("feast")
 

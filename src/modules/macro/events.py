@@ -115,6 +115,8 @@ class EventDetectionMixin:
                                     headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
             response.raise_for_status()
             answer = response.text.strip().lower()
+            if answer not in ("true", "false"):
+                raise ValueError("the answer was not true or false")
             self.beesmas = answer == "true"
             self.beesmasKnownOff = answer == "false"
         except Exception as error:
