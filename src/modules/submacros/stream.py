@@ -1,6 +1,5 @@
 import cv2
 import numpy as np
-import mss
 import json
 import threading
 import subprocess
@@ -444,10 +443,11 @@ class cloudflaredStream:
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
         from modules.screen import screen_stream, virtual_display
+        from modules.screen.mss_session import new_mss
         if videoKey is None:
             videoKey = self.videoKey
         last_error = None
-        with mss.mss(with_cursor=True) as sct:
+        with new_mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
 
