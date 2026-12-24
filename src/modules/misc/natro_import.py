@@ -101,6 +101,11 @@ def convert(text):
         notes.append("Wind Shrine donations: choose the item in Fuzzy")
     if any(key.endswith("MatchIgnore") and value not in ("", "0") for key, value in natro.items()):
         notes.append("Memory Match items to ignore")
+    # Natro buys a pass when it needs one and has none, while Fuzzy keeps buying, so this isn't turned on for the user
+    if on("AntPassBuyCheck"):
+        notes.append("Buying Ant Passes with tickets: Buy Ant Pass in Fuzzy does this, but keeps buying until you have 10")
+    if word("PlanterMode", "0") != "0":
+        notes.append("Planters: set them up in Fuzzy")
     # Natro has its Blender on by default with nothing to craft, which Fuzzy warns about on every start
     if on("BlenderCheck") and any(word(f"BlenderItem{number}") != "none" for number in (1, 2, 3)):
         notes.append("Blender: choose its items in Fuzzy, then turn it on")

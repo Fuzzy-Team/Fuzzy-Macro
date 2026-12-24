@@ -152,6 +152,8 @@ class TaskRuleTracker:
         self.failures = {}  # task id -> (failures in a row, time of the last one)
         self._conversions_at_gather = conversions
         self._conversions_at_run = {}
+        self._gathered = True
+        self._no_gathers = False  # nothing has gathered since the pass before this one began
 
     def reason(self, task_id, settings, *, now, minute_of_day, night, conversions):
         rules = effective_rules(task_id, settings)
@@ -159,9 +161,12 @@ class TaskRuleTracker:
             return None
         failures, last_failure = self.failures.get(task_id, (0, 0))
         seen = max(self._conversions_at_gather, self._conversions_at_run.get(task_id, 0))
-        # Conversion only happens by running a gather. A fresh session with only gather_* tasks set to
-        # after_convert would otherwise never run anything to convert the bag.
-        converted = conversions > seen or (task_id.startswith("gather_") and conversions == 0)
+        # Conversion only happens by running a gather. When every gather waits for one, or nothing gathers in
+        # this mode, the rule would hold the task for good. With a Cooldown Field, a gather comes once the other
+        # tasks have run, so only gathers skip the wait there.
+        gathers = task_id.startswith("gather_")
+        converted = conversions > seen or (gathers and conversions == 0) or (
+            self._no_gathers and (gathers or settings.get("cooldown_field", "none") == "none"))
         return block_reason(rules, now=now, minute_of_day=minute_of_day, night=night,
                             runs=self.history.get(task_id, ()), session_runs=self.session_runs.get(task_id, 0),
                             failures=failures, last_failure=last_failure, converted=converted)
@@ -183,5 +188,9 @@ class TaskRuleTracker:
         else:
             self.failures.pop(task_id, None)
 
+    def pass_started(self):
+        self._no_gathers, self._gathered = not self._gathered, False
+
     def gather_started(self, conversions):
+        self._no_gathers, self._gathered = False, True
         self._conversions_at_gather = conversions

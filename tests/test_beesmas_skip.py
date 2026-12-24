@@ -40,6 +40,16 @@ def test_beesmas_tasks_run_unless_it_is_known_to_be_off(monkeypatch, answer, ove
     assert not check(monkeypatch, answer, override).beesmasSkips("feast")
 
 
+def test_force_beesmas_on_works_in_a_running_macro(monkeypatch):
+    macro = check(monkeypatch, "false")
+    assert macro.beesmasSkips("feast")
+    macro.setdat = {"beesmas_override": True}
+    assert not macro.beesmasSkips("feast")
+    assert macro.beesmas  # the Vicious Bee fight reads this one
+    macro.setdat = {"beesmas_override": False}
+    assert macro.beesmasSkips("feast") and not macro.beesmas
+
+
 def test_every_beesmas_task_is_covered():
     page = (Path(__file__).parents[1] / "src/webapp/htmlImports/tabs/collect.html").read_text(encoding="utf-8")
     section = page.split('buildStandardContainer(parentCollectSeasonal, "Beesmas', 1)[1].split("]);", 1)[0]
