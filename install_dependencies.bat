@@ -40,6 +40,15 @@ if errorlevel 1 (
     goto :failed
 )
 
+:: If a switch below was interrupted with neither onnxruntime package installed, put one back from the saved
+:: download first. The rest needs internet, and text reading shouldn't stay broken without it.
+if not exist "%ONNX_DIR%" goto :onnx_recovered
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 goto :onnx_recovered
+"%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" %ONNX_PACKAGE%
+if errorlevel 1 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime
+:onnx_recovered
+
 "%PYTHON_EXE%" -m pip install --upgrade pip "setuptools<82" wheel
 if errorlevel 1 goto :failed
 :: Uninstalling another OpenCV variant can leave headless metadata intact but remove shared cv2 files.
@@ -61,14 +70,9 @@ if errorlevel 1 goto :failed
 "%PYTHON_EXE%" -m pip uninstall -y onnxruntime onnxruntime-directml
 if errorlevel 1 goto :onnx_restore
 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
-if not errorlevel 1 goto :onnx_clean
-echo onnxruntime-directml could not be installed on this PC.>"%ONNX_CPU_ONLY%"
-goto :onnx_restore
+if errorlevel 1 goto :onnx_restore
 :onnx_clean
-:: Packages left by an interrupted or failed switch can finish the installation without internet.
-set "ONNX_LINKS="
-if exist "%ONNX_DIR%" set ONNX_LINKS=--find-links "%ONNX_DIR%"
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 %ONNX_LINKS% "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
@@ -89,7 +93,6 @@ if errorlevel 1 (
 )
 echo onnxruntime-directml could not load on this PC.>"%ONNX_CPU_ONLY%"
 :onnx_ok
-call :clear_onnx_download
 :: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).
 "%PYTHON_EXE%" -m pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja networkx imageio tifffile lazy_loader
 
@@ -105,6 +108,8 @@ if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
 
+:: run_macro.bat takes this folder as a sign that an installation is running or was interrupted, so delete it last.
+call :clear_onnx_download
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 :: --after-install stops the macro from starting this installer again if it still cannot load a library.
@@ -138,12 +143,11 @@ if not errorlevel 1 set "PYTHON_CMD=%*"
 exit /b 0
 
 :clear_onnx_download
-if not exist "%ONNX_DIR%" exit /b 0
-del /q "%ONNX_DIR%\*.whl" >nul 2>&1
-rmdir "%ONNX_DIR%" >nul 2>&1
+if exist "%ONNX_DIR%" rmdir /s /q "%ONNX_DIR%" >nul 2>&1
 exit /b 0
 
 :onnx_restore
+:: This can be temporary, such as a file in use, so the next installation tries the switch again.
 echo Could not switch to the graphics card package. Putting the CPU package back.
 "%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
 "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps --no-index --find-links "%ONNX_DIR%" onnxruntime

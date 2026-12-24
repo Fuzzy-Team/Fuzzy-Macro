@@ -32,19 +32,23 @@ exit /b 0
 :: Let dependency updates finish before stopping the old process tree from this virtual environment (/T).
 powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process; $waited = $false; $procs | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -match '(?:^|[\s\\\x22])install_dependencies\.bat\x22?\s+--no-launch\x22?\s*$' } | ForEach-Object { $waited = $true; Write-Host 'Waiting for dependency installation to finish...'; Wait-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }; if ($waited) { $procs = Get-CimInstance Win32_Process }; $procs | Where-Object { $_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '^\s*(?:\x22[^\x22]+\x22|\S+)\s+\x22?main\.py\x22?\s*$' } | ForEach-Object { $null = taskkill /PID $_.ProcessId /T /F 2>$null }"
 
-:: An installer started by hand may still be using this folder. Wait until it deletes it or is closed, so two of
-:: them never change the same packages. After an installation, that installer can be the one that started this.
-if not defined FUZZY_AFTER_INSTALL if exist "%VENV_PATH%\onnx-download" powershell -NoProfile -Command "$told = $false; while ((Test-Path -LiteralPath ($env:VENV_PATH + '\onnx-download')) -and (Get-CimInstance Win32_Process | Where-Object { ($_.Name -ieq 'cmd.exe' -and $_.CommandLine -match 'install_dependencies\.bat') -or ($_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '\s-m pip\s') })) { if (-not $told) { $told = $true; Write-Host 'Another installation is running. Waiting for it to finish. If it stopped with an error, close its window.' }; Start-Sleep -Seconds 1 }"
-
-:: The installer deletes this folder when it ends, so finding it now means it was closed partway through
-:: replacing onnxruntime. Text reading can't work until that is finished.
-if exist "%VENV_PATH%\onnx-download" (
-    echo The last installation was interrupted. Finishing it first...
-    call "%PROJECT_ROOT%install_dependencies.bat" --no-launch
-    if errorlevel 1 exit /b 1
-    set "FUZZY_AFTER_INSTALL=1"
+:: The installer deletes this folder when it ends, so finding it here means an installation is still running or was
+:: closed partway through replacing onnxruntime. Text reading can't work until that is finished.
+if not exist "%VENV_PATH%\onnx-download" goto :start
+if defined FUZZY_AFTER_INSTALL goto :start
+powershell -NoProfile -Command "exit [int][bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -ieq 'cmd.exe' -and $_.CommandLine -match 'install_dependencies\.bat') -or ($_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '\s-m pip\s|modelManager') })"
+if errorlevel 1 (
+    echo An installation is already running. It opens Fuzzy Macro when it finishes.
+    echo If it stopped with an error, close its window and run this again.
+    pause
+    exit /b 1
 )
+echo The last installation was interrupted. Finishing it first...
+call "%PROJECT_ROOT%install_dependencies.bat" --no-launch
+if errorlevel 1 exit /b 1
+set "FUZZY_AFTER_INSTALL=1"
 
+:start
 :: Force Python to use certifi for SSL (fixes Discord/aiohttp)
 if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%VENV_PATH%\Lib\site-packages\certifi\cacert.pem"
 

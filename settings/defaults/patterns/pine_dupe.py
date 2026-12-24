@@ -76,7 +76,7 @@ def pine_duped_boxes():
     top of the window; together they cover every search row.
     """
     from modules.misc import ai_gather_common as agc, ort_backend
-    ort_backend.wait_turn(pine_token_model["token_session"])
+    ort_backend.wait_turn(pine_token_model["token_session"], runs=2)  # both crops come from one screenshot
     win_w, win_h = int(self.robloxWindow.mw), int(self.robloxWindow.mh)
     frame = captureRegionBGR(self.robloxWindow.mx, self.robloxWindow.my, win_w, win_h)
     if frame.shape[:2] != (win_h, win_w):  # Retina captures come back at 2x

@@ -132,8 +132,7 @@ def pine_dupe_check(net, taken, monkeypatch):
     monkeypatch.setattr(agc, "token_crop_for_capture", lambda _size: {"rect": (0, 0, 8, 8)})
     monkeypatch.setattr(agc, "preprocess_onnx_image", lambda *_: BLOB)
     monkeypatch.setattr(agc, "decode_detections", lambda *_: [])
-    runs = iter([True, False] * 2)  # only the first of the two crops needs a new screenshot
-    monkeypatch.setattr(agc, "run_model", lambda *_: next(runs) and net.forward())
+    monkeypatch.setattr(agc, "run_model", lambda *_: net.forward())
     scope = {"self": SimpleNamespace(robloxWindow=SimpleNamespace(mx=0, my=0, mw=8, mh=8)), "_DUPED_CLASS_IDS": (),
              "pine_token_model": {"token_session": net, "token_model_kind": "opencv_onnx"},
              "captureRegionBGR": lambda *_: taken() or np.zeros((8, 8, 3), np.uint8)}
@@ -141,8 +140,8 @@ def pine_dupe_check(net, taken, monkeypatch):
     return scope["pine_duped_boxes"]
 
 
-@pytest.mark.parametrize("make_check", [drift_check, anchor_check, scanner_check, pine_dupe_check])
-def test_sprinkler_checks_wait_before_they_take_a_frame(monkeypatch, make_check):
+@pytest.mark.parametrize("make_check, runs", [(drift_check, 1), (anchor_check, 1), (scanner_check, 1), (pine_dupe_check, 2)])
+def test_checks_wait_before_they_take_a_frame(monkeypatch, make_check, runs):
     clock = FakeClock()
     monkeypatch.setattr(ort_backend, "time", clock)
     net = make_net(max_fps=5)
@@ -150,7 +149,8 @@ def test_sprinkler_checks_wait_before_they_take_a_frame(monkeypatch, make_check)
     check = make_check(net, lambda: taken.append(clock.now), monkeypatch)
     check()
     check()
-    assert taken == net.runs and taken[1] - taken[0] == pytest.approx(0.2, abs=0.001)
+    assert net.runs == [when for when in taken for _ in range(runs)]  # no run waits after its screenshot
+    assert taken[1] - taken[0] == pytest.approx(0.2 * runs, abs=0.001)
 
 
 @pytest.mark.parametrize("max_fps, version", [(1, "slow"), (5, "fast"), (0, "fast")])
@@ -239,18 +239,17 @@ def test_the_frame_cap_is_always_usable(monkeypatch, saved, used):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="runs a line of run_macro.bat")
 @pytest.mark.parametrize("installing", [True, False])
-def test_the_launcher_waits_for_a_running_installer(tmp_path, installing):
+def test_the_launcher_notices_a_running_installer(tmp_path, installing):
     launcher = (Path(__file__).resolve().parents[1] / "run_macro.bat").read_text(encoding="utf-8")
-    line = next(line for line in launcher.splitlines() if "Another installation is running" in line)
+    line = next(line for line in launcher.splitlines() if "exit [int][bool]" in line)
     command = line.split('-Command "', 1)[1].rstrip('"')
-    download = tmp_path / "onnx-download"
-    download.mkdir()
-    (tmp_path / "install_dependencies.bat").write_text("@ping -n 9 127.0.0.1 >nul\n@rmdir onnx-download\n")
+    (tmp_path / "install_dependencies.bat").write_text("@ping -n 60 127.0.0.1 >nul\n")
     installer = subprocess.Popen(["cmd", "/c", "install_dependencies.bat"], cwd=tmp_path) if installing else None
     try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True, timeout=60,
-                       env={**os.environ, "VENV_PATH": str(tmp_path), "PYTHON_EXE": str(tmp_path / "python.exe")})
-        assert download.exists() != installing  # an interrupted installation leaves it for the launcher to finish
+        checked = subprocess.run(["powershell", "-NoProfile", "-Command", command], timeout=50,
+                                 env={**os.environ, "PYTHON_EXE": str(tmp_path / "python.exe")})
+        assert checked.returncode == installing
     finally:
         if installer:
-            installer.wait(timeout=60)
+            subprocess.run(["taskkill", "/PID", str(installer.pid), "/T", "/F"], capture_output=True)
+            installer.wait(timeout=30)

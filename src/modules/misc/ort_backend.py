@@ -89,7 +89,7 @@ class OrtNet:
         self.interval = 1 / max_fps if max_fps else 0
         self.next_run = 0
         self._turns = threading.Lock()
-        self._turn = threading.local()  # .taken: this thread has waited for a run it hasn't done yet
+        self._turn = threading.local()  # .runs: how many runs this thread has waited for but not done yet
         self.cpu_net = None  # OpenCV's net, once the GPU has failed
 
     def getLayerNames(self):
@@ -101,7 +101,7 @@ class OrtNet:
 
     def forward(self, head=None):
         wait_turn(self)
-        self._turn.taken = False
+        self._turn.runs = max(getattr(self._turn, "runs", 0) - 1, 0)
         if self.cpu_net is None:
             try:
                 with _gpu_lock:
@@ -117,16 +117,17 @@ class OrtNet:
         return self.cpu_net.forward(head) if head is not None else self.cpu_net.forward()
 
 
-def wait_turn(net):
-    """Wait until the frame cap allows this thread's next run. Call it before a screenshot, so the model sees a new one."""
-    if not isinstance(net, OrtNet) or not net.interval or getattr(net._turn, "taken", False):
+def wait_turn(net, runs=1):
+    """Wait until the frame cap allows this thread's next run. Call it before a screenshot, so the model sees a new one.
+    Several runs on one screenshot go straight after each other, and the next wait is that much longer."""
+    if not isinstance(net, OrtNet) or not net.interval or getattr(net._turn, "runs", 0):
         return
     with net._turns:
         # Windows' sleep wakes up to 15.6 ms late, so count from when this run is due, not from when it wakes.
         now = time.perf_counter()
         due = net.next_run if now - net.next_run < net.interval else now
-        net.next_run = due + net.interval
-    net._turn.taken = True
+        net.next_run = due + net.interval * runs
+    net._turn.runs = runs
     time.sleep(max(due - now, 0))
 
 
