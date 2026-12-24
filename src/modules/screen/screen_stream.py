@@ -301,11 +301,21 @@ def _output_class():
     return _outputClass
 
 
+# The Quartz names crop() uses
+_CROP_QUARTZ = ("CVPixelBufferGetWidth", "CVPixelBufferGetHeight", "CVPixelBufferLockBaseAddress",
+                "CVPixelBufferGetBytesPerRow", "CVPixelBufferGetBaseAddress",
+                "CVPixelBufferUnlockBaseAddress", "kCVPixelBufferLock_ReadOnly")
+
+
 class _Stream:
     def __init__(self, display, bounds):
         import CoreMedia
         import Quartz
         import ScreenCaptureKit
+        # PyObjC looks a name up on first use, and two threads making that first use together raise
+        # KeyError. Look them up here, while _streamFor holds _lock and no thread can crop yet.
+        for name in _CROP_QUARTZ:
+            getattr(Quartz, name)
         left, top, width, height = bounds
         self.left, self.top = left, top
         self.scale = _pixelScale(left, top)

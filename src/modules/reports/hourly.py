@@ -1,7 +1,6 @@
 """Collect hourly and session stats and build the hourly report."""
 import ast
 import copy
-import numpy as np
 import os
 import pickle
 import tempfile
@@ -29,7 +28,7 @@ MAX_SESSION_UPTIME_SAMPLES = 3600
 # buffs read from the top of the screen for the report sidebar: key → [position, transform, stackable]
 SIDE_BUFF_DETECTORS = {
     key: ["top", True, True]
-    for key in ("tabby_love", "polar_power", "wealth_clock", "blessing", "bloat", "tide_blessing", "mondo")
+    for key in ("tabby_love", "polar_power", "wealth_clock", "blessing", "bloat", "tide_blessing", "mondo", "science_enhancement")
 }
 
 
@@ -226,25 +225,6 @@ class HourlyReport():
                 self.sessionUptimeBuffsValues[buffName] = values[::2]
             self.sessionUptimeStride *= 2
 
-    def filterOutliers(self, values, threshold=3):
-        nonZeroValues = [x for x in values if x]
-        
-        if len(nonZeroValues) < 2:
-            return values
-        
-        mean = np.mean(nonZeroValues)
-        std_dev = np.std(nonZeroValues)
-
-        #standard deviation is 0, no outliers, prevent division by zero
-        if std_dev == 0:
-            return values 
-        
-        z_scores = [(x - mean) / std_dev for x in values]
-        
-        filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
-        
-        return filtered_values
-
     def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
         """Build old-style Discord embed text fields for hybrid embed+image output."""
         def fmt(n):
@@ -288,7 +268,7 @@ class HourlyReport():
             }.get(nectarName, "✨")
 
         avgHoney = max(0, sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0
-        currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+        currentHoney = hourlyReportStats.get("current_honey", onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0)
 
         fields = []
 
@@ -381,33 +361,40 @@ class HourlyReport():
 
         planterData = loadReportPlanterData(setdat)
 
-        if len(self.hourlyReportStats["honey_per_min"]) < 3:
-            self.hourlyReportStats["honey_per_min"] = [0]*3 + self.hourlyReportStats["honey_per_min"]
+        # The saved readings stay as they were read: the interactive report repairs them itself
+        rawHoneyPerMin = self.hourlyReportStats["honey_per_min"]
+        if len(rawHoneyPerMin) < 3:
+            rawHoneyPerMin = [0]*3 + rawHoneyPerMin
         #failed reads (0) repeat the previous value so they cannot create a gain spike
         from modules.reports.final import FinalReport  # lazy: final imports this module
         # Heal a failed read at the start of the hour with this hour's first real reading:
         # the session start can be hours behind, and that jump would also feed the spike cap.
-        hourHoneyBaseline = next((value for value in self.hourlyReportStats["honey_per_min"] if value), 0)
+        hourHoneyBaseline = next((value for value in rawHoneyPerMin if value), 0)
         hourHoneyBaseline = hourHoneyBaseline or self.hourlyReportStats["start_honey"] or None
-        self.hourlyReportStats["honey_per_min"] = FinalReport._normalizeCumulativeHoneySeries(
-            self.hourlyReportStats["honey_per_min"], baseline=hourHoneyBaseline)
+        cumulativeHoney, spentHoney = FinalReport._normalizeHoney(rawHoneyPerMin, baseline=hourHoneyBaseline)
         # Keep the normalized cumulative series intact: it must remain one sample per
         # minute. Filtering cumulative levels drops legitimate samples and breaks rates.
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
-        honeyPerMin = FinalReport._buildHoneyPerSec(self.hourlyReportStats["honey_per_min"])
+        honeyPerMin = FinalReport._buildHoneyPerSec(cumulativeHoney)
         
-        if len(set(self.hourlyReportStats["honey_per_min"])) <= 1:
-            onlyValidHourlyHoney = self.hourlyReportStats["honey_per_min"].copy()
+        if len(set(cumulativeHoney)) <= 1:
+            onlyValidHourlyHoney = cumulativeHoney.copy()
         else:
-            onlyValidHourlyHoney = [x for x in self.hourlyReportStats["honey_per_min"] if x]
+            onlyValidHourlyHoney = [x for x in cumulativeHoney if x]
         # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
-        sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney) if startHoney else 0
+        # honey spent in an earlier hour is only visible in the session's own readings
+        sessionReads = self.sessionReportStats.get("honey_per_min")
+        latestHoney = (FinalReport._normalizeCumulativeHoneySeries(sessionReads, baseline=startHoney)
+                       if sessionReads else onlyValidHourlyHoney)[-1]
+        sessionHoney = max(0, latestHoney - startHoney) if startHoney else 0
         startTime = self.hourlyReportStats["start_time"]
         sessionTime = time.time()-startTime if startTime else 0
         honeyThisHour = max(0, onlyValidHourlyHoney[-1] - onlyValidHourlyHoney[0])
 
         hourlyReportStats = copy.deepcopy(self.hourlyReportStats)
+        hourlyReportStats["honey_per_min"] = cumulativeHoney
+        hourlyReportStats["current_honey"] = cumulativeHoney[-1] - spentHoney
         if self.sessionReportStats.get("honey_per_min"):
             sessionStats = copy.deepcopy(self.sessionReportStats)
             sessionStats["start_honey"] = startHoney

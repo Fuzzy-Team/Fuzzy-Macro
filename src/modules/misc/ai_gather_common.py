@@ -52,6 +52,13 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
+# and that sprinkler has been seen in one place for this long with none inside the field.
+LOST_POSITION_MARGIN = 1.0
+LOST_POSITION_CONFIRM_S = 3.0
+LOST_POSITION_MIN_SIGHTINGS = 4
+_LOST_POSITION_MAX_GAP_S = 2.5
+_LOST_POSITION_SPOT_RADIUS = 1.5
 
 FRAME_POSE_LAG_S = 0.08
 _WALK_HISTORY_MAX_AGE_S = 10.0
@@ -618,19 +625,25 @@ def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
         debug_log_fn("continuous capture thread started", min_interval=1.0, key="capture_started")
 
 
-def stop_capture_thread(runtime=None):
+def _stop_runtime_thread(runtime, thread_key, stop_key):
     if not isinstance(runtime, dict):
         return
-    stop_event = runtime.get("capture_stop_event")
+    stop_event = runtime.get(stop_key)
     if stop_event is not None:
         stop_event.set()
-    thread = runtime.get("capture_thread")
+    thread = runtime.get(thread_key)
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
         try:
             thread.join(timeout=1)
         except Exception:
             pass
-    runtime["capture_thread"] = None
+    runtime[thread_key] = None
+
+
+def stop_capture_thread(runtime=None):
+    _stop_runtime_thread(runtime, "capture_thread", "capture_stop_event")
+    if not isinstance(runtime, dict):
+        return
     if runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
         # A new field must wait for its own capture, not the previous field's last frame.
         with runtime["frame_cond"]:
@@ -918,7 +931,8 @@ def load_onnx_model(model_path):
     if cv2 is None:
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
-    model = cv2.dnn.readNetFromONNX(str(model_path))
+    from modules.misc import ort_backend
+    model = ort_backend.read_net(model_path)
     # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
     # models are read at their raw head and decode_detections does the top-k. The head's layer
     # name is the "output" for ONNX models; None means run the whole network.
@@ -1162,6 +1176,29 @@ def shift_target_dict(target, dx, dy):
     return updated
 
 
+def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
+    """True once repeated sightings show that the tracked position is wrong, not that the sprinkler
+    belongs to another field. seen_x and seen_y are where the tracked position puts the sprinkler."""
+    with _RUNTIME_INIT_LOCK:
+        seen = runtime.get("_lost_sprinkler")
+        if seen is not None:
+            gap = when - seen["last"]
+            if gap < 0:
+                return False
+            if gap > _LOST_POSITION_MAX_GAP_S or math.hypot(seen_x - seen["x"], seen_y - seen["y"]) > _LOST_POSITION_SPOT_RADIUS:
+                seen = None
+        if seen is None:
+            # Only asked at the first sighting: the gather walks back towards the field straight away.
+            if tracked_outside:
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+            else:
+                runtime.pop("_lost_sprinkler", None)
+            return False
+        if when > seen["last"]:
+            seen.update(last=when, count=seen["count"] + 1)
+        return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
+
+
 def find_sprinkler(
     runtime,
     frame=None,
@@ -1182,6 +1219,8 @@ def find_sprinkler(
         return (None, 0.0) if return_frame_time else None
 
     if frame is None:
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(runtime["sprinkler_session"])
         frame, _, frame_time = get_latest_frame(runtime, copy=False)
         if frame is None:
             frame = _fallback_frame(runtime)
@@ -1229,6 +1268,7 @@ def find_sprinkler(
     best_distance = float("inf")
     best_any = None
     best_any_distance = float("inf")
+    outside = []
     status = "no_detection"
     for box, class_id, confidence in detections:
         label = LABELS_SPRINKLER.get(class_id)
@@ -1249,6 +1289,8 @@ def find_sprinkler(
                 abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
                 or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
             ):
+                if confidence >= confidence_threshold and (not target_label or label == target_label):
+                    outside.append((tx, ty, distance, label, confidence, scaled_box))
                 continue
 
         if confidence < confidence_threshold:
@@ -1269,6 +1311,30 @@ def find_sprinkler(
         if distance < best_distance:
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
+
+    if best_any is not None:
+        runtime.pop("_lost_sprinkler", None)
+    # Without pose tracking, a frame taken mid-walk cannot be placed.
+    elif outside and (history is not None or not runtime.get("movement_active")):
+        spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
+        # With one sprinkler placed, two in view means at least one is not ours.
+        if len(outside) == 1 or len(spots) > 1:
+            tx, ty, distance = min(outside, key=lambda item: item[2])[:3]
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+            half_forward, half_right = field_bounds
+            center_x, center_y = field_center
+            # Believing it must put the player back where a gather can walk.
+            if (
+                abs(spot_x - tx - center_x) <= half_right + FIELD_BOUND_MARGIN
+                and abs(spot_y - ty - center_y) <= half_forward + FIELD_BOUND_MARGIN
+                and _confirm_lost_position(
+                    runtime, at_x + tx, at_y + ty, used_frame_time or time.monotonic(),
+                    abs(at_x - center_x) > half_right + LOST_POSITION_MARGIN
+                    or abs(at_y - center_y) > half_forward + LOST_POSITION_MARGIN,
+                )
+            ):
+                best = min(outside, key=lambda item: item[2])
+                status = "target_match"
 
     overlay_detection = best or best_any
     if overlay_detection:
@@ -1408,6 +1474,8 @@ def apply_sprinkler_anchor_result(
         spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
         runtime["current_x"] = spot_x - tx
         runtime["current_y"] = spot_y - ty
+    # Sightings collected against the old position say nothing about the new one.
+    runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],
@@ -1729,20 +1797,7 @@ def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_erro
 
 
 def stop_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["scanner_thread"] = None
+    _stop_runtime_thread(runtime, "scanner_thread", "scanner_stop_event")
 
 
 def sprinkler_scanner_loop(
@@ -1754,6 +1809,7 @@ def sprinkler_scanner_loop(
     apply_fn=None,
 ):
     """Independent sprinkler loop reading frames from the capture mailbox."""
+    from modules.misc import ort_backend
     stop_event = runtime.get("sprinkler_scanner_stop_event")
     while stop_event is not None and not stop_event.is_set():
         scan_started = time.time()
@@ -1773,6 +1829,7 @@ def sprinkler_scanner_loop(
                 time.sleep(max(interval, 0.05))
                 continue
 
+            ort_backend.wait_turn(runtime["sprinkler_session"])
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
             frame, frame_id, frame_time = wait_for_latest_frame(
                 runtime,
@@ -1835,20 +1892,7 @@ def ensure_sprinkler_scanner_thread(
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("sprinkler_scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("sprinkler_scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["sprinkler_scanner_thread"] = None
+    _stop_runtime_thread(runtime, "sprinkler_scanner_thread", "sprinkler_scanner_stop_event")
 
 
 def stop_all_scanner_threads(runtime=None):
@@ -1978,6 +2022,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_sprinkler_detection": {},
             "last_rejected_tokens": [],
             "_walk_history": None,
+            "_lost_sprinkler": None,
             "_anchor_shift": (0.0, 0.0),
             "pose_tracking_enabled": False,
             "token_frame_time": 0.0,
@@ -2037,6 +2082,9 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
 
 def next_scan_frame(runtime, scan_interval):
     """Newest captured frame, or a direct grab when the capture thread has nothing new."""
+    from modules.misc import ort_backend
+    ort_backend.wait_turn(runtime.get("token_session"))
+    ort_backend.wait_turn(runtime.get("bloom_session"))
     after_id = int(runtime.get("token_last_frame_id", 0))
     frame, frame_id, frame_time = wait_for_latest_frame(
         runtime,

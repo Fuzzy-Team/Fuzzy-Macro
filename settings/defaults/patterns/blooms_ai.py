@@ -240,10 +240,6 @@ def onGatherEnd():
         self.logger.webhook("", f"Blooms AI: caught about {counts['petals']} petals from {counts['blooms']} blooms", "light blue")
 
 
-def _bloom_detections(detections):
-    return [detection for detection in detections if LABELS_BLOOMS.get(detection[1]) == BLOOM_LABEL]
-
-
 def _record_debug_frame(runtime, frame, detections, target):
     if not agc.prepare_recording(runtime, frame, "blooms_ai", RECORD_VIDEO, RECORD_VIDEO_FPS, _debug_log):
         return

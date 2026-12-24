@@ -16,6 +16,23 @@ const stripHTMLTags = str => str.replace(/<[^>]*(?:>|$)/g, '');
 const saveGeneralTriggerFunction = "saveSetting(this, 'general')";
 const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
 
+function settingCheckbox(id, title, desc, triggerFunction = saveProfileTriggerFunction) {
+  return { id, title, desc, type: { name: "checkbox", triggerFunction } };
+}
+
+function settingTextbox(id, title, desc, inputType = "int", inputLimit, triggerFunction = saveProfileTriggerFunction, extra) {
+  const type = { name: "textbox", inputType, triggerFunction };
+  if (inputLimit) type.inputLimit = inputLimit;
+  if (extra) Object.assign(type, extra);
+  return { id, title, desc, type };
+}
+
+function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTriggerFunction, length) {
+  const type = { name: "dropdown", data, triggerFunction };
+  if (length) type.length = length;
+  return { id, title, desc, type };
+}
+
 //id: id of input element
 /*
     type property: the type of input element

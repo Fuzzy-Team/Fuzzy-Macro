@@ -230,10 +230,6 @@ def post(settings, message):
     return False
 
 
-def post_in_background(settings, message):
-    threading.Thread(target=post, args=(settings, message), name="pattern-sync-post", daemon=True).start()
-
-
 def arrived_message(field):
     return ARRIVED.format(SESSION_ID, _normalize(field).title())
 

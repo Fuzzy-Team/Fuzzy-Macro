@@ -9,17 +9,7 @@
       const questReturnOptions = ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"];
 
       buildStandardContainer(questsSettingsParent, "Quest Scheduling", "Decide which quest objective the macro works on next", [
-        {
-          id: "quest_scheduling",
-          title: "Scheduling Mode",
-          desc: "Quest Giver Priority gathers for the first quest giver in your Task Priorities, then the next one.<br>Optimize Quest Completion gathers in the field that helps the most quests first.",
-          type: {
-            name: "dropdown",
-            data: ["Quest Giver Priority", "Optimize Quest Completion"],
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
-          },
-        },
+        settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Task Priorities, then the next one.<br>Optimize Quest Completion gathers in the field that helps the most quests first.", ["Quest Giver Priority", "Optimize Quest Completion"], saveProfileTriggerFunction, 16),
         {
           id: "cooldown_field", title: "Cooldown Field",
           desc: "Gather here while waiting, using the field's Gather settings",
@@ -86,38 +76,9 @@
       `);
 
       buildStandardContainer(questsSettingsParent, "Live Quest Progress", "Watch the open quest menu while gathering for quests.", [
-        {
-          id: "quest_progress_watch",
-          title: "Keep Quest Menu Open",
-          desc: "Stop gathering early once the objective is complete. Time and backpack limits still apply.",
-          type: {
-            name: "checkbox",
-            triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
-          },
-        },
-        {
-          id: "quest_progress_check_mode",
-          title: "Check Progress",
-          desc: "Checks happen between pattern loops, so a long pattern finishes first",
-          type: {
-            name: "dropdown",
-            data: [{ label: "On an Interval", value: "interval" }, { label: "Every Pattern Loop", value: "every iteration" }],
-            triggerFunction: `${saveProfileTriggerFunction}; updateQuestProgressFields()`,
-            length: 16,
-          },
-        },
-        {
-          id: "quest_progress_check_seconds",
-          title: "Check Interval (secs)",
-          desc: "Seconds between quest menu checks",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
-          },
-        },
+        settingCheckbox("quest_progress_watch", "Keep Quest Menu Open", "Stop gathering early once the objective is complete. Time and backpack limits still apply.", `${saveProfileTriggerFunction}; updateQuestProgressFields()`),
+        settingDropdown("quest_progress_check_mode", "Check Progress", "Checks happen between pattern loops, so a long pattern finishes first", [{ label: "On an Interval", value: "interval" }, { label: "Every Pattern Loop", value: "every iteration" }], `${saveProfileTriggerFunction}; updateQuestProgressFields()`, 16),
+        settingTextbox("quest_progress_check_seconds", "Check Interval (secs)", "Seconds between quest menu checks", "float", 4, saveProfileTriggerFunction, { length: 16 }),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Quest Gather Interrupt", "Choose which quest givers may interrupt gathering when a required mob respawns.", [
@@ -137,132 +98,26 @@
           id: `${key}_quest_gather_interrupt`,
           title: label,
           desc: `Interrupt gathering for mobs required by ${label}'s active quest`,
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
         })),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Quest Items", "Items quests may use up. Anything switched off stays yours to do, and you get a ping.", [
-        {
-          id: "quest_use_jelly_beans",
-          title: "Jelly Beans",
-          desc: "Share Jelly Beans at the hub when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_use_magic_beans",
-          title: "Magic Beans",
-          desc: "Use Magic Beans while gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_use_field_dice",
-          title: "Field Dice",
-          desc: "Use Field Dice while converting when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_use_cloud_vials",
-          title: "Cloud Vials",
-          desc: "Use Cloud Vials while gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_use_extracts",
-          title: "Red and Blue Extracts",
-          desc: "Use Extracts before gathering when a quest asks for it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_donate_wind_shrine",
-          title: "Wind Shrine Donations",
-          desc: "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_play_memory_match",
-          title: "Memory Match",
-          desc: "Play Memory Match for quest pairs, even if the Memory Matches are off",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_hunt_vicious",
-          title: "Vicious Bees",
-          desc: "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "quest_blender_item",
-          title: "Blender Crafts",
-          desc: "Item to craft when a quest asks for blender crafts. None leaves those to you",
-          type: {
-            name: "dropdown",
-            data: toImgArray(blenderIcons),
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
-          },
-        },
+        settingCheckbox("quest_use_jelly_beans", "Jelly Beans", "Share Jelly Beans at the hub when a quest asks for it"),
+        settingCheckbox("quest_use_magic_beans", "Magic Beans", "Use Magic Beans while gathering when a quest asks for it"),
+        settingCheckbox("quest_use_field_dice", "Field Dice", "Use Field Dice while converting when a quest asks for it"),
+        settingCheckbox("quest_use_cloud_vials", "Cloud Vials", "Use Cloud Vials while gathering when a quest asks for it"),
+        settingCheckbox("quest_use_extracts", "Red and Blue Extracts", "Use Extracts before gathering when a quest asks for it"),
+        settingCheckbox("quest_donate_wind_shrine", "Wind Shrine Donations", "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way"),
+        settingCheckbox("quest_play_memory_match", "Memory Match", "Play Memory Match for quest pairs, even if the Memory Matches are off"),
+        settingCheckbox("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
+        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Petal Gather", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [
-        {
-          id: "petal_quest_gather_mins",
-          title: "Gather Until Mins",
-          desc: "Gather time for petal objectives. Set to 0 to use the field time.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
-          },
-        },
-        {
-          id: "petal_quest_gather_return",
-          title: "Return To Hive",
-          desc: "Return behavior for petal objectives",
-          type: {
-            name: "dropdown",
-            data: questReturnOptions,
-            triggerFunction: saveProfileTriggerFunction,
-            length: 16,
-          },
-        },
-        {
-          id: "ignore_petal_quests",
-          title: "Ignore Petal Quests",
-          desc: "Skip known petal quest titles instead of gathering bloom petals",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingTextbox("petal_quest_gather_mins", "Gather Until Mins", "Gather time for petal objectives. Set to 0 to use the field time.", "float", 4, saveProfileTriggerFunction, { length: 16 }),
+        settingDropdown("petal_quest_gather_return", "Return To Hive", "Return behavior for petal objectives", questReturnOptions, saveProfileTriggerFunction, 16),
+        settingCheckbox("ignore_petal_quests", "Ignore Petal Quests", "Skip known petal quest titles instead of gathering bloom petals", saveGeneralTriggerFunction),
       ]);
     </script>
   </div>
@@ -274,105 +129,17 @@
       questsQuestsParent.appendChild(questsContainer);
 
       buildStandardContainer(questsContainer, "Quests", "", [
-        {
-          id: "polar_bear_quest",
-          title: "Polar Bear",
-          desc: "Complete Polar Bear's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "brown_bear_quest",
-          title: "Brown Bear",
-          desc: "Complete Brown Bear's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "black_bear_quest",
-          title: "Black Bear",
-          desc: "Complete Black Bear's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "honey_bee_quest",
-          title: "Honey Bee",
-          desc: "Complete Honey Bee's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "bucko_bee_quest",
-          title: "Bucko Bee",
-          desc: "Complete Bucko Bee's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "riley_bee_quest",
-          title: "Riley Bee",
-          desc: "Complete Riley Bee's Quests",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "panda_bear_quest",
-          title: "Panda Bear",
-          desc: "Complete Panda Bear's Quests. Anything the macro can't do is left for you. Needs 5 bees in your hive (Bees in Config).",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "science_bear_quest",
-          title: "Science Bear",
-          desc: "Complete Science Bear's Quests. Anything the macro can't do is left for you. Needs 10 bees in your hive (Bees in Config).",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mother_bear_quest",
-          title: "Mother Bear",
-          desc: "Complete Mother Bear's Quests. Anything the macro can't do is left for you.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "onett_quest",
-          title: "Onett",
-          desc: "Complete Onett's Quests. Anything the macro can't do is left for you. Needs 30 bees in your hive (Bees in Config).",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "spirit_bear_quest",
-          title: "Spirit Bear",
-          desc: "Complete Spirit Bear's Quests. Anything the macro can't do is left for you. Needs 35 bees in your hive (Bees in Config).",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("polar_bear_quest", "Polar Bear", "Complete Polar Bear's Quests"),
+        settingCheckbox("brown_bear_quest", "Brown Bear", "Complete Brown Bear's Quests"),
+        settingCheckbox("black_bear_quest", "Black Bear", "Complete Black Bear's Quests"),
+        settingCheckbox("honey_bee_quest", "Honey Bee", "Complete Honey Bee's Quests"),
+        settingCheckbox("bucko_bee_quest", "Bucko Bee", "Complete Bucko Bee's Quests"),
+        settingCheckbox("riley_bee_quest", "Riley Bee", "Complete Riley Bee's Quests"),
+        settingCheckbox("panda_bear_quest", "Panda Bear", "Complete Panda Bear's Quests. Anything the macro can't do is left for you. Needs 5 bees in your hive (Bees in Config)."),
+        settingCheckbox("science_bear_quest", "Science Bear", "Complete Science Bear's Quests. Anything the macro can't do is left for you. Needs 10 bees in your hive (Bees in Config)."),
+        settingCheckbox("mother_bear_quest", "Mother Bear", "Complete Mother Bear's Quests. Anything the macro can't do is left for you."),
+        settingCheckbox("onett_quest", "Onett", "Complete Onett's Quests. Anything the macro can't do is left for you. Needs 30 bees in your hive (Bees in Config)."),
+        settingCheckbox("spirit_bear_quest", "Spirit Bear", "Complete Spirit Bear's Quests. Anything the macro can't do is left for you. Needs 35 bees in your hive (Bees in Config)."),
       ]);
     </script>
   </div>

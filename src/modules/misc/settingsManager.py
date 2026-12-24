@@ -18,8 +18,6 @@ from .settings_defaults import (
     DEFAULT_BLENDER,
     DEFAULT_CURRENT_PROFILE,
     DEFAULT_FIELDS,
-    DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-    DEFAULT_BLOOMS_AI_PATTERN_PRESET,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
     DEFAULT_GENERAL_SETTINGS,
@@ -38,6 +36,20 @@ from .settings_defaults import (
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
 _app_run_state = None
+
+
+def emptyAutoPlanterSlot():
+    return {
+        "planter": "",
+        "nectar": "",
+        "field": "",
+        "harvest_time": 0,
+        "nectar_est_percent": 0,
+        "placed_time": 0,
+        "grow_duration": 0,
+        "natural_grow_duration": 0,
+        "bonus": False,
+    }
 
 # File to store current profile persistence (defined after getProjectRoot)
 CURRENT_PROFILE_FILE = None
@@ -537,14 +549,6 @@ def _saveFieldPatternPreset(presets, pattern, settings):
     preset["shape"] = pattern
     presets[pattern] = preset
 
-def getDefaultFuzzyAIGatherPatternPreset():
-    """Return a copy of the default AI Gathering pattern preset for the UI."""
-    return dict(DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET)
-
-def getDefaultBloomsAIPatternPreset():
-    """Return a copy of the default BloomsAI pattern preset for the UI."""
-    return dict(DEFAULT_BLOOMS_AI_PATTERN_PRESET)
-
 def _applyFieldPatternPresets(existing_settings, incoming_settings):
     incoming_shape = incoming_settings.get("shape")
     existing_shape = (
@@ -813,36 +817,6 @@ def deleteProfile(name):
         return True, f"Deleted profile: {name}"
     except Exception as e:
         return False, f"Failed to delete profile: {str(e)}"
-
-def renameProfile(old_name, new_name):
-    """Rename a profile"""
-    global profileName
-    profiles_dir = getProfilesDir()
-    
-    # Sanitize the new name
-    new_name = new_name.strip().replace(' ', '_').lower()
-    if not new_name:
-        return False, "New profile name cannot be empty"
-    if not _isValidProfileName(old_name) or not _isValidProfileName(new_name):
-        return False, "Invalid profile name"
-
-    old_path = os.path.join(profiles_dir, old_name)
-    new_path = os.path.join(profiles_dir, new_name)
-    
-    if not os.path.exists(old_path):
-        return False, f"Profile '{old_name}' not found"
-    
-    if os.path.exists(new_path):
-        return False, f"Profile '{new_name}' already exists"
-    
-    try:
-        os.rename(old_path, new_path)
-        if old_name == profileName:
-            profileName = new_name
-            saveCurrentProfile()
-        return True, f"Renamed profile from '{old_name}' to '{new_name}'"
-    except Exception as e:
-        return False, f"Failed to rename profile: {str(e)}"
 
 def duplicateProfile(source_name, new_name):
     """Duplicate an existing profile with a new name"""
@@ -1459,19 +1433,6 @@ def exportProfile(profile_name):
 
     except Exception as e:
         return False, f"Failed to export profile: {str(e)}"
-
-def importProfile(import_path, new_profile_name=None):
-    """Import a profile from a JSON file"""
-    if not os.path.exists(import_path):
-        return False, f"Import file '{import_path}' not found"
-
-    try:
-        with open(import_path, 'r', encoding='utf-8') as f:
-            import_data = json.load(f)
-
-        return _importProfileData(import_data, new_profile_name)
-    except Exception as e:
-        return False, f"Failed to import profile: {str(e)}"
 
 def importProfileContent(json_content, new_profile_name=None):
     """Import a profile from JSON content string"""

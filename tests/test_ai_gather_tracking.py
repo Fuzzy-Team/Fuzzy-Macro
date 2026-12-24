@@ -205,12 +205,100 @@ def test_in_bounds_drift_corrected_immediately(monkeypatch, drift):
     assert runtime["current_y"] == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize('player_x,tx', [(0.0, 6.5), (2.9, 3.2), (3.6, 2.9), (7.0, 0.0), (7.0, 6.5)])
+@pytest.mark.parametrize('player_x,tx', [(0.0, 6.5), (2.9, 3.2), (3.6, 2.9), (7.0, 6.5)])
 @pytest.mark.parametrize('pose_tracking', [True, False])
 def test_sprinkler_outside_field_is_never_used(monkeypatch, player_x, tx, pose_tracking):
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(tx, 0)], current_x=player_x, pose_tracking=pose_tracking)
     for step in range(8):
         assert _find(runtime, frame_time=200.0 + step * 0.75) is None
+
+
+def _sightings(runtime, count, start=200.0, step=0.75):
+    return [_find(runtime, frame_time=start + index * step) for index in range(count)]
+
+
+@pytest.mark.parametrize("player_x,tx", [(6.0, 0.0), (-6.5, 0.0), (8.0, 0.0), (5.0, 1.0)])
+@pytest.mark.parametrize("pose_tracking", [True, False])
+def test_lost_position_recovers_from_a_steady_sprinkler(monkeypatch, player_x, tx, pose_tracking):
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(tx, 0)], current_x=player_x, pose_tracking=pose_tracking)
+    seen = _sightings(runtime, 5)
+    assert seen[:4] == [None] * 4
+    assert seen[4][:2] == (tx, 0)
+    assert agc.apply_sprinkler_anchor_result(runtime, seen[4], max_passive_distance=8.0, frame_time=203.0)
+    assert runtime["current_x"] == pytest.approx(-tx)
+
+
+@pytest.mark.parametrize("recalibrate", [False, True])
+def test_correcting_the_position_forgets_the_lost_sightings(monkeypatch, recalibrate):
+    ns, owner = _load_fuzzy_pattern(monkeypatch)
+    detections = [_det(0, 0)]
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: list(detections), current_x=6.0)
+    owner._fuzzy_ai_gather_state = runtime
+    recovered = _sightings(runtime, 5)[-1]
+    if recalibrate:
+        ns["_find_sprinkler_with_retry"] = lambda *_args, **_kwargs: (recovered, 203.0)
+        assert ns["_recalibrate"](runtime)
+    else:
+        assert agc.apply_sprinkler_anchor_result(runtime, recovered, max_passive_distance=8.0, frame_time=203.0)
+    assert runtime["current_x"] == pytest.approx(0.0)
+
+    runtime["current_x"] = 1.0  # walked a tile; a neighbour's sprinkler now lands on the old spot
+    detections[:] = [_det(5, 0)]
+    assert _find(runtime, frame_time=203.75) is None
+
+
+def test_lost_position_streak_restarts_after_an_in_field_sprinkler_or_a_gap(monkeypatch):
+    detections = [_det(0, 0)]
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: list(detections), current_x=7.0)
+    assert _sightings(runtime, 4) == [None] * 4
+    detections[:] = [_det(-6, 0)]  # our own, where the tracked position says it should be
+    assert _find(runtime, frame_time=203.0) is not None
+    detections[:] = [_det(0, 0)]
+    assert _sightings(runtime, 4, start=204.0) == [None] * 4
+    assert _sightings(runtime, 4, start=220.0) == [None] * 4
+
+
+def test_two_outside_sprinklers_with_one_placed_are_not_trusted(monkeypatch):
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(0, 0), _det(0.5, 1)], current_x=7.0)
+    assert _sightings(runtime, 8) == [None] * 8
+
+
+@pytest.mark.parametrize("start_x", [6.0, -6.0])
+def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch, start_x):
+    clock = _Clock()
+    monkeypatch.setattr(time, "time", clock)
+    monkeypatch.setattr(time, "monotonic", clock)
+    monkeypatch.setattr(time, "sleep", clock.advance)
+    true = [0.0, 0.0]
+    moves = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}
+
+    class Player(_FakeKeyboard):
+        def tileWait(self, tiles, on_progress=None):
+            x, y = (sum(moves[key][axis] for key in self.held) for axis in (0, 1))
+            true[0] += x / math.hypot(x, y) * tiles
+            true[1] += y / math.hypot(x, y) * tiles
+            super().tileWait(tiles, on_progress)
+
+    ns, owner = _load_fuzzy_pattern(monkeypatch)
+    monkeypatch.undo()  # drop the loader's stubs, keep the real anchor refresh
+    monkeypatch.setattr(time, "time", clock)
+    monkeypatch.setattr(time, "monotonic", clock)
+    monkeypatch.setattr(time, "sleep", clock.advance)
+    owner.keyboard = Player(clock=clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(-true[0], -true[1])], current_x=start_x)
+    runtime.update(ready=True, last_token_time=clock(), last_idle_return_time=clock())
+    owner._fuzzy_ai_gather_state = runtime
+    monkeypatch.setattr(agc, "start_scanners", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(agc, "get_latest_frame", lambda *_args, **_kwargs: (object(), 1, clock()))
+    ns["pattern_ai_warmup_only"] = False
+    code = compile(PATTERN_PATH.read_text(encoding="utf-8"), str(PATTERN_PATH), "exec")
+
+    while clock() < 1010.0:
+        exec(code, ns)
+        clock.advance(0.1)
+
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx(tuple(true), abs=0.3)
+    assert math.hypot(*true) < 1.5
 
 
 def test_sprinkler_must_match_confidence_and_label(monkeypatch):

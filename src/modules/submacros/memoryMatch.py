@@ -93,11 +93,6 @@ class MemoryMatch:
         # A timeout can leave a blank or mid-flip image. Take a fresh look for reward classification.
         return tile_hash, None
 
-    def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
-        """Wait for a tile to flip over and hold still. A face is trusted only when two looks TILE_LOOK_GAP apart agree, since one look can catch it mid-flip or mid-lag."""
-        tile_hash, _ = self._wait_for_tile_flip_with_image(x, y)
-        return tile_hash
-
     def _are_images_similar(self, img1: ImageHash, img2: ImageHash) -> bool:
         """Check if two image hashes are similar."""
         return img1 - img2 < 2
@@ -107,11 +102,6 @@ class MemoryMatch:
         offset_x, offset_y = self.TILE_OFFSET
         width, height = self.TILE_SIZE
         return mssScreenshot(x + offset_x, y + offset_y, width, height)
-
-    def _screenshot_tile(self, x: int, y: int) -> ImageHash:
-        """Take a screenshot of a tile and return its hash."""
-        screenshot = self._capture_tile(x, y)
-        return average_hash(screenshot)
 
     def _load_reward_templates(self, mm_type: Optional[str] = None) -> Dict[str, Dict[str, List[np.ndarray]]]:
         """Load reward icon templates used to identify preferred rewards."""
@@ -433,50 +423,7 @@ class MemoryMatch:
             finished = self._board_confirmed_closed()
         return finished
 
-    def _wait_for_winnings_text(self) -> bool:
-        """Wait for the board's result text or payout background to appear."""
-        bluetexts = ""
-        found = False
-        for _ in range(6):
-            if wait_while_paused() or is_stopped():
-                return False
-            try:
-                txt = readBlueText().lower()
-            except Exception:
-                txt = ""
-            bluetexts += txt
-            if "winner" in txt or "better luck" in txt or "next time" in txt:
-                found = True
-                break
-            try:
-                bx = int(self.robloxWindow.mx + self.robloxWindow.mw * 3 / 4)
-                by = int(self.robloxWindow.my + self.robloxWindow.mh * 2 / 3)
-                bw = int(self.robloxWindow.mw // 4)
-                bh = int(self.robloxWindow.mh // 6)
-                screen_np = mssScreenshotNP(bx, by, bw, bh)
-                bgr = cv2.cvtColor(screen_np, cv2.COLOR_BGRA2BGR)
-                hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-                lower_y = np.array([15, 90, 90])
-                upper_y = np.array([40, 255, 255])
-                mask = cv2.inRange(hsv, lower_y, upper_y)
-                ratio = np.count_nonzero(mask) / (mask.size if mask.size else 1)
-                if ratio > 0.03:
-                    found = True
-                    break
-            except Exception:
-                pass
-            time.sleep(0.4)
-            if is_stopped():
-                return False
-        if not is_stopped():
-            time.sleep(0.2)
-        return found
-
-    def _check_for_winnings(self) -> bool:
-        """Quick non-blocking check for winnings/payout UI.
-
-        Returns True if a winnings message or payout background is detected.
-        """
+    def _winnings_visible(self) -> bool:
         try:
             txt = readBlueText().lower()
             if "winner" in txt or "better luck" in txt or "next time" in txt:
@@ -500,6 +447,29 @@ class MemoryMatch:
         except Exception:
             pass
         return False
+
+    def _wait_for_winnings_text(self) -> bool:
+        """Wait for the board's result text or payout background to appear."""
+        found = False
+        for _ in range(6):
+            if wait_while_paused() or is_stopped():
+                return False
+            if self._winnings_visible():
+                found = True
+                break
+            time.sleep(0.4)
+            if is_stopped():
+                return False
+        if not is_stopped():
+            time.sleep(0.2)
+        return found
+
+    def _check_for_winnings(self) -> bool:
+        """Quick non-blocking check for winnings/payout UI.
+
+        Returns True if a winnings message or payout background is detected.
+        """
+        return self._winnings_visible()
 
     def _check_game_active(self) -> bool:
         """Return whether the memory match board is still on screen."""

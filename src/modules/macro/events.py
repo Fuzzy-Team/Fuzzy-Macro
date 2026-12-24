@@ -243,18 +243,21 @@ class EventDetectionMixin:
             self.logger.webhook("","Night detected","purple", "screen", ping_category="ping_night")
             self.nightEndsAt = time.time() + 200
 
-    def viciousSkyIsNight(self):
-        """Check the sky at spawn without resetting or claiming a hive."""
+    def _skyLooksNight(self):
         win = self.robloxWindow
-        self.ensure_shift_lock_off(reason="Vic Hop sky check")
-        # Check the sky with one PageDown and five zoom-out taps.
         self.keyboard.press("pagedown")
         for _ in range(5):
             self.keyboard.press("o")
             time.sleep(0.03)
         sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
         sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
-        isNight = vicious_bitmap_matches(sky, "nightvic", 25)
+        return vicious_bitmap_matches(sky, "nightvic", 25)
+
+    def viciousSkyIsNight(self):
+        """Check the sky at spawn without resetting or claiming a hive."""
+        self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        # Check the sky with one PageDown and five zoom-out taps.
+        isNight = self._skyLooksNight()
         if isNight:
             self.keyboard.press("pageup")
         return isNight
@@ -279,13 +282,7 @@ class EventDetectionMixin:
         isNight = vicious_ground_is_night(bgr)
 
         if not isNight:
-            self.keyboard.press("pagedown")
-            for _ in range(5):
-                self.keyboard.press("o")
-                time.sleep(0.03)
-            sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
-            sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
-            isNight = vicious_bitmap_matches(sky, "nightvic", 25)
+            isNight = self._skyLooksNight()
             self.keyboard.press("pageup")
 
         for _ in range(4):

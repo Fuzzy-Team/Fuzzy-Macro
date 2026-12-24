@@ -94,7 +94,6 @@ class cloudflaredStream:
         self.viewers_lock = threading.Lock()
         
         self.fps_history = deque(maxlen=60)
-        self.last_fps_check = time.time()
         self.current_fps = 0
         
         self.resolution = 1.0

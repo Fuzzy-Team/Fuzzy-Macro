@@ -945,18 +945,7 @@ def getManualPlanterData():
     # nothing planted yet; the home tab reads .planters
     return {"planters": []}
 
-def emptyAutoPlanterSlot():
-    return {
-        "planter": "",
-        "nectar": "",
-        "field": "",
-        "harvest_time": 0,
-        "nectar_est_percent": 0,
-        "placed_time": 0,
-        "grow_duration": 0,
-        "natural_grow_duration": 0,
-        "bonus": False
-    }
+emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
 def emptyAutoPlanterFieldDegradation():
     return {
@@ -1617,6 +1606,15 @@ def stopHotbarBuffTool():
 def getHotbarBuffStatus():
     return _hotbar_buff_runner.get_status()
 
+def _all_tool_statuses():
+    return {
+        "auto_clicker": getAutoClickerStatus(),
+        "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
+        "ssa_roller": getSsaRollerStatus(),
+        "mutation_rolling": getMutationRollingStatus(),
+        "hotbar_buff": getHotbarBuffStatus(),
+    }
+
 @eel.expose
 def toggleHotbarBuffPause():
     return _hotbar_buff_runner.toggle_pause()
@@ -1687,13 +1685,7 @@ def syncToolSession(session_id):
         return {
             "ok": False,
             "message": "Missing tool session id.",
-            "status": {
-                "auto_clicker": getAutoClickerStatus(),
-                "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
-                "ssa_roller": getSsaRollerStatus(),
-                "mutation_rolling": getMutationRollingStatus(),
-                "hotbar_buff": getHotbarBuffStatus(),
-            },
+            "status": _all_tool_statuses(),
         }
 
     is_new_session = current_session != _tool_session_id
@@ -1708,17 +1700,10 @@ def syncToolSession(session_id):
     return {
         "ok": True,
         "reloaded": is_new_session,
-        "status": {
-            "auto_clicker": getAutoClickerStatus(),
-            "auto_gifted_basic_bee": getAutoGiftedBasicBeeStatus(),
-            "ssa_roller": getSsaRollerStatus(),
-            "mutation_rolling": getMutationRollingStatus(),
-            "hotbar_buff": getHotbarBuffStatus(),
-        },
+        "status": _all_tool_statuses(),
     }
 
-@eel.expose
-def update():
+def _run_update(update_fn):
     def send_update_progress(percent, message):
         try:
             eel.updateProgress(percent, message)()
@@ -1726,9 +1711,7 @@ def update():
             pass
 
     try:
-        update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
-        
-        updated = updateModule.update(update_channel=update_channel, progress_callback=send_update_progress)
+        updated = update_fn(send_update_progress)
     except Exception:
         updated = False
     if updated:
@@ -1740,29 +1723,19 @@ def update():
         except Exception:
             pass
     return
+
+
+@eel.expose
+def update():
+    def run(progress_callback):
+        update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
+        return updateModule.update(update_channel=update_channel, progress_callback=progress_callback)
+    return _run_update(run)
 
 
 @eel.expose
 def updateFromHash(commit_hash):
-    def send_update_progress(percent, message):
-        try:
-            eel.updateProgress(percent, message)()
-        except Exception:
-            pass
-
-    try:
-        updated = updateModule.update_from_commit(commit_hash, progress_callback=send_update_progress)
-    except Exception:
-        updated = False
-    if updated:
-        eel.closeWindow()
-        sys.exit()
-    else:
-        try:
-            eel.updateButtonReset()()
-        except Exception:
-            pass
-    return
+    return _run_update(lambda progress_callback: updateModule.update_from_commit(commit_hash, progress_callback=progress_callback))
 
 @eel.expose
 def checkForUpdates():

@@ -142,6 +142,8 @@ class macro(
         # the gather conversion rules time their minimum/maximum minutes from here
         self.lastConvertTime = time.time()
         self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
+        self.chainKillHeld = lambda mob: False
+        self.noteChainedKill = lambda mob: None
         self.noteTaskRun = lambda taskId: None
         self.balloonPingedFor = None
         self.tadAltSync = TadAltSync(
@@ -843,7 +845,7 @@ class macro(
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         
         if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
-            self.hourlyReport.setSessionStats(self.getHoney(), time.time())
+            self.hourlyReport.setSessionStats(self.getSettledHoney(), time.time())
 
         if is_stopped():
             return False
