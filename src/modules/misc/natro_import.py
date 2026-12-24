@@ -91,6 +91,9 @@ def convert(text):
         general["hive_number"] = general["preferred_hive_slot"] = slot
     general["movespeed"] = _number(natro.get("MoveSpeedNum"), 0, 0, math.inf) or general["movespeed"]
 
+    general["bees"] = int(_number(natro.get("HiveBees"), general["bees"], 0, 50))
+    settings["walk_to_fields"] = word("MoveMethod") == "walk"
+
     notes = [name for key, name in MISSING.items() if on(key)]
     if on("StingerCheck") and on("StingerCloverCheck"):
         notes.append("Stinger Hunt in Clover")

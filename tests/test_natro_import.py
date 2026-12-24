@@ -117,6 +117,13 @@ def test_sprinkler_and_timed_balloon():
     assert (data["settings"]["convert_balloon"], data["settings"]["convert_balloon_every"]) == ("every", 45)
 
 
+def test_bee_count_and_walking_to_fields():
+    data = natro_import.convert(with_lines("Settings", "HiveBees=25", "MoveMethod=Walk"))[0]
+    assert data["generalsettings"]["bees"] == 25 and data["settings"]["walk_to_fields"] is True
+    data = natro_import.convert(with_lines("Settings", "HiveBees=", "MoveMethod=Cannon"))[0]
+    assert data["generalsettings"]["bees"] == 50 and data["settings"]["walk_to_fields"] is False
+
+
 def test_an_installed_custom_pattern_is_used():
     data, notes = natro_import.convert(SAMPLE.replace("NotAPattern", "mypattern"))
     assert data["fields"]["blue flower"]["shape"] == "MyPattern" and not any("pattern" in note for note in notes)
