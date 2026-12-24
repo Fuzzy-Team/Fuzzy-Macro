@@ -634,6 +634,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 def noteWork(name):
                     """func got as far as gathering, or saved the cooldown `name`."""
                     nonlocal worked
+                    if name == "gather" and func != macro.gather:
+                        # Clover and sprout tasks gather too, so the conversion rules wait after them as well.
+                        ruleTracker.gather_started(getattr(macro, "conversions", 0))
                     # A conversion or rejoin on the way there saves a timing too, and is not the task.
                     if name == "gather" or (func != macro.gather and name not in ("convert_balloon", "rejoin_every", "mondo")):
                         worked = True
@@ -1271,6 +1274,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
             return False
 
+    def clickWhileIdle():
+        """Keep Roblox active during long cooldowns without reopening the quest menu."""
+        nonlocal lastIdleClick
+        if time.time() - lastIdleClick >= 60:
+            mouse.click()
+            lastIdleClick = time.time()
+
     def waitForReadyTask():
         nonlocal lastIdleClick
         if taskCompleted or run.value == 0:
@@ -1298,10 +1308,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if macro.location != "spawn":
             runTask(macro.reset, resetAfter=False, allowAFB=False)
         macro.set_task_status("waiting_for_task", activity="Waiting for next task")
-        # Keep Roblox active during long cooldowns without reopening the quest menu.
-        if time.time() - lastIdleClick >= 60:
-            mouse.click()
-            lastIdleClick = time.time()
+        clickWhileIdle()
         time.sleep(1)
 
     guiRefresh = _GuiRefreshTracker()
@@ -1324,6 +1331,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         runBeforeGather = lambda: None
         countedThisPass.clear()
         questRequiredTasks.clear()
+        ruleTracker.pass_started()
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
@@ -1444,6 +1452,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
+                clickWhileIdle()
                 idle_wait(1.0, run)
             continue
 
