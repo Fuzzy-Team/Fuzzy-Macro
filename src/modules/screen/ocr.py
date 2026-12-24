@@ -273,7 +273,9 @@ def ocrEasy(img):
 
 #read the blue notification text in the bottom right of the screen
 def readBlueText():
-    cap = mssScreenshot(mw*3//4, mh//3*2, mw//4,mh//3)
+    # The Windy Bee and Vicious Bee popups sit above the corner messages, from 48% of the window height.
+    top = mh*45//100
+    cap = mssScreenshot(mw*3//4, top, mw//4, mh-top)
     result = ocrFunc(cap)
     try:
         result = sorted(result, key = lambda x: (min(point[1] for point in x[0]), min(point[0] for point in x[0])))
