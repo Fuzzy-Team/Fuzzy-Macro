@@ -15,6 +15,24 @@ BADGE_TITLE_NAMES = frozenset(name.lower() for name in FIELD_BADGES.values()) | 
 }
 
 
+def _readBadgeText(image, multi):
+    """OCR part of the badge list. Vision's fast mode misreads the small text at its normal size
+    ("Grandmast4r") and drops "Ace", so enlarge it there and scale the boxes back."""
+    scale = 3 / multi if ocr.visionLevel == "fast" else 1
+    if scale <= 1:
+        return ocr.ocrRead(image)
+    enlarged = image.resize((int(image.width * scale), int(image.height * scale)), Image.LANCZOS)
+    return [([[value / scale for value in point] for point in bbox] if len(bbox) >= 4 else bbox, line)
+            for bbox, line in ocr.ocrRead(enlarged)]
+
+
+def _tierIn(text):
+    """The tier named in lowercase text. Fast OCR can garble the end of "grandmaster"."""
+    if "grandmast" in text:
+        return "grandmaster"
+    return next((name for name in BADGE_TIERS if name in text), None)
+
+
 def _titleCandidates(ocrBoxes):
     """Yield (text, y) for each OCR box, joined with the boxes to its right on the same row.
     The badge name and its tier can be separate labels, so OCR returns them as separate boxes."""
@@ -89,9 +107,7 @@ class BadgeMixin:
         titleLowered = self.convertCyrillic((titleText or "").lower())
         # The current title owns the tier. Reading it from the whole section can
         # pick up the next badge's title when OCR drops that row's "Badge" word.
-        tier = next((name for name in BADGE_TIERS if name in titleLowered), None)
-        if tier is None:
-            tier = next((name for name in BADGE_TIERS if name in lowered), None)
+        tier = _tierIn(titleLowered) or _tierIn(lowered)
         # A finished Grandmaster badge shows its total. Clicking it only toggles the badge over the player's head.
         if tier == "grandmaster" and "complete" in lowered and "total" in lowered:
             return "done", tier
@@ -114,18 +130,19 @@ class BadgeMixin:
         def matchTitle(screen):
             best = None
             titleYs = []
-            for text, yPos in _titleCandidates(ocr.ocrRead(screen)):
+            for text, yPos in _titleCandidates(_readBadgeText(screen, multi)):
                 line = self.convertCyrillic(text.lower().strip())
                 # "Badge Bonus: Honey At Hive" is the row's description, not the Honey badge.
                 if not line or "bonus" in line:
                     continue
-                tier = next((name for name in BADGE_TIERS if name in line), None)
+                tier = _tierIn(line)
                 titleName = next((name for name in BADGE_TITLE_NAMES if line.startswith(name)), None)
-                isTitle = titleName is not None and ("badge" in line or tier is not None)
+                isTitle = titleName is not None and ("badge" in line or tier is not None or line == titleName)
                 # A row title carries a badge name plus either the word "Badge"
-                # or a tier. This keeps body text and wrapped lines from ending
-                # the current row early, while unranked titles and titles where
-                # OCR drops "Badge" still count.
+                # or a tier, or is just the name when OCR drops a short tier like
+                # "Ace". This keeps body text and wrapped lines from ending the
+                # current row early, while unranked titles and titles where OCR
+                # drops "Badge" still count.
                 if isTitle:
                     titleYs.append(yPos)
                 if searchName in line and (("badge" in line) or isTitle):
@@ -142,7 +159,7 @@ class BadgeMixin:
             if nextTitleY is not None:
                 bottom = min(bottom, nextTitleY)
             section = screen.crop((0, titleY, screen.width, min(screen.height, bottom)))
-            boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in ocr.ocrRead(section)]
+            boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in _readBadgeText(section, multi)]
             text = " ".join(line for _, line in boxes)
             status, tier = self._parseBadgeStatus(text, titleText)
             # Click the Complete! text to claim. The bar is green, and so can be the badge's icon and tier,

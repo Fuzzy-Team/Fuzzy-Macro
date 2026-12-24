@@ -24,10 +24,13 @@ def test_tier_comes_from_the_row_title_not_the_next_row(title_tier, next_tier):
 
 
 @given(st.text(max_size=40))
-def test_complete_text_is_claimable_whatever_the_title(text):
-    """Any section reading 'complete' is claimable, and parsing never crashes."""
+@example("grandmaster total")
+@example("grandmast4r total")
+def test_complete_text_is_claimable_unless_grandmaster_shows_its_total(text):
+    """Only a Grandmaster section with a total is done, and parsing never crashes."""
     status, _ = _Badge()._parseBadgeStatus(text + " complete!", "title")
-    assert status == "claimable"
+    finished = "grandmast" in text.lower() and "total" in text.lower()
+    assert status == ("done" if finished else "claimable")
 
 
 def _box(x, y, text, width=60, height=14):
@@ -88,3 +91,27 @@ def test_claim_clicks_the_complete_bar(monkeypatch):
 def test_name_and_tier_in_one_line(monkeypatch):
     result = _find(monkeypatch, "rose", [_box(80, 40, "Rose Ace Badge", 150), _box(100, 120, "12 / 50 Pollen")])
     assert (result["status"], result["tier"]) == ("incomplete", "ace")
+
+
+def test_dropped_or_garbled_tiers_are_still_found(monkeypatch):
+    """Fast OCR dropped "Ace" and misread "Grandmaster", so those badges were reported as not found."""
+    cards = [(bbox, ("Grandmast4r" if text == "Grandmaster" else text, conf))
+             for bbox, (text, conf) in CARDS if text != "Ace"]
+    assert _find(monkeypatch, "coconut", cards)["status"] == "incomplete"
+    result = _find(monkeypatch, "rose", cards)
+    assert (result["status"], result["tier"]) == ("done", "grandmaster")
+
+
+def test_fast_ocr_reads_an_enlarged_image_and_scales_the_boxes_back(monkeypatch):
+    sizes = []
+
+    def read(image):
+        sizes.append(image.size)
+        return [_box(270, 1095, "Pepper", 180, 42), [[""], ["", 0]]]
+
+    monkeypatch.setattr(badges.ocr, "ocrRead", read)
+    monkeypatch.setattr(badges.ocr, "visionLevel", "fast")
+    (bbox, line), failed = badges._readBadgeText(Image.new("RGB", (300, 100)), 1)
+    assert sizes == [(900, 300)]
+    assert (bbox[0], bbox[2], line[0]) == ([90, 365], [150, 379], "Pepper")
+    assert failed[0] == [""]
