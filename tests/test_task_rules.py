@@ -123,3 +123,21 @@ def test_old_profile_gains_empty_rules_and_rules_round_trip(tmp_path):
     assert store.load("old")["settings"]["task_groups"] == {"it's \"late\"\n": {"when": "night", "before_gather": True}}
     with pytest.raises(MacroProfileValidationError):
         store.apply_change("old", "profile", "task_rules", ["collect_wreath"])
+
+
+def test_a_gather_that_only_runs_after_convert_is_not_deadlocked_at_start():
+    settings = {"task_rules": {"gather_rose": {"after_convert": True}}}
+    tracker = TaskRuleTracker(conversions=0)
+
+    def held(conversions):
+        return tracker.reason("gather_rose", settings, now=10.0, minute_of_day=0, night=False, conversions=conversions)
+
+    assert held(0) is None
+    tracker.gather_started(1)
+    assert held(1)
+    tracker.record_run("gather_rose", 10.0, 1)
+    assert held(1)
+    tracker.gather_started(2)
+    assert held(1)
+    assert held(2)
+    assert held(3) is None

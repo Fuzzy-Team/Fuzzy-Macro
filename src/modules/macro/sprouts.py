@@ -278,6 +278,9 @@ class SproutMixin:
         self.stickerSproutDetectedAt = 0
         self.stickerSproutInterruptRequested = False
         settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
+        noteWork = getattr(self, "noteWork", None)
+        if callable(noteWork):
+            noteWork("sticker_sprout")
         self.collectCooldowns["sticker_sprout"] = 3 * 60 * 60
         self.logger.webhook(
             "Sticker Sprout",

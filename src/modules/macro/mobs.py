@@ -288,6 +288,9 @@ class MobMixin:
                 timings[timingName] = time.time()
                 if killed:
                     self.hourlyReport.addHourlyStat("bugs", regularMobQuantitiesInFields[field][m])
+                noteWork = getattr(self, "noteWork", None)
+                if callable(noteWork):
+                    noteWork(f"kill_{m}")
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob

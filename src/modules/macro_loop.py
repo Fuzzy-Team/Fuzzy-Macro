@@ -289,12 +289,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     finishedCalls = set()  # (function name, args) of the collects that ran to the end
     runningTask = None  # the queue task being run, so its run can be recorded while it is still going
     countedThisPass = set()  # tasks whose run is already recorded; the fields of a regular mob are one run
+    questRequiredTasks = set()  # queue tasks a quest asked for; their rules do not apply
+
+    def rememberQuestTasks(requiredTasks):
+        for task in requiredTasks or ():
+            questRequiredTasks.update((task, "kill_" + task, "collect_" + task))
+
+    def isQuestRequired(taskId):
+        questWantsCollect = getattr(macro, "questWantsCollect", None)
+        return taskId in questRequiredTasks or (
+            taskId.startswith("collect_") and callable(questWantsCollect) and questWantsCollect(taskId[8:]))
 
     def rulesFor(taskId):
         return effective_rules(taskId, macro.setdat)
 
     def ruleBlocked(taskId):
-        if not rulesFor(taskId):
+        if isQuestRequired(taskId) or not rulesFor(taskId):
             return False
         clock = time.localtime(time.time())
         return ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
@@ -302,7 +312,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def waitsForGather(taskId):
         # Bug Run and Resources never gather, so the rule would stop the task from ever running there.
-        return (macro.setdat.get("macro_mode", "normal") not in ("bug", "resources")
+        return (not isQuestRequired(taskId) and macro.setdat.get("macro_mode", "normal") not in ("bug", "resources")
                 and bool(rulesFor(taskId).get("before_gather")))
 
     def taskHeld(taskId):
@@ -478,7 +488,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
-    def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
+    def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False, countsAsRun = True):
         nonlocal taskCompleted
         funcStarted = False
         funcFinished = False
@@ -576,7 +586,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.cAFBDice = False
                 return None
             if action == INTERRUPT_RESET and func:
-                return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures)
+                return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures, countsAsRun=countsAsRun)
             return None
 
         pending_action = take_interrupt(skipTask)
@@ -637,7 +647,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 finally:
                     macro.noteWork = outerNote
                     # Skip and Reset raise out of func and still count. Stop only does after some work.
-                    if worked or not is_stopped():
+                    if countsAsRun and (worked or not is_stopped()):
                         countedRuns[runningTask] += 1
                         recordRunningTask()
                 funcFinished = True
@@ -1054,6 +1064,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 requiredTasks, _ = handed
                 for task in requiredTasks:
                     macro.setdat[task] = True
+                rememberQuestTasks(requiredTasks)
                 # The quest it handed out is new work: it keeps no skips and can be turned in later.
                 for skipped in (attempted, macro.deferredQuestObjectives):
                     skipped.difference_update([objectiveId for objectiveId in skipped if objectiveId[0] == giver])
@@ -1137,7 +1148,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             macro.moveMouseToDefault()
             return info
 
-        info = runTask(scanAndClaim, resetAfter=False, allowAFB=False)
+        info = runTask(scanAndClaim, resetAfter=False, allowAFB=False, countsAsRun=False)
         if info is None:
             return
         if info["status"] == "not_found":
@@ -1156,7 +1167,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # A skipped gather moves on to the next task instead of gathering again.
             if run.value == 0 or macro.badgeGatherSkipped:
                 return
-            info = runTask(scanAndClaim, resetAfter=False, allowAFB=False)
+            info = runTask(scanAndClaim, resetAfter=False, allowAFB=False, countsAsRun=False)
             if run.value == 0 or info is None or info["status"] in ("not_found", "done") or info["tier"] != startTier:
                 break
 
@@ -1310,6 +1321,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         skippedCalls.clear()
         runBeforeGather = lambda: None
         countedThisPass.clear()
+        questRequiredTasks.clear()
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
@@ -1545,6 +1557,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
                     for task in requiredTasks:
                         macro.setdat[task] = True
+                    rememberQuestTasks(requiredTasks)
             runReadyQuestInterruptMobs()
 
         # Helper function for manual planters
@@ -1630,7 +1643,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         def runRuledTask(taskId):
             """Run one task from the queue and keep what its rules need to know."""
             nonlocal runningTask
-            rules = rulesFor(taskId)
+            rules = {} if isQuestRequired(taskId) else rulesFor(taskId)
             if not rules:
                 outerTask, runningTask = runningTask, None
                 result = dispatchTask(taskId)
@@ -1686,6 +1699,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 for requiredTasks, feeds in claimed:
                     for task in requiredTasks:
                         macro.setdat[task] = True
+                    rememberQuestTasks(requiredTasks)
                 for requiredTasks, feeds in claimed:
                     for item, quantity in feeds:
                         runTask(macro.feedBee, args=(item, quantity), resetAfter=False)

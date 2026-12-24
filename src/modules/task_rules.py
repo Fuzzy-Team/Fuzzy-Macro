@@ -159,9 +159,12 @@ class TaskRuleTracker:
             return None
         failures, last_failure = self.failures.get(task_id, (0, 0))
         seen = max(self._conversions_at_gather, self._conversions_at_run.get(task_id, 0))
+        # Conversion only happens by running a gather. A fresh session with only gather_* tasks set to
+        # after_convert would otherwise never run anything to convert the bag.
+        converted = conversions > seen or (task_id.startswith("gather_") and conversions == 0)
         return block_reason(rules, now=now, minute_of_day=minute_of_day, night=night,
                             runs=self.history.get(task_id, ()), session_runs=self.session_runs.get(task_id, 0),
-                            failures=failures, last_failure=last_failure, converted=conversions > seen)
+                            failures=failures, last_failure=last_failure, converted=converted)
 
     def record_run(self, task_id, now, conversions):
         # Only the last run and the past hour's matter.

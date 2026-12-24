@@ -336,3 +336,84 @@ def test_a_sprout_run_counts_once_its_bean_is_planted(monkeypatch):
     with pytest.raises(Stopped):
         gather.GatherMixin.gather(host, "sunflower", {"plant_sprout": True, "skip_travel": True})
     assert events == ["planted", "gather"]
+
+
+@pytest.mark.parametrize("quest_tasks", [["collect_wealth_clock"], []])
+def test_a_task_inserted_by_a_quest_ignores_its_rule_in_normal_mode(monkeypatch, tmp_path, quest_tasks):
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["black_bear"])
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda _giver: True)
+    stubs = {
+        "findQuest": lambda self, giver, *args, **kwargs: list(quest_tasks),
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+    }
+    settings = _settings(["collect_wealth_clock"], {"collect_wealth_clock": {"when": "night"}})
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, stubs=stubs)
+    assert calls == ([CLOCK] if quest_tasks else [])
+
+
+def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_path):
+    saved = {}
+    settings = _settings(["badge_sunflower"], {"badge_sunflower": {"per_session": 1}}, sunflower_badge=True)
+    stubs = {
+        "findBadge": lambda self, badgeId, keepBadgeMenuOpen=True: {"status": "done", "tier": "bronze"},
+        "moveMouseToDefault": lambda self: None,
+    }
+    _run(monkeypatch, tmp_path, settings, stubs=stubs, saved=saved)
+    assert "badge_sunflower" not in saved
+
+
+def test_a_reset_during_a_badge_scan_does_not_count_a_run(monkeypatch, tmp_path):
+    saved = {}
+    scans = [0]
+
+    def findBadge(self, badgeId, keepBadgeMenuOpen=True):
+        scans[0] += 1
+        if scans[0] == 1:
+            raise InterruptRequested(INTERRUPT_RESET)
+        return {"status": "done", "tier": "bronze"}
+
+    settings = _settings(["badge_sunflower"], {"badge_sunflower": {"per_session": 1}}, sunflower_badge=True)
+    stubs = {
+        "findBadge": findBadge,
+        "moveMouseToDefault": lambda self: None,
+    }
+    _run(monkeypatch, tmp_path, settings, stubs=stubs, saved=saved)
+    assert scans == [2]
+    assert "badge_sunflower" not in saved
+
+
+def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypatch):
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from modules.macro import collectibles, mobs, sprouts
+
+    noted = []
+    monkeypatch.setattr(mobs, "regularMobTypesInFields", {"clover": ["ladybug"]})
+    monkeypatch.setattr(mobs.settingsManager, "getUserDataPath", lambda name: name)
+    monkeypatch.setattr(mobs.settingsManager, "saveDict", lambda path, timings: None)
+    host = SimpleNamespace(setdat={}, hourlyReport=mock.Mock(), noteWork=noted.append,
+                           getTiming=lambda: {"ladybug_clover": 0}, formatMobTimingName=lambda m, f: f"{m}_{f}",
+                           hasMobRespawned=lambda m, f, timing=None: True)
+    mobs.MobMixin.setMobTimer(host, "clover")
+    assert noted == ["kill_ladybug"]
+
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserLiteral", lambda name, value: None)
+    host = SimpleNamespace(setdat={"blender_slots": 0}, hourlyReport=mock.Mock(), noteWork=noted.append,
+                           set_task_status=lambda *a, **k: None, logger=mock.Mock())
+    collectibles.CollectiblesMixin.blender(host, {"item": 0, "collectTime": 0}, None)
+    assert noted[-1] == "blender"
+
+    monkeypatch.setattr(sprouts.settingsManager, "getUserDataPath", lambda name: name)
+    monkeypatch.setattr(sprouts.settingsManager, "saveSettingFile", lambda *a, **k: None)
+    class Stop(Exception):
+        pass
+    def gather(self, *args):
+        raise Stop()
+    host = SimpleNamespace(setdat={"sticker_sprout_gather_minutes": 8}, noteWork=noted.append,
+                           stickerSproutReady=lambda: True, stickerSproutTimingAnchor=lambda: 0,
+                           stickerSproutDetectedAt=0, stickerSproutInterruptRequested=False,
+                           collectCooldowns={}, logger=mock.Mock(), gather=gather)
+    with pytest.raises(Stop):
+        sprouts.SproutMixin.collectStickerSprout(host)
+    assert noted[-1] == "sticker_sprout"
