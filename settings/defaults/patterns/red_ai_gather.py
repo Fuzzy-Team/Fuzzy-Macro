@@ -3,7 +3,8 @@ Pattern: Red AI
 Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
 Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
-Width and size: How far from the start it goes for tokens. Targets and marks are followed across the whole field.
+Width and size: How far from the start it goes for tokens. Targets and Precise Marks are followed across the
+whole field.
 
 Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are in modules/misc/red_ai.py.
 """
@@ -19,9 +20,9 @@ from modules.controls.sleep import InterruptRequested, is_stopped, paused_second
 from modules.misc import ai_gather_common as agc
 from modules.misc import red_ai
 
-CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs are read again
-# The player stands still for that, about a quarter of a second, and a target only lasts about three. So a run of
-# targets isn't interrupted for it until this long.
+CYCLE_SECONDS = 1.0         # then the gather checks its time limit, and the buffs and the sprinkler are looked at again
+# The player stands still for that, up to a second, and a target only lasts about three. So while there are targets
+# to walk to it isn't done until this long after the last time.
 TARGET_CYCLE_SECONDS = 4.0
 SCAN_INTERVAL = 0.05
 LEASH_HARD_MARGIN = 2.5
@@ -264,11 +265,14 @@ def _position_error(runtime):
         return None, False
     if found[4] < SPRINKLER_CONFIDENCE_THRESHOLD:
         return None, True
-    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, found[0], found[1])
+    # From its foot, which is where it stands. The middle is higher up on the screen, so it looks a tile or two further away.
+    x1, _top, x2, foot = found[5]
+    seen_x, seen_y = agc.relative_distance((x1 + x2) / 2.0, foot - 15, runtime["homography"])
+    spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, seen_x, seen_y)
     # the frame shows where the player was a moment ago
     shown_at = (taken_at if frame is not None else time.time()) - runtime["red_delay"].seconds
     x, y = red_ai.position_at(runtime["red_path"], shown_at, _position(runtime))
-    return (spot_x - found[0] - x, spot_y - found[1] - y), True
+    return (spot_x - seen_x - x, spot_y - seen_y - y), True
 
 
 def _recalibrate(runtime):
@@ -310,6 +314,18 @@ def _recalibrate(runtime):
         runtime["red_goal"] = goal and goal._replace(x=goal.x + dx, y=goal.y + dy)
         runtime["movement_count"] = 0
     _debug_log(f"position corrected by ({dx:.2f},{dy:.2f}) from the sprinkler")
+
+
+def _check_up(runtime):
+    """Read the buffs and correct the position, unless there is a target to walk to and it was done a moment ago."""
+    now = time.monotonic()
+    with agc.scan_lock_for(runtime):
+        waiting = runtime["red_brain"].target_waiting(_position(runtime), now)
+    if waiting and now - runtime["red_checked_at"] < TARGET_CYCLE_SECONDS:
+        return
+    runtime["red_checked_at"] = now
+    _read_buffs(runtime)
+    _recalibrate(runtime)
 
 
 def _cycle_going(runtime, started):
@@ -388,6 +404,7 @@ elif not warmup_only:
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=PATH_POINTS)
             runtime["red_goal"] = None
+            runtime["red_checked_at"] = -math.inf
             runtime["red_sprinkler"] = red_ai.SprinklerWatch()
         runtime.setdefault("red_delay", red_ai.FrameDelay())     # kept between gathers
         runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
@@ -395,8 +412,7 @@ elif not warmup_only:
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
         # no background correction: it moves the position after one look, and not what was placed from it
         agc.start_scanners(runtime, _scan_once, SCAN_INTERVAL, _sprinkler_kwargs(), None, _debug_log)
-        _read_buffs(runtime)
-        _recalibrate(runtime)
+        _check_up(runtime)
         started = time.monotonic()
         while _cycle_going(runtime, started):
             if self.checkPauseAndWait():

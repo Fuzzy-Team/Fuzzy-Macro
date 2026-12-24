@@ -64,6 +64,8 @@ SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a mis
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
+EDGE_ROOM = 5.0             # the field's limits can be this far past its real edge
+SIGN_SLACK = 0.5            # the sign's position wobbles, and that isn't worth a step
 SPRINKLER_JUMP = 2.0        # a sprinkler that puts the player further than this from the tracked position is looked at again
 SPRINKLER_SAME = 1.0        # two looks this close together agree
 SPRINKLER_LOOKS = 3         # more looks before a jump is dropped
@@ -625,6 +627,10 @@ class RedBrain:
 
     # --- where to go ---
 
+    def target_waiting(self, position, now):
+        """Whether there is a target to walk to right now."""
+        return self._target_goal(position, now, self.mode(now), None) is not None
+
     def obstacles(self, now, goal=None):
         """Targets a walk must not touch: the near ones, while they are being left for Red Boost."""
         if self.mode(now) != "marks" or (goal and goal.kind == "target" and goal.name == "near"):
@@ -641,7 +647,7 @@ class RedBrain:
                 return goal
         return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
             or (self.search and Goal("search", "", *self.search)) \
-            or self._token_goal(position, now, mode, current) or self._stay_goal(position, now)
+            or self._token_goal(position, now, mode, current) or self._stay_goal(position, now, current)
 
     def _shot_goal(self, position, wanted=lambda _target: True):
         hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t) and wanted(t)]
@@ -696,7 +702,9 @@ class RedBrain:
         best, best_cost = None, math.inf
         for token in self.tokens:
             spot = token["x"], token["y"]
-            if not self._in_leash(token) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
+            # a mark can lie past the leash, and the tokens in it are close by while the player stands there
+            beside = inside and distance(spot, (mark["x"], mark["y"])) <= MARK_REACH[mark["name"]]
+            if not (beside or self._in_leash(token)) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
@@ -716,27 +724,43 @@ class RedBrain:
         return Goal("token", best["name"], best["x"], best["y"]) if best else None
 
     def _mark(self, position, now):
-        """The mark worth standing in: a Precise Mark before any other, then the closest."""
-        marks = [m for m in self.marks if self._in_reach(m, now)]
+        """The mark worth standing in: a Precise Mark before any other, then the closest. Only a Precise Mark is worth
+        leaving the sprinkler and the tokens around it for."""
+        marks = [m for m in self.marks if self._in_leash(m) or (m["name"] == "Precise Mark Station" and self._in_reach(m, now))]
         return min(marks, key=lambda m: (m["name"] != "Precise Mark Station", distance((m["x"], m["y"]), position)),
                    default=None)
 
-    def _stay_goal(self, position, now):
+    def _stay_goal(self, position, now, current=None):
         """Stand in a mark, or near the middle without one, and off every target that would be hit or shot."""
         mark = self._mark(position, now)
+        # a walk to a place to stand is finished, or it would stop on the very edge and need another step
+        spot = (current.x, current.y) if current and current.kind == "stay" else position
         if mark:
             centre, reach = (mark["x"], mark["y"]), MARK_REACH[mark["name"]]
-            spot = position
-            if distance(position, centre) > reach:
+            if distance(spot, centre) > reach:
                 # the part of the mark closest to the middle of the field
                 from_home = math.hypot(*centre)
                 pull = min(from_home, reach * 0.6) / from_home if from_home else 0
                 spot = centre[0] * (1 - pull), centre[1] * (1 - pull)
-        else:
-            spot = position if math.hypot(*position) <= HOME_SLACK else (0.0, 0.0)
+            spot = self._on_flowers(spot, centre)
+        elif math.hypot(*spot) > HOME_SLACK:
+            spot = 0.0, 0.0
         dangers = [(t["x"], t["y"]) for t in self.targets if t["walked"] is not None] + self.obstacles(now)
         spot = self._clear_spot(spot, dangers)
         return None if distance(spot, position) < REACHED else Goal("stay", "", *spot)
+
+    def _on_flowers(self, spot, sign):
+        """A mark by the edge of the field reaches past the flowers, but its sign always stands on them. So near an edge
+        the player stands no further out than the sign."""
+        if self.field is None:
+            return spot
+        left, bottom, right, top = self.field
+
+        def inward(value, middle, low, high):
+            past_low = value < low + EDGE_ROOM and value < middle - SIGN_SLACK
+            past_high = value > high - EDGE_ROOM and value > middle + SIGN_SLACK
+            return middle if past_low or past_high else value
+        return inward(spot[0], sign[0], left, right), inward(spot[1], sign[1], bottom, top)
 
     @staticmethod
     def _clear_spot(spot, dangers):

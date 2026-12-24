@@ -233,6 +233,51 @@ def test_stands_in_a_precise_mark_and_stays_still_there():
     assert b.choose((goal.x, goal.y), 1) is None
 
 
+def test_only_a_precise_mark_is_worth_leaving_the_sprinkler_for():
+    b = RedBrain(RED_ORDER, leash=5, field=(-12, -17, 12, 17))
+    b.read_buffs(0, (10, 60), False, False)
+    b.observe([("Pollen Mark Station", 0, 8)], 0)
+    assert b.choose((0, 7), 0) == Goal("stay", "", 0, 0)
+    b.observe([("Precise Mark Station", 0, 8)], 0)
+    assert b.choose((0, 7), 0) is None
+
+
+def test_tokens_in_the_mark_the_player_stands_in_are_taken():
+    b = RedBrain(RED_ORDER, leash=5, field=(-12, -17, 12, 17))
+    b.read_buffs(0, (10, 60), False, False)
+    b.observe([("Precise Mark Station", 0, 8), ("Token Link", 1, 9), ("Token Link", 0, 12)], 0)
+    assert b.choose((0, 7), 0) == Goal("token", "Token Link", 1, 9)
+    assert b.choose((0, 0), 0).kind == "stay"       # not worth a walk from outside it
+
+
+def test_stays_on_the_flowers_in_a_mark_by_the_edge():
+    b = RedBrain(RED_ORDER, leash=5, field=(-12, -17, 12, 17))
+    b.read_buffs(0, (10, 60), False, False)
+    b.observe([("Precise Mark Station", -7, -14)], 0)
+    assert b.choose((-9, -13), 0) == Goal("stay", "", -7, -13)      # left of the sign is past the flowers
+    assert b.choose((-7.3, -14.3), 0) is None       # beside the sign, not worth a step
+    assert b.choose((-5, -12), 0) is None
+    middle = RedBrain(RED_ORDER, leash=5, field=(-12, -17, 12, 17))
+    middle.observe([("Precise Mark Station", -3, 0)], 0)
+    assert middle.choose((-5, 1), 0) is None        # flowers all around this one
+
+
+@pytest.mark.parametrize("seen, start", [([], (6, 0)), ([("Precise Mark Station", 0, 8)], (0, 0))])
+def test_a_walk_to_a_place_to_stand_is_finished(seen, start):
+    b, position, goal = brain(), start, None
+    b.observe(seen, 0)
+    first = b.choose(position, 0)
+    for _ in range(100):
+        goal = b.choose(position, 0, goal)
+        if goal is None:
+            break
+        assert goal == first
+        away = math.dist(position, goal[2:])
+        part = min(1, 0.2 / away)
+        position = position[0] + (goal.x - position[0]) * part, position[1] + (goal.y - position[1]) * part
+    assert math.dist(position, first[2:]) < red_ai.REACHED
+
+
 def test_names_match_the_token_model():
     ignored = DEFAULT_RED_AI_TOKEN_RANKING["ignored_tokens"].split(",")
     names = [*RED_ORDER, *ignored, *red_ai.TARGET_KINDS, *red_ai.MARK_REACH]
@@ -697,10 +742,15 @@ def pattern(monkeypatch):
 
     def find_sprinkler(_runtime, _frame, **_settings):
         spot = looks.pop(0) if looks else None
-        return spot and (*spot[:2], math.hypot(*spot[:2]), "Supreme", spot[2], (0, 0, 1, 1))
+        if not spot:
+            return None
+        # its foot is on the spot, and its middle further up the screen
+        (x, foot), = _to_frame([(spot[0], -spot[1])])
+        tx, ty = agc.relative_distance(x, foot - 40, runtime["homography"])
+        return tx, ty, math.hypot(tx, ty), "Supreme", spot[2], (x - 20, foot - 80, x + 20, foot)
 
     monkeypatch.setattr(agc, "find_sprinkler", find_sprinkler)
-    return SimpleNamespace(run=lambda: variables["_recalibrate"](runtime), scan=lambda: variables["_scan_once"](runtime),
+    return SimpleNamespace(run=lambda: variables["_recalibrate"](runtime), variables=variables, scan=lambda: variables["_scan_once"](runtime),
                            runtime=runtime, looks=looks)
 
 
@@ -764,3 +814,33 @@ def test_a_target_outside_the_area_the_model_sees_is_found(pattern, monkeypatch,
     target, = runtime["red_brain"].targets
     assert target["kind"] == "far"
     assert (target["x"] - 2.0, target["y"]) == pytest.approx((spot[0], -spot[1]), abs=0.5)
+
+
+def test_the_position_is_measured_from_the_foot_of_the_sprinkler(pattern):
+    runtime = pattern.runtime
+    pattern.looks[:] = [(-2.5, -1.0, 0.9)]
+    pattern.run()
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((2.5, 1.0), abs=0.05)
+
+
+def test_the_player_does_not_stop_for_a_look_while_a_target_waits(pattern, monkeypatch):
+    checks, clock = [], [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    pattern.variables["_read_buffs"] = lambda _runtime: checks.append(clock[0])
+    pattern.variables["_recalibrate"] = lambda _runtime: None
+    runtime = pattern.runtime
+    runtime.update(red_brain=brain(precision=False, now=100), red_checked_at=-math.inf)
+
+    def check_up(seen=()):
+        runtime["red_brain"].observe(seen, clock[0])
+        pattern.variables["_check_up"](runtime)
+        return len(checks)
+    assert check_up([(NEAR, 4, 0)]) == 1     # never done yet
+    clock[0] = 101
+    assert check_up([(NEAR, 4, 0)]) == 1
+    clock[0] = 104.5
+    assert check_up([(NEAR, 0, 5)]) == 2     # sets follow each other, and the buffs can't wait forever
+    clock[0] = 109
+    assert check_up() == 3
+    clock[0] = 110
+    assert check_up() == 4
