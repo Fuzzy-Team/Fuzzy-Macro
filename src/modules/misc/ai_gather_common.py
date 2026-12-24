@@ -11,6 +11,7 @@ import time
 from concurrent.futures import Future
 from pathlib import Path
 
+from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 try:
@@ -187,13 +188,17 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
     state = getattr(owner, attr_name, None) if owner is not None else None
-    if isinstance(state, dict):
+    if not isinstance(state, dict):
+        state = globals_dict.get(global_name)
+    elif not state.get("_retired"):
         return state
 
-    state = globals_dict.get(global_name)
     if not isinstance(state, dict):
         state = {}
-        globals_dict[global_name] = state
+    elif state.get("_retired"):
+        # Leave late writes on the old dict. start_runtime closes the old capture session on rebuild.
+        state = {"capture": state.get("capture")}
+    globals_dict[global_name] = state
 
     if owner is not None:
         try:
@@ -1556,8 +1561,8 @@ def tile_multi_walk(keyboard, keys, tiles, **wait_options):
     return True
 
 
-def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles=0.1):
-    """Hold movement keys and walk in small chunks so a stop predicate can abort early.
+def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
+    """Hold movement keys until the distance is covered, Stop is requested or should_stop() returns True.
 
     Returns (tiles_walked, interrupted).
     """
@@ -1570,24 +1575,19 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles
         key_list = [key for key in keys if key]
     if not key_list:
         return 0.0, False
+    if is_stopped() or (should_stop is not None and should_stop()):
+        return 0.0, True
 
-    chunk = max(0.04, float(chunk_tiles))
-    walked = 0.0
-    interrupted = False
+    # One timed walk: a wait per small chunk would add its head start and sleep error every time.
     try:
         for key in key_list:
             keyboard.keyDown(key, False)
-        while walked < tiles - 1e-9:
-            if should_stop is not None and should_stop():
-                interrupted = True
-                break
-            step = min(chunk, tiles - walked)
-            keyboard.tileWait(step)
-            walked += step
+        finished = keyboard.tileWait(tiles, until=should_stop)
     finally:
         for key in reversed(key_list):
             keyboard.keyUp(key, False)
-    return walked, interrupted
+    # Stop can arrive on the final sleep or while releasing the keys.
+    return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
 
 def interruptible_movement(
@@ -1599,9 +1599,9 @@ def interruptible_movement(
     tclrkey,
     afclrkey,
     should_stop=None,
-    chunk_tiles=0.1,
+    chunk_tiles=None,  # no longer used; customised copies of the pattern still pass it
 ):
-    """Walk a relative (tx, ty) move in interruptible chunks.
+    """Walk a relative (tx, ty) move that should_stop() can end early.
 
     Returns (moved_x, moved_y, interrupted).
     """
@@ -1612,8 +1612,6 @@ def interruptible_movement(
     moved_x = 0.0
     moved_y = 0.0
     for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-        if should_stop is not None and should_stop():
-            return moved_x, moved_y, True
         if distance <= 0:
             continue
 
@@ -1633,7 +1631,6 @@ def interruptible_movement(
             keys,
             distance,
             should_stop=should_stop,
-            chunk_tiles=chunk_tiles,
         )
         if distance > 1e-9:
             frac = walked / distance
@@ -1936,7 +1933,19 @@ def parse_size_and_width(size, sizeword, width):
 
 
 def shutdown_runtime(runtime, debug_log_fn):
+    workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
+    if any(worker is not None and worker.is_alive() for worker in workers):
+        runtime["_retired"] = True
+    elif runtime.get("frame_cond") is not None and runtime.get("latest_frame") is not None:
+        with runtime["frame_cond"]:
+            runtime["latest_frame"] = None
+            runtime["latest_frame_time"] = 0.0
+    runtime["gather_end_offset"] = (
+        coerce_float(runtime.get("current_x", 0.0), 0.0),
+        coerce_float(runtime.get("current_y", 0.0), 0.0),
+    )
     # The next gather starts back at the field's start spot, so its tracked position starts at zero.
     runtime["current_x"] = runtime["current_y"] = 0.0
     # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
@@ -2173,6 +2182,44 @@ def move_if_far_enough(tx, ty, min_distance, move_fn):
     if math.hypot(tx, ty) <= min_distance:
         return False
     return move_fn(tx, ty)
+
+
+SPRINKLER_RETURN_MIN_TILES = 0.5
+SPRINKLER_RETURN_MAX_TILES = 25.0
+
+
+def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey, is_stopped=None):
+    """Walk back to the gather's starting spot using the offset saved at gather shutdown."""
+    if not isinstance(runtime, dict):
+        return False
+    offset = runtime.pop("gather_end_offset", None)
+    if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+        return False
+    raw_x, raw_y = offset
+    if (
+        isinstance(raw_x, bool)
+        or isinstance(raw_y, bool)
+        or not isinstance(raw_x, (int, float))
+        or not isinstance(raw_y, (int, float))
+    ):
+        return False
+    x, y = float(raw_x), float(raw_y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return False
+    dist = math.hypot(x, y)
+    if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
+        return False
+    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    moved = False
+    for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
+        if is_stopped is not None and is_stopped():
+            break
+        if segment_type == "diagonal":
+            tile_multi_walk(keyboard, keys, distance)
+        else:
+            tile_walk(keyboard, keys[0], distance)
+        moved = True
+    return moved
 
 
 def prepare_recording(runtime, frame, filename_prefix, record_video, record_video_fps, debug_log_fn):
