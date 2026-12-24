@@ -283,7 +283,8 @@ class MobMixin:
         mobs = regularMobTypesInFields[field]
         out = []
         for m in mobs:
-            if self.setdat[m] and self.bugRunAllows(m, field) and self.hasMobRespawned(m, field):
+            if (self.setdat[m] and self.bugRunAllows(m, field) and self.hasMobRespawned(m, field)
+                    and not getattr(self, "chainKillHeld", lambda _mob: False)(m)):
                 out.append(m)
         return out
 
@@ -473,6 +474,8 @@ class MobMixin:
                 return
         self.location = field
         self.logger.webhook("","Attacking: {} ({})".format(mobName.title(),field.title()),"dark brown")
+        if walkPath is not None:
+            getattr(self, "noteChainedKill", lambda _mob: None)(mob)
         
         st = time.time()
         def updateHourlyTime():
