@@ -1043,6 +1043,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         questCache.clear()
         freshQuestReads.clear()
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         taskCompleted = False
         def scanQuestProgress():
@@ -1119,6 +1120,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.clear()
             freshQuestReads.clear()
             questScanScreens = None
+            macro.questReads = {}
             questScanOcrCache = {}
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
@@ -1347,6 +1349,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.questObservations.pop(giver)
                 questCache.pop(giver, None)
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         passHadTask = taskCompleted
         taskCompleted = False
