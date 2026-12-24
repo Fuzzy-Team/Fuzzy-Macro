@@ -40,7 +40,10 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
 
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
         monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    if "time" in (hooks or {}):
+        monkeypatch.setattr(macro_loop.time, "time", hooks["time"])
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
+    monkeypatch.setattr(macro_loop.mouse, "click", (hooks or {}).get("click", lambda: None))
     import modules.macro as real_macro_module
     fake = real_macro_module.macro
     if "mobs" in (hooks or {}):
@@ -438,3 +441,57 @@ def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypa
     with pytest.raises(Stop):
         sprouts.SproutMixin.collectStickerSprout(host)
     assert noted[-1] == "sticker_sprout"
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_gathers_that_wait_for_a_conversion_run_when_nothing_else_can(monkeypatch, tmp_path, mode):
+    """The startup conversion comes before the queue, and only a gather brings the next one, so this waited for good."""
+    settings = _settings(["gather_rose"], {"gather_rose": {"after_convert": True}}, macro_mode=mode, cooldown_field="none")
+    calls, sleeps, _ = _run(monkeypatch, tmp_path, settings, passes=4, stubs={"conversions": 1})
+    assert calls == [ROSE] * 2
+    assert len(sleeps) == 2  # one pass with nothing to do before each gather
+
+
+@pytest.mark.parametrize("cooldownField", ["none", "rose"])
+def test_a_task_that_runs_every_pass_does_not_keep_a_waiting_gather_held(monkeypatch, tmp_path, cooldownField):
+    settings = _settings(ORDER, {"gather_rose": {"after_convert": True}}, wealth_clock=False, cooldown_field=cooldownField)
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=4, stubs={"conversions": 1})
+    assert calls == [HONEY, HONEY, ROSE, HONEY, HONEY, ROSE]
+
+
+def test_a_collect_waits_again_once_a_held_gather_has_run(monkeypatch, tmp_path):
+    rules = {"gather_rose": {"after_convert": True}, "collect_wealth_clock": {"after_convert": True}}
+    settings = _settings(["gather_rose", "collect_wealth_clock"], rules, cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=2, stubs={"conversions": 1})
+    assert calls == [ROSE]
+
+
+def test_a_waiting_collect_does_not_hold_up_the_cooldown_field(monkeypatch, tmp_path):
+    """It ran on every pass, so the pass never got to the cooldown gather that it waits for."""
+    settings = _settings(["collect_honey_dispenser", "collect_wealth_clock"],
+                         {"collect_wealth_clock": {"after_convert": True}}, fields_enabled=[False], cooldown_field="rose")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1})
+    assert CLOCK not in calls
+
+
+def test_an_idle_pass_lets_a_waiting_collect_run_where_nothing_gathers(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"after_convert": True}}
+    settings = _settings(["collect_wealth_clock"], rules, macro_mode="resources", cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=2, stubs={"conversions": 1})
+    assert calls == [CLOCK]
+
+
+def test_a_collect_still_waits_for_a_conversion_while_something_gathers(monkeypatch, tmp_path):
+    settings = _settings(ORDER, {"collect_wealth_clock": {"after_convert": True}})
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1})
+    assert calls == [HONEY, ROSE] * 3
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, mode):
+    clicks, clock = [], iter(range(1000, 10**6, 5))
+    settings = _settings(["gather_rose"], {"gather_rose": {"when": "night"}}, macro_mode=mode, cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=20, hooks={
+        "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
+    assert calls == [] and len(clicks) > 1
+    assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))

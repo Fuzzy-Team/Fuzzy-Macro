@@ -128,7 +128,9 @@ class EventDetectionMixin:
         """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
         if item not in BEESMAS_COLLECTS:
             return False
-        if self.beesmasKnownOff and time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK:
+        # Force Beesmas On can be changed while the macro runs
+        overrideChanged = self.beesmas != bool(self.setdat.get("beesmas_override"))
+        if self.beesmasKnownOff and (overrideChanged or time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK):
             self.checkBeesmas()
         if self.beesmas or not self.beesmasKnownOff:
             return False
