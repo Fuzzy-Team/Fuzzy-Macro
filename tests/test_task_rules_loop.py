@@ -438,3 +438,23 @@ def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypa
     with pytest.raises(Stop):
         sprouts.SproutMixin.collectStickerSprout(host)
     assert noted[-1] == "sticker_sprout"
+
+
+def test_a_mob_run_that_walks_on_to_another_mob_keeps_that_mobs_rules(monkeypatch, tmp_path):
+    chained, saved = [], {}
+
+    def killMob(self, mob, field):
+        if not self.chainKillHeld("spider"):
+            self.noteChainedKill("spider")
+            chained.append("spider")
+
+    stubs = {
+        "killMob": killMob,
+        "bugRunAllows": lambda self, mob, field: True,
+        "hasMobRespawned": lambda self, mob, field: True,
+    }
+    hooks = {"mobs": {"clover": ["ladybug"]}}
+    settings = _settings(["kill_ladybug"], {"kill_spider": {"per_session": 1}}, ladybug=True)
+    _run(monkeypatch, tmp_path, settings, passes=3, hooks=hooks, stubs=stubs, saved=saved)
+    assert chained == ["spider"]
+    assert len(saved["kill_spider"]) == 1

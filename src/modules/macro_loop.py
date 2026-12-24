@@ -339,6 +339,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     macro.noteTaskRun = noteTaskRun
 
+    chainedKills = set()  # mobs the current queue task walked on to, so their fields stay one run
+
+    def chainKillHeld(mob):
+        """Whether the rules keep a mob run from walking on to this mob."""
+        taskId = "kill_" + mob
+        return taskId != runningTask and taskId not in chainedKills and taskHeld(taskId)
+
+    def noteChainedKill(mob):
+        taskId = "kill_" + mob
+        if taskId == runningTask or isQuestRequired(taskId):
+            return
+        (recordRuleRun if taskId in chainedKills else noteTaskRun)(taskId)
+        chainedKills.add(taskId)
+
+    macro.chainKillHeld = chainKillHeld
+    macro.noteChainedKill = noteChainedKill
+
     def recordRunningTask():
         """Stop ends the process a second later, so a run is saved as soon as it counts."""
         if runningTask and runningTask not in countedThisPass:
@@ -1646,6 +1663,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         def runRuledTask(taskId):
             """Run one task from the queue and keep what its rules need to know."""
             nonlocal runningTask
+            chainedKills.clear()
             rules = {} if isQuestRequired(taskId) else rulesFor(taskId)
             if not rules:
                 outerTask, runningTask = runningTask, None
