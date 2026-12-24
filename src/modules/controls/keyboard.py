@@ -49,8 +49,8 @@ SPEED_IDLE_SECONDS = 1
 SPEED_POLL_SECONDS = 0.1
 
 
-def _pausePoint():
-    """Release the held keys, wait for resume, then press them again.
+def _pausePoint(beforeResume=None):
+    """Release the held keys, wait for resume, then press them again. beforeResume() runs just before the press.
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
     start = time.perf_counter()
     held = list(_held)
@@ -58,6 +58,7 @@ def _pausePoint():
         keys.keyUp(k, _pause=False)
     if not wait_while_paused():
         if virtual_display.active(): virtual_display.state(require_window=True)
+        if beforeResume: beforeResume()
         # Stop can arrive during window validation on resume.
         if not is_stopped():
             for k in held:
@@ -116,20 +117,25 @@ class keyboard:
             self._speed = self.hasteCompensation.getHaste()
             time.sleep(SPEED_POLL_SECONDS)
 
-    def _walkDistance(self, distance, until=None):
+    def _walkDistance(self, distance, until=None, on_progress=None):
         """Keep the held keys down until distance (studs) is covered. Every 10 ms it takes the
         latest movespeed and works out what is left, so a speed change mid-walk changes how long
         the rest takes. The walk runs until the distance is covered, however slow.
         until() is checked on every tick and ends the walk early when it returns True.
+        on_progress() gets the fraction walked so far after every tick and every pause.
         Returns False if until() ended it."""
         last = time.perf_counter()
         speed = self.currentSpeed()
+        total = distance
         while distance > 0:
             stopped, paused = check_run_state()
             if stopped:
                 break
             if paused:
-                last += _pausePoint()
+                #a long pause ends the movespeed thread, so the next read waits on the screen: do that with the keys up
+                last += _pausePoint(self.currentSpeed)
+                if on_progress:
+                    on_progress(1 - distance / total)
                 continue
             if until and until():
                 return False
@@ -140,6 +146,8 @@ class keyboard:
             now = time.perf_counter()
             distance -= speed * (now - last)
             last = now
+            if on_progress:
+                on_progress(1 - distance / total)
             speed = self.currentSpeed()
         return True
 
@@ -256,8 +264,8 @@ class keyboard:
         _holdFor(seconds)
 
     #walk n tiles (4 studs each) with the keys already held, less a 1/8 stud head start
-    def tileWait(self, n, hasteCap=0, until=None):
-        return self._walkDistance(n * 4 - 1 / 8, until)
+    def tileWait(self, n, hasteCap=0, until=None, *, on_progress=None):
+        return self._walkDistance(n * 4 - 1 / 8, until, on_progress)
 
     def tileWalk(self, key, tiles, applyHaste = True):
         if applyHaste:
