@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from modules.macro import collectibles
+from modules.macro import collectibles, game_data
 
 
 @pytest.mark.parametrize("objective, prompt, maxed", [
@@ -28,12 +28,18 @@ def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monk
     assert not any(call.args[:1] == ("e",) for call in macro.keyboard.press.call_args_list)
 
 
-def test_one_failed_trip_past_the_coconut_crab_is_enough(monkeypatch):
+def test_another_prompt_saying_already_is_not_a_full_stock():
+    words = game_data.collectData["ant_pass_dispenser"][0]
+    assert not any(word in "you have already claimed this" for word in words)
+    assert any(word in "you already have 10 or moreant passes" for word in words)
+
+
+def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
     macro.collectCooldowns = {"coconut_dispenser": 4 * 60 * 60}
     macro.isBesideE.return_value = False
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
-    assert macro.runPath.call_count == 1
+    assert macro.runPath.call_count == 3
     macro.saveTiming.assert_called_once_with("coconut_dispenser", remaining=collectibles.CRAB_WAIT)
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time

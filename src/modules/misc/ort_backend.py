@@ -13,6 +13,7 @@ General settings:
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from pathlib import Path
@@ -21,6 +22,9 @@ import numpy as np
 
 BACKENDS = ("auto", "gpu", "cpu")
 DEFAULT_MAX_FPS = 30.0
+MIN_MAX_FPS = 1.0  # a lower cap would leave a scan sleeping too long to stop
+# Laptops list the built-in graphics first, so ask for the fast card. Without this option Windows' first one is used.
+DML_OPTIONS = ({"performance_preference": "high_performance", "device_filter": "gpu"}, {})
 # ai_gather_common reads an end2end export at this layer under OpenCV (whose TopK is broken).
 # ONNX Runtime runs TopK correctly, so for those models forward() converts the end2end result
 # back into that head's layout and the existing decoder handles it.
@@ -57,7 +61,9 @@ def read_settings():
         max_fps = float(settings.get("max_model_fps", DEFAULT_MAX_FPS))
     except (TypeError, ValueError):
         max_fps = DEFAULT_MAX_FPS
-    return backend, max(max_fps, 0.0)
+    if not max_fps > 0:  # also catches nan
+        return backend, 0.0
+    return backend, max(max_fps, MIN_MAX_FPS)
 
 
 def directml_available():
@@ -77,7 +83,7 @@ def choose_backend(setting):
         return "opencv"
     if directml_available():
         return "directml"
-    if setting == "gpu":
+    if setting == "gpu" and sys.platform == "win32":
         _print_once(
             "gpu_missing",
             "[Inference] GPU was chosen but DirectML isn't available (install onnxruntime-directml "
@@ -179,7 +185,18 @@ class OrtNet:
             if "DmlExecutionProvider" in providers:
                 with open(path, "rb") as handle:
                     model = dml_compatible_model(handle.read()) or model
-            session = ort.InferenceSession(model, sess_options=options, providers=providers)
+                for dml in DML_OPTIONS:
+                    chosen = [(name, dml) if name == "DmlExecutionProvider" else name for name in providers]
+                    try:
+                        session = ort.InferenceSession(model, sess_options=options, providers=chosen)
+                    except Exception:
+                        if not dml:
+                            raise
+                        continue
+                    if session.get_providers()[0] == "DmlExecutionProvider":
+                        break
+            else:
+                session = ort.InferenceSession(model, sess_options=options, providers=providers)
         self.session = session
         self.path = str(path)
         self.providers = list(session.get_providers())
@@ -203,6 +220,12 @@ class OrtNet:
 
     def setInput(self, blob):
         self._blob = np.ascontiguousarray(blob, dtype=np.float32)
+
+    def wait_turn(self):
+        """Wait until the frame cap allows the next run. Call it before taking a screenshot, so the model sees a new one."""
+        wait = (self._last_run or 0) - time.perf_counter()
+        if self._min_interval and wait > 0:
+            time.sleep(wait)
 
     def forward(self, head=None):
         with self._lock:
@@ -248,9 +271,11 @@ def read_net(path, setting=None, max_fps=None):
     if choose_backend(setting) == "directml":
         try:
             net = OrtNet(path, max_fps=max_fps)
-            where = "the GPU (DirectML)" if net.on_gpu else "the CPU (DirectML did not start)"
-            _print_once(("loaded", name, net.on_gpu), f"[Inference] {name} runs on {where}")
-            return net
+            if net.on_gpu:
+                _print_once(("loaded", name), f"[Inference] {name} runs on the GPU (DirectML)")
+                return net
+            # ONNX Runtime quietly moved to its own CPU mode, which is slower here than OpenCV
+            _print_once(("cpu", name), f"[Inference] DirectML did not start for {name}; using the CPU.")
         except Exception as exc:
             _print_once(("failed", name), f"[Inference] Could not load {name} on the GPU ({exc}); using the CPU.")
     import cv2

@@ -37,7 +37,7 @@ fieldBoosterCandidateFields = {
 #fields fireflies land in at night, leaving Moon Charms for whoever touches them
 FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
 
-CRAB_WAIT = 60 * 60  # seconds before another trip to the Coconut Dispenser after a failed one
+CRAB_WAIT = 60 * 60  # seconds before going back to the Coconut Dispenser after every trip failed
 
 
 def keptStickerIn(text, keptLetters):
@@ -629,27 +629,23 @@ class CollectiblesMixin:
                     reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
-            # The Coconut Crab stays until it is beaten and kills whoever walks past, so another trip now ends the same way.
-            # By now the player is back at the hive and the message is gone, so there is nothing left to tell it by.
-            if objective == "coconut_dispenser":
-                if not is_stopped():
-                    self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
-                    self.saveTiming(objective, remaining=CRAB_WAIT)
-                updateHourlyTime()
-                return
             if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
             if i != 2: self.reset(convert=False)
         
-        if not reached: 
+        if not reached:
+            # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
+            if objective == "coconut_dispenser" and not is_stopped():
+                self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
+                self.saveTiming(objective, remaining=CRAB_WAIT)
             updateHourlyTime()
             return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
             kind = objective.split("_")[0]
             if (
-                ("already" in reachedText and "pass" in reachedText)
-                or ("10" in reachedText and "more" in reachedText and kind in reachedText)
+                kind in reachedText
+                and (("already" in reachedText and "pass" in reachedText) or ("10" in reachedText and "more" in reachedText))
             ):
                 self.logger.webhook("", f"You already have the most {kind} passes", "orange", "screen")
                 if not is_stopped():

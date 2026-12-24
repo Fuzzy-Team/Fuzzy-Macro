@@ -135,7 +135,16 @@
         {
           id: "fast_return_paths",
           title: "Faster Walk Home",
-          desc: "Use shorter walks back to the hive from Bamboo, Blue Flower, Coconut, Mushroom, Pepper, Pine Tree (glider), Pumpkin, Rose, Spider, Strawberry and Stump.",
+          desc: "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider.",
+          type: {
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        {
+          id: "blue_hq_return",
+          title: "Walk Home Through the Blue HQ",
+          desc: "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead.",
           type: {
             name: "checkbox",
             triggerFunction: saveProfileTriggerFunction,
@@ -712,7 +721,7 @@
         {
           id: "beesmas_override",
           title: "Force Beesmas On",
-          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
+          desc: "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.",
           type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
         },
       ]);

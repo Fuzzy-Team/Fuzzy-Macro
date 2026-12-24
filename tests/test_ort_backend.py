@@ -183,6 +183,63 @@ def test_settings_defaults(monkeypatch):
     assert ort_backend.read_settings() == ("auto", 30.0)
 
 
+def test_a_tiny_frame_cap_is_raised_so_scans_can_stop(monkeypatch):
+    from modules.misc import settingsManager
+
+    for saved, used in ((0.001, 1.0), (0, 0.0), (-5, 0.0), ("nan", 0.0), (12, 12.0)):
+        monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"max_model_fps": saved})
+        assert ort_backend.read_settings()[1] == used
+
+
+def test_the_frame_cap_is_waited_out_before_the_screenshot(monkeypatch):
+    clock = FakeClock(0.0001)
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = ort_backend.OrtNet("model.onnx", max_fps=10, session=FakeSession(np.zeros((1, 6, 4))))
+    net.setInput(np.zeros((1, 3, 8, 8)))
+    net.forward()
+    taken = []
+    monkeypatch.setattr(agc, "wait_for_latest_frame", lambda *a, **k: taken.append(clock.now) or ("frame", 1, 0))
+    agc.next_scan_frame({"token_session": net}, 0.02)
+    assert taken[0] == pytest.approx(100.1, abs=0.001)
+    net.forward()
+    assert clock.now == taken[0]  # nothing left to wait for once the frame is taken
+
+
+def _fake_onnxruntime(monkeypatch, starts):
+    """onnxruntime whose DirectML starts only when starts(options) says so."""
+    import sys
+    import types
+
+    tried = []
+
+    def session(model, sess_options, providers):
+        options = dict(providers[0][1])
+        tried.append(options)
+        return FakeSession(np.zeros((1, 6, 4)), ["DmlExecutionProvider"] if starts(options) else ["CPUExecutionProvider"])
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", types.SimpleNamespace(
+        SessionOptions=types.SimpleNamespace, ExecutionMode=types.SimpleNamespace(ORT_SEQUENTIAL=0),
+        InferenceSession=session, get_available_providers=lambda: ["DmlExecutionProvider"]))
+    return tried
+
+
+@pytest.mark.parametrize("starts, used, tries", [
+    (lambda options: True, "gpu", 1),
+    (lambda options: not options, "gpu", 2),  # the fast-card option isn't supported here
+    (lambda options: False, "opencv", 2),
+])
+def test_directml_that_does_not_start_uses_opencv(monkeypatch, tmp_path, starts, used, tries):
+    import cv2
+
+    path = tmp_path / "m.onnx"
+    path.write_bytes(b"")
+    tried = _fake_onnxruntime(monkeypatch, starts)
+    monkeypatch.setattr(cv2.dnn, "readNetFromONNX", lambda p: "opencv-net")
+    net = ort_backend.read_net(path, setting="auto", max_fps=0)
+    assert (net == "opencv-net") is (used == "opencv")
+    assert len(tried) == tries and tried[0]["performance_preference"] == "high_performance"
+
+
 @pytest.mark.skipif(not ort_backend.directml_available(), reason="DirectML not installed")
 @pytest.mark.parametrize("name", ["sprinkler_detection_standard.onnx", "bloom_detection_mini.onnx"])
 def test_directml_matches_opencv_on_real_models(name):

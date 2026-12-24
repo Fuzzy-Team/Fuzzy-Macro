@@ -65,7 +65,7 @@ def vicious_ground_is_night(bgr):
 
 
 from modules.controls.sleep import pause_aware_time as time
-from modules.macro.game_data import startLocationDimensions
+from modules.macro.game_data import BEESMAS_COLLECTS, BEESMAS_OFF_FILE, startLocationDimensions
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
@@ -97,20 +97,19 @@ PINE_TAP_INTERVAL = 14.98 * 60
 
 
 # a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
-# GitHub each time the macro starts, so turning Beesmas on or off needs no macro update.
+# GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
 BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
-# Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
-BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",
-                              "lid_art", "candles", "winter_memory_match"})
+BEESMAS_RECHECK = 30 * 60  # seconds between checks while it is off, so a running macro notices it starting
 
 
 class EventDetectionMixin:
     def checkBeesmas(self):
         """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
         off when the file can't be read."""
+        self.beesmasCheckedAt = time.time()
         self.beesmas = bool(self.setdat.get("beesmas_override", False))
-        self.beesmasKnownOff = False
         if self.beesmas:
+            self._setBeesmasKnownOff(False)
             return
         try:
             response = requests.get(BEESMAS_URL, timeout=5,
@@ -118,14 +117,28 @@ class EventDetectionMixin:
             response.raise_for_status()
             answer = response.text.strip().lower()
             self.beesmas = answer == "true"
-            self.beesmasKnownOff = answer == "false"
+            self._setBeesmasKnownOff(answer == "false")
         except Exception as error:
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
+            # a failed recheck keeps the last answer
+            self._setBeesmasKnownOff(self.beesmasKnownOff)
+
+    def _setBeesmasKnownOff(self, off):
+        self.beesmasKnownOff = off
+        try:
+            # /cooldowns runs in another process and leaves out what the macro skips
+            settingsManager.saveUserText(BEESMAS_OFF_FILE, "off" if off else "")
+        except OSError as error:
+            print(f"Could not save whether Beesmas is on: {error}")
 
     def beesmasSkips(self, item):
         """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
         if item not in BEESMAS_COLLECTS or not self.beesmasKnownOff:
             return False
+        if time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK:
+            self.checkBeesmas()
+            if not self.beesmasKnownOff:
+                return False
         if not self.beesmasSkipNoted:
             self.beesmasSkipNoted = True
             self.logger.webhook("", "Beesmas is off, so its collect tasks are skipped. Turn on Force Beesmas On in Config if it is running", "orange")

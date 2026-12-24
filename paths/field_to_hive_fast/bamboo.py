@@ -2,4 +2,4 @@
 self.keyboard.walk("w", 0.5)
 self.keyboard.walk("a", 7)
 self.keyboard.walk("w", 7, False)
-self.runPath("field_to_hive_fast/blue flower")
+result = self.runPath("field_to_hive_fast/blue flower")

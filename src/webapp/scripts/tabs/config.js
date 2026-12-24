@@ -1302,12 +1302,14 @@ async function confirmImportProfile() {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8";
     const fileContent = new TextDecoder(encoding).decode(bytes);
-    const importer = file.name.toLowerCase().endsWith(".ini") ? eel.importNatroConfig : eel.importProfileContent;
+    const fromNatro = file.name.toLowerCase().endsWith(".ini");
+    const importer = fromNatro ? eel.importNatroConfig : eel.importProfileContent;
     const [success, message] = await importer(fileContent, profileName)();
 
     if (success) {
       hideImportModal(false);
-      showProfileStatus("profile-status-banner", message, "success");
+      // a Natro import lists what the player still has to set up, so it stays until the next message
+      showProfileStatus("profile-status-banner", message, "success", fromNatro);
       await loadProfileList();
       document.getElementById("new-profile-name")?.focus?.();
     } else {
@@ -1339,7 +1341,7 @@ function setupFileInputListener() {
   }
 }
 
-function showProfileStatus(elementId, message, type) {
+function showProfileStatus(elementId, message, type, stay = false) {
   const statusElement = document.getElementById(elementId) || document.getElementById("profile-status-banner");
   if (!statusElement) return;
 
@@ -1356,6 +1358,7 @@ function showProfileStatus(elementId, message, type) {
   status.appendChild(text);
 
   statusElement.replaceChildren(status);
+  if (stay) return;
   profileStatusTimer = setTimeout(() => {
     statusElement.replaceChildren();
     profileStatusTimer = null;

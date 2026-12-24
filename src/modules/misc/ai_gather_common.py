@@ -1807,6 +1807,10 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
 
 def next_scan_frame(runtime, scan_interval):
     """Newest captured frame, or a direct grab when the capture thread has nothing new."""
+    for prefix in ("token", "bloom"):
+        waitTurn = getattr(runtime.get(f"{prefix}_session"), "wait_turn", None)
+        if waitTurn:
+            waitTurn()  # wait for the frame cap here, so the frame isn't old by the time the model runs
     after_id = int(runtime.get("token_last_frame_id", 0))
     frame, frame_id, _ = wait_for_latest_frame(
         runtime,

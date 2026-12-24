@@ -545,6 +545,9 @@ class ViciousMixin:
         from modules.screen.screenshot import mssScreenshotNP
         self._loadViciousModel()
         if frame is None:
+            waitTurn = getattr(self._viciousModel, "wait_turn", None)
+            if waitTurn:
+                waitTurn()  # wait for the frame cap before the screenshot, not after it
             win = self.robloxWindow
             frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         resized = cv2.resize(frame, (736, 736), interpolation=cv2.INTER_LINEAR)

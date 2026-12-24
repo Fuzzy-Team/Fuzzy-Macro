@@ -2,7 +2,7 @@
 
 Windows can hand roblox:// to the Microsoft Store version even when the website version is the one signed in.
 Joins then stop at the Store version's sign-in page. The website version (or a bootstrapper such as Bloxstrap)
-registers itself under roblox-player, so links go straight to that program when it is installed.
+registers itself under roblox-player, so links go straight to that program when it was the last one open.
 """
 
 import glob
@@ -11,6 +11,8 @@ import re
 import subprocess
 
 STORE_MARKERS = ("\\windowsapps\\", "\\xboxgames\\")
+# the older Store app, and the Windows program that owns its window
+STORE_PROGRAMS = ("\\windows10universal.exe", "\\applicationframehost.exe")
 
 # Remembered in a file: the process that closes Roblox after a disconnect isn't the one that opens the next link.
 LAST_PLAYER_FILE = "last_roblox_player.txt"
@@ -18,7 +20,7 @@ LAST_PLAYER_FILE = "last_roblox_player.txt"
 
 def is_store_path(path):
     path = (path or "").replace("/", "\\").lower()
-    return any(marker in path for marker in STORE_MARKERS) or path.endswith("\\windows10universal.exe")
+    return any(marker in path for marker in STORE_MARKERS) or path.endswith(STORE_PROGRAMS)
 
 
 def note_open_player(paths):
@@ -33,13 +35,14 @@ def note_open_player(paths):
         print(f"Could not remember which Roblox was open: {exc}")
 
 
-def store_was_open():
+def last_player():
+    """'store', 'website', or None when no Roblox has been seen running yet."""
     from modules.misc import settingsManager
     try:
         with open(settingsManager.getUserDataPath(LAST_PLAYER_FILE), encoding="utf-8") as f:
-            return f.read().strip() == "store"
+            return f.read().strip() or None
     except (OSError, ValueError):
-        return False
+        return None
 
 
 def program_from_command(command):
@@ -75,7 +78,8 @@ def performance_stats_visible(folder=None):
 
 
 def open_link(link):
-    program = None if store_was_open() else website_player()
+    # until a version has been seen, Windows picks: guessing the website one would be wrong for Store players
+    program = website_player() if last_player() == "website" else None
     if program:
         try:
             subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)

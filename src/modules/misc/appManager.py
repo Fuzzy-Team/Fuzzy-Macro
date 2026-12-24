@@ -422,8 +422,8 @@ def openDeeplinkWin(link, cancelled=None):
 
 def _robloxPaths():
     paths = []
-    # a version left in the tray doesn't count while another one has its window open
-    for pid in {_windowPid(hwnd) for hwnd in _robloxWindows()} or _robloxPids():
+    # only players with a window: a version left in the tray isn't the one being played
+    for pid in {_windowPid(hwnd) for hwnd in _robloxWindows()}:
         try:
             paths.append(psutil.Process(pid).exe())
         except psutil.Error:

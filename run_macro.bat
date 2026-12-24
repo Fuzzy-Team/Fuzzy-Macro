@@ -32,6 +32,15 @@ exit /b 0
 :: Let dependency updates finish before stopping the old process tree from this virtual environment (/T).
 powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process; $waited = $false; $procs | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -match '(?:^|[\s\\\x22])install_dependencies\.bat\x22?\s+--no-launch\x22?\s*$' } | ForEach-Object { $waited = $true; Write-Host 'Waiting for dependency installation to finish...'; Wait-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }; if ($waited) { $procs = Get-CimInstance Win32_Process }; $procs | Where-Object { $_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '^\s*(?:\x22[^\x22]+\x22|\S+)\s+\x22?main\.py\x22?\s*$' } | ForEach-Object { $null = taskkill /PID $_.ProcessId /T /F 2>$null }"
 
+:: The installer deletes this folder when it ends, so finding it here means it was closed partway through
+:: replacing onnxruntime. Text reading can't work until that is finished.
+if exist "%VENV_PATH%\onnx-download" (
+    echo The last installation was interrupted. Finishing it first...
+    call "%PROJECT_ROOT%install_dependencies.bat" --no-launch
+    if errorlevel 1 exit /b 1
+    set "FUZZY_AFTER_INSTALL=1"
+)
+
 :: Force Python to use certifi for SSL (fixes Discord/aiohttp)
 if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%VENV_PATH%\Lib\site-packages\certifi\cacert.pem"
 

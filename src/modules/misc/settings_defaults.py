@@ -63,6 +63,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'pine_tree_fast_return': False,
  'walk_to_fields': False,
  'fast_return_paths': False,
+ 'blue_hq_return': False,
  'stump_snail': False,
  'ladybug': False,
  'rhinobeetle': False,

@@ -7,6 +7,10 @@ set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
 set "ONNX_DIR=%VENV_PATH%\onnx-download"
+:: Written when the graphics card package can't load on this PC, so later runs keep the CPU one. Delete it to try again.
+set "ONNX_CPU_ONLY=%VENV_PATH%\onnx-cpu-only.txt"
+set "ONNX_PACKAGE=onnxruntime-directml"
+if exist "%ONNX_CPU_ONLY%" set "ONNX_PACKAGE=onnxruntime"
 set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
@@ -47,6 +51,7 @@ if errorlevel 1 goto :failed
 :: onnxruntime-directml runs the AI models on the graphics card and still has the CPU provider for text reading.
 :: It shares its files with the CPU-only package, so removing that one breaks it. Remove both, then install it again.
 :: Download both first: a failed download leaves the working package alone, and the CPU one can be put back.
+if exist "%ONNX_CPU_ONLY%" goto :onnx_clean
 "%PYTHON_EXE%" -m pip show onnxruntime >nul 2>&1
 if errorlevel 1 goto :onnx_clean
 "%PYTHON_EXE%" -m pip download --only-binary=:all: --default-timeout=100 -d "%ONNX_DIR%" "numpy<2" onnxruntime
@@ -58,7 +63,7 @@ if errorlevel 1 goto :onnx_restore
 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
 if errorlevel 1 goto :onnx_restore
 :onnx_clean
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime-directml pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
@@ -77,6 +82,7 @@ if errorlevel 1 (
     echo https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this again.
     goto :failed
 )
+echo onnxruntime-directml could not load on this PC.>"%ONNX_CPU_ONLY%"
 :onnx_ok
 call :clear_onnx_download
 :: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).

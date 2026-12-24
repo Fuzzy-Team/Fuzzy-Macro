@@ -32,13 +32,30 @@ def test_program_from_command(command, program):
     assert launcher.program_from_command(command) == program
 
 
+def test_windows_picks_until_a_version_has_been_seen(opened):
+    launcher.open_link(LINK)
+    assert opened == [("default", LINK)]
+
+
+@pytest.mark.parametrize("path, store", [
+    (STORE, True),
+    (WEBSITE, False),
+    (r"C:\Program Files\WindowsApps\ROBLOXCORPORATION.ROBLOX_2\Windows10Universal.exe", True),
+    (r"C:\Windows\System32\ApplicationFrameHost.exe", True),  # owns the older Store app's window
+])
+def test_store_paths(path, store):
+    assert launcher.is_store_path(path) is store
+
+
 def test_links_open_in_the_website_version(opened):
+    launcher.note_open_player([WEBSITE])
     launcher.open_link(LINK)
     assert opened == [("website", [WEBSITE, LINK])]
 
 
 def test_links_use_the_default_app_without_the_website_version(opened, monkeypatch):
     monkeypatch.setattr(launcher, "website_player", lambda: None)
+    launcher.note_open_player([WEBSITE])
     launcher.open_link(LINK)
     assert opened == [("default", LINK)]
 
@@ -68,6 +85,7 @@ def test_a_failed_start_falls_back_to_the_default_app(opened, monkeypatch):
     def fail(*args, **kwargs):
         raise OSError("blocked")
     monkeypatch.setattr(launcher.subprocess, "Popen", fail)
+    launcher.note_open_player([WEBSITE])
     launcher.open_link(LINK)
     assert opened == [("default", LINK)]
 
