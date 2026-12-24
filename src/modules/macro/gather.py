@@ -734,6 +734,8 @@ class GatherMixin:
                 # serialize input state here, never wait for the inventory operation.
                 with self._gatherInputLock:
                     self.isGathering = False
+                    # An inventory timer can leave the gather click held when the loop exits before its next pair.
+                    mouse.mouseUp()
                     if isGatherPaused():
                         return
                     if self._gatherShiftLockEnabled:

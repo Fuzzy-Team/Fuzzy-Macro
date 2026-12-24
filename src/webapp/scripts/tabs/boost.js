@@ -120,6 +120,12 @@ async function pickBoostHotbarItem(dropdown) {
     updateBoostHotbarIcons()
     const slot = dropdown.id.match(/\d+/)[0]
     const item = boostHotbarItems.find((x) => x.value === getDropdownValue(dropdown))
+    const nextKey = item ? item.value : ""
+    const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)
+    if (fromInventory && fromInventory.checked && ["", "none", "other", "sprinkler builder"].includes(nextKey)) {
+        fromInventory.checked = false
+        if (!(await saveSetting(fromInventory, "profile"))) return
+    }
     if (!item || !item.every) return
     const valueEle = document.getElementById(`hotbar${slot}_use_every_value`)
     const formatEle = document.getElementById(`hotbar${slot}_use_every_format`)

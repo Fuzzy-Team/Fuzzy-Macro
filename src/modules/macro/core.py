@@ -20,6 +20,7 @@ from modules.controls.sleep import (
     is_paused,
     is_stopped,
     pause_aware_time as time,
+    paused_seconds,
     set_interrupt_action,
     set_resume_callback,
     set_run_state,
@@ -191,7 +192,8 @@ class macro(
         self.hotbarLock = threading.Lock()
         self.atMondo = False
         self.inventoryTimersCheckedAt = 0
-        self.inventoryRetryAt = {} #(hotbar slot, item) -> when to search the inventory for it again
+        self.inventoryRetryAt = {} #item -> when to search the inventory for it again
+        self._inventoryUsing = False
         self.unusualSproutLastAnnounced = {}
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
@@ -542,7 +544,7 @@ class macro(
         except Exception:
             return False
 
-    def _hotbarSlotDue(self, i, timings, mainBuffs, tapping=False):
+    def _hotbarSlotDue(self, i, timings, mainBuffs, tapping=False, singleUse=False):
         """Whether the slot's Use When, timer, buff conditions and bean limits all allow using it now."""
         slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
         #check if use when is correct
@@ -593,7 +595,9 @@ class macro(
             return False # a rejoin can start while the bar is being read
         if not self.canUseSproutBeanSlot(i):
             return False
-        return not (self._sproutHotbarSlot(i) and self.sproutBeansUsed + 2 > self._sproutBeanLimit())
+        # The hotbar path presses twice and uses two beans; the inventory path uses one bean.
+        presses = 1 if singleUse else 2
+        return not (self._sproutHotbarSlot(i) and self.sproutBeansUsed + presses > self._sproutBeanLimit())
 
     def _useHotbar(self, tapping):
         if all(self.setdat[f"hotbar{i}_use_when"] == "never" for i in range(1,8)):
@@ -604,6 +608,9 @@ class macro(
             # Inventory items are used by useInventoryTimers on the main thread
             if self.hotbarInventoryItem(i) or not self._hotbarSlotDue(i, hotbarSlotTimings, mainBuffs, tapping):
                 continue
+            # Inventory search owns the mouse and keyboard; a key press now can type into its search box.
+            if getattr(self, "_inventoryUsing", False):
+                return
             sproutHotbarSlot = self._sproutHotbarSlot(i)
             if is_stopped() or is_paused():
                 return
@@ -626,32 +633,52 @@ class macro(
         thread calls it, from the gather and convert loops."""
         slots = [i for i in range(1,8) if self.setdat.get(f"hotbar{i}_use_when", "never") != "never" and self.hotbarInventoryItem(i)]
         # Opening the inventory would close a quest menu that is being watched
-        if not slots or self.questMenuOpen:
+        if not slots or self.questMenuOpen or getattr(self, "_inventoryUsing", False):
             return
         now = raw_time.monotonic()
         if now - self.inventoryTimersCheckedAt < 5:
             return
         self.inventoryTimersCheckedAt = now
+        seenItems = set()
         for i in slots:
             item = self.hotbarInventoryItem(i)
-            if now < self.inventoryRetryAt.get((i, item), 0):
+            # Duplicate slots share one search, one use and one retry lockout per item.
+            if item in seenItems:
                 continue
+            seenItems.add(item)
+            if now < self.inventoryRetryAt.get(item, 0):
+                continue
+            matchingSlots = [j for j in slots if self.hotbarInventoryItem(j) == item]
+            usesSproutBean = any(self._sproutHotbarSlot(j) for j in matchingSlots)
             # The lock is only for the timings file; a search is too long to hold it
             with self.hotbarLock:
-                if is_stopped() or is_paused() or not self._hotbarSlotDue(i, self._loadHotbarTimings(), self._altBuffStates()):
+                if is_stopped() or is_paused():
                     continue
+                # Any duplicate slot being the magic bean slot shares that slot's bean limit.
+                if usesSproutBean and self.sproutBeansUsed + 1 > self._sproutBeanLimit():
+                    continue
+                timings = self._loadHotbarTimings()
+                mainBuffs = self._altBuffStates()
+                dueSlots = [j for j in matchingSlots if self._hotbarSlotDue(j, timings, mainBuffs, singleUse=True)]
+                if not dueSlots:
+                    continue
+            pausedBefore = paused_seconds()
             if not self.useItemInInventory(item):
                 if is_stopped() or is_paused():
                     return
-                self.inventoryRetryAt[(i, item)] = raw_time.monotonic() + INVENTORY_RETRY_SECS
+                if paused_seconds() != pausedBefore:
+                    continue  # a pause cut the search short; the item was not missing
+                self.inventoryRetryAt[item] = raw_time.monotonic() + INVENTORY_RETRY_SECS
                 continue
-            if self._sproutHotbarSlot(i):
+            if usesSproutBean:
                 self.markSproutBeanUsed()
-            if self.setdat[f"hotbar{i}_use_when"] == "boost":
-                self.hotbarBoostFired[i] = self.fieldBoost[1]
             with self.hotbarLock:
                 timings = self._loadHotbarTimings()
-                timings[i] = time.time()
+                usedAt = time.time()
+                for j in matchingSlots:
+                    if j in dueSlots and self.setdat[f"hotbar{j}_use_when"] == "boost" and self.fieldBoost:
+                        self.hotbarBoostFired[j] = self.fieldBoost[1]
+                    timings[j] = usedAt
                 settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
 
     def background(self):
