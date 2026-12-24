@@ -1,0 +1,181 @@
+"""Reports keep counting through spent honey, large conversions and misreads, and only read buffs from the buff bar."""
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from modules.reports import buffs, interactive
+from modules.reports.buffs import BuffDetector, TILE_FILL_COLORS
+from modules.reports.final import FinalReport
+
+B = 10 ** 9
+START = 200 * B
+STEADY = [START + minute * B for minute in range(60)]
+
+
+def earned(series):
+    return (FinalReport._normalizeCumulativeHoneySeries(series, baseline=START)[-1] - START) / B
+
+
+def test_spent_honey_does_not_hide_what_was_earned_after_it():
+    series = [honey - (50 * B if minute >= 30 else 0) for minute, honey in enumerate(STEADY)]
+    assert earned(series) == pytest.approx(59, abs=1)
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert values[-1] - spent == series[-1]
+
+
+def test_a_large_conversion_is_counted_in_full():
+    series = [START + minute * B // 10 + minute // 20 * 20 * B for minute in range(60)]
+    assert earned(series) == pytest.approx(45.9)
+
+
+@pytest.mark.parametrize("misread", [
+    lambda honey: honey % (100 * B),
+    lambda honey: honey // 10,
+], ids=["first digit lost", "last digit lost"])
+@pytest.mark.parametrize("minutes", [1, 3, 8])
+def test_misread_honey_is_neither_spent_nor_earned(misread, minutes):
+    series = [misread(honey) if 30 <= minute < 30 + minutes else honey for minute, honey in enumerate(STEADY)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert (values[-1], spent) == (STEADY[-1], 0)
+    assert values == sorted(values) and values[45] == STEADY[45]
+
+
+@pytest.mark.parametrize("misread", [lambda honey: honey % (100 * B), lambda honey: honey // 10])
+def test_a_long_misread_is_undone_once_the_digits_are_back(misread):
+    series = [misread(honey) if 20 <= minute < 45 else honey for minute, honey in enumerate(STEADY)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert (values[-1], spent) == (STEADY[-1], 0)
+
+
+def test_a_long_misread_that_ends_in_the_newest_reading_is_undone():
+    series = [honey % (100 * B) if 20 <= minute < 45 else honey for minute, honey in enumerate(STEADY[:46])]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert (values[-1], spent) == (STEADY[45], 0)
+
+
+def test_a_purchase_right_after_a_long_misread_does_not_count_it_as_earned():
+    series = [honey % (100 * B) if 20 <= minute < 45 else honey - (40 * B if minute > 45 else 0) for minute, honey in enumerate(STEADY)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert values[-1] - spent == series[-1]
+    assert values[-1] - START == pytest.approx(59 * B, abs=2 * B)
+
+
+def test_a_long_misread_that_loses_more_digits_is_undone_at_once():
+    honey = [480 * B + minute * B // 2 for minute in range(80)]
+    series = [value % (100 * B) if 10 <= minute < 70 else value for minute, value in enumerate(honey)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=honey[0])
+    assert values[-1] - spent == honey[-1]
+    assert values[-1] - honey[0] == pytest.approx(honey[-1] - honey[0], abs=B)
+
+
+@pytest.mark.parametrize("after", [5, 1, 0])
+def test_one_high_misread_does_not_undo_spent_honey(after):
+    held = [10 * B + minute * B // 2 for minute in range(21)]
+    series = [START] * 6 + held + [280 * B] + [21 * B + minute * B for minute in range(after)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    real = 20 * B + after * B
+    assert values[-1] - spent == pytest.approx(real, abs=5 * B)
+    assert values[-1] - START == pytest.approx(real - 10 * B, abs=5 * B)
+
+
+def test_an_extra_digit_in_the_newest_reading_does_not_undo_spent_honey():
+    series = [200 * B] * 6 + [10 * B + minute * B // 2 for minute in range(21)] + [200 * B]
+    values, spent = FinalReport._normalizeHoney(series, baseline=START)
+    assert values[-1] - spent == pytest.approx(20 * B, abs=5 * B)
+
+
+def test_a_conversion_the_size_of_a_small_purchase_is_earned():
+    series = [100 * B] * 5 + [90 * B + minute * B // 2 for minute in range(19)] + [109 * B + minute * B // 2 for minute in range(10)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
+    assert (values[-1] - series[0], spent) == (23.5 * B, 10 * B)
+
+
+def test_a_short_read_with_a_wrong_last_digit_is_not_spent_honey():
+    series = [10509 * B // 100 + minute * B // 100 for minute in range(10)] + [508 * B // 100 + minute * B // 100 for minute in range(8)]
+    series += [7527 * B // 100 + minute * B // 100 for minute in range(20)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
+    assert values[-1] - spent == series[-1]
+    assert values[-1] - series[0] < B
+
+
+def test_a_round_price_that_drops_a_digit_is_spent_honey():
+    series = [105 * B + minute * B // 100 for minute in range(10)] + [51 * B // 10 + minute * B // 100 for minute in range(50)]
+    values, spent = FinalReport._normalizeHoney(series, baseline=series[0])
+    assert values[-1] - spent == series[-1]
+    assert values[-1] - series[0] == pytest.approx(0.58 * B, abs=0.02 * B)
+
+
+def test_interactive_report_shows_the_honey_held_after_spending():
+    series = [honey - (50 * B if minute >= 30 else 0) for minute, honey in enumerate(STEADY)]
+    honey, spent = interactive._honeySeries(series, START)
+    assert honey[-1] - spent == series[-1]
+
+
+def test_honey_needs_two_matching_reads():
+    pytest.importorskip("mss")
+    from modules.macro.reports import ReportMixin
+    reads = iter([22219405142, 222194051427, 222194051427, 1])
+    assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 222194051427
+    reads = iter([0, 0])
+    assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 0
+
+
+def test_honey_is_read_once_when_the_macro_is_stopping(monkeypatch):
+    pytest.importorskip("mss")
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "is_stopped", lambda: True)
+    reads = iter([222194051427])
+    assert reports.ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 222194051427
+
+
+def detector():
+    return BuffDetector(SimpleNamespace(multi=2, isRetina=True, display_type="retina"))
+
+
+def bar(name):
+    return cv2.imread(str(Path(__file__).with_name(f"{name}.png")))
+
+
+@pytest.mark.parametrize("name, width, found", [
+    ("buff-bar-beesmas-retina", 16, {"bomb_combo": 9, "festive_blessing": 13, "beesmas_cheer": 15, "science_enhancement": 2}),
+    ("buff-bar-puppy-retina", 15, {"puppy_love": 11, "science_enhancement": 2}),
+])
+def test_buffs_are_found_on_their_own_tile(name, width, found):
+    screen = bar(name)
+    assert detector().buffBarWidth(screen) == width * 76
+    tiles = {key: detector().findFillTile(screen, key) for key in TILE_FILL_COLORS if key != "bomb_combo" or key in found}
+    assert {key: tile[0] // 76 for key, tile in tiles.items() if tile} == found
+
+
+@pytest.mark.parametrize("tiles", [1, 12])
+def test_the_bar_is_read_at_the_scale_it_was_captured_at(tiles):
+    retina = bar("buff-bar-puppy-retina")
+    screen = np.full((45, 836, 3), (45, 181, 23), np.uint8)
+    screen[:, :tiles * 38] = cv2.resize(retina, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)[:, :tiles * 38]
+    assert detector().buffBarWidth(screen) == tiles * 38
+    assert (detector().findFillTile(screen, "puppy_love") or [None])[0] == (11 * 38 if tiles == 12 else None)
+
+
+def test_balloon_aura_is_measured_on_its_own_tile_at_the_captured_scale():
+    screen = np.zeros((45, 836, 3), np.uint8)
+    screen[:, :38] = [buffs.UPTIME_BUFF_COLORS["balloon_aura"][0] >> shift & 0xFF for shift in (0, 8, 16)]
+    assert [detector().balloonAuraShare(screen, x) for x in (10, 50)] == [1, 0]
+
+
+def test_scenery_without_tiles_has_no_buff_bar():
+    screen = np.full((90, 1672, 3), (45, 181, 23), np.uint8)
+    assert detector().buffBarWidth(screen) == 0
+    assert detector().getFillTileStacks(screen, "festive_blessing") == "0"
+
+
+def test_a_nectar_missed_once_is_looked_for_again(monkeypatch):
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    reader = detector()
+    reader.screenshotBuffArea = lambda: None
+    reads = {name: iter([40, 90]) for name in reader.nectars}
+    reads["satisfying"] = iter([0, 25, 90])
+    reader.getNectar = lambda nectar, screen: next(reads[nectar])
+    assert reader.getNectars() == [40, 40, 40, 40, 25]
