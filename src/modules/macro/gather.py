@@ -1261,13 +1261,12 @@ class GatherMixin:
         elif returnType == "whirligig":
             whirligigUsed = self.useItemInInventory("whirligig")
             time.sleep(1)
-            if not self.convert(forced_convert_balloon=(str(self.setdat.get("convert_balloon","")).lower().replace(" ","_")=="every_gather")):
+            converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
+            if converted is None:
                 self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
                 walkToHive(returnToSprinkler=not whirligigUsed)
-                gooTimerActive = False
-                return
-            #whirligig sucessful
-            self.reset(convert=False)
+            elif converted:
+                self.reset(convert=False)
         elif returnType == "walk":
             walkToHive()
         

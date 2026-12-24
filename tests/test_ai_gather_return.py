@@ -142,6 +142,87 @@ def test_start_runtime_clears_stale_gather_end_offset():
     assert runtime["ready"] is True
 
 
+@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
+@pytest.mark.parametrize("worker", ["sprinkler", "token_retry", "capture"])
+def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker):
+    import threading
+    from pathlib import Path
+
+    monkeypatch.setattr(agc, "start_runtime", lambda *_: None)
+    ns = dict(self=types.SimpleNamespace(), size=1, sizeword="m", width=1, pattern_ai_warmup_only=True,
+              pattern_field_drift_compensation=True, pattern_use_sprinkler_model_for_drift_compensation=True)
+    path = Path(SRC_DIR).parent / "settings" / "defaults" / "patterns" / f"{pattern}.py"
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    state = ns["_runtime_state"]()
+    state.update(ready=True, current_x=4, current_y=1, sprinkler_session=object(), homography=None,
+                 capture={"width": agc.SPRINKLER_INPUT_WIDTH, "height": agc.SPRINKLER_INPUT_HEIGHT})
+    started, release = threading.Event(), threading.Event()
+
+    def delayed(*_):
+        started.set()
+        release.wait(timeout=5)
+        return object()
+
+    monkeypatch.setattr(agc, "_infer_sprinkler_coalesced", delayed)
+    monkeypatch.setattr(agc, "decode_detections", lambda *_: [((2, 1, 2, 1), 0, 0.95)])
+    monkeypatch.setattr(agc, "relative_distance", lambda x, y, _: (x, y))
+    monkeypatch.setattr(agc, "model_point_to_capture", lambda _, x, y: (x, y))
+    anchor = ns["_anchor_kwargs"]()
+    agc.publish_frame(state, object())
+    if worker == "capture":
+        monkeypatch.setattr(agc, "grab_frame", delayed)
+        agc.ensure_capture_thread(state)
+        thread = state["capture_thread"]
+    elif worker == "sprinkler":
+        agc.ensure_sprinkler_scanner_thread(state, 0.01, ns["_sprinkler_kwargs"](), anchor,
+                                            apply_fn=ns.get("_apply_bloom_sprinkler_result"))
+        thread = state["sprinkler_scanner_thread"]
+    else:
+        def retry(rt):
+            # Four more tiles from x=4 puts the target beyond both patterns' hard leashes.
+            agc.best_target_with_anchor_retry(rt, [((4, 0, 4, 0), 0, 0.95)], ns["_find_best_token"], anchor)
+
+        agc.ensure_scanner_thread(state, retry, 0.01)
+        thread = state["scanner_thread"]
+
+    def next_gather():
+        rt = ns["_runtime_state"]()
+        if not rt.get("ready"):
+            rt.update(ready=True, current_x=0, current_y=0, movement_count=0)
+        assert agc.walk_tracked(rt, FakeKeyboard(), 1, 0, *"wsad")
+        return rt
+
+    try:
+        assert started.wait(timeout=2)
+        ns["onGatherEnd"]()
+        assert thread.is_alive()
+        assert state.pop("gather_end_offset") == (4, 1)
+        if worker != "sprinkler":
+            current = next_gather()
+    finally:
+        release.set()
+        thread.join(timeout=2)
+    assert not thread.is_alive()
+    if worker == "sprinkler":
+        current = next_gather()
+    if worker == "capture":
+        assert agc.get_latest_frame(current, copy=False)[0] is None
+    ns["onGatherEnd"]()
+    assert current["gather_end_offset"] == (1, 0)
+    assert current is getattr(ns["self"], f"_{pattern}_state") is ns[f"_{pattern.upper()}_STATE"]
+
+
+def test_shutdown_reuses_models_without_replaying_old_sprinkler_frame():
+    owner = types.SimpleNamespace()
+    state = agc.get_runtime_state(owner, "_state", "_STATE", {})
+    state.update(ready=True, sprinkler_session=object())
+    agc.publish_frame(state, object())
+    agc.shutdown_runtime(state, None)
+    assert agc.get_runtime_state(owner, "_state", "_STATE", {}) is state
+    assert state["ready"]
+    assert agc.get_latest_frame(state, copy=False)[0] is None
+
+
 def test_return_to_sprinkler_single_cardinal(capsys):
     kb = FakeKeyboard()
     runtime = {"gather_end_offset": (4.0, 0.0)}
@@ -491,8 +572,66 @@ def test_gather_clears_stale_offset_before_loop():
     assert "gather_end_offset" not in owner._blooms_ai_state
     assert owner._blooms_ai_state["ready"] is True
     assert "gather_end_offset" not in ns_state
-    assert "whirligigUsed = self.useItemInInventory(\"whirligig\")" in source
-    assert "walkToHive(returnToSprinkler=not whirligigUsed)" in source
+
+
+@pytest.mark.parametrize("pattern", ["blooms_ai", "e_lol"])
+@pytest.mark.parametrize("used", [False, True])
+@pytest.mark.parametrize("outcome", ["no_prompt", "inactive", "finished"])
+def test_whirligig_return(monkeypatch, pattern, used, outcome):
+    from itertools import count
+    from unittest.mock import Mock
+    from modules.macro import hive
+
+    class Host(_FakeOwner, hive.HiveMixin):
+        pass
+
+    host = Host(FakeKeyboard(), [])
+    host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
+    host.setdat = {"inactive_honey_reset": True, "disable_tool_at_hive": True, "Auto_Field_Boost": False,
+                   "convert_balloon": "every_gather", "convert_wait": 0}
+    host.enableNightDetection = False
+    host.vicFields = []
+    host.hourlyReport = Mock()
+    host.useItemInInventory = Mock(return_value=used)
+    host.isBesideEImage = Mock(return_value=outcome != "no_prompt")
+    host.isBesideE = lambda *args, **kwargs: True
+    host.getTextBesideE = lambda: "pollen" if outcome == "finished" else "stop making honey"
+    host.getHoney = lambda: 100
+    host.getBackpack = lambda: 90
+    host.isActiveHoney = lambda: False
+    host.isInactiveHoneyResetPaused = host.checkPauseAndWait = host.liveGatherReportEnabled = lambda: False
+    host.useQuestItems = host.saveTiming = host.useInventoryTimers = host.clear_task_status = lambda *args: None
+    host.convertSecsToMinsAndSecs = str
+    host.reset = Mock(return_value=True)
+    clock = types.SimpleNamespace(time=count(step=2).__next__, sleep=lambda seconds: None)
+    monkeypatch.setattr(hive, "time", clock)
+    monkeypatch.setattr(agc, "start_runtime", lambda *args: pytest.fail("unexpected AI startup"))
+
+    # Start just after stopGather(), with the saved offset and the real conversion and walk logic.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    gather.body = gather.body[start:]
+    env = dict(time=clock, os=os, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
+               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False,
+               gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
+    exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
+    env["gather"](host, "pine tree")
+
+    host.useItemInInventory.assert_called_once_with("whirligig")
+    host.isBesideEImage.assert_called_once_with("makehoney")
+    if outcome == "inactive":
+        assert any("Inactive Honey Reset (Beta)" in args for args, _ in host.logger.messages)
+    retrace = outcome == "no_prompt" and not used and pattern == "blooms_ai"
+    assert _segments_from_events(host.keyboard.events) == ([(('a',), 3.0)] if retrace else [])
+    if outcome == "no_prompt":
+        host.reset.assert_not_called()
+        assert host.events == [("faceDirection", "pine tree", "south"), ("runPath", "field_to_hive/pine tree")]
+    else:
+        host.reset.assert_called_once_with(convert=False)
+        assert host.events == []
 
 
 class _TimedKeyboard:
@@ -501,13 +640,25 @@ class _TimedKeyboard:
     def __init__(self, monkeypatch, overshoot):
         import modules.controls.keyboard as controls
 
-        self.now, self.keys, self.tiles, self.stopped = 0.0, set(), 0.0, False
+        from modules.controls import sleep
+
+        self.now, self.keys, self.tiles = 0.0, set(), 0.0
+        self.run = types.SimpleNamespace(value=2)
+        self.presses = []
+        monkeypatch.setattr(sleep, "_run_state", self.run)
         monkeypatch.setattr(controls, "time", types.SimpleNamespace(perf_counter=lambda: self.now, sleep=self._sleep))
-        monkeypatch.setattr(controls, "check_run_state", lambda: (self.stopped, False))
+        monkeypatch.setattr(controls, "keys", self)
+        monkeypatch.setattr(controls, "_held", [])
+        monkeypatch.setattr(controls.virtual_display, "active", lambda: False)
         self.kb = controls.keyboard(28, False, None)
-        self.kb.keyDown = lambda key, *_: self.keys.add(key)
-        self.kb.keyUp = lambda key, *_: self.keys.discard(key)
         self.overshoot = overshoot
+
+    def keyDown(self, key, _pause):
+        self.presses.append(key)
+        self.keys.add(key)
+
+    def keyUp(self, key, _pause):
+        self.keys.discard(key)
 
     def _sleep(self, seconds):
         seconds = max(seconds, 0.0) + self.overshoot
@@ -536,15 +687,61 @@ def test_patrol_cut_short_records_only_what_it_walked(monkeypatch):
     assert interrupted and x == 0 and y == pytest.approx(-timed.tiles, abs=0.04) and -2.3 < y < -2
     assert not timed.keys
 
+
+@pytest.mark.parametrize("reason", ["stop", "paused_stop", "bloom"])
+def test_patrol_interruption_skips_axial_leg(monkeypatch, reason):
+    import modules.controls.keyboard as controls
+    from modules.controls import sleep
+
     timed = _TimedKeyboard(monkeypatch, 0.0005)
 
-    def stop_midway():
-        timed.stopped = timed.now > 0.3
-        return False
+    def tick(seconds):
+        timed._sleep(seconds)
+        if reason != "bloom":
+            timed.run.value = 6 if reason == "paused_stop" else 0
 
-    x, _, interrupted = timed.patrol(5, 0, should_stop=stop_midway)
-    assert not interrupted and x == pytest.approx(timed.tiles, abs=0.04) and x < 2.3
+    def stop_during_pause(seconds):
+        assert not timed.keys
+        timed.run.value = 0
 
-    # Already stopped: nothing left over from an earlier, finished walk may be reported.
-    timed.kb.walkLeft = 0
-    assert timed.patrol(5, 0)[0] == pytest.approx(0, abs=0.04)
+    monkeypatch.setattr(controls.time, "sleep", tick)
+    monkeypatch.setattr(sleep, "_pauses", [])
+    monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
+    monkeypatch.setattr(sleep, "_pausedSince", None)
+    monkeypatch.setattr(sleep, "time", types.SimpleNamespace(monotonic=lambda: timed.now, sleep=stop_during_pause))
+    x, y, interrupted = timed.patrol(2, -1, should_stop=lambda: reason == "bloom" and timed.now > 0)
+    component = (timed.tiles + 1 / 32) / math.sqrt(2)
+    assert interrupted and 0 < component < 1
+    assert (x, y) == pytest.approx((component, -component))
+    assert timed.presses == ["s", "d"]
+    assert not timed.keys and not controls._held
+
+
+def test_patrol_stopped_before_first_key(monkeypatch):
+    timed = _TimedKeyboard(monkeypatch, 0.0005)
+    timed.run.value = 0
+    assert timed.patrol(5, 0) == (0, 0, True)
+    assert not timed.presses
+
+
+@pytest.mark.parametrize("tx", [1, 2])
+def test_patrol_stop_on_release_ends_movement(monkeypatch, tx):
+    timed = _TimedKeyboard(monkeypatch, 0.0005)
+    release = timed.kb.keyUp
+
+    def stop_on_release(key, pause):
+        release(key, pause)
+        if not timed.keys:
+            timed.run.value = 0
+
+    timed.kb.keyUp = stop_on_release
+    x, y, interrupted = timed.patrol(tx, 1)
+    assert interrupted and x == pytest.approx(y) and x >= 1
+    assert timed.presses == ["w", "d"]
+    assert not timed.keys
+
+
+def test_tile_wait_stop_takes_precedence_over_callback(monkeypatch):
+    timed = _TimedKeyboard(monkeypatch, 0.0005)
+    timed.run.value = 0
+    assert timed.kb.tileWait(1, until=lambda: pytest.fail("callback after Stop")) is False

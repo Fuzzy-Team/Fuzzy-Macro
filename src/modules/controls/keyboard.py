@@ -121,7 +121,7 @@ class keyboard:
     def _walkDistance(self, distance, until=None):
         """Keep the held keys down until distance (studs) is covered. Every 10 ms it takes the
         latest movespeed and works out what is left, so a speed change mid-walk changes how long
-        the rest takes. The walk runs until the distance is covered, however slow.
+        the rest takes. A global Stop ends the walk and returns False.
         until() is checked on every tick and ends the walk early when it returns True.
         Returns False if until() ended it."""
         self.walkLeft = distance
@@ -130,7 +130,7 @@ class keyboard:
         while distance > 0:
             stopped, paused = check_run_state()
             if stopped:
-                break
+                return False
             if paused:
                 last += _pausePoint()
                 continue

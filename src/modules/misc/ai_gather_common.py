@@ -10,6 +10,7 @@ import time
 from concurrent.futures import Future
 from pathlib import Path
 
+from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 try:
@@ -183,13 +184,17 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
     state = getattr(owner, attr_name, None) if owner is not None else None
-    if isinstance(state, dict):
+    if not isinstance(state, dict):
+        state = globals_dict.get(global_name)
+    elif not state.get("_retired"):
         return state
 
-    state = globals_dict.get(global_name)
     if not isinstance(state, dict):
         state = {}
-        globals_dict[global_name] = state
+    elif state.get("_retired"):
+        # Leave late writes on the old dict. start_runtime closes the old capture session on rebuild.
+        state = {"capture": state.get("capture")}
+    globals_dict[global_name] = state
 
     if owner is not None:
         try:
@@ -1346,7 +1351,7 @@ def tile_multi_walk(keyboard, keys, tiles):
 
 
 def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
-    """Hold movement keys and walk until the distance is covered or should_stop() returns True.
+    """Hold movement keys until the distance is covered, Stop is requested or should_stop() returns True.
 
     Returns (tiles_walked, interrupted).
     """
@@ -1359,6 +1364,8 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
         key_list = [key for key in keys if key]
     if not key_list:
         return 0.0, False
+    if is_stopped() or (should_stop is not None and should_stop()):
+        return 0.0, True
 
     # One timed walk: a wait per small chunk would add its head start and sleep error every time.
     try:
@@ -1368,7 +1375,8 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
     finally:
         for key in reversed(key_list):
             keyboard.keyUp(key, False)
-    return tiles - keyboard.walkLeft / 4, not finished
+    # Stop can arrive on the final sleep or while releasing the keys.
+    return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
 
 def interruptible_movement(
@@ -1393,8 +1401,6 @@ def interruptible_movement(
     moved_x = 0.0
     moved_y = 0.0
     for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-        if should_stop is not None and should_stop():
-            return moved_x, moved_y, True
         if distance <= 0:
             continue
 
@@ -1710,7 +1716,15 @@ def parse_size_and_width(size, sizeword, width):
 
 
 def shutdown_runtime(runtime, debug_log_fn):
+    workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
+    if any(worker is not None and worker.is_alive() for worker in workers):
+        runtime["_retired"] = True
+    elif runtime.get("frame_cond") is not None and runtime.get("latest_frame") is not None:
+        with runtime["frame_cond"]:
+            runtime["latest_frame"] = None
+            runtime["latest_frame_time"] = 0.0
     runtime["gather_end_offset"] = (
         coerce_float(runtime.get("current_x", 0.0), 0.0),
         coerce_float(runtime.get("current_y", 0.0), 0.0),
