@@ -235,7 +235,7 @@ def _removeControl():
         try:
             capture_timing.writeJson(path, {"id": "", "capture": False, "deadline": 0})
         except OSError:
-            pass
+            pass  # capture processes still stop on their own at the session's deadline
 
 
 def _mergeCaptureParts(result):
@@ -300,7 +300,7 @@ def _removeTemporaryFiles():
             try:
                 os.remove(os.path.join(folder, name))
             except OSError:
-                pass
+                pass  # a leftover temporary file does no harm, and the next launch tries again
 
 
 def recover():
