@@ -977,6 +977,7 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
         try:
             _clean_new_duplicates(dst_patterns)
         except Exception:
+            # Leftover .newN files are optional cleanup after the update already applied.
             pass
 
         run_macroPath = os.path.join(destination, "run_macro.command")
@@ -985,6 +986,7 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
                 st = os.stat(run_macroPath)
                 os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
             except Exception:
+                # Best-effort: a failed chmod should not fail an otherwise complete update.
                 pass
 
         if after_apply:
