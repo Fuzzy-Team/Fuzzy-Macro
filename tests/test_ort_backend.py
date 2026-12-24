@@ -1,5 +1,7 @@
+import ast
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -122,7 +124,22 @@ def scanner_check(net, taken, monkeypatch):
     return scan_once
 
 
-@pytest.mark.parametrize("make_check", [drift_check, anchor_check, scanner_check])
+def pine_dupe_check(net, taken, monkeypatch):
+    source = (Path(__file__).parents[1] / "settings/defaults/patterns/pine_dupe.py").read_text(encoding="utf-8")
+    boxes = next(node for node in ast.parse(source).body if getattr(node, "name", "") == "pine_duped_boxes")
+    monkeypatch.setattr(agc, "token_crop_for_capture", lambda _size: {"rect": (0, 0, 8, 8)})
+    monkeypatch.setattr(agc, "preprocess_onnx_image", lambda *_: BLOB)
+    monkeypatch.setattr(agc, "decode_detections", lambda *_: [])
+    runs = iter([True, False] * 2)  # only the first of the two crops needs a new screenshot
+    monkeypatch.setattr(agc, "run_model", lambda *_: next(runs) and net.forward())
+    scope = {"self": SimpleNamespace(robloxWindow=SimpleNamespace(mx=0, my=0, mw=8, mh=8)), "_DUPED_CLASS_IDS": (),
+             "pine_token_model": {"token_session": net, "token_model_kind": "opencv_onnx"},
+             "captureRegionBGR": lambda *_: taken() or np.zeros((8, 8, 3), np.uint8)}
+    exec(compile(ast.Module([boxes], []), "pine_dupe.py", "exec"), scope)
+    return scope["pine_duped_boxes"]
+
+
+@pytest.mark.parametrize("make_check", [drift_check, anchor_check, scanner_check, pine_dupe_check])
 def test_sprinkler_checks_wait_before_they_take_a_frame(monkeypatch, make_check):
     clock = FakeClock()
     monkeypatch.setattr(ort_backend, "time", clock)
@@ -132,6 +149,21 @@ def test_sprinkler_checks_wait_before_they_take_a_frame(monkeypatch, make_check)
     check()
     check()
     assert taken == net.runs and taken[1] - taken[0] == pytest.approx(0.2, abs=0.001)
+
+
+@pytest.mark.parametrize("max_fps, version", [(1, "slow"), (5, "fast"), (0, "fast")])
+def test_a_low_frame_cap_corrects_drift_without_holding_the_keys(monkeypatch, max_fps, version):
+    module = pytest.importorskip("modules.submacros.fieldDriftCompensation", exc_type=ImportError)
+    drift = module.fieldDriftCompensation.__new__(module.fieldDriftCompensation)
+    drift.__dict__.update(_sprinkler_type_map={}, _sprinkler_session=make_net(max_fps=max_fps))
+    monkeypatch.setattr(module.settingsManager, "loadAllSettings", lambda: {"use_sprinkler_model_for_drift_compensation": True})
+    monkeypatch.setattr(drift, "_load_sprinkler_model", lambda: True)
+    monkeypatch.setattr(module.fieldDriftCompensation, "getSprinklerLocation", lambda _self: None)
+    used = []
+    monkeypatch.setattr(drift, "slowFieldDriftCompensation", lambda *_: used.append("slow"))
+    monkeypatch.setattr(drift, "fastFieldDriftCompensation", lambda *_: used.append("fast"))
+    drift.run()
+    assert used == [version]
 
 
 def test_two_threads_wait_for_turns_of_their_own(monkeypatch):

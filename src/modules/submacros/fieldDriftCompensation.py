@@ -450,6 +450,9 @@ class fieldDriftCompensation():
         st = time.time()
         saturatorLocation = locator()
         timing = time.time()-st
+        # The fast version holds the keys while it waits for the next frame, so a low frame cap needs the slow one too.
+        if locator == self.getSprinklerLocation:
+            timing = max(timing, getattr(self._sprinkler_session, "interval", 0))
         if timing > 0.25:
             self.slowFieldDriftCompensation(saturatorLocation, locator, fieldDimensions)
         else:

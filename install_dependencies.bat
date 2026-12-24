@@ -61,9 +61,14 @@ if errorlevel 1 goto :failed
 "%PYTHON_EXE%" -m pip uninstall -y onnxruntime onnxruntime-directml
 if errorlevel 1 goto :onnx_restore
 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
-if errorlevel 1 goto :onnx_restore
+if not errorlevel 1 goto :onnx_clean
+echo onnxruntime-directml could not be installed on this PC.>"%ONNX_CPU_ONLY%"
+goto :onnx_restore
 :onnx_clean
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+:: Packages left by an interrupted or failed switch can finish the installation without internet.
+set "ONNX_LINKS="
+if exist "%ONNX_DIR%" set ONNX_LINKS=--find-links "%ONNX_DIR%"
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 %ONNX_LINKS% "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
@@ -142,9 +147,14 @@ exit /b 0
 echo Could not switch to the graphics card package. Putting the CPU package back.
 "%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
 "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps --no-index --find-links "%ONNX_DIR%" onnxruntime
+if errorlevel 1 goto :failed
+set "ONNX_PACKAGE=onnxruntime"
+goto :onnx_clean
 
 :failed
-call :clear_onnx_download
+:: Keep the download while neither package is installed, so run_macro.bat finishes this on the next start.
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 call :clear_onnx_download
 echo Dependency installation failed. See the error above.
 pause
 exit /b 1
