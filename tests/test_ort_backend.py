@@ -1,4 +1,6 @@
 import ast
+import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -233,3 +235,22 @@ def test_opset_22_is_relabelled_21():
 def test_the_frame_cap_is_always_usable(monkeypatch, saved, used):
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"inference_backend": "gpu", "max_model_fps": saved})
     assert ort_backend.read_settings() == ("gpu", used)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs a line of run_macro.bat")
+@pytest.mark.parametrize("installing", [True, False])
+def test_the_launcher_waits_for_a_running_installer(tmp_path, installing):
+    launcher = (Path(__file__).resolve().parents[1] / "run_macro.bat").read_text(encoding="utf-8")
+    line = next(line for line in launcher.splitlines() if "Another installation is running" in line)
+    command = line.split('-Command "', 1)[1].rstrip('"')
+    download = tmp_path / "onnx-download"
+    download.mkdir()
+    (tmp_path / "install_dependencies.bat").write_text("@ping -n 9 127.0.0.1 >nul\n@rmdir onnx-download\n")
+    installer = subprocess.Popen(["cmd", "/c", "install_dependencies.bat"], cwd=tmp_path) if installing else None
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True, timeout=60,
+                       env={**os.environ, "VENV_PATH": str(tmp_path), "PYTHON_EXE": str(tmp_path / "python.exe")})
+        assert download.exists() != installing  # an interrupted installation leaves it for the launcher to finish
+    finally:
+        if installer:
+            installer.wait(timeout=60)
