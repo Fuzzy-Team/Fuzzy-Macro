@@ -280,6 +280,8 @@ class fieldDriftCompensation():
     def getSprinklerLocation(self):
         if self._sprinkler_model_failed:
             return self.getSaturatorLocation()
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(self._sprinkler_session)
         screenshot = cv2.cvtColor(
             mssScreenshotNP(
                 self.robloxWindow.mx,

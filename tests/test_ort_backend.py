@@ -1,4 +1,5 @@
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -92,15 +93,72 @@ def test_the_frame_cap_is_waited_out_before_the_screenshot(monkeypatch):
     assert taken == [pytest.approx(100.1, abs=0.001)] and net.runs[1] == taken[0]  # nothing left to wait for
 
 
+def drift_check(net, taken, monkeypatch):
+    fieldDriftCompensation = pytest.importorskip("modules.submacros.fieldDriftCompensation", exc_type=ImportError)
+    drift = fieldDriftCompensation.fieldDriftCompensation.__new__(fieldDriftCompensation.fieldDriftCompensation)
+    drift.__dict__.update(_sprinkler_model_failed=False, _sprinkler_session=net, robloxWindow=MagicMock(mh=700))
+    monkeypatch.setattr(fieldDriftCompensation, "mssScreenshotNP", lambda *_: taken() or np.zeros((8, 8, 4), np.uint8))
+    monkeypatch.setattr(drift, "getSprinklerInImage", lambda _image: (net.forward(), None)[1])
+    return drift.getSprinklerLocation
+
+
+def anchor_check(net, taken, monkeypatch):
+    monkeypatch.setattr(agc, "get_latest_frame", lambda *a, **k: taken() or ("frame", 1, 0))
+    monkeypatch.setattr(agc, "_infer_sprinkler_coalesced", lambda *_: net.forward())
+    monkeypatch.setattr(agc, "decode_detections", lambda *_: [])
+    runtime = {"sprinkler_session": net, "capture": {"width": 736, "height": 736}}
+    return lambda: agc.find_sprinkler(runtime, confidence_threshold=0.5, max_distance=5)
+
+
+def scanner_check(net, taken, monkeypatch):
+    stop = MagicMock()
+    runtime = {"ready": True, "sprinkler_session": net, "sprinkler_scanner_stop_event": stop}
+    monkeypatch.setattr(agc, "wait_for_latest_frame", lambda *a, **k: taken() or ("frame", 1, 0))
+    monkeypatch.setattr(agc, "find_sprinkler", lambda *a, **k: net.forward())
+
+    def scan_once():
+        stop.is_set.side_effect = [False, True]
+        agc.sprinkler_scanner_loop(runtime, 0, {}, {}, apply_fn=lambda *_: None)
+    return scan_once
+
+
+@pytest.mark.parametrize("make_check", [drift_check, anchor_check, scanner_check])
+def test_sprinkler_checks_wait_before_they_take_a_frame(monkeypatch, make_check):
+    clock = FakeClock()
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = make_net(max_fps=5)
+    taken = []
+    check = make_check(net, lambda: taken.append(clock.now), monkeypatch)
+    check()
+    check()
+    assert taken == net.runs and taken[1] - taken[0] == pytest.approx(0.2, abs=0.001)
+
+
+def test_two_threads_wait_for_turns_of_their_own(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = make_net(max_fps=10)
+    ort_backend.wait_turn(net)
+    ort_backend.wait_turn(net)  # the same turn, not used yet
+    assert clock.now == 100
+    other = threading.Thread(target=ort_backend.wait_turn, args=(net,))
+    other.start()
+    other.join()
+    assert clock.now == pytest.approx(100.1, abs=0.001)
+
+
 def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch):
     cpu = MagicMock()
     load = MagicMock(return_value=cpu)
     monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", load)
-    net = make_net()
+    clock = FakeClock()
+    monkeypatch.setattr(ort_backend, "time", clock)
+    net = make_net(max_fps=1)
     net.session.run.side_effect = RuntimeError("device removed")
     assert net.forward("head") is cpu.forward.return_value and net.forward() is cpu.forward.return_value
     assert [call.args for call in cpu.forward.call_args_list] == [("head",), ()]
     load.assert_called_once_with("model.onnx")
+    assert net.session is None and clock.now == 100  # the card's memory is free and its frame cap is gone
 
 
 @pytest.mark.parametrize("backend, platform, providers, starts, tries", [
@@ -114,12 +172,13 @@ def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch):
 def test_opencv_is_used_unless_directml_starts(monkeypatch, tmp_path, backend, platform, providers, starts, tries):
     path = tmp_path / "m.onnx"
     path.write_bytes(b"")
-    tried = []
+    tried, made = [], []
 
     def session(model, options, providers):
         tried.append(providers[0][1])
         started = "DmlExecutionProvider" if starts(tried[-1]) else "CPUExecutionProvider"
-        return MagicMock(get_providers=lambda: [started])
+        made.append(MagicMock(get_providers=lambda: [started]))
+        return made[-1]
 
     monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock(InferenceSession=session, get_available_providers=lambda: providers))
     monkeypatch.setattr(ort_backend, "sys", SimpleNamespace(platform=platform))
@@ -128,6 +187,8 @@ def test_opencv_is_used_unless_directml_starts(monkeypatch, tmp_path, backend, p
     net = ort_backend.read_net(path)
     assert (net == "opencv-net") is not (tries > 0 and starts(tried[-1]))
     assert len(tried) == tries
+    if net != "opencv-net":
+        net.session.disable_fallback.assert_called_once_with()  # else a failed run would move to ONNX Runtime's CPU mode
 
 
 def test_opset_22_is_relabelled_21():

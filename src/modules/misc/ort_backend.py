@@ -74,6 +74,7 @@ def _directml_session(path):
             continue
         # ONNX Runtime can quietly move to its own CPU mode, which is slower here than OpenCV
         if session.get_providers()[0] == "DmlExecutionProvider":
+            session.disable_fallback()  # it would do the same on a failed run, so forward() never saw the error
             return session
     return None
 
@@ -87,6 +88,8 @@ class OrtNet:
         self.end2end = session.get_outputs()[0].shape[2:] == [6]
         self.interval = 1 / max_fps if max_fps else 0
         self.next_run = 0
+        self._turns = threading.Lock()
+        self._turn = threading.local()  # .taken: this thread has waited for a run it hasn't done yet
         self.cpu_net = None  # OpenCV's net, once the GPU has failed
 
     def getLayerNames(self):
@@ -98,10 +101,7 @@ class OrtNet:
 
     def forward(self, head=None):
         wait_turn(self)
-        if self.interval:
-            # Windows' sleep wakes up to 15.6 ms late, so count from when this run was due, not from when it woke.
-            now = time.perf_counter()
-            self.next_run = (self.next_run if now - self.next_run < self.interval else now) + self.interval
+        self._turn.taken = False
         if self.cpu_net is None:
             try:
                 with _gpu_lock:
@@ -111,14 +111,23 @@ class OrtNet:
                 # A driver reset or a full card loses the session for good, so the rest runs on the CPU.
                 print(f"[Inference] {Path(self.path).name} failed on the GPU ({exc}); using the CPU.")
                 self.cpu_net = cv2.dnn.readNetFromONNX(self.path)
+                self.session = None  # frees the graphics card's memory
+                self.interval = 0  # the cap is only for the graphics card
         self.cpu_net.setInput(self.blob)
         return self.cpu_net.forward(head) if head is not None else self.cpu_net.forward()
 
 
 def wait_turn(net):
-    """Wait until the frame cap allows the next run. Call it before a screenshot, so the model sees a new one."""
-    if isinstance(net, OrtNet) and net.next_run > time.perf_counter():
-        time.sleep(max(net.next_run - time.perf_counter(), 0))
+    """Wait until the frame cap allows this thread's next run. Call it before a screenshot, so the model sees a new one."""
+    if not isinstance(net, OrtNet) or not net.interval or getattr(net._turn, "taken", False):
+        return
+    with net._turns:
+        # Windows' sleep wakes up to 15.6 ms late, so count from when this run is due, not from when it wakes.
+        now = time.perf_counter()
+        due = net.next_run if now - net.next_run < net.interval else now
+        net.next_run = due + net.interval
+    net._turn.taken = True
+    time.sleep(max(due - now, 0))
 
 
 def read_net(path):

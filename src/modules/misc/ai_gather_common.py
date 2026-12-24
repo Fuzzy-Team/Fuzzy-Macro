@@ -1025,6 +1025,8 @@ def find_sprinkler(
         return None
 
     if frame is None:
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(runtime["sprinkler_session"])
         frame, _, _ = get_latest_frame(runtime, copy=False)
         if frame is None:
             frame = grab_frame(runtime)
@@ -1554,6 +1556,7 @@ def sprinkler_scanner_loop(
     apply_fn=None,
 ):
     """Independent sprinkler loop reading frames from the capture mailbox."""
+    from modules.misc import ort_backend
     stop_event = runtime.get("sprinkler_scanner_stop_event")
     while stop_event is not None and not stop_event.is_set():
         scan_started = time.time()
@@ -1573,6 +1576,7 @@ def sprinkler_scanner_loop(
                 time.sleep(max(interval, 0.05))
                 continue
 
+            ort_backend.wait_turn(runtime["sprinkler_session"])
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
             frame, frame_id, _ = wait_for_latest_frame(
                 runtime,
