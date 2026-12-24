@@ -16,6 +16,7 @@ async function switchConfigTab(target) {
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
   showElement.scrollTo(0, 0);
+  if (target.id === "setting-taskrules") await loadTaskRules();
   if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
     await loadProfiles();
   }
@@ -30,6 +31,9 @@ async function loadConfig() {
   document.getElementById("gui_font").closest("form").style.display = fonts.length ? "flex" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
+  const sessionLength = document.getElementById("diagnostics_minutes");
+  if (getDropdownValue(sessionLength) === "none") setDropdownValue(sessionLength, "");
+  refreshDiagnostics();
   await loadModelStatus();
   resumeModelDownload();
 
@@ -1377,6 +1381,78 @@ async function triggerBetaUpdate() {
     console.error(e);
     alert("Error initiating update: " + e);
   }
+}
+
+let diagnosticsRunning = false;
+let diagnosticsTimer = null;
+
+function showDiagnostics(state) {
+  const button = document.getElementById("diagnostics_toggle");
+  if (!button || !state) return;
+  const status = document.getElementById("diagnostics_status");
+  const finished = diagnosticsRunning && !state.running;
+  diagnosticsRunning = state.running;
+  button.textContent = state.running ? "Stop Recording" : "Start Recording";
+  if (state.finishing) {
+    status.textContent = "Finishing the recording.";
+  } else if (state.running) {
+    const seconds = String(state.remaining % 60).padStart(2, "0");
+    status.textContent = `Recording, ${Math.floor(state.remaining / 60)}:${seconds} left.`;
+  } else if (finished) {
+    status.textContent = "Recording finished. The result is below.";
+  }
+  document.getElementById("diagnostics_result").style.display = state.report ? "block" : "none";
+  const report = document.getElementById("diagnostics_report");
+  if (report.value !== state.report) report.value = state.report;
+  clearTimeout(diagnosticsTimer);
+  if (state.running) diagnosticsTimer = setTimeout(refreshDiagnostics, 1000);
+}
+
+async function refreshDiagnostics() {
+  showDiagnostics(await eel.getDiagnostics()());
+}
+
+async function toggleDiagnostics() {
+  if (diagnosticsRunning) {
+    showDiagnostics(await eel.stopDiagnostics()());
+    return;
+  }
+  const minutes = Number(getDropdownValue(document.getElementById("diagnostics_minutes")));
+  const state = await eel.startDiagnostics(minutes, document.getElementById("diagnostics_capture").checked)();
+  showDiagnostics(state);
+  if (!state.running) {
+    document.getElementById("diagnostics_status").textContent = "Could not start recording. Check the terminal for the error.";
+  }
+}
+
+async function copyDiagnostics() {
+  const report = document.getElementById("diagnostics_report");
+  try {
+    await navigator.clipboard.writeText(report.value);
+  } catch (e) {
+    report.select();
+    document.execCommand("copy");
+  }
+  const button = document.getElementById("diagnostics_copy");
+  button.textContent = "Copied";
+  setTimeout(() => (button.textContent = "Copy"), 1500);
+}
+
+function saveDiagnostics() {
+  const text = document.getElementById("diagnostics_report").value;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = `fuzzy_diagnostics_${Math.floor(Date.now() / 1000)}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function clearDiagnostics() {
+  if (!confirm("Delete the saved diagnostics result?")) return;
+  const state = await eel.clearDiagnostics()();
+  showDiagnostics(state);
+  document.getElementById("diagnostics_status").textContent = state.report ? "Could not clear the saved result." : "Result cleared.";
 }
 
 function openLogFolder() {

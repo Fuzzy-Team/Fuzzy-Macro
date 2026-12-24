@@ -254,6 +254,8 @@ function getInputValueFromElement(ele) {
     return String(value).toLowerCase();
   } else if (ele.tagName == "SELECT") {
     return ele.value;
+  } else if (ele.tagName == "DIV" && ele.className.includes("activity-timers")) {
+    return readActivityTimers(ele);
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
     const inverted = ele.dataset.inverted === "true";
     const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
@@ -922,6 +924,8 @@ function loadInputs(obj, save = "") {
       ele.querySelector(".keybind-display").textContent = displayText;
     } else if (ele.className.includes("drag-list")) {
       loadDragListOrder(ele, v, obj);
+    } else if (ele.className.includes("activity-timers")) {
+      showActivityTimers(ele, v);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
       if (!Array.isArray(v) && typeof v === "string") {

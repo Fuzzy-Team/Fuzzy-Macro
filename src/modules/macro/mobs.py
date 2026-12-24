@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
+from modules.misc.docs import guide
 from modules.reports import statistics
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
@@ -69,6 +70,15 @@ class MobMixin:
         self.mondoHopped = False
         return True
 
+    @contextlib.contextmanager
+    def standingAtMondo(self):
+        """Mark the fight or the wait next to Mondo, for the Fighting Mondo hotbar timer."""
+        self.atMondo = True
+        try:
+            yield
+        finally:
+            self.atMondo = False
+
     def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
@@ -94,7 +104,8 @@ class MobMixin:
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
             # Damage mode leaves shift lock as found: live tests chased Mondo better
             # with it off than with the enable/disable pair.
-            result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
+            with self.standingAtMondo():
+                result = self.mondoFight(datetime.now(timezone.utc) + timedelta(minutes=mondo_buff_wait))
             if is_stopped():
                 self.clear_task_status()
                 return False
@@ -110,7 +121,8 @@ class MobMixin:
             self.logger.webhook("", "Waiting for Mondo to be defeated", "light green")
             self.enableShiftLock() #moves slightly up (or down) when hitting wall, so this reduces that
             try:
-                result = self.mondoFight()
+                with self.standingAtMondo():
+                    result = self.mondoFight()
             except BaseException:
                 # A raise here (skip/reset interrupt, display or OCR error) would otherwise leave
                 # Shift Lock on, since only the returns below turn it back off. Keep the original
@@ -205,18 +217,19 @@ class MobMixin:
             mondo_buff_wait_label = f"{mondo_buff_wait:g}" if isinstance(mondo_buff_wait, float) else str(mondo_buff_wait)
             end_time = time.perf_counter() + mondo_buff_wait * 60  
             self.logger.webhook("", f"Collecting for: {mondo_buff_wait_label} minutes", "yellow")
-            # if collecting tokens produced by bees
-            if self.setdat["mondo_collect_token"]:
-                self.enableShiftLock()
-                while time.perf_counter() < end_time and not is_stopped():
-                    self.keyboard.walk("a", 0.45)
-                    for slowmove in range(9):
-                        self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
-                        time.sleep(0.035) 
-                    time.sleep(3) #longer since we are not detecting anything
-                self.disableShiftLock()
-            else:
-                time.sleep(mondo_buff_wait * 60)
+            with self.standingAtMondo():
+                # if collecting tokens produced by bees
+                if self.setdat["mondo_collect_token"]:
+                    self.enableShiftLock()
+                    while time.perf_counter() < end_time and not is_stopped():
+                        self.keyboard.walk("a", 0.45)
+                        for slowmove in range(9):
+                            self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
+                            time.sleep(0.035) 
+                        time.sleep(3) #longer since we are not detecting anything
+                    self.disableShiftLock()
+                else:
+                    time.sleep(mondo_buff_wait * 60)
             if is_stopped():
                 self.clear_task_status()
                 return False
@@ -288,6 +301,9 @@ class MobMixin:
                 timings[timingName] = time.time()
                 if killed:
                     self.hourlyReport.addHourlyStat("bugs", regularMobQuantitiesInFields[field][m])
+                noteWork = getattr(self, "noteWork", None)
+                if callable(noteWork):
+                    noteWork(f"kill_{m}")
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     #background thread function to determine if player has defeated the mob
@@ -653,7 +669,7 @@ class MobMixin:
                 patternName,
                 alert=lambda failedPattern, error: self.logger.webhook(
                     "Gather Pattern Failed",
-                    f"{failedPattern}: {error}. Using e_lol for the rest of this side task.",
+                    f"{failedPattern}: {error}. Using e_lol for the rest of this side task." + guide("troubleshooting/gathering"),
                     "red",
                     ping_category="ping_critical_errors",
                 ),

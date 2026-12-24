@@ -1,4 +1,5 @@
 import base64
+import itertools
 import sys
 import cv2
 import numpy as np
@@ -110,11 +111,15 @@ class HasteCompensationRevamped():
         return bitmap
 
     def _loadCountBitmaps(self):
+        def digitMasks(suffix=""):
+            return {
+                value: np.asarray(Image.open(f"images/buffs/counts/{value}{suffix}.png").convert("L")) > 0
+                for value in (0, *range(2, 10))
+            }
+
         if self.robloxWindow.isRetina:
-            return [
-                Image.open(f"images/buffs/counts/{value}.png").convert("RGBA")
-                for value in range(2, 11)
-            ]
+            return digitMasks()
+        self.digitMasks = digitMasks("-standard")
 
         scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
         bitmaps = []
@@ -135,14 +140,21 @@ class HasteCompensationRevamped():
 
     def readHasteCount(self, screen, hasteX):
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
+        if self.robloxWindow.isRetina:
+            return self.readRetinaCount(screen, hasteX)
+        if self.robloxWindow.multi == 1:
+            count = self.readStandardCount(screen, hasteX)
+            if count != 1:
+                return count
+        # The game's old number font. These bitmaps are only parts of digits, so they also match inside the new ones.
         iconWidth = 38*self.robloxWindow.multi
         for i, img in enumerate(self.countBitmaps):
             found = bitmap_matcher.find_bitmap_cython(screen, img, x=hasteX, w=iconWidth, variance=0)
             if not found:
                 continue
             count = i+2
-            # A hive combo raises the cap to 12. At 1x the "10" bitmap is only its 1, which is also in 11 and 12.
-            if not self.robloxWindow.isRetina and count in (2, 10):
+            # A hive combo raises the cap to 12. The "10" bitmap is only its 1, which is also in 11 and 12.
+            if count in (2, 10):
                 tens = self.countBitmaps[-1]
                 if count == 2:
                     if bitmap_matcher.find_bitmap_cython(screen, tens, x=hasteX, w=found[0]-hasteX, variance=0):
@@ -153,6 +165,57 @@ class HasteCompensationRevamped():
                         return 11
             return count
         return 1
+
+    def readStandardCount(self, screen, hasteX):
+        """The number is 12 pixels tall at the bottom of the icon, with a dark outline that parts it from the white icon."""
+        tile = np.asarray(screen)[25:42, hasteX:hasteX + 38, :3]
+        white = (tile.min(axis=2) >= 190).astype(np.uint8)
+        #the x in front of the number is 9 tall
+        return self._countFromDigits(self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4)
+
+    def readRetinaCount(self, screen, hasteX):
+        """The number is drawn in #f3f3f3, a shade the icon itself doesn't use."""
+        tile = np.asarray(screen, dtype=np.int16)[:, hasteX:hasteX + 76, :3]
+        white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
+        #the x in front of the number is lower
+        return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
+
+    def _findDigits(self, white, heights, maxWidth, minArea):
+        """Masks of the digits in white, left to right."""
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
+        digits = []
+        for i in range(1, count):
+            x, y, w, h, area = stats[i]
+            if heights[0] <= h <= heights[1] and w <= maxWidth and area >= minArea:
+                digits.append((x, labels[y:y+h, x:x+w] == i))
+        return [digit for _, digit in sorted(digits, key=lambda found: found[0])]
+
+    def _countFromDigits(self, digits, masks, oneWidth):
+        if not digits:
+            return 1
+        if len(digits) > 1:
+            #a hive combo raises the cap from 10 to 12
+            if digits[-1].shape[1] <= oneWidth:
+                return 11
+            return 12 if self._closestDigit(digits[-1], {value: masks[value] for value in (0, 2)}) == 2 else 10
+        return self._closestDigit(digits[0], {value: mask for value, mask in masks.items() if value}) or 1
+
+    def _closestDigit(self, digit, masks):
+        """The same digit is drawn a little differently depending on where the icon is, so the closest one counts."""
+        digit = np.pad(digit, 1)
+
+        def difference(template):
+            best = 1.0
+            for top, left in itertools.product(range(3), repeat=2):
+                shifted = np.pad(template, ((top, 0), (left, 0)))
+                h, w = np.maximum(digit.shape, shifted.shape)
+                a, b = (np.pad(d, ((0, h - d.shape[0]), (0, w - d.shape[1]))) for d in (digit, shifted))
+                best = min(best, (a ^ b).sum() / (a | b).sum())
+            return best
+
+        differences = {value: difference(template) for value, template in masks.items()}
+        closest = min(differences, key=differences.get)
+        return closest if differences[closest] < 0.45 else None
 
     #similar to natro's implementation for haste detection
     def getHaste(self):

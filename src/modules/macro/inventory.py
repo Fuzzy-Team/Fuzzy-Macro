@@ -73,6 +73,8 @@ class InventoryMixin:
                 if wasGathering:
                     mouse.mouseUp()
             restoreShiftLock = False
+            previousInventoryUsing = getattr(self, "_inventoryUsing", False)
+            self._inventoryUsing = True
             try:
                 if wasGathering:
                     # Detection can sleep. Recheck gathering before changing Shift.
@@ -92,6 +94,7 @@ class InventoryMixin:
                         time.sleep(0.35)
                 yield
             finally:
+                self._inventoryUsing = previousInventoryUsing
                 if wasGathering:
                     with self._inventoryGatherInput() as active:
                         if active and restoreShiftLock:
@@ -408,11 +411,17 @@ class InventoryMixin:
         #10+ character names still match with one misread character; shorter ones would collide
         typoThreshold = (len(query) - 1) / len(query) if len(query) >= 10 else None
         multi = self.robloxWindow.multi
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
         self.toggleInventory("open")
         time.sleep(0.3)
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
         self._scrollInventoryToTop()
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
         time.sleep(0.3)
         prevHash = None
         unchanged = 0
