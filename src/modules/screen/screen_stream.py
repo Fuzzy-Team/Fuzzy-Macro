@@ -41,13 +41,13 @@ def package_missing():
 
 def install_package():
     """Install the package into this Python. Returns None, or the error text."""
-    import objc
-    # The version of the installed pyobjc, so pip doesn't replace the packages the app has loaded.
-    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-               f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"]
     try:
+        import objc
+        # The version of the installed pyobjc, so pip doesn't replace the packages the app has loaded.
+        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                   f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"]
         result = subprocess.run(command, capture_output=True, text=True, timeout=600)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (ImportError, OSError, subprocess.SubprocessError) as error:
         return str(error)
     if result.returncode:
         return (result.stderr or result.stdout).strip()[-600:] or f"pip exited with code {result.returncode}"

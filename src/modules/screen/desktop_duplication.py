@@ -146,7 +146,10 @@ class _Com:
 
 
 def _create_factory():
-    create = ctypes.WinDLL("dxgi").CreateDXGIFactory1
+    try:
+        create = ctypes.WinDLL("dxgi").CreateDXGIFactory1
+    except (OSError, AttributeError) as error:
+        raise NotUsable(f"DXGI could not be loaded: {error}")
     create.restype, create.argtypes = HRESULT, [PTR, PTR]
     factory = PTR()
     code = create(IID_IDXGIFactory1, ctypes.byref(factory))
@@ -157,7 +160,10 @@ def _create_factory():
 
 def _create_device(adapter):
     """(ID3D11Device, ID3D11DeviceContext) on the graphics card that drives the display."""
-    create = ctypes.WinDLL("d3d11").D3D11CreateDevice
+    try:
+        create = ctypes.WinDLL("d3d11").D3D11CreateDevice
+    except (OSError, AttributeError) as error:
+        raise NotUsable(f"Direct3D could not be loaded: {error}")
     create.restype = HRESULT
     create.argtypes = [PTR, UINT, PTR, UINT, PTR, UINT, UINT, PTR, PTR, PTR]
     device, context = PTR(), PTR()
@@ -219,7 +225,13 @@ class _Capture:
         device, context = _create_device(adapter)
         self._own(device)
         self._context = self._own(context)
-        with output.query("IDXGIOutput1", IID_IDXGIOutput1) as output1:
+        try:
+            output1 = output.query("IDXGIOutput1", IID_IDXGIOutput1)
+        except DuplicationError as error:
+            if (error.code & 0xFFFFFFFF) == 0x80004002:  # E_NOINTERFACE
+                raise NotUsable("this display does not support Desktop Duplication")
+            raise
+        with output1:
             self._duplication = self._own(output1.create("DuplicateOutput", OUTPUT_DUPLICATE, device.pointer))
         # The duplicated frame has to be given back at once, so keep a copy on the graphics card.
         self._latest = self._texture(device, D3D11_USAGE_DEFAULT, 0)
@@ -289,16 +301,19 @@ def _mss_grab(x, y, w, h):
 def _matches_mss(capture):
     """Whether a frame shows the same colours as mss, or None if too much of the screen is moving."""
     area = (0, 0, capture.width, capture.height)
+    sawMismatch = False
     for _ in range(MATCH_ATTEMPTS):
         before = _mss_grab(*area)
         frame = capture.crop(*area)
         after = _mss_grab(*area)
         if before.shape != frame.shape or after.shape != frame.shape:
-            return False
+            raise DuplicationError("the display changed while comparing with mss")
         still = (before[:, :, :3] == after[:, :, :3]).all(axis=2)
         if still.mean() >= MIN_STILL_SHARE:
-            return (before[:, :, :3] == frame[:, :, :3]).all(axis=2)[still].mean() >= MIN_MATCH_SHARE
-    return None
+            if (before[:, :, :3] == frame[:, :, :3]).all(axis=2)[still].mean() >= MIN_MATCH_SHARE:
+                return True
+            sawMismatch = True
+    return False if sawMismatch else None
 
 
 def _median_ms(grab):
@@ -335,6 +350,7 @@ _lock = threading.Lock()
 _enabled = False
 _capture = None
 _failures = 0
+_openFailuresOnly = True  # no display has opened and then failed since the retry delays started over
 _retryAt = 0.0
 _openedAt = 0.0
 
@@ -352,6 +368,17 @@ def grab(x, y, w, h):
     """BGRA array of a primary-display region with the pixels an mss grab gives, or None."""
     if not _enabled:
         return None
+    if _capture is None:
+        # Opening the display compares it with mss for about a second. Other threads use mss for
+        # that grab instead of waiting for the lock.
+        if not _lock.acquire(blocking=False):
+            return None
+        try:
+            _ready()
+        finally:
+            _lock.release()
+        if _capture is None:
+            return None
     with _lock:
         if not _ready() or not _capture.covers(x, y, w, h):
             return None
@@ -365,7 +392,7 @@ def grab(x, y, w, h):
 
 def _ready():
     """Open the display if it isn't, unless the last failure is too recent."""
-    global _capture, _enabled, _openedAt
+    global _capture, _enabled, _failures, _openedAt, _openFailuresOnly
     if _capture is not None:
         return True
     if not _enabled or time.monotonic() < _retryAt:
@@ -373,6 +400,10 @@ def _ready():
     try:
         _capture = _open_checked()
         _openedAt = time.monotonic()
+        if _openFailuresOnly:
+            # Opening after a run of failed opens starts the retry delays over.
+            _failures = 0
+            _openFailuresOnly = False
         return True
     except NotUsable as reason:
         print(f"[screen stream] Not using Desktop Duplication, {reason}")
@@ -388,11 +419,19 @@ def _ready():
 
 
 def _failed(error):
-    global _capture, _failures, _retryAt
-    if _capture is not None and time.monotonic() - _openedAt >= STABLE_SECONDS:
-        _failures = 0
+    global _capture, _failures, _retryAt, _openFailuresOnly
+    if _capture is not None:
+        if time.monotonic() - _openedAt >= STABLE_SECONDS:
+            _failures = 0
+            _openFailuresOnly = True
+        else:
+            # It opened and dropped again, so the next open must not start the delays over.
+            _openFailuresOnly = False
     if _failures == 0:
-        print(f"[screen stream] Desktop Duplication stopped, using mss until it is back: {error}")
+        if _capture is not None:
+            print(f"[screen stream] Desktop Duplication stopped, using mss until it is back: {error}")
+        else:
+            print(f"[screen stream] Could not start Desktop Duplication, using mss: {error}")
     delay = RETRY_SECONDS[min(_failures, len(RETRY_SECONDS) - 1)]
     _failures += 1
     _retryAt = time.monotonic() + delay

@@ -68,7 +68,10 @@ def offerFastCapture():
     # nobody may be there to answer when the launcher starts the macro
     if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
         return
-    if not messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command."):
+    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
+    if choice is None:
+        return
+    if not choice:
         with open(declined, "w") as file:
             file.write("1")
         return

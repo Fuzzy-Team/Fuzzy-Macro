@@ -1,5 +1,6 @@
 import ctypes
 import sys
+import threading
 
 import numpy as np
 import pytest
@@ -131,7 +132,8 @@ def desktop(monkeypatch):
     monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: fake.screen[y:y + h, x:x + w].copy())
     speeds = iter([1.0, 15.0] * 10)
     monkeypatch.setattr(dd, "_median_ms", lambda grab: next(speeds))
-    for name, value in {"_enabled": False, "_capture": None, "_failures": 0, "_retryAt": 0.0}.items():
+    for name, value in {"_enabled": False, "_capture": None, "_failures": 0, "_openFailuresOnly": True,
+                        "_retryAt": 0.0}.items():
         monkeypatch.setattr(dd, name, value)
     return fake
 
@@ -196,3 +198,105 @@ def test_real_windows_display():
         assert capture.crop(0, 0, 32, 16).shape == (16, 32, 4)
     finally:
         capture.close()
+
+
+def test_a_successful_open_resets_the_retry_delays(desktop, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
+    open_ok = dd._create_factory
+    def fail_open():
+        raise dd.DuplicationError("CreateDXGIFactory1", ACCESS_LOST)
+    monkeypatch.setattr(dd, "_create_factory", fail_open)
+    for _ in range(5):
+        assert not dd.start()
+        now[0] += 61
+    assert dd._failures == 5
+    monkeypatch.setattr(dd, "_create_factory", open_ok)
+    assert dd.start()
+    assert dd._failures == 0
+    desktop.error = ACCESS_LOST
+    assert dd.grab(0, 0, 4, 4) is None
+    assert dd._failures == 1
+    assert dd._retryAt == pytest.approx(now[0] + dd.RETRY_SECONDS[0])
+
+
+def test_a_display_that_keeps_dropping_waits_longer_between_tries(desktop, monkeypatch, capsys):
+    now = [100.0]
+    monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
+    assert dd.start()
+    for count in (1, 2, 3):
+        desktop.error = ACCESS_LOST
+        assert dd.grab(0, 0, 4, 4) is None
+        assert dd._failures == count
+        assert dd._retryAt == pytest.approx(now[0] + dd.RETRY_SECONDS[count - 1])
+        desktop.error = 0
+        desktop.changed = True
+        now[0] = dd._retryAt
+        assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+    stopped = [line for line in capsys.readouterr().out.splitlines() if "Desktop Duplication stopped" in line]
+    assert len(stopped) == 1, stopped
+    now[0] += dd.STABLE_SECONDS  # a display that stayed up this long starts the delays over
+    desktop.error = ACCESS_LOST
+    assert dd.grab(0, 0, 4, 4) is None
+    assert dd._failures == 1 and dd._retryAt == pytest.approx(now[0] + dd.RETRY_SECONDS[0])
+
+
+def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
+    dd._enabled = True
+    dd._lock.acquire()
+    try:
+        results = []
+        thread = threading.Thread(target=lambda: results.append(dd.grab(0, 0, 4, 4)), daemon=True)
+        thread.start()
+        thread.join(timeout=0.5)
+        assert not thread.is_alive() and results == [None]
+    finally:
+        dd._lock.release()
+    assertShows(desktop, dd.grab(0, 0, 4, 4), 0, 0, 4, 4)
+
+
+def test_a_shape_change_while_comparing_is_retried_not_permanent(desktop, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
+    real_grab = dd._mss_grab
+    monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: desktop.screen[:2, :2].copy())
+    assert not dd.start()
+    assert dd._enabled
+    assert dd._capture is None and dd._failures == 1
+    monkeypatch.setattr(dd, "_mss_grab", real_grab)
+    now[0] += dd.RETRY_SECONDS[0]
+    desktop.changed = True
+    assert dd.grab(0, 0, 4, 4) is not None
+    dd._capture.close()
+    dd._capture = None
+
+
+def test_a_single_mismatched_validation_sample_is_not_permanent(desktop, monkeypatch):
+    real_grab = dd._mss_grab
+    calls = [0]
+
+    def flaky(x, y, w, h):
+        calls[0] += 1
+        if calls[0] <= 2:
+            return desktop.screen[y:y + h, x:x + w].copy() // 2
+        return real_grab(x, y, w, h)
+
+    monkeypatch.setattr(dd, "_mss_grab", flaky)
+    assert dd.start()
+    assert dd._capture is not None
+    dd._capture.close()
+    dd._capture = None
+
+
+@pytest.mark.parametrize("failure", ["missing", "entry point"])
+def test_unusable_graphics_libraries_fall_back_to_mss(monkeypatch, failure):
+    def load(name):
+        if failure == "missing":
+            raise OSError("no library")
+        return object()
+
+    monkeypatch.setattr(dd.ctypes, "WinDLL", load, raising=False)
+    with pytest.raises(dd.NotUsable, match="DXGI"):
+        dd._create_factory()
+    with pytest.raises(dd.NotUsable, match="Direct3D"):
+        dd._create_device(None)

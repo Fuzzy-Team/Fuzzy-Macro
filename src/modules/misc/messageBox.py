@@ -25,7 +25,7 @@ def msgBox(title, text):
     subprocess.run(["osascript", "-e", script])
 
 def msgBoxOkCancel(title, text):
-    #OK/Cancel box; returns True when OK is pressed
+    #OK/Cancel box; returns True when OK is pressed, False on Cancel, or None if the macOS dialog could not be shown
     if sys.platform == "win32":
         return _windowsBox(title, text, MB_OKCANCEL) == IDOK
     
@@ -47,5 +47,5 @@ def msgBoxOkCancel(title, text):
         
         return user_choice == "OK"
         
-    except subprocess.CalledProcessError:
-        return False
+    except (subprocess.CalledProcessError, OSError):
+        return None
