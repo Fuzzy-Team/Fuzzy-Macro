@@ -599,3 +599,12 @@ def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags
     with pytest.raises(MacroProfileError):
         settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
     assert settingsManager.loadSettings()["fields"][0] == "clover"
+
+
+def test_streamurl_missing_stream_points_to_the_stream_guide():
+    import inspect
+    from modules.discord_bot import discordBot
+
+    source = inspect.getsource(discordBot)
+    assert 'docsUrl("troubleshooting/reports")' not in source
+    assert source.count('docsUrl("discord-setup/stream-setup")') == 2
