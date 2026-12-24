@@ -536,6 +536,8 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
+        if stat == "honey_per_min":
+            self._repairStartHoney()
         statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
@@ -543,6 +545,18 @@ class HourlyReport():
             if time.time() - self._lastSave >= 30:
                 self.saveHourlyReportData()
     
+    def _repairStartHoney(self):
+        """Put back leading digits the start read lost, such as 8.45T for 228.45T, using the session's first minutes.
+        The digits that were read still have to match, so a start that was right stays as it is."""
+        start = self.hourlyReportStats["start_honey"]
+        early = [honey for honey in self.sessionReportStats["honey_per_min"] if honey > 0][:5]
+        if not start or len(early) < 3:
+            return
+        level = sorted(early)[(len(early) - 1) // 2]
+        gain = (level - start) % 10 ** len(str(start))
+        if start < level and gain <= level * 0.01:
+            self.hourlyReportStats["start_honey"] = level - gain
+
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey
         self.hourlyReportStats["start_time"] = start_time

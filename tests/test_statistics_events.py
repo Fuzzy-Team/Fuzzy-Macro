@@ -105,3 +105,25 @@ def test_every_report_theme_has_a_bug_run_color():
 
     assert all("bug_run" in palette for palette in THEMES.values())
     assert _themeColors({}).get("bug", "").startswith("#")
+
+
+T = 10 ** 12
+
+
+@pytest.mark.parametrize("start, readings, expected", [
+    (8.45, [228.46, 228.47, 228.48], 228.45),           # lost its first two digits
+    (9.99, [230.01, 230.02, 230.03], 229.99),           # the lost digits went up since
+    (8.45, [0, 228.46, 28.47, 228.48, 228.49], 228.45),  # failed and short reads along the way
+    (228.45, [228.46, 228.47, 228.48], 228.45),         # nothing lost
+    (9.99, [10.01, 10.02, 10.03], 9.99),                # grew by a digit for real
+    (8.45, [14.1, 14.2, 14.3], 8.45),                   # a difference lost digits don't explain
+    (228.45, [1228.46, 228.47, 228.48], 228.45),        # one reading with an extra digit
+    (0, [228.46, 228.47, 228.48], 0),                   # no start read at all
+])
+def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeypatch, start, readings, expected):
+    monkeypatch.setattr(statistics.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    report = HourlyReport()
+    report.setSessionStats(round(start * T), 1)
+    for honey in readings:
+        report.addHourlyStat("honey_per_min", round(honey * T))
+    assert report.hourlyReportStats["start_honey"] == round(expected * T)
