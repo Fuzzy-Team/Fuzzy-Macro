@@ -17,6 +17,8 @@ class _StopAfterPasses(Exception):
 
 def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
     """Run _run_macro's real task dispatcher against stubbed macro methods."""
+    # the real clock writes to the user data folder from its own thread
+    monkeypatch.setattr(macro_loop, "startPlanterClock", lambda run: None)
     clock = [1000.0]
     calls = []
     webhooks = []

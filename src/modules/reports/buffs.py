@@ -120,6 +120,14 @@ ICON_UPTIME_BUFFS = ("mondo", "wealth_clock")
 COLOUR_MATCHED_BUFFS = ("tabby_love", "blessing")
 
 
+# Buff tiles are 38px wide at 1x and sit side by side from the left edge of the buff bar.
+BUFF_TILE_WIDTH = 38
+
+# Stacks shown with a decimal point. Their crops are left wide: a narrower strip can make the reader
+# lose the point (x1.32 read as 21, then repaired to 2.1).
+DECIMAL_STACK_BUFFS = ("bloat", "tide_blessing")
+
+
 # Ordered main/important buffs first, situational ones last (shown top-to-bottom in the grid)
 MAX_UPTIME_BUFF_OPTIONS = 16
 
@@ -343,6 +351,23 @@ class BuffDetector():
             print(f"Could not read the buff bar: {error}")
             return False
 
+    def _tileCropRight(self, screen, cropX, iconX, buff=None):
+        """Column where the stack-count crop of the tile holding iconX ends.
+
+        The crop from the icon is wider than what is left of the tile, and the next tile's edge or
+        icon then reads as extra digits (Blessing x29 read as 62). It is cut at the tile's edge only
+        where that edge shows in the image: a tile whose stack just changed is briefly drawn larger,
+        with its number running past the usual edge."""
+        scale = self.robloxWindow.multi
+        width = BUFF_TILE_WIDTH * scale
+        right = cropX + self.buffSize + 5
+        edge = (int(iconX) // width + 1) * width
+        if buff not in DECIMAL_STACK_BUFFS and edge < min(right, screen.shape[1]):
+            sides = screen[-41 * scale:-3 * scale, edge - 1:edge + 1, :3].astype(int)
+            if (np.abs(sides[:, 1] - sides[:, 0]).sum(axis=1) > 18).mean() >= 0.9:
+                return edge
+        return right
+
     def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _ocrCache=None):
         #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
         cacheKey = self._tileCacheKey("std", bgrImg, bool(transform), bool(crop))
@@ -421,9 +446,9 @@ class BuffDetector():
         cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), self.robloxWindow.multi)
         mask = self._getCachedTile(cacheKey)
         if mask is None:
-            # A buff tile is 38px wide at 1x. The tile crop runs a few pixels into the next tile, whose
+            # A crop that was not cut at the tile's edge runs a few pixels into the next tile, whose
             # bright edge reads as a stray digit (x523 read as x5231).
-            img = bgrImg[:, :38 * self.robloxWindow.multi]
+            img = bgrImg[:, :BUFF_TILE_WIDTH * self.robloxWindow.multi]
             if crop:
                 h, *_ = img.shape
                 img = img[int(h * 0.50):, :]
@@ -524,7 +549,8 @@ class BuffDetector():
         cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
-        tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
+        right = self._tileCropRight(bgrScreen, cropX, x + buffRect[2] // 2, buff)
+        tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:right]
         if tile.size == 0:
             return "0"
         return self.getBuffQuantityFromImgOcrRobust(tile, transform, buff=buff)
@@ -640,7 +666,8 @@ class BuffDetector():
                     # Tiles sit on the bottom row of the strip, and the swaying Blessing balloon can pull the match above it
                     cropY = imgHeight - self.buffSize - 2
                 
-                tileRaw = screen[cropY:cropY+self.buffSize+2, cropX:cropX+self.buffSize+5]
+                right = self._tileCropRight(screen, cropX, res[1][0] + w // 2, buff)
+                tileRaw = screen[cropY:cropY+self.buffSize+2, cropX:right]
 
                 #buff is not stackable, no need to extract text
                 if not stackable:

@@ -794,6 +794,9 @@ class CollectiblesMixin:
         def saveBlenderData():
             settingsManager.saveUserLiteral("blender.txt", blenderData)
             updateHourlyTime()
+            noteWork = getattr(self, "noteWork", None)
+            if callable(noteWork):
+                noteWork("blender")
         
         def canCraftSlot(slot):
             #item must be in the active queue, set, and have repeats
