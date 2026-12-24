@@ -292,7 +292,9 @@ def _output_class():
                     self.owner.firstFrame.set()
 
             def stream_didStopWithError_(self, stream, error):
+                global _problem
                 print(f"[screen stream] Stream stopped, using mss: {error}")
+                _problem = str(error)
                 self.owner.failed = True
 
         _outputClass = FuzzyScreenStreamOutput
