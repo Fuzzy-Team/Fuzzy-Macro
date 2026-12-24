@@ -174,6 +174,15 @@ class HasteCompensationRevamped():
         closest = min(differences, key=differences.get)
         return closest if differences[closest] < 0.45 else 1
 
+    def isFadedMelody(self, screen, left):
+        """Whether the icon at left is Melody with little time left. Its note is dimmed then, so the exact colour isn't there.
+        The round head at the lower left of the note is still dark, with something lighter above it. Haste has neither there."""
+        scale = max(1, int(self.robloxWindow.multi))
+        tile = np.asarray(screen)[:, left:left + 38 * scale, :3].mean(axis=2)
+        head = np.median(tile[33 * scale:36 * scale, 6 * scale:11 * scale])
+        above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
+        return bool(head <= 60 and above - head >= 25)
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -194,7 +203,8 @@ class HasteCompensationRevamped():
                 break
             x = res[0]
             #can't find melody, so its haste
-            if not bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2):
+            if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
+                    or self.isFadedMelody(screen, x)):
                 if hasteX is None:
                     hasteX = res[0]
                 hasteIcons += 1
