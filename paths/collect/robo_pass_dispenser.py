@@ -25,11 +25,8 @@ self.keyboard.tileWalk("s", 2)
 self.keyboard.tileWalk("a", 13)
 for _ in range(2):
     self.keyboard.press(",")
-# Jump onto the platform at a run, turning only once down.
-self.keyboard.keyDown("w")
-sleep(0.15)
 self.keyboard.press("space")
-self.keyboard.tileWalk("w", 9)
-self.keyboard.tileWalk("a", 1.5)
-self.keyboard.tileWalk("w", 8)  # further than this goes past the dispenser and off the far edge
+self.keyboard.tileWalk("w", 2)
+self.keyboard.tileWalk("a", 2.5)
+self.keyboard.tileWalk("w", 24)
 sleep(0.5)
