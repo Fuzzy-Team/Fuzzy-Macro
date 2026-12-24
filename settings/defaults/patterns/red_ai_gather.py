@@ -125,6 +125,13 @@ def _view(runtime, x, y):
     return in_view
 
 
+def _target_area(runtime, frame):
+    """The (left, top, width, height) of a frame to look for target rings in. The model only gets the middle of the frame,
+    but a target can lie near the bottom or a side, and is only there for three seconds."""
+    top = runtime["token_crop"][1]
+    return 0, top, frame.shape[1], frame.shape[0] - top
+
+
 def _scan_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     started = time.time()
@@ -133,7 +140,7 @@ def _scan_once(runtime):
     labels = runtime["token_labels"]
     detections = red_ai.sure_detections(detections, labels, CONFIDENCE_THRESHOLD)
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
-             for class_id, box in red_ai.find_target_rings(frame, runtime["token_crop"], runtime["homography"])]
+             for class_id, box in red_ai.find_target_rings(frame, _target_area(runtime, frame), runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
     offsets = [(labels[class_id], *_ground_offset(runtime, labels[class_id], box))
                for box, class_id, _confidence in detections if class_id in labels]

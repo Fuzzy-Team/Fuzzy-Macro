@@ -700,7 +700,8 @@ def pattern(monkeypatch):
         return spot and (*spot[:2], math.hypot(*spot[:2]), "Supreme", spot[2], (0, 0, 1, 1))
 
     monkeypatch.setattr(agc, "find_sprinkler", find_sprinkler)
-    return SimpleNamespace(run=lambda: variables["_recalibrate"](runtime), runtime=runtime, looks=looks)
+    return SimpleNamespace(run=lambda: variables["_recalibrate"](runtime), scan=lambda: variables["_scan_once"](runtime),
+                           runtime=runtime, looks=looks)
 
 
 def test_one_false_sprinkler_does_not_move_the_player(pattern):
@@ -746,3 +747,20 @@ def test_a_covered_sprinkler_is_not_searched_for(pattern):
             pattern.run()
         assert (runtime["red_brain"].search is None) == weak
     assert (runtime["current_x"], runtime["current_y"]) == (2.0, 0.0)
+
+
+@pytest.mark.parametrize("spot", [(-1.0, 7.6), (12.5, 4.0)])
+def test_a_target_outside_the_area_the_model_sees_is_found(pattern, monkeypatch, spot):
+    import time
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, spot, VIOLET)
+    x, y = _to_frame([spot])[0]
+    left, top, width, height = CROP
+    assert x > left + width or y > top + height
+    monkeypatch.setattr(agc, "scan_token_frame", lambda *_args: (frame, [], (0, 0, 0, 0)))
+    runtime = pattern.runtime
+    runtime.update(token_labels=agc.LABELS_TOKENS, token_frame_time=time.time(), red_delay=red_ai.FrameDelay())
+    pattern.scan()
+    target, = runtime["red_brain"].targets
+    assert target["kind"] == "far"
+    assert (target["x"] - 2.0, target["y"]) == pytest.approx((spot[0], -spot[1]), abs=0.5)
