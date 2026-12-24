@@ -2,8 +2,6 @@ import builtins
 import subprocess
 import types
 
-import pytest
-
 from modules.misc import messageBox
 from modules.screen import screen_stream
 
