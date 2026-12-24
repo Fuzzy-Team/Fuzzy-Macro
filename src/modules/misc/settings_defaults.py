@@ -534,6 +534,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_field_mountain_top': True,
  'auto_field_pepper': True,
  'auto_field_coconut': True,
+ # optional rules per task id and the groups they can share, see modules/task_rules.py
+ 'task_rules': {},
+ 'task_groups': {},
  'task_priority_order': ['planters',
                          'collect_wind_shrine',
                          'collect_wealth_clock',

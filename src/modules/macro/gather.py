@@ -336,7 +336,7 @@ class GatherMixin:
 
         def isHoneyWreathReady():
             cooldown = self.collectCooldowns.get("wreath", collectData["wreath"][2])
-            return self.hasRespawned("wreath", cooldown)
+            return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         def isHoneyWreathBackpackReady(backpack=None):
             if backpack is None:
@@ -495,6 +495,7 @@ class GatherMixin:
             self.logger.webhook("Sprouts", f"Planting sprout in {field.title()} ({self.sproutBeansUsed + 1}/{self._sproutBeanLimit()})", "light blue", "screen", route_category="activities")
             self.keyboard.press(sproutSlot)
             self.markSproutBeanUsed()
+            getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
             time.sleep(0.6)
             for _ in range(5):
@@ -657,6 +658,7 @@ class GatherMixin:
         # Add goo status to webhook message
         gooStatus = " - Goo Enabled" if useGoo else ""
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
+        getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
             self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
         else:
@@ -974,11 +976,13 @@ class GatherMixin:
                     and self.setdat["sticker_stack"]
                     and self.setdat.get("sticker_stack_interrupt_gathering", False)
                     and self.hasStickerStackRespawned()
+                    and not getattr(self, "taskHeld", lambda _id: False)("collect_sticker_stack")
                 ):
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Sticker Stack", "orange")
                     self.reset(convert=False)
                     self.collect("sticker_stack")
+                    getattr(self, "noteTaskRun", lambda _id: None)("collect_sticker_stack")
                     break
                 elif not altMode:
                     questMobsByGiver = getattr(self, "questGatherInterruptMobs", {})
@@ -1226,6 +1230,7 @@ class GatherMixin:
             if walkToHive(convertAtHive=False):
                 self.logger.webhook("", "Claiming Honey Wreath before converting", "dark brown", "screen")
                 self.collect("wreath")
+                getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
                 self.reset(convert=True)
             gooTimerActive = False
             return

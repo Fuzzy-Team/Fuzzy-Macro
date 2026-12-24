@@ -27,6 +27,7 @@ from modules.controls.sleep import (
 )
 from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
 from modules.misc import messageBox
+from modules.task_rules import needs_night_detection
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen import virtual_display
 from modules.screen.screenshot import benchmarkMSS, mssScreenshot
@@ -138,6 +139,8 @@ class macro(
         self.balloonConvertedAt = time.time()
         # the gather conversion rules time their minimum/maximum minutes from here
         self.lastConvertTime = time.time()
+        self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
+        self.noteTaskRun = lambda taskId: None
         self.balloonPingedFor = None
         self.tadAltSync = TadAltSync(
             self.setdat,
@@ -304,7 +307,7 @@ class macro(
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
         self.collectCooldowns["sticker_printer"] = 1*60*60
         self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False)
-                                         or self.setdat.get("fireflies", False))
+                                         or self.setdat.get("fireflies", False) or needs_night_detection(self.setdat))
         #fields vic can appear in, filtered to the ones the player enabled
         vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
@@ -420,6 +423,7 @@ class macro(
         if cooldown:
             now -= cooldown - remaining
         result = settingsManager.saveSettingFile(name, now, settingsManager.getUserDataPath("timings.txt"))
+        getattr(self, "noteWork", lambda _name: None)(name) #the task rules count the run from here
         local = getattr(self, "_timingSnapshotLocal", None)
         if local is not None and getattr(local, "data", None) is not None:
             local.data[name] = now
