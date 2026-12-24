@@ -857,6 +857,11 @@ def runApp(macroTarget):
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
+            if sys.platform == "win32":
+                from modules.misc import roblox_launcher
+                appManager.noteOpenRoblox()
+                if roblox_launcher.performance_stats_visible():
+                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
