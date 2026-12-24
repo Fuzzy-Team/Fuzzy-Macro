@@ -15,6 +15,7 @@ import os
 import re
 import asyncio
 import contextvars
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import json
 import ast
@@ -773,19 +774,33 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
+# One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
+_fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
+
+
 def send_with_fallback_webhook(data):
-    """Send a message Discord refused from the bot through the user's webhook. Returns whether it was sent."""
-    url = data.get("fallback_webhook")
-    if not url:
-        return False
-    imagePath = data.get("imagePath")
-    if imagePath and not os.path.exists(imagePath):
-        imagePath = None
-    response = logWebhook.webhook(
-        url, data.get("title", "") or "", data.get("desc", "") or "", data.get("time", ""), data.get("color", "FFFFFF"),
-        imagePath, data.get("ping_user_id"), data.get("time_format", 24), data.get("fields"),
-    )
-    return response is not None
+    """Send a message Discord refused from the bot through the user's webhook, then delete its temporary image."""
+    try:
+        imagePath = data.get("imagePath")
+        if imagePath and not os.path.exists(imagePath):
+            imagePath = None
+        desc = data.get("desc", "") or ""
+        if data.get("title") == "SSA Roller Review":
+            desc = desc.replace("Use the buttons, or send ", "Send ")  # a webhook message has no buttons
+        response = logWebhook.webhook(
+            data["fallback_webhook"], data.get("title", "") or "", desc, data.get("time", ""), data.get("color", "FFFFFF"),
+            imagePath, data.get("ping_user_id"), data.get("time_format", 24), data.get("fields"),
+        )
+        if response is not None:
+            print("Sent it through the webhook instead")
+    except Exception as e:
+        print(f"Webhook fallback error: {type(e).__name__}")
+    finally:
+        if data.get("_temporaryImage"):
+            try:
+                os.remove(data["_temporaryImage"])
+            except OSError:
+                pass  # the copy is already gone
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
@@ -1075,10 +1090,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
             print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
-            if isinstance(e, (discord.Forbidden, discord.NotFound)):
-                # In a thread, since the webhook request would block the bot's event loop
-                if await _to_thread(send_with_fallback_webhook, data):
-                    print("Sent it through the webhook instead")
+            if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
+                _fallbackExecutor.submit(send_with_fallback_webhook, dict(data))
+                data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
     
     async def process_pin_requests():
         """Process pin requests from the queue"""

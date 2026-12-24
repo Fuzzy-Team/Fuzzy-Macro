@@ -626,14 +626,29 @@ def test_bot_only_delivery_never_falls_back_to_a_webhook():
     assert queue.get_nowait()["fallback_webhook"] == ""
 
 
-def _runBotMessage(monkeypatch, error):
+def test_the_fallback_webhook_follows_the_category_the_message_was_sent_with():
+    """An hourly report is sent as "reports", so it goes to that webhook before the default one."""
+    reports = "https://discord.com/api/webhooks/2/reports"
+    logger, queue = _bothModeLogger(route_hourly_reports="123", route_final_reports=reports)
+    logger.webhook("Hourly Report", "", "purple", route_category="reports")
+    data = queue.get_nowait()
+    assert (data["channel_id"], data["fallback_webhook"]) == ("123", reports)
+
+
+def test_the_stream_link_never_moves_to_another_channel():
+    logger, queue = _bothModeLogger(route_stream="123")
+    logger.webhook("Stream Started", "Stream URL: https://example.com", "purple", route_category="stream")
+    assert queue.get_nowait()["fallback_webhook"] == ""
+
+
+def _runBotMessage(monkeypatch, error, send=None, **message):
     """Run the bot's real message loop on one queued message whose channel raises error."""
     import asyncio
     from queue import Queue
     from modules.discord_bot import discordBot as module
 
     sent = []
-    monkeypatch.setattr(module.logWebhook, "webhook", lambda *args: sent.append(args) or object())
+    monkeypatch.setattr(module.logWebhook, "webhook", send or (lambda *args: sent.append(args) or object()))
 
     class Channel:
         name = "reports"
@@ -644,7 +659,7 @@ def _runBotMessage(monkeypatch, error):
     monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: Channel())
     queue = Queue()
     queue.put({"channel_id": "123", "title": "Hourly Report", "desc": "", "time": "10:00:00", "color": "FFFFFF",
-               "fallback_webhook": "https://discord.com/api/webhooks/1/main"})
+               "fallback_webhook": "https://discord.com/api/webhooks/1/main", **message})
     loops = {}
 
     def run(self, *args, **kwargs):
@@ -676,6 +691,40 @@ def test_a_refused_bot_message_goes_through_the_webhook(monkeypatch):
 
     sent = _runBotMessage(monkeypatch, discord.Forbidden(_Response(), "Missing Access"))
     assert [args[:2] for args in sent] == [("https://discord.com/api/webhooks/1/main", "Hourly Report")]
+
+
+def test_a_slow_fallback_keeps_its_image_and_does_not_hold_up_the_queue(monkeypatch, tmp_path):
+    import threading
+    import time
+    import discord
+
+    image = tmp_path / "copy.png"
+    image.write_bytes(b"image")
+    release, seen = threading.Event(), []
+
+    def slowSend(*args):
+        release.wait(10)
+        seen.append((args[5], image.exists()))
+        return object()
+
+    _runBotMessage(monkeypatch, discord.Forbidden(_Response(), "Missing Access"), send=slowSend,
+                   imagePath=str(image), _temporaryImage=str(image))
+    # the message loop has moved on while the webhook is still sending
+    assert seen == [] and image.exists()
+    release.set()
+    deadline = time.time() + 5
+    while image.exists() and time.time() < deadline:
+        time.sleep(0.01)
+    assert seen == [(str(image), True)]
+    assert not image.exists()
+
+
+def test_a_review_sent_through_the_webhook_does_not_mention_buttons(monkeypatch):
+    import discord
+
+    sent = _runBotMessage(monkeypatch, discord.Forbidden(_Response(), "Missing Access"), title="SSA Roller Review",
+                          desc="Use the buttons, or send /ssa approve or /ssa deny")
+    assert sent[0][2] == "Send /ssa approve or /ssa deny"
 
 
 def test_a_timeout_is_not_resent(monkeypatch):

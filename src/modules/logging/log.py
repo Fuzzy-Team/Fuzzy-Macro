@@ -592,8 +592,12 @@ class log:
             self.webhookQueue.add_to_queue(webhookData)
             return
         if resolved_type == "bot":
-            # The bot process sends the message here if Discord refuses the bot in its channel
-            fallbackWebhook = resolve_webhook_route(self.routeSettings, resolved_category, self.webhookURL)[0] if self.enableWebhook else ""
+            # The bot process sends the message here if Discord refuses the bot in its channel. The stream
+            # link opens the user's screen, so it never moves to a channel they didn't pick for it.
+            category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
+            fallbackWebhook = ""
+            if self.enableWebhook and category != "stream":
+                fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
             self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage, fallbackWebhook=fallbackWebhook)
             return
         print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
