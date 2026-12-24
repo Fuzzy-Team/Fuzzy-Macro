@@ -1,3 +1,4 @@
+import re
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
@@ -13,6 +14,8 @@ BADGE_TIERS = ("grandmaster", "hotshot", "master", "junior", "cadet", "ace")
 BADGE_TITLE_NAMES = frozenset(name.lower() for name in FIELD_BADGES.values()) | {
     "goo", "honey", "quest", "battle", "ability", "playtime", "sticker stack", "hive combo",
 }
+
+CLAIM_TEXT = re.compile(r"complete|\bcollect\b")
 
 
 def _readBadgeText(image, multi):
@@ -111,8 +114,9 @@ class BadgeMixin:
         # A finished Grandmaster badge shows its total. Clicking it only toggles the badge over the player's head.
         if tier == "grandmaster" and "complete" in lowered and "total" in lowered:
             return "done", tier
-        # A Complete! bar is claimable until clicked. Grandmaster stays Complete! after the claim.
-        if "complete" in lowered:
+        # A finished tier's bar reads Collect in the redesigned menu and Complete! in the old one.
+        # The old menu's Grandmaster stays Complete! after the claim.
+        if CLAIM_TEXT.search(lowered):
             return "claimable", tier
         return "incomplete", tier
 
@@ -162,13 +166,13 @@ class BadgeMixin:
             boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in _readBadgeText(section, multi)]
             text = " ".join(line for _, line in boxes)
             status, tier = self._parseBadgeStatus(text, titleText)
-            # Click the Complete! text to claim. The bar is green, and so can be the badge's icon and tier,
+            # Click the Collect or Complete! text to claim. The bar is green, and so can be the badge's icon and tier,
             # so the centre of the green area is only a fallback.
             # Both coordinates are screenshot pixels, like click_x/click_y in the returned dict.
             clickX, clickY = int(150 * multi), titleY + int(90 * multi)
             rgb = np.array(section.convert("RGB")).astype(int)
             green = (rgb[:, :, 1] > 140) & (rgb[:, :, 1] > rgb[:, :, 0] + 30) & (rgb[:, :, 1] > rgb[:, :, 2] + 30)
-            completeBox = next((bbox for bbox, line in boxes if "complete" in line and len(bbox) >= 4), None)
+            completeBox = next((bbox for bbox, line in boxes if CLAIM_TEXT.search(line) and len(bbox) >= 4), None)
             if completeBox is not None:
                 clickX = int(sum(point[0] for point in completeBox) / len(completeBox))
                 clickY = titleY + int(sum(point[1] for point in completeBox) / len(completeBox))
@@ -212,6 +216,13 @@ class BadgeMixin:
             # The list ends 90 points above the bottom of the window.
             cutOff = bool(match) and screens is None and match[1] + int(200 * multi) > screen.height
             if match and not cutOff:
+                if screens is None:
+                    # The list keeps sliding after the last scroll, so read where the badge stops.
+                    sleep(0.4)
+                    settled = self.captureBadgeWatchScreen()
+                    settledMatch = matchTitle(settled)
+                    if settledMatch:
+                        screen, match = settled, settledMatch
                 result = readResult(screen, match)
                 break
             if screens is None:
@@ -237,11 +248,20 @@ class BadgeMixin:
         """Click a claimable badge's green bar in the open menu, then return its refreshed state."""
         if badgeInfo.get("status") != "claimable":
             return badgeInfo
-        # click_x/click_y are screenshot pixels, which are multi times larger than screen points on Retina.
         multi = self.robloxWindow.multi
-        mouse.moveTo(self.robloxWindow.mx + int(badgeInfo["click_x"] / multi), self.robloxWindow.my + 150 + int(badgeInfo["click_y"] / multi))
-        time.sleep(0.1)
-        mouse.click()
-        time.sleep(0.6)
-        self.logger.webhook("Badge Claim", f"Claimed {badgeInfo['display_name']} reward", "light green", "screen", route_category="badges")
-        return self.findBadge(badgeName, badgeScreens=[self.captureBadgeWatchScreen()], logDetection=False)
+        info = badgeInfo
+        for _ in range(2):
+            # click_x/click_y are screenshot pixels, which are multi times larger than screen points on Retina.
+            mouse.moveTo(self.robloxWindow.mx + int(info["click_x"] / multi), self.robloxWindow.my + 150 + int(info["click_y"] / multi))
+            time.sleep(0.1)
+            mouse.moveBy(0, 1)
+            time.sleep(0.1)
+            mouse.click()
+            time.sleep(0.6)
+            info = self.findBadge(badgeName, badgeScreens=[self.captureBadgeWatchScreen()], logDetection=False)
+            # The old menu's Grandmaster stays Complete! after its claim.
+            if info["status"] != "claimable" or info["tier"] != badgeInfo["tier"] or info["tier"] == "grandmaster":
+                self.logger.webhook("Badge Claim", f"Claimed {badgeInfo['display_name']} reward", "light green", "screen", route_category="badges")
+                return info
+        self.logger.webhook("Badge Claim", f"Couldn't claim {badgeInfo['display_name']} reward", "orange", "screen", route_category="badges")
+        return info

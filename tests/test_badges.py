@@ -115,3 +115,37 @@ def test_fast_ocr_reads_an_enlarged_image_and_scales_the_boxes_back(monkeypatch)
     assert sizes == [(900, 300)]
     assert (bbox[0], bbox[2], line[0]) == ([90, 365], [150, 379], "Pepper")
     assert failed[0] == [""]
+
+
+def test_collect_bar_is_claimable_and_clicked(monkeypatch):
+    """The redesigned menu's finished bar reads "Collect", so ready badges were gathered for instead of claimed."""
+    cards = [(bbox, ("Collect" if text == "Complete!" else text, conf)) for bbox, (text, conf) in CARDS]
+    result = _find(monkeypatch, "pepper", cards)
+    assert (result["status"], result["click_x"], result["click_y"]) == ("claimable", 160, 442)
+    assert _find(monkeypatch, "coconut", cards)["status"] == "incomplete"
+
+
+@pytest.mark.parametrize("reads, clicks, message", [
+    ([("incomplete", "master")], [(168, 857)], "Claimed Pepper reward"),
+    ([("claimable", "ace"), ("incomplete", "master")], [(168, 857), (170, 860)], "Claimed Pepper reward"),
+    ([("claimable", "ace")] * 2, [(168, 857), (170, 860)], "Couldn't claim Pepper reward"),
+])
+def test_claim_checks_the_badge_and_retries_a_missed_click(monkeypatch, reads, clicks, message):
+    """A click that missed the bar was still reported as claimed."""
+    moves, logs, pending = [], [], list(reads)
+    monkeypatch.setattr(badges, "mouse", SimpleNamespace(
+        moveTo=lambda x, y: moves.append((x, y)), moveBy=lambda x, y: None, click=lambda: None))
+    monkeypatch.setattr(badges, "time", SimpleNamespace(sleep=lambda seconds: None))
+    menu = _Menu()
+    menu.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: logs.append(text))
+    menu.captureBadgeWatchScreen = lambda: None
+
+    def find(name, **kwargs):
+        status, tier = pending.pop(0)
+        return {"status": status, "tier": tier, "click_x": 170, "click_y": 710, "display_name": "Pepper"}
+
+    menu.findBadge = find
+    result = menu.claimBadgeReward("pepper", {"status": "claimable", "tier": "ace", "click_x": 168, "click_y": 707, "display_name": "Pepper"})
+    assert moves == clicks
+    assert logs == [message]
+    assert (result["status"], result["tier"]) == reads[-1]
