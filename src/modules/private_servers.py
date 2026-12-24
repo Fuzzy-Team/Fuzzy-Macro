@@ -16,34 +16,53 @@ SITE = "https://servers.fuzzymacro.com"
 CACHE_SECONDS = 60
 
 
-def isPrivateServerLink(link):
-    """Whether the link is a Bee Swarm private server or share link on roblox.com."""
-    if not isinstance(link, str) or not re.fullmatch(r"[!-~]+", link):
-        return False
+MAX_LINK_LENGTH = 2048
+MAX_SERVER_ID_LENGTH = 64
+_LINK_VALUE = re.compile(r"[0-9A-Za-z_-]+")
+
+
+def _linkTarget(link):
+    """The kind and code of a Bee Swarm private server or share link, or None."""
+    if not isinstance(link, str) or len(link) > MAX_LINK_LENGTH or not re.fullmatch(r"[!-~]+", link):
+        return None
     try:
         parsed = urlparse(link)
         if parsed.scheme != "https" or parsed.netloc.lower() not in ("roblox.com", "www.roblox.com"):
-            return False
+            return None
     except ValueError:
-        return False
+        return None
     query = parse_qs(parsed.query)
     if parsed.path == "/share":
-        key = "code"
         if query.get("type") != ["Server"]:
-            return False
+            return None
+        kind, key = "share", "code"
     elif re.match(rf"/games/{MAIN_GAME_PLACE_ID}(/|$)", parsed.path):
-        key = "privateServerLinkCode"
+        # A game link with a share code is ambiguous; joining it must not turn into a share link.
+        if any(name.lower() == "code" for name in query):
+            return None
+        kind, key = "place", "privateServerLinkCode"
     else:
-        return False
-    return bool(re.fullmatch(r"[0-9A-Za-z_-]+", query.get(key, [""])[0]))
+        return None
+    values = query.get(key, [])
+    if len(values) != 1 or not _LINK_VALUE.fullmatch(values[0]):
+        return None
+    return kind, values[0]
+
+
+def isPrivateServerLink(link):
+    """Whether the link is a Bee Swarm private server or share link on roblox.com."""
+    return _linkTarget(link) is not None
 
 
 def deeplink(link):
     """The Roblox app link for a link isPrivateServerLink accepted, as rejoining builds it."""
-    query = parse_qs(urlparse(link).query)
-    if "code" in query:
-        return f"roblox://navigation/share_links?code={query['code'][0]}&type=Server"
-    return f"roblox://placeID={MAIN_GAME_PLACE_ID}&linkCode={query['privateServerLinkCode'][0]}"
+    target = _linkTarget(link)
+    if target is None:
+        raise ValueError("Not a Roblox private server link")
+    kind, code = target
+    if kind == "share":
+        return f"roblox://navigation/share_links?code={code}&type=Server"
+    return f"roblox://placeID={MAIN_GAME_PLACE_ID}&linkCode={code}"
 
 
 def _text(value, limit=60):
@@ -51,7 +70,7 @@ def _text(value, limit=60):
 
 
 def _count(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+    return min(value, 1000000) if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
 def _texts(value):
@@ -90,18 +109,20 @@ def parseServers(payload):
     rows = payload.get("servers") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         raise ValueError("No server list in the response")
-    servers, understood = [], 0
+    servers, recognized, seen = [], 0, set()
     for row in rows:
         row = _dict(row)
         serverId = row.get("id")
         # the id goes into a website link that the system opens
-        if not (isinstance(serverId, str) and re.fullmatch(r"[0-9A-Za-z_-]+", serverId)):
+        if not (isinstance(serverId, str) and len(serverId) <= MAX_SERVER_ID_LENGTH
+                and re.fullmatch(r"[0-9A-Za-z_-]+", serverId)):
             continue
-        understood += 1
+        recognized += 1
         link = row.get("link")
         link = link.strip() if isinstance(link, str) else ""
-        if not isPrivateServerLink(link):
+        if not isPrivateServerLink(link) or serverId in seen:
             continue
+        seen.add(serverId)
         requirements, slots, tasks = (_dict(row.get(key)) for key in ("requirements", "slots", "tasks"))
         hives = slots.get("available")
         sprinkler = _text(requirements.get("minimum_sprinkler"))
@@ -112,11 +133,11 @@ def parseServers(payload):
             "field": _text(row.get("field")) or "Any",
             "hiveColor": _text(row.get("hive_color")) or "Any",
             "region": _text(row.get("region")),
-            "hives": hives if isinstance(hives, int) and 0 <= hives <= 6 else None,
+            "hives": hives if type(hives) is int and 0 <= hives <= 6 else None,
             "bees": _count(requirements.get("minimum_bees")),
             "level": _count(requirements.get("minimum_level")),
             "sprinkler": "" if sprinkler == "None" else sprinkler,
-            "ssa": bool(requirements.get("ssa_required")),
+            "ssa": requirements.get("ssa_required") is True,
             "passive": "" if passive == "None" else passive,
             "requiredBees": _bees(requirements),
             "allowedTasks": _texts(tasks.get("allowed")),
@@ -126,8 +147,10 @@ def parseServers(payload):
             "notes": _text(row.get("notes"), 2000),
             "updated": _text(row.get("updated_at"), 40),
         })
-    if rows and not understood:
+    if rows and not recognized:
         raise ValueError("No readable servers in the response")
+    if rows and not servers:
+        raise ValueError("No usable servers in the response")
     return servers
 
 
@@ -159,12 +182,14 @@ class ServerFinder:
         try:
             response = requests.get(f"{SITE}/api/servers", headers={"x-fuzzy-macro-client": "fuzzy-macro"}, timeout=10)
             response.raise_for_status()
-            servers = parseServers(response.json())
         except requests.RequestException:
             error = "Couldn't reach Fuzzy Servers"
-        except Exception as exception:
-            print(f"Could not load Fuzzy Servers: {exception!r}")
-            error = "Fuzzy Servers sent a list the macro couldn't read"
+        else:
+            try:
+                servers = parseServers(response.json())
+            except Exception as exception:
+                print(f"Could not load Fuzzy Servers: {exception!r}")
+                error = "Fuzzy Servers sent a list the macro couldn't read"
         with self._lock:
             # a failed refresh keeps the list already shown
             if servers is not None:

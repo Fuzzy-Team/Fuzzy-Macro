@@ -1504,7 +1504,7 @@ async function stopServerHopTool() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "" };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1578,7 +1578,9 @@ function finderDetails(server) {
   if (!isMain) {
     button(isBackup ? "Saved as backup" : "Add as backup", "purple-button", () => backUpFinderServer(server), isBackup);
   }
-  button("Join now", "purple-button", () => joinFinderServer(server), serverFinder.busy);
+  const cannotJoin = server.hives === 0;
+  button(cannotJoin ? "Server full" : "Join now", "purple-button", () => joinFinderServer(server),
+    serverFinder.busy || serverFinder.joining || cannotJoin);
   button("Report on the website", "server-finder-link", () => eel.openFinderPage(server.id));
   panel.append(actions);
   if (serverFinder.message) {
@@ -1589,7 +1591,20 @@ function finderDetails(server) {
   return panel;
 }
 
+function finderFilterKey() {
+  return ["server_finder_hive_color", "server-finder-field", "server-finder-region",
+    "server_finder_bees", "server_finder_level", "server-finder-no-ssa"].map((id) => {
+      const element = document.getElementById(id);
+      return element ? (element.type === "checkbox" ? element.checked : element.value) : "";
+    }).join("\u001f");
+}
+
 function renderServerFinder() {
+  const list = document.getElementById("server-finder-list");
+  if (!list) return;
+  const filterKey = finderFilterKey();
+  if (serverFinder.filterKey !== null && serverFinder.filterKey !== filterKey) serverFinder.shown = FINDER_PAGE_SIZE;
+  serverFinder.filterKey = filterKey;
   const matches = finderMatches();
   const rows = matches.slice(0, serverFinder.shown).map((server) => {
     const row = document.createElement("li");
@@ -1611,7 +1626,6 @@ function renderServerFinder() {
     return row;
   });
   // rebuilding the list would drop keyboard focus, so put it back on the same row
-  const list = document.getElementById("server-finder-list");
   const focused = list.contains(document.activeElement)
     ? document.activeElement.closest("li")?.firstChild.dataset.serverId
     : "";
@@ -1653,10 +1667,16 @@ async function refreshServerFinderStatus() {
   if (!window.eel || typeof eel.getServerFinderState !== "function") return;
   try {
     if (!serverFinder.started) {
-      serverFinder.started = true;
-      await loadAllSettings();
-      await eel.refreshServerFinder()();
-      renderServerFinder();
+      if (serverFinder.starting) return;
+      serverFinder.starting = true;
+      try {
+        await loadAllSettings();
+        await eel.refreshServerFinder()();
+        serverFinder.started = true;
+        renderServerFinder();
+      } finally {
+        serverFinder.starting = false;
+      }
     }
     applyFinderState(await eel.getServerFinderState(serverFinder.version)());
   } catch (error) {
@@ -1675,7 +1695,7 @@ async function saveServerFinderFilter(element) {
   }
   serverFinder.shown = FINDER_PAGE_SIZE;
   renderServerFinder();
-  await eel.saveGeneralSetting(element.id, element.type === "number" ? Number(element.value) : element.value)();
+  await saveSettingValue("general", element.id, element.type === "number" ? Number(element.value) : element.value);
 }
 
 function showMoreFinderServers() {
@@ -1716,9 +1736,19 @@ async function backUpFinderServer(server) {
 }
 
 async function joinFinderServer(server) {
-  const result = await eel.joinFinderServer(server.id)();
-  serverFinder.message = result.message;
+  if (serverFinder.joining) return;
+  serverFinder.joining = true;
+  serverFinder.message = "";
   renderServerFinder();
+  try {
+    const result = await eel.joinFinderServer(server.id)();
+    serverFinder.message = result?.message || (result?.ok ? "" : "Could not open Roblox.");
+  } catch (error) {
+    serverFinder.message = String(error?.errorText || error);
+  } finally {
+    serverFinder.joining = false;
+    renderServerFinder();
+  }
 }
 
 function switchToolsTab(target) {

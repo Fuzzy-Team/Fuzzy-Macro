@@ -89,13 +89,70 @@ def test_finder_caches_and_keeps_the_list_when_a_refresh_fails(monkeypatch):
     responses = [Response({"servers": [row()]}), Response({}, 500)]
     monkeypatch.setattr(private_servers.requests, "get", lambda *args, **kwargs: responses.pop(0))
     finder = ServerFinder(clock=lambda: now[0])
-    finder.refresh().join()
+    finder.refresh().join(timeout=5)
     state = finder.state()
     assert state["servers"][0]["id"] == "a1"
     assert finder.state(state["version"])["servers"] is None
     assert finder.refresh() is None
     now[0] += private_servers.CACHE_SECONDS
-    finder.refresh().join()
+    finder.refresh().join(timeout=5)
     assert finder.state()["error"] == "Couldn't reach Fuzzy Servers"
     assert finder.find("a1")["link"] == LINK
     assert finder.find("missing") is None
+
+
+@pytest.mark.parametrize("link", [
+    LINK + "&code=evil",
+    LINK + "&code=x%26type%3DExperienceInvite%26foo%3Dbar&type=Server",
+    LINK + "&code=abc%0Aevil",
+    LINK + "&privateServerLinkCode=99999999",
+    SHARE + "&code=other",
+    SHARE + "&type=Server",
+])
+def test_rejects_ambiguous_or_duplicate_link_parameters(link):
+    assert not isPrivateServerLink(link)
+    with pytest.raises(ValueError):
+        deeplink(link)
+
+
+def test_a_game_link_with_a_share_code_is_not_turned_into_a_share_link():
+    link = "https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator?privateServerLinkCode=12345678&code=evil"
+    assert not isPrivateServerLink(link)
+
+
+@pytest.mark.parametrize("rows", [
+    [{"id": "a1", "url": LINK}],
+    [row("a1", link="https://example.com")],
+])
+def test_a_list_with_no_usable_servers_keeps_the_old_list(rows):
+    with pytest.raises(ValueError):
+        parseServers({"servers": rows})
+    assert parseServers({"servers": []}) == []
+
+
+def test_bad_json_is_reported_as_an_unreadable_list(monkeypatch):
+    class BadJson(Response):
+        def json(self):
+            raise requests.exceptions.JSONDecodeError("bad", "", 0)
+
+    monkeypatch.setattr(private_servers.requests, "get", lambda *args, **kwargs: BadJson({}))
+    finder = ServerFinder()
+    finder.refresh().join(timeout=5)
+    assert finder.state()["error"] == "Fuzzy Servers sent a list the macro couldn't read"
+
+
+def test_remote_fields_are_bounded_and_wrong_types_are_ignored():
+    long_link = "https://www.roblox.com/games/1537690962?privateServerLinkCode=" + "x" * 3000
+    servers = parseServers({"servers": [
+        row("a1", slots={"available": True}, requirements={
+            "ssa_required": "false", "minimum_bees": True, "minimum_level": 10**9}),
+        row("a1", field="Rose"),
+        row("b" * 65),
+        row("c", link=long_link),
+    ]})
+    assert [server["id"] for server in servers] == ["a1"]
+    assert servers[0]["hives"] is None
+    assert servers[0]["ssa"] is False
+    assert servers[0]["bees"] == 0
+    assert servers[0]["level"] == 1_000_000
+    assert servers[0]["field"] == "Any"
