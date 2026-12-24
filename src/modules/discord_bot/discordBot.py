@@ -15,6 +15,7 @@ import os
 import re
 import asyncio
 import contextvars
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import json
 import ast
@@ -26,6 +27,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
+from modules.logging import webhook as logWebhook
 from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
@@ -771,6 +773,23 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
+# One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
+_fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
+
+
+def send_with_fallback_webhook(data):
+    """Send a message Discord refused from the bot through the user's webhook, then delete its temporary image."""
+    imagePath = data.get("imagePath")
+    try:
+        if logWebhook.webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"],
+                              imagePath if os.path.exists(imagePath or "") else None,
+                              data["ping_user_id"], data["time_format"], data["fields"]):
+            print("Sent it through the webhook instead")
+    finally:
+        if data.get("_temporaryImage"):
+            os.remove(imagePath)
+
+
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
@@ -1038,13 +1057,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not channel_id.isdigit():
             print(f"Invalid Discord channel route: {channel_id}")
             return
-        channel = bot.get_channel(int(channel_id))
-        if not channel:
-            channel = await bot.fetch_channel(int(channel_id))
-        if not channel:
-            print(f"Discord channel not found: {channel_id}")
-            return
-
+        channel = None
         content = None
         if data.get("ping_user_id"):
             content = f"<@{data.get('ping_user_id')}>"
@@ -1052,6 +1065,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         image_path = data.get("imagePath")
         file_obj = None
         try:
+            channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
@@ -1060,7 +1074,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
-            print(f"Discord logger send error: {e}")
+            what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
+            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            # Only a refusal is certain not to have posted; after a timeout this could send it twice.
+            if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
+                _fallbackExecutor.submit(send_with_fallback_webhook, dict(data))
+                data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
