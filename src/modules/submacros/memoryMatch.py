@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import os
 import random
 from typing import Dict, List, Tuple, Set, Optional
@@ -34,7 +35,7 @@ class MemoryMatch:
         "default": (4, 4)
     }
     MAX_WAIT_TIME = 3.0
-    TILE_FLIP_DELAY = 0.2
+    TILE_LOOK_GAP = 0.3
     CLICK_DELAY = 0.3
     MOVE_DELAY = 0.2
     TURN_DELAY = 0.8
@@ -51,9 +52,10 @@ class MemoryMatch:
         # Buckets of seen tile hashes for the current memory match game.
         # Each entry is a tuple: (ImageHash, [indices_where_seen])
         self.seen_buckets = []
-        # Optional templates for identifying selected reward types.
-        self.reward_templates_by_type = self._load_reward_templates()
+        # Optional templates for identifying selected reward types (loaded lazily per mode).
+        self.reward_templates_by_type = {}
         self.reward_templates = {}
+        self._prepared_template_cache = OrderedDict()
         # Whether the last attempt count came from OCR or the DEFAULT_ATTEMPTS fallback.
         self.used_default_attempts = False
 
@@ -67,25 +69,35 @@ class MemoryMatch:
             return
         mouse.click()
 
-    def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
-        """Wait for a tile to flip over, compensating for lag."""
+    def _wait_for_tile_flip_with_image(self, x: int, y: int) -> Tuple[ImageHash, Optional[Image.Image]]:
+        """Wait for a tile to flip over and hold still, returning both its hash and accepted image."""
         start_time = time.time()
         tile_hash = self.blank_tile_hash
+        previous = None
         while not is_stopped() and time.time() - start_time < self.MAX_WAIT_TIME:
             paused_before = paused_seconds()
             if wait_while_paused():
                 break
-            tile_hash = self._screenshot_tile(x, y)
-            if not self._are_images_similar(tile_hash, self.blank_tile_hash):
-                time.sleep(self.TILE_FLIP_DELAY)
-                if is_stopped():
-                    break
-                tile_hash = self._screenshot_tile(x, y)
-                break
+            tile_image = self._capture_tile(x, y)
+            tile_hash = average_hash(tile_image)
+            if self._are_images_similar(tile_hash, self.blank_tile_hash):
+                previous = None
+                time.sleep(0.05)
+            elif previous is not None and self._are_images_similar(tile_hash, previous):
+                return tile_hash, tile_image
+            else:
+                previous = tile_hash
+                time.sleep(self.TILE_LOOK_GAP)
             # Time spent paused is not spent waiting for the flip, so it doesn't count against MAX_WAIT_TIME.
             start_time += paused_seconds() - paused_before
+        # A timeout can leave a blank or mid-flip image. Take a fresh look for reward classification.
+        return tile_hash, None
+
+    def _wait_for_tile_flip(self, x: int, y: int) -> ImageHash:
+        """Wait for a tile to flip over and hold still. A face is trusted only when two looks TILE_LOOK_GAP apart agree, since one look can catch it mid-flip or mid-lag."""
+        tile_hash, _ = self._wait_for_tile_flip_with_image(x, y)
         return tile_hash
-    
+
     def _are_images_similar(self, img1: ImageHash, img2: ImageHash) -> bool:
         """Check if two image hashes are similar."""
         return img1 - img2 < 2
@@ -101,16 +113,18 @@ class MemoryMatch:
         screenshot = self._capture_tile(x, y)
         return average_hash(screenshot)
 
-    def _load_reward_templates(self) -> Dict[str, Dict[str, List[np.ndarray]]]:
+    def _load_reward_templates(self, mm_type: Optional[str] = None) -> Dict[str, Dict[str, List[np.ndarray]]]:
         """Load reward icon templates used to identify preferred rewards."""
         templates_by_type = {}
         if not os.path.isdir(REWARD_TEMPLATE_DIR):
             return templates_by_type
-        for mm_type in sorted(os.listdir(REWARD_TEMPLATE_DIR)):
-            type_dir = os.path.join(REWARD_TEMPLATE_DIR, mm_type)
+        for name in sorted(os.listdir(REWARD_TEMPLATE_DIR)):
+            if mm_type is not None and name != mm_type:
+                continue
+            type_dir = os.path.join(REWARD_TEMPLATE_DIR, name)
             if not os.path.isdir(type_dir):
                 continue
-            templates_by_type[mm_type] = {}
+            templates_by_type[name] = {}
             for filename in sorted(os.listdir(type_dir)):
                 reward, ext = os.path.splitext(filename)
                 if ext.lower() != ".webp":
@@ -123,8 +137,14 @@ class MemoryMatch:
                         print(f"[MM] Failed to load reward template '{reward}': {e}")
                     continue
                 if template is not None and template.size:
-                    templates_by_type[mm_type][reward] = [template]
+                    templates_by_type[name][reward] = [template]
         return templates_by_type
+
+    def _get_reward_templates(self, mm_type: str) -> Dict[str, List[np.ndarray]]:
+        if mm_type not in self.reward_templates_by_type:
+            loaded = self._load_reward_templates(mm_type)
+            self.reward_templates_by_type[mm_type] = loaded.get(mm_type, {})
+        return self.reward_templates_by_type[mm_type]
 
     def _normalize_mm_type(self, mm_type: str) -> str:
         """Normalize memory match type names to generated reward data buckets."""
@@ -162,32 +182,46 @@ class MemoryMatch:
             return best_reward
         return None
 
-    def _template_score(self, tile_bgr: np.ndarray, template: np.ndarray) -> float:
-        """Return the best template-match score for a template inside a tile."""
+    def _prepare_template_variants(self, template: np.ndarray) -> List[Tuple[int, int, np.ndarray]]:
+        key = (id(template), template.shape, template.dtype.str)
+        cached = self._prepared_template_cache.get(key)
+        if cached is not None and cached[0] is template:
+            self._prepared_template_cache.move_to_end(key)
+            return cached[1]
         if len(template.shape) == 2:
-            template_bgr = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
             template_gray = template
         elif template.shape[2] == 4:
             alpha = template[:, :, 3]
             coords = cv2.findNonZero(alpha)
+            cropped = template
             if coords is not None:
                 x, y, w, h = cv2.boundingRect(coords)
-                template = template[y:y + h, x:x + w]
-            template_bgr = cv2.cvtColor(template, cv2.COLOR_BGRA2BGR)
+                cropped = template[y:y + h, x:x + w]
+            template_bgr = cv2.cvtColor(cropped, cv2.COLOR_BGRA2BGR)
             template_gray = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY)
         else:
-            template_bgr = template
-            template_gray = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY)
-        tile_gray = cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
-
-        best = 0.0
-        max_h, max_w = tile_gray.shape[:2]
+            template_gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+        variants = []
         for target_h in (16, 20, 24, 28, 32):
             scale = target_h / template_gray.shape[0]
             target_w = int(template_gray.shape[1] * scale)
-            if target_w < 8 or target_h < 8 or target_w > max_w or target_h > max_h:
+            if target_w < 8 or target_h < 8:
                 continue
             resized = cv2.resize(template_gray, (target_w, target_h), interpolation=cv2.INTER_AREA)
+            variants.append((target_w, target_h, resized))
+        while len(self._prepared_template_cache) >= 256:
+            self._prepared_template_cache.popitem(last=False)
+        self._prepared_template_cache[key] = (template, variants)
+        return variants
+
+    def _template_score(self, tile_bgr: np.ndarray, template: np.ndarray) -> float:
+        """Return the best template-match score for a template inside a tile."""
+        tile_gray = cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
+        best = 0.0
+        max_h, max_w = tile_gray.shape[:2]
+        for target_w, target_h, resized in self._prepare_template_variants(template):
+            if target_w > max_w or target_h > max_h:
+                continue
             res = cv2.matchTemplate(tile_gray, resized, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, _ = cv2.minMaxLoc(res)
             if np.isfinite(max_val):
@@ -198,10 +232,8 @@ class MemoryMatch:
         """Get grid coordinates, size, and offsets based on memory match type."""
         mm_type_lower = mm_type.lower()
         
-        # Get grid size
         grid_size = self.GRID_SIZES.get(mm_type_lower, self.GRID_SIZES["default"])
         
-        # Get offsets
         offset_x, offset_y = self.GRID_OFFSETS.get(mm_type_lower, self.GRID_OFFSETS["default"])
         
         # Calculate grid coordinates
@@ -215,7 +247,6 @@ class MemoryMatch:
                 y = middle_y - 200 + 80 * j
                 grid_coords.append((x, y))
         
-        # Randomize the grid positions
         random.shuffle(grid_coords)
         
         return grid_coords, grid_size, (offset_x, offset_y)
@@ -243,15 +274,26 @@ class MemoryMatch:
         self.used_default_attempts = True
         return self.DEFAULT_ATTEMPTS
 
-    def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None) -> None:
-        """Solve the memory match game."""
-        # Get grid configuration
+    def solveMemoryMatch(self, mm_type: str, preferred_rewards: Optional[List[str]] = None,
+                         disabled_rewards: Optional[List[str]] = None) -> bool:
+        """Solve the memory match game.
+
+        Disabled rewards come first: a known pair of one is never claimed, not even on
+        the last chance or when every tile is flipped. Preferred rewards only rank the
+        pairs that are left. A reward the templates cannot name is never disabled.
+
+        Returns True when the board finished (the result was seen or the board was
+        confirmed closed), False when it was left open.
+        """
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
-        self.reward_templates = self.reward_templates_by_type.get(self._normalize_mm_type(mm_type), {})
+        self.reward_templates = self._get_reward_templates(self._normalize_mm_type(mm_type))
         # Reset seen buckets for this memory match game
         self.seen_buckets = []
         preferred_rewards = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
         preferred_rewards = preferred_rewards.intersection(self.reward_templates.keys())
+        disabled_rewards = set(self._normalize_reward_name(x) for x in (disabled_rewards or []))
+        disabled_rewards.intersection_update(self.reward_templates.keys())
+        preferred_rewards -= disabled_rewards
         
         # Initialize game state
         checked_coords: Set[Tuple[int, int]] = set()
@@ -263,11 +305,11 @@ class MemoryMatch:
         middle_x = self.robloxWindow.mx + self.robloxWindow.mw // 2
         middle_y = self.robloxWindow.my + self.robloxWindow.mh // 2
         if wait_while_paused() or is_stopped():
-            return
+            return False
         attempts = self._get_attempts_count(middle_x, middle_y, offset_x)
         used_default_attempts = self.used_default_attempts
         if is_stopped():
-            return
+            return False
 
         # Base attempts are guaranteed (5 for extreme/winter, 3 otherwise). When OCR
         # cannot read the count we fall back to DEFAULT_ATTEMPTS, so the board must be
@@ -276,6 +318,8 @@ class MemoryMatch:
         min_attempts = 5 if self._normalize_mm_type(mm_type) in ("extreme", "winter") else 3
         
         # Game loop
+        won = False
+        finished = False
         current_attempt = 0
         while current_attempt < attempts and not is_stopped():
             print(f"Attempt {current_attempt}")
@@ -291,7 +335,7 @@ class MemoryMatch:
             
             # With every tile flipped, claim any pair skipped earlier for not being preferred.
             all_flipped = len(checked_coords) >= len(grid_coords)
-            target_pair = self._find_known_pair(tile_rewards, preferred_rewards, claimed_coords, any_reward=all_flipped)
+            target_pair = self._find_known_pair(tile_rewards, preferred_rewards, disabled_rewards, claimed_coords, any_reward=all_flipped)
             if target_pair is not None:
                 first_idx, second_idx = target_pair
                 print(f"Known match found: {tile_rewards[first_idx]}")
@@ -322,10 +366,37 @@ class MemoryMatch:
 
             # First tile
             first_tile_index, first_tile_hash = self._click_first_tile(
-                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards, offset_x, offset_y, middle_x, middle_y
+                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, offset_x, offset_y, middle_x, middle_y
             )
             
             if first_tile_index is None:
+                # Every tile is checked. If only disabled pairs are left, spend the
+                # remaining chances on two different rewards: the mismatch ends the
+                # board without claiming a disabled pair, instead of leaving it open
+                # for the reset path to re-solve with a guessed attempt count. Only
+                # known rewards are used: None means "not classified", so it can be
+                # the disabled tile's mate.
+                left = [i for i in range(len(grid_coords)) if i not in claimed_coords]
+                known = [i for i in left if tile_rewards[i] is not None]
+                first = known[0] if known else None
+                other = next((i for i in known if tile_rewards[i] != tile_rewards[first]), None) if first is not None else None
+                if other is not None and not is_stopped():
+                    x1, y1 = grid_coords[first]
+                    x2, y2 = grid_coords[other]
+                    while current_attempt < attempts and not is_stopped():
+                        self._click_tile(x1 - offset_x, y1 - offset_y)
+                        time.sleep(self.TURN_DELAY)
+                        if is_stopped():
+                            break
+                        self._click_tile(x2 - offset_x, y2 - offset_y)
+                        current_attempt += 1
+                        time.sleep(self.TURN_DELAY)
+                        # A single false board check can be a transient miss while the
+                        # board is still open. Keep burning unless two checks agree it
+                        # closed; a count that read low leaves the board open here.
+                        if self._board_confirmed_closed():
+                            finished = True
+                            break
                 break
                 
             time.sleep(self.TURN_DELAY)
@@ -334,7 +405,7 @@ class MemoryMatch:
             
             # Second tile
             consumed_attempts = self._click_second_tile(
-                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards,
+                grid_coords, checked_coords, mm_data, tile_rewards, claimed_coords, preferred_rewards, disabled_rewards,
                 first_tile_index, first_tile_hash, offset_x, offset_y, 
                 middle_x, middle_y, current_attempt, attempts, used_default_attempts, min_attempts
             )
@@ -352,16 +423,23 @@ class MemoryMatch:
             if won:
                 break
 
-        if not is_stopped():
-            self._wait_for_winnings_text()
+        finished = won or finished
+        if not finished and not is_stopped():
+            finished = self._wait_for_winnings_text() or finished
+        # A win whose result text was missed still closes the board, and the caller
+        # logged "Completed" for it before this returned a bool. Only a board that
+        # is confirmed closed returns True; an open board returns False.
+        if not finished and not is_stopped():
+            finished = self._board_confirmed_closed()
+        return finished
 
-    def _wait_for_winnings_text(self) -> None:
-        """Wait for winnings text or payout background to appear."""
+    def _wait_for_winnings_text(self) -> bool:
+        """Wait for the board's result text or payout background to appear."""
         bluetexts = ""
         found = False
         for _ in range(6):
             if wait_while_paused() or is_stopped():
-                return
+                return False
             try:
                 txt = readBlueText().lower()
             except Exception:
@@ -389,9 +467,10 @@ class MemoryMatch:
                 pass
             time.sleep(0.4)
             if is_stopped():
-                return
+                return False
         if not is_stopped():
             time.sleep(0.2)
+        return found
 
     def _check_for_winnings(self) -> bool:
         """Quick non-blocking check for winnings/payout UI.
@@ -436,9 +515,21 @@ class MemoryMatch:
             0.8
         ))
 
+    def _board_confirmed_closed(self) -> bool:
+        """Return True only when two board checks, a short wait apart, both see no board.
+
+        One false read can be a transient miss while the board is still open, so a
+        single false must not end the game. The caller reads this as "the board
+        finished"; a low OCR chance count leaves the board open and returns False.
+        """
+        if is_stopped() or self._check_game_active():
+            return False
+        time.sleep(self.TURN_DELAY)
+        return not is_stopped() and not self._check_game_active()
+
     def _click_first_tile(self, grid_coords: List[Tuple[int, int]], checked_coords: Set[Tuple[int, int]], 
                           mm_data: List[Optional[ImageHash]], tile_rewards: List[Optional[str]],
-                          claimed_coords: Set[int], preferred_rewards: Set[str],
+                          claimed_coords: Set[int],
                           offset_x: int, offset_y: int, middle_x: int, middle_y: int) -> Tuple[Optional[int], Optional[ImageHash]]:
         """Click the first tile and return its index and hash."""
         for i, (x_raw, y_raw) in enumerate(grid_coords):
@@ -458,12 +549,10 @@ class MemoryMatch:
                 return None, None
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
             
-            tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return None, None
+            tile_hash, tile_image = self._wait_for_tile_flip_with_image(x, y)
+            if is_stopped():
+                return None, None
+            if tile_image is None:
                 tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
@@ -486,7 +575,7 @@ class MemoryMatch:
 
     def _click_second_tile(self, grid_coords: List[Tuple[int, int]], checked_coords: Set[Tuple[int, int]], 
                           mm_data: List[Optional[ImageHash]], tile_rewards: List[Optional[str]],
-                          claimed_coords: Set[int], preferred_rewards: Set[str],
+                          claimed_coords: Set[int], preferred_rewards: Set[str], disabled_rewards: Set[str],
                           first_tile_index: int, first_tile_hash: ImageHash, 
                           offset_x: int, offset_y: int, middle_x: int, middle_y: int, 
                           current_attempt: int, attempts: int, used_default_attempts: bool,
@@ -504,8 +593,10 @@ class MemoryMatch:
         if match_found is not None:
             if wait_while_paused() or is_stopped():
                 return 0
-            # On the last chance, or with no tile left to flip instead, there is nothing left to save the pair for, so take it even if not preferred.
-            if not self._should_claim_match(tile_rewards[first_tile_index], tile_rewards[match_found], preferred_rewards):
+            # On the last chance, or with no tile left to flip instead, there is nothing left to save the pair for, so take it even if not preferred. A disabled pair is never taken.
+            if self._is_disabled_pair(tile_rewards[first_tile_index], tile_rewards[match_found], disabled_rewards):
+                match_found = None
+            elif not self._should_claim_match(tile_rewards[first_tile_index], tile_rewards[match_found], preferred_rewards):
                 is_last_chance = (current_attempt + 1 >= attempts) or len(checked_coords) >= len(grid_coords)
                 if not is_last_chance:
                     chances_left = self._read_chances(middle_x, middle_y, offset_x)
@@ -542,12 +633,10 @@ class MemoryMatch:
                 return 0
             mouse.moveTo(middle_x, middle_y - self.MOUSE_MOVE_OFFSET)  # Move mouse out of the way
 
-            tile_image = self._capture_tile(x, y)
-            tile_hash = average_hash(tile_image)
-            if self._are_images_similar(tile_hash, self.blank_tile_hash):
-                tile_hash = self._wait_for_tile_flip(x, y)
-                if is_stopped():
-                    return 0
+            tile_hash, tile_image = self._wait_for_tile_flip_with_image(x, y)
+            if is_stopped():
+                return 0
+            if tile_image is None:
                 tile_image = self._capture_tile(x, y)
             tile_reward = self._classify_reward(tile_image)
             checked_coords.add((x_raw, y_raw))
@@ -573,7 +662,8 @@ class MemoryMatch:
                         print(f"[MM] Match found on second tile: indices {i} & {match_found}")
                     else:
                         print("Match found on second tile")
-                    if not self._should_claim_match(tile_reward, tile_rewards[match_found], preferred_rewards):
+                    if (self._is_disabled_pair(tile_reward, tile_rewards[match_found], disabled_rewards)
+                            or not self._should_claim_match(tile_reward, tile_rewards[match_found], preferred_rewards)):
                         mm_data[i] = tile_hash
                         tile_rewards[i] = tile_reward
                         self._record_seen(tile_hash, i)
@@ -629,13 +719,16 @@ class MemoryMatch:
         if self.debug:
             print(f"[MM] Created new hash-bucket for index {index}")
 
-    # Reference-image support removed: operating in hash-only mode
 
     def _normalize_reward_name(self, reward: str) -> str:
         return str(reward).strip().lower().replace("_", " ")
 
     def _is_preferred_reward(self, reward: Optional[str], preferred_rewards: Set[str]) -> bool:
         return reward is not None and self._normalize_reward_name(reward) in preferred_rewards
+
+    def _is_disabled_pair(self, reward_a: Optional[str], reward_b: Optional[str], disabled_rewards: Set[str]) -> bool:
+        """Return whether either side of a known pair is a disabled reward."""
+        return self._is_preferred_reward(reward_a, disabled_rewards) or self._is_preferred_reward(reward_b, disabled_rewards)
 
     def _should_claim_match(self, reward_a: Optional[str], reward_b: Optional[str], preferred_rewards: Set[str]) -> bool:
         """Return whether a known matching pair should be claimed now."""
@@ -647,14 +740,16 @@ class MemoryMatch:
         # If both sides are unknown, fall back to normal match behavior.
         return reward_a is None and reward_b is None
 
-    def _find_known_pair(self, tile_rewards: List[Optional[str]], preferred_rewards: Set[str], claimed_coords: Set[int], any_reward: bool = False) -> Optional[Tuple[int, int]]:
-        """Find two unclaimed tiles known to match: a preferred reward, or any reward when `any_reward`."""
+    def _find_known_pair(self, tile_rewards: List[Optional[str]], preferred_rewards: Set[str], disabled_rewards: Set[str],
+                         claimed_coords: Set[int], any_reward: bool = False) -> Optional[Tuple[int, int]]:
+        """Find two unclaimed tiles known to match: a preferred reward, or any reward when `any_reward`. Never a disabled one."""
         if not preferred_rewards and not any_reward:
             return None
         for _, indices in self.seen_buckets:
             candidates = [
                 idx for idx in indices
-                if idx not in claimed_coords and (any_reward or self._is_preferred_reward(tile_rewards[idx], preferred_rewards))
+                if idx not in claimed_coords and not self._is_preferred_reward(tile_rewards[idx], disabled_rewards)
+                and (any_reward or self._is_preferred_reward(tile_rewards[idx], preferred_rewards))
             ]
             if len(candidates) >= 2:
                 return candidates[0], candidates[1]

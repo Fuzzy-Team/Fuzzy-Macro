@@ -20,12 +20,12 @@ def msgBox(title, text):
         return
     # StandardAdditions can display the dialog from osascript without targeting
     # System Events, so it needs no Automation permission.
-    script = f'''display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}"'''
+    script = f'''display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}" buttons {{"OK"}} default button "OK"'''
     pause_hang_watchdog()
     subprocess.run(["osascript", "-e", script])
 
 def msgBoxOkCancel(title, text):
-    #message box with OK/Cancel buttons and callback functions
+    #OK/Cancel box; returns True when OK is pressed
     if sys.platform == "win32":
         return _windowsBox(title, text, MB_OKCANCEL) == IDOK
     

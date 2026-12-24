@@ -68,6 +68,5 @@ def gather_overrides(settings, entry, field):
         overrides["goo_interval"] = 3
     if settings.get("badge_use_ai_gather", False):
         overrides.update(shape="fuzzy_ai_gather", start_location="center", shift_lock=False,
-                         invert_lr=False, invert_fb=False,
-                         ai_gather_model=settings.get("ai_gather_model", "Standard"))
+                         invert_lr=False, invert_fb=False)
     return overrides

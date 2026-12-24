@@ -1,8 +1,10 @@
 import os
 import sys
+import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+# path files run by runPath use time and sleep
+from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
     HIVE_HUB_PLACE_ID,
@@ -10,7 +12,11 @@ from modules.macro.game_data import (
     REJOIN_COLOR_TOLERANCE,
     hiveHubStartLocationOffsets,
 )
-from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
+# Custom paths run with this module's globals.
+from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color  # noqa: F401
+from modules.screen.screenshot import mssScreenshotNP
+
+FAST_PLANTER_PATHS = False
 
 
 class NavigationMixin:
@@ -19,14 +25,10 @@ class NavigationMixin:
     def runPath(self, name, fileMustExist = True):
         ws = self.setdat["movespeed"]  # read by path files
         path = f"../paths/{name}"
-        #try running a automator workflow
-        #if it doesnt exist, run the .py file instead
-
         if sys.platform == "darwin" and os.path.exists(path+".workflow"):
             os.system(f"/usr/bin/automator {path}.workflow")
         else:
             pyPath = f"{path}.py"
-            #ensure that path exists
             if not fileMustExist and not os.path.isfile(pyPath): return
             # A path may set result when its caller needs a success value.
             namespace = locals()
@@ -51,7 +53,7 @@ class NavigationMixin:
     #run the path to go to a field
     #faceDir what direction to face after landing in a field (default, north, south)
     #returns False if the field couldn't be reached (joining Hive Hub failed)
-    def goToField(self, field, faceDir = "default", startLocation = "center", fromRamp = False, usePrivateServer = None):
+    def goToField(self, field, faceDir = "default", startLocation = "center", usePrivateServer = None):
         # Accept a string or a list/tuple of tokens/words and normalize to a
         # single field name (e.g. ["blue", "flower"] -> "blue flower").
         if isinstance(field, (list, tuple)):
@@ -106,8 +108,8 @@ class NavigationMixin:
                 return False
             self.keyboard.press("shift")
             return True
-        #fromRamp paths start at the foot of the ramp instead of at the cannon
-        if self.runPath(f"{'ramp' if fromRamp else 'cannon'}_to_field/{normalized_field}") is False:
+        #walked fields start at the foot of the ramp (see travelToField) instead of at the cannon
+        if self.runPath(f"{'ramp' if self.walksToField(normalized_field) else 'cannon'}_to_field/{normalized_field}") is False:
             return False
         if is_stopped():
             return False
@@ -118,8 +120,9 @@ class NavigationMixin:
     #after a planter is placed the player stands at its spot and location is "planter <field>".
     #paths/field_to_field/<from>/<to>.py starts at the center of <from> facing north and ends like cannon_to_field/<to>.py
     #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
+    #switched off (and hidden from settings) until the routes land reliably, so a saved setting is ignored
     def directPath(self, field, start=None):
-        if not self.setdat.get("planters_fast_paths", False):
+        if not FAST_PLANTER_PATHS:
             return None
         if start is None:
             if not self.location.startswith("planter "):
@@ -137,6 +140,10 @@ class NavigationMixin:
         self.faceDirection(field, "north")
 
     def moveMouseToDefault(self):
+        # On macOS, touching the top of the screen can leave Roblox's fullscreen bar stuck open over the
+        # honey and pollen counters. Moving onto the bar and off again closes it.
+        if sys.platform == "darwin":
+            mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+10)
         mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+self.robloxWindow.yOffset+110)
 
     def setCameraPitch(self, target_pitch, current_pitch=0):
@@ -195,6 +202,26 @@ class NavigationMixin:
             time.sleep(0.01)
         return target_zoom
 
+    #Mushroom is reached on foot from the ramp. The cannon lands in the wrong place.
+    #Other fields walk too when Walk to Fields is on and they have a ramp path.
+    def walksToField(self, field):
+        field = str(field).replace("_", " ").strip()
+        return field == "mushroom" or (
+            self.setdat.get("walk_to_fields", False)
+            and os.path.isfile(f"../paths/ramp_to_field/{field}.py")
+        )
+
+    #get ready for goToField: the cannon, or the foot of the ramp when the field is walked to
+    def travelToField(self, field, context="Travel", resetIfAway=True, convertOnReset=False):
+        if not self.walksToField(field):
+            return self.travelViaCannon(context, resetIfAway, convertOnReset)
+        if resetIfAway and self.location != "spawn":
+            self.logger.webhook("", f"Returning to hive before {context.lower()}", "light blue")
+            if not self.reset(convert=convertOnReset):
+                return False
+        self.walkToRamp()
+        return not is_stopped()
+
     #walk from the hive to the foot of the ramp (distances in tiles)
     def walkToRamp(self):
         if self.cannonFromHive:
@@ -213,15 +240,26 @@ class NavigationMixin:
                 percent_threshold = REJOIN_COLOR_PERCENT
                 color_tolerance = REJOIN_COLOR_TOLERANCE
                 sample_colors = get_sample_colors()
+                if not sample_colors:
+                    return None
+                arr = mssScreenshotNP(
+                    int(self.robloxWindow.mx),
+                    int(self.robloxWindow.my),
+                    int(self.robloxWindow.mw),
+                    int(self.robloxWindow.mh),
+                )
+                if arr is None or arr.ndim != 3 or arr.shape[2] < 3:
+                    return None
+                rgb = arr[..., :3][..., ::-1]
+                small = rgb[::max(1, rgb.shape[0] // 120), ::max(1, rgb.shape[1] // 120), :].astype(np.int32)
+                total = small.shape[0] * small.shape[1]
+                if not total:
+                    return None
+                tol2 = int(color_tolerance) * int(color_tolerance)
                 for col in sample_colors:
-                    pct = percent_pixels_similar_to_color(
-                        self.robloxWindow.mx,
-                        self.robloxWindow.my,
-                        self.robloxWindow.mw,
-                        self.robloxWindow.mh,
-                        col,
-                        tolerance=color_tolerance,
-                    )
+                    delta = small - np.array(col, dtype=np.int32)
+                    dist2 = np.sum(delta * delta, axis=2, dtype=np.int64)
+                    pct = float(np.sum(dist2 <= tol2)) / float(total)
                     if pct >= percent_threshold:
                         return col
             except Exception:
@@ -243,6 +281,8 @@ class NavigationMixin:
         first_attempt_color = None
         for i in range(max_attempts):
             self.walkToRamp()
+            #one more second toward the ramp so the jump lands on it
+            self.keyboard.walk("d", 1)
             #jump onto the ramp and keep walking right until the cannon prompt shows
             try:
                 self.keyboard.keyDown("d", False)
@@ -255,6 +295,7 @@ class NavigationMixin:
                 self.keyboard.keyUp("w", False)
                 foundCannon = False
                 startTime = time.time()
+                lastJump = startTime
                 while time.time() - startTime < 20:
                     pauseStart = time.time()
                     wasPaused = self.run is not None and self.run.value == 6
@@ -262,10 +303,18 @@ class NavigationMixin:
                         return False
                     if wasPaused:
                         startTime += time.time() - pauseStart
+                        lastJump = time.time()
                         self.keyboard.keyDown("d", False)
                     if self.isBesideEImage("cannon"):
                         foundCannon = True
                         break
+                    #the prompt shows about 2 seconds after a jump that landed on the ramp. Without it the jump
+                    #missed and the character is pressed against the ramp, so jump again
+                    if time.time() - lastJump > 3:
+                        self.keyboard.keyDown("space", False)
+                        time.sleep(0.1)
+                        self.keyboard.keyUp("space", False)
+                        lastJump = time.time()
             finally:
                 for key in ("space", "w", "d"):
                     self.keyboard.keyUp(key, False)

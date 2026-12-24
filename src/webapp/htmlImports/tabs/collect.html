@@ -275,6 +275,13 @@
         };
       });
 
+      const memoryMatchBoards = [
+        ["normal", "Memory Match"],
+        ["mega", "Mega Memory Match"],
+        ["extreme", "Extreme Memory Match"],
+        ["winter", "Winter Memory Match"],
+      ];
+
       buildStandardContainer(parentCollectActivities, "Memory Match 💭", "", [
         {
           id: "memory_match",
@@ -314,24 +321,38 @@
         },
         {
           id: "memory_match_rewards",
-          title: "Preferred Rewards",
-          desc: "When any rewards are selected, known matching pairs for those rewards are prioritized. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
+          title: "High-Priority Rewards",
+          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
           type: {
             name: "multicheck",
             data: memoryMatchRewardOptions,
             triggerFunction: saveProfileTriggerFunction,
           },
         },
+        {
+          id: "memory_match_disabled_rewards",
+          title: "Disabled Rewards",
+          desc: "Known matching pairs for the selected rewards are never claimed on any board, even on the last chance. Rewards the macro cannot recognize on a tile can still be matched. Quests that need pairs follow this too.",
+          type: {
+            name: "multicheck",
+            data: memoryMatchRewardOptions,
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        ...memoryMatchBoards.map(([board, name]) => ({
+          id: `memory_match_disabled_rewards_${board}`,
+          title: `${name} Rewards`,
+          desc: `Rewards this board may claim. Click a tile to turn it off for this board only. Rewards disabled for all boards stay off here too.`,
+          type: {
+            name: "multicheck",
+            inverted: true,
+            data: memoryMatchRewardOptions.filter((reward) => reward.types && reward.types.includes(board)),
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        })),
       ]);
 
       const windShrineItemsArray = toImgArray(blenderIcons);
-      const windShrineFieldOptions = [
-        "sunflower", "dandelion", "mushroom", "clover", "blue flower", "strawberry", "spider", "bamboo", "pineapple",
-        "stump", "rose", "cactus", "pumpkin", "mountain top", "coconut", "pepper",
-      ].map((field) => ({
-        label: field.split(" ").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "),
-        value: field,
-      }));
       buildStandardContainer(parentCollectActivities, "Wind Shrine", "", [
         {
           id: "wind_shrine",
@@ -360,16 +381,6 @@
             name: "textbox",
             inputType: "int",
             inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "wind_shrine_fields",
-          title: "Gather In Winds Field",
-          desc: "After a donation, if the shrine sends winds to one of these fields, gather there for 14 minutes instead of the planned field",
-          type: {
-            name: "multicheck",
-            data: windShrineFieldOptions,
             triggerFunction: saveProfileTriggerFunction,
           },
         },
@@ -486,6 +497,8 @@
                     src="./assets/cheatsheet/petals.webp" 
                     alt="Petals and Blooms Cheat Sheet"
                     class="zoomable-image"
+                    loading="lazy"
+                    decoding="async"
                     style="width: 100%; max-width: 600px; height: auto; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); cursor: pointer;"
                 />
             `;
@@ -620,19 +633,12 @@
           },
         },
         {
-          id: "sprouts_ai_model",
-          title: "AI Model",
-          desc: "Model used to search for sprout drops. Loot models chase loot drops; token models use the token priority list.",
+          id: "fireflies",
+          title: "Fireflies",
+          desc: "At night, fireflies land in Rose, Cactus, Pineapple, Spider, Strawberry or Bamboo and leave Moon Charms. With this on, a gather that starts at night in another field goes to the first of those fields in your gather list instead. Needs one of them in the list.",
           type: {
-            name: "dropdown",
-            data: [
-              "Standard",
-              { label: "Loot Light (macOS 12+)", value: "loot_light" },
-              { label: "Token Light (macOS 12+)", value: "token_light" },
-              { label: "Loot Mini (macOS 12+)", value: "loot_mini" },
-              { label: "Token Mini (macOS 12+)", value: "token_mini" },
-            ],
-            triggerFunction: "saveSetting(this, 'profile'); refreshSproutAIModelOptions();",
+            name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
           },
         },
         {
@@ -678,16 +684,28 @@
           <input type="hidden" id="sprouts_preferred_tokens">
           <input type="hidden" id="sprouts_ignored_tokens">
           <div id="sprout-ai-token-modal" class="modal-overlay" style="display:none;">
-            <div class="modal-dialog poppins-regular" style="max-width: 42rem; width: 90%; max-height: 85vh; overflow: hidden; display:flex; flex-direction:column;">
+            <div class="modal-dialog token-dialog poppins-regular">
               <h3>Sprout Token Priority</h3>
-              <p>Enable sprout drop tokens the AI should chase after the sprout pops. Drag tokens to sort them from highest to lowest priority.</p>
-              <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;">
-                <button class="import-export-button sprout-ai-token-preset" data-preset="field">Field Drops</button>
-                <button class="import-export-button sprout-ai-token-preset" data-preset="all">All Sprout Drops</button>
-                <button class="import-export-button sprout-ai-token-preset" data-preset="clear">Clear</button>
+              <p>Tokens at the top are chased first after the sprout pops. Drag a token to move it. Unchecked tokens are ignored.</p>
+              <div class="profiles-toolbar">
+                <div class="token-colors" role="group" aria-label="Hive color">
+                  <button type="button" data-hive="all">All</button>
+                  <button type="button" data-hive="red">Red</button>
+                  <button type="button" data-hive="blue">Blue</button>
+                  <button type="button" data-hive="white">White</button>
+                </div>
+                <p class="token-color-note" hidden>Other colors' tokens are hidden and turned off for every field and sprout. AI Gathering also switches to this color's own order.</p>
               </div>
-              <div id="sprout-ai-token-list" style="overflow:auto; padding-right:0.5rem; margin-top:0.5rem;"></div>
-              <div class="modal-actions" style="margin-top:1rem;">
+              <div class="profiles-toolbar">
+                <div class="token-presets">
+                  <button type="button" class="token-move sprout-ai-token-preset" data-preset="loot">Loot Only</button>
+                  <button type="button" class="token-move sprout-ai-token-preset" data-preset="all">Loot Then Abilities</button>
+                  <button type="button" class="token-move sprout-ai-token-preset" data-preset="clear">Clear</button>
+                </div>
+                <span class="profiles-count"></span>
+              </div>
+              <div id="sprout-ai-token-list" class="token-list"></div>
+              <div class="modal-actions">
                 <button id="cancel-sprout-ai-tokens-button" class="btn-cancel">Cancel</button>
                 <button id="save-sprout-ai-tokens-button" class="btn-confirm">Save Tokens</button>
               </div>
@@ -706,6 +724,8 @@
           src="./assets/cheatsheet/sprouts.webp"
           alt="Sprout Drops Cheat Sheet"
           class="zoomable-image sprout-guide-image"
+          loading="lazy"
+          decoding="async"
         />
       `;
       sproutGuideContainer.appendChild(sproutGuide);

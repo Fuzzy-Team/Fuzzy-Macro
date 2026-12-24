@@ -1,4 +1,5 @@
 import os
+import re
 import signal
 import sys
 import time as timeModule
@@ -136,9 +137,19 @@ def normalize_route_category(category):
     return category.replace("-", "_").replace(" ", "_")
 
 
+CHANNEL_LINK = re.compile(r"^https://(?:\w+\.)?discord(?:app)?\.com/channels/(?:\d+|@me)/(\d+)(?:/\d+)?/?$")
+
+
+def normalize_route(route):
+    """Turn a pasted Discord channel link into its channel ID; anything else is returned trimmed."""
+    route = str(route or "").strip()
+    match = CHANNEL_LINK.match(route)
+    return match.group(1) if match else route
+
+
 def route_type(route):
     route = str(route or "").strip()
-    if route.startswith("https://"):
+    if route.startswith("https://") and "/api/webhooks/" in route:
         return "webhook"
     if route.isdigit():
         return "bot"
@@ -174,13 +185,13 @@ def infer_route_category(title, desc=""):
 
 def build_route_settings(settings):
     settings = settings or {}
-    route_settings = {category: settings.get(f"route_{category}", "") for category in ROUTE_CATEGORIES}
+    route_settings = {category: normalize_route(settings.get(f"route_{category}", "")) for category in ROUTE_CATEGORIES}
     # "both" mode keeps webhook delivery as the default, but a per-category channel ID
     # still needs the bot queue. Carry the mode, bot availability and fallback channel
     # with the routes so _deliver can resolve either route type.
     route_settings["_delivery_mode"] = get_delivery_mode(settings)
     route_settings["_bot_available"] = bool(str(settings.get("discord_bot_token", "") or "").strip())
-    route_settings["_default_channel_id"] = str(settings.get("discord_channel_id", "") or "").strip()
+    route_settings["_default_channel_id"] = normalize_route(settings.get("discord_channel_id", ""))
     return route_settings
 
 
@@ -215,7 +226,7 @@ def delivery_uses_bot_messages(settings):
 def get_default_delivery_route(settings):
     settings = settings or {}
     if delivery_uses_bot_messages(settings):
-        return settings.get("discord_channel_id", "")
+        return normalize_route(settings.get("discord_channel_id", ""))
     return settings.get("webhook_link", "")
 
 
@@ -225,7 +236,7 @@ def resolve_route(route_settings, category, legacy_webhook_url=""):
     candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
     for candidate in candidates:
         route = str(route_settings.get(candidate, "") or "").strip()
-        if route:
+        if route_type(route):
             return route, candidate, route_type(route)
     legacy = str(legacy_webhook_url or "").strip()
     if legacy:
@@ -343,7 +354,6 @@ class webhookQueue:
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
-                # Send the webhook
                 logWebhook.webhook(**data)
             except Exception as exc:
                 print(f"Webhook queue error: {exc}")
@@ -354,6 +364,12 @@ class webhookQueue:
                     except OSError:
                         pass
                 self.queue.task_done()
+
+    def wait(self, timeout):
+        """Block until queued webhooks are sent, or the timeout passes."""
+        deadline = timeModule.time() + timeout
+        while self.queue.unfinished_tasks and timeModule.time() < deadline:
+            timeModule.sleep(0.1)
 
     def add_to_queue(self, data):
         with self._lock:
@@ -421,7 +437,7 @@ class log:
         try:
             for _ in range(2):
                 try:
-                    mssScreenshot(*screenshotRegions[ss], save=True, filename=webhookImgPath)
+                    mssScreenshot(*screenshotRegions[ss], save=True, filename=webhookImgPath, hide_notifications=True)
                     return webhookImgPath
                 except mss.exception.ScreenShotError:
                     timeModule.sleep(0.5)
@@ -477,15 +493,18 @@ class log:
     def _bot_messages_allowed(self):
         return self.enableDiscordBot or self._both_mode_bot_routes()
 
-    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False):
-        if not self.discordMessageQueue or not self._bot_messages_allowed():
-            return None
-        # Checked before the snapshot so a dropped message does not leak its temp copy.
+    def _bot_queue_ready(self):
+        if self.discordMessageQueue is None or not self._bot_messages_allowed():
+            return False
         try:
-            if self.discordMessageQueue.qsize() >= self.MAX_BOT_QUEUE_BACKLOG:
-                return None
-        except (EOFError, OSError):
-            pass  # manager already gone; the put below reports the failure
+            return self.discordMessageQueue.qsize() < self.MAX_BOT_QUEUE_BACKLOG
+        except (EOFError, OSError, NotImplementedError):
+            return True  # The put below reports a broken queue.
+
+    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False):
+        # Checked before the snapshot so a dropped message does not leak its temp copy.
+        if not self._bot_queue_ready():
+            return None
         # the bot reads the file after the macro has moved on, so give it its own copy
         imageCopy = self._snapshot_image(imagePath, fallback=not temporaryImage)
         data = {
@@ -509,11 +528,16 @@ class log:
                 self._cleanup_temp_image(imageCopy)
         return None
 
-    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, temporaryImage=False):
-        if allow_hourly_only_filter and self.hourlyReportOnly:
-            return
+    def _can_deliver_route(self, route, resolved_type):
+        if not route:
+            return False
+        if resolved_type == "webhook":
+            return bool(self.enableWebhook)
+        if resolved_type == "bot":
+            return self._bot_queue_ready()
+        return False
 
-        time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
+    def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
         if self.enableWebhook and not self.enableDiscordBot:
             if self._both_mode_bot_routes() and self.discordMessageQueue is not None:
@@ -533,6 +557,14 @@ class log:
             route, resolved_category, resolved_type = resolve_route(self.routeSettings, category, "")
             if not route:
                 route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
+        return route, resolved_category, resolved_type
+
+    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, temporaryImage=False):
+        if allow_hourly_only_filter and self.hourlyReportOnly:
+            return
+
+        time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
+        route, resolved_category, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category)
         ping_user_id = self._ping_user_id(resolved_category, ping_category)
         time_format = time_format if time_format is not None else self.webhookTimeFormat
 
@@ -580,9 +612,19 @@ class log:
 
         print(f"[{time}] {title} {desc}")
 
+        if self.hourlyReportOnly:
+            return
+        if ss and not imagePath and self.sendScreenshots:
+            route, _, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category)
+            if not self._can_deliver_route(route, resolved_type):
+                if not route:
+                    print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+                return
+
         webhookImgPath = self._capture_image(ss, imagePath)
         temporaryImage = bool(webhookImgPath and webhookImgPath != imagePath)
         try:
+            # Settings and queue capacity can change during a slow capture.
             self._deliver(title, desc, color, webhookImgPath, ping_category, route_category, self.webhookTimeFormat, temporaryImage=temporaryImage)
         finally:
             if temporaryImage:

@@ -1,5 +1,7 @@
 """Shared engine for the RoseSense, PepperSense and StrabrySense gather patterns.
 
+Original patterns by EliTheLegoGuy.
+
 Movement order, distances, colours, search rectangles and scan order follow the original
 Sense patterns (v19). Where the original runs a timer, the pattern checks the clock instead.
 Odd behaviour from the original is kept and marked "source:".
@@ -66,15 +68,13 @@ def colour_bounds(colour, variance=0):
 def run_of(mask, length):
     """Pixels that match and whose next |length| pixels also match: to the right when length
     is positive, below when negative."""
-    out = mask.copy()
-    for k in range(1, abs(length) + 1):
-        if length > 0:
-            out[:, :-k] &= mask[:, k:]
-            out[:, -k:] = False
-        else:
-            out[:-k] &= mask[k:]
-            out[-k:] = False
-    return out
+    length = int(length)
+    if length == 0:
+        return np.array(mask, dtype=bool, copy=True)
+    src = np.ascontiguousarray(mask, dtype=np.uint8)
+    span = abs(length) + 1
+    kernel = np.ones((1, span), np.uint8) if length > 0 else np.ones((span, 1), np.uint8)
+    return cv2.erode(src, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
 
 
 def pixel_search(shot, colour, safety=0, blob_length=0, blob_size=0, blob_safety=0, origin=None):
@@ -93,10 +93,12 @@ def pixel_search(shot, colour, safety=0, blob_length=0, blob_size=0, blob_safety
     if not len(xs):
         return None
     origin_x, origin_y = (round(origin[0]), round(origin[1])) if origin else (round(width * 0.5), round(height * 0.5))
-    order = np.argsort((xs - origin_x) ** 2 + (ys - origin_y) ** 2, kind="stable")
+    dist_sq = (xs - origin_x) ** 2 + (ys - origin_y) ** 2
     blob_size = round(blob_size)
     if blob_length <= 0 or blob_size <= 0:
-        return int(xs[order[0]]), int(ys[order[0]])
+        best_index = int(np.argmin(dist_sq))
+        return int(xs[best_index]), int(ys[best_index])
+    order = np.argsort(dist_sq, kind="stable")
     blob_mask = run_of(mask, blob_safety)
     half = blob_size // 2
     # A blob's middle is within half a square (corner to corner) of the pixel that found it,

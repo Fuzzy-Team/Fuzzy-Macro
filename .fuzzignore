@@ -1,0 +1,20 @@
+# Tracked files that are left out of release builds (.github/scripts/build_release.py).
+# Same rules as .gitignore. Nothing the macro needs at runtime belongs here.
+
+# Repository tooling
+.github/
+.gitattributes
+.fuzzignore
+check.py
+
+# Tests
+tests/
+
+# Contributor docs
+AGENTS.md
+ARCHITECTURE.md
+CONTRIBUTING.md
+src/assets/fuzzy-display/README.md
+
+# Read from main over the network, never from the install
+beesmas.txt

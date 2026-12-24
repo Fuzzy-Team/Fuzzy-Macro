@@ -10,10 +10,14 @@ const gatherFieldProperties = [
   "shape",
   "size",
   "width",
+  "alignment",
+  "repetitions",
   "invert_lr",
   "invert_fb",
   "turn",
   "turn_times",
+  "camera_tilt",
+  "camera_zoom",
   "mins",
   "backpack",
   "infinite_gather",
@@ -238,41 +242,6 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-const fuzzyAITokenNamesByModel = {
-  Standard: fuzzyAITokenNames,
-  Light: [
-    "Baby Love", "Bear Morph", "Bomb", "Boost", "Festive Gift Token",
-    "Focus", "Summon Frog Token", "Fuzz Bombs Token", "Haste", "Honey Token",
-    "Inflate Balloons", "Inspire Token", "Loot", "Mark", "Melody",
-    "Party Balloons", "Tabby Love", "Token Link",
-  ],
-  Mini: [
-    "Balloon", "Bear Morph", "Bomb", "Boost", "Summon Frog Token", "Haste",
-    "Inspire Token", "Long Buff", "Loot", "Mark", "Token Link",
-  ],
-};
-let fuzzyAISelectedModel = "Standard";
-
-function getFuzzyAITokenNames() {
-  return fuzzyAITokenNamesByModel[fuzzyAISelectedModel] || fuzzyAITokenNamesByModel.Standard;
-}
-
-async function refreshFuzzyAISelectedModel() {
-  try {
-    const settings = await loadAllSettings();
-    const configuredModel = String(settings.ai_gather_model || "Standard").trim().toLowerCase();
-    fuzzyAISelectedModel = Object.keys(fuzzyAITokenNamesByModel).find(
-      (model) => model.toLowerCase() === configuredModel
-    ) || "Standard";
-  } catch (_error) {
-    fuzzyAISelectedModel = "Standard";
-  }
-  const note = document.getElementById("fuzzy-ai-token-model-note");
-  if (note) {
-    note.textContent = `Selected model: ${fuzzyAISelectedModel}. Only tokens detected by this model are shown.`;
-  }
-}
-
 const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames.filter((token) =>
   token.startsWith("Duped ")
 ).concat(["Bloom", "Honey Token", "Blueberry"]);
@@ -285,14 +254,10 @@ function parseFuzzyAITokenList(value) {
     .filter(Boolean);
 }
 
-function getFuzzyAITokenState() {
-  const preferred = parseFuzzyAITokenList(
-    document.getElementById("fuzzy_ai_preferred_tokens")?.value || ""
-  );
-  const ignored = new Set(
-    parseFuzzyAITokenList(document.getElementById("fuzzy_ai_ignored_tokens")?.value || "")
-  );
-  const tokenNames = getFuzzyAITokenNames();
+function getFuzzyAITokenState(ranking) {
+  const preferred = parseFuzzyAITokenList(ranking?.preferred_tokens);
+  const ignored = new Set(parseFuzzyAITokenList(ranking?.ignored_tokens));
+  const tokenNames = fuzzyAITokenNames.filter((token) => !NOT_TOKENS.includes(token));
   const ordered = [];
   preferred.forEach((token) => {
     if (tokenNames.includes(token) && !ordered.includes(token)) {
@@ -308,33 +273,87 @@ function getFuzzyAITokenState() {
   }));
 }
 
-function renderFuzzyAITokenList() {
-  const container = document.getElementById("fuzzy-ai-token-list");
-  if (!container) return;
+// each hive colour has its own order; edits are kept here until Save or Cancel
+let fuzzyAITokenDrafts = {};
+let fuzzyAITokenOwner = null;
+let fuzzyAITokenRenderSeq = 0;
+let fuzzyAITokenPending = null;
 
-  const tokenState = getFuzzyAITokenState();
-  container.innerHTML = tokenState
-    .map(
-      (token, index) => `
-        <div class="fuzzy-ai-token-row" data-token="${token.name}" draggable="true" style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.45rem 0; border-bottom:1px solid rgba(255,255,255,0.08);">
-          <label style="display:flex; align-items:center; gap:0.5rem; flex:1;">
-            <span class="fuzzy-ai-token-drag-handle" title="Drag to reorder" style="cursor:grab; user-select:none; opacity:0.75;">::</span>
-            <input type="checkbox" class="fuzzy-ai-token-enabled" ${token.enabled ? "checked" : ""}>
-            <span>${index + 1}. ${token.name}</span>
-          </label>
-          <div style="display:flex; gap:0.35rem;">
-            <button class="import-export-button fuzzy-ai-token-up" ${index === 0 ? "disabled" : ""}>Up</button>
-            <button class="import-export-button fuzzy-ai-token-down" ${index === tokenState.length - 1 ? "disabled" : ""}>Down</button>
-          </div>
-        </div>
-      `
-    )
-    .join("");
+function setFuzzyAITokenPending(pending) {
+  fuzzyAITokenPending = pending;
+  const list = document.getElementById("fuzzy-ai-token-list");
+  const dialog = list?.closest(".token-dialog");
+  if (dialog) dialog.inert = pending === "saving";
+  if (list) list.inert = Boolean(pending);
+  for (const action of ["save", "select-all", "select-none"]) {
+    const button = document.getElementById(`${action}-fuzzy-ai-tokens-button`);
+    if (button) button.disabled = Boolean(pending);
+  }
+}
+
+async function showFuzzyAITokenColor(color) {
+  if (fuzzyAITokenPending === "saving") return;
+  const seq = ++fuzzyAITokenRenderSeq;
+  const opening = color === undefined;
+  setFuzzyAITokenPending("loading");
+  try {
+    if (opening) {
+      const fieldName = getSelectedGatherField();
+      if (!fieldName) return;
+      fuzzyAITokenOwner = { fieldName };
+      const settings = await loadAITokenSettings(fuzzyAITokenOwner);
+      if (seq !== fuzzyAITokenRenderSeq) return;
+      color = settings.ai_token_hive_color;
+    }
+    if (!fuzzyAITokenOwner) return;
+    return await renderFuzzyAITokenColor(color, seq);
+  } catch (error) {
+    if (seq !== fuzzyAITokenRenderSeq) return;
+    if (opening) fuzzyAITokenOwner = null;
+    console.error("Failed to load token settings:", error);
+    if (opening) alert("Could not load the saved token settings. Please try opening the token list again.");
+  } finally {
+    if (seq === fuzzyAITokenRenderSeq) setFuzzyAITokenPending(null);
+  }
+}
+
+async function renderFuzzyAITokenColor(color, seq) {
+  const list = document.getElementById("fuzzy-ai-token-list");
+  if (!list) return;
+  const hive = HIVE_NAMES[color] ? color : "all";
+  const shown = fuzzyAITokenDrafts[list.dataset.hive];
+  if (shown) shown.tokens = readTokenRows(list);
+
+  // clicking the colour that is already picked goes back to its preset
+  const reset = hive !== "all" && hive === list.dataset.hive;
+  const draft = fuzzyAITokenDrafts[hive];
+  const { fieldName } = fuzzyAITokenOwner;
+  const preset = reset ? await eel.getFuzzyAITokenPreset(hive)() : null;
+  const ranking = !reset && !draft && fieldName
+    ? await eel.loadFuzzyAITokenRanking(fieldName, hive)()
+    : null;
+  if (seq !== fuzzyAITokenRenderSeq) return;
+  const rendered = await renderTokenRows(
+    list,
+    "fuzzy",
+    reset ? getFuzzyAITokenState(preset) : draft ? draft.tokens : getFuzzyAITokenState(ranking),
+    { ...TOKEN_GROUPS, ...LOOT_GROUP },
+    hive,
+    () => seq !== fuzzyAITokenRenderSeq
+  );
+  if (!rendered || seq !== fuzzyAITokenRenderSeq) return;
+  const tokens = readTokenRows(list);
+  if (!draft) {
+    fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
+  } else if (reset) {
+    draft.tokens = tokens;
+  }
+  return seq;
 }
 
 function getFuzzyAITokenDragAfterElement(container, y) {
   const rows = Array.from(
-    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging)")
+    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging):not([hidden])")
   );
 
   return rows.reduce(
@@ -351,56 +370,76 @@ function getFuzzyAITokenDragAfterElement(container, y) {
 }
 
 function renderFuzzyAITokenListFromRows() {
-  const rows = Array.from(document.querySelectorAll(".fuzzy-ai-token-row"));
-  rows.forEach((row, index) => {
-    const tokenLabel = row.querySelector("label span:last-child");
-    if (tokenLabel) tokenLabel.textContent = `${index + 1}. ${row.dataset.token}`;
-    const upButton = row.querySelector(".fuzzy-ai-token-up");
-    const downButton = row.querySelector(".fuzzy-ai-token-down");
-    if (upButton) upButton.disabled = index === 0;
-    if (downButton) downButton.disabled = index === rows.length - 1;
-  });
+  updateTokenList(document.getElementById("fuzzy-ai-token-list"));
 }
 
 async function saveFuzzyAITokenPopup() {
-  const rows = Array.from(document.querySelectorAll(".fuzzy-ai-token-row"));
-  const preferred = [];
-  const ignored = [];
+  if (fuzzyAITokenPending || !fuzzyAITokenOwner?.profile) return;
+  const list = document.getElementById("fuzzy-ai-token-list");
+  const currentHive = list?.dataset.hive;
+  if (!currentHive) return;
+  if (fuzzyAITokenOwner.fieldName !== getSelectedGatherField()) {
+    closeFuzzyAITokenPopup();
+    alert("The gather field changed. Reopen the token list for the selected field before saving.");
+    return;
+  }
+  if (fuzzyAITokenDrafts[currentHive]) {
+    fuzzyAITokenDrafts[currentHive].tokens = readTokenRows(list);
+  }
 
-  rows.forEach((row) => {
-    const token = row.dataset.token;
-    const enabled = row.querySelector(".fuzzy-ai-token-enabled")?.checked;
-    if (enabled) preferred.push(token);
-    else ignored.push(token);
-  });
+  setFuzzyAITokenPending("saving");
+  try {
+    await saveFuzzyAITokenDrafts(fuzzyAITokenOwner, currentHive);
+  } catch (error) {
+    console.error("Failed to save token settings:", error);
+    alert(`Token settings were not saved: ${error?.errorText || error}`);
+    return;
+  } finally {
+    setFuzzyAITokenPending(null);
+  }
+  if (fuzzyAITokenOwner) closeFuzzyAITokenPopup();
+}
 
-  const fieldDropdown = document.getElementById("field");
-  const fieldName = fieldDropdown ? getDropdownValue(fieldDropdown) : "";
-  if (!fieldName) return;
-
-  await eel.saveFuzzyAITokenRanking(fieldName, {
-    preferred_tokens: preferred.join(","),
-    ignored_tokens: ignored.join(","),
-  }, fuzzyAISelectedModel)();
+async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
+  // only changed orders are saved, so an untouched colour stays on its preset
+  for (const [hive, draft] of Object.entries(fuzzyAITokenDrafts)) {
+    const { tokens, saved } = draft;
+    const snapshot = JSON.stringify(tokens);
+    if (snapshot === saved) continue;
+    const names = (enabled) => tokens.filter((token) => token.enabled === enabled).map((token) => token.name).join(",");
+    await eel.saveFuzzyAITokenRanking(fieldName, {
+      preferred_tokens: names(true),
+      ignored_tokens: names(false),
+    }, hive)();
+    // A later write can fail and leave the popup open for another edit.
+    draft.saved = snapshot;
+  }
+  await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
 }
 
 async function openFuzzyAITokenPopup() {
-  await refreshFuzzyAISelectedModel();
-  const fieldDropdown = document.getElementById("field");
-  const fieldName = fieldDropdown ? getDropdownValue(fieldDropdown) : "";
-  if (fieldName) {
-    const ranking = await eel.loadFuzzyAITokenRanking(fieldName, fuzzyAISelectedModel)();
-    const preferredInput = document.getElementById("fuzzy_ai_preferred_tokens");
-    const ignoredInput = document.getElementById("fuzzy_ai_ignored_tokens");
-    if (preferredInput) preferredInput.value = ranking.preferred_tokens || "";
-    if (ignoredInput) ignoredInput.value = ranking.ignored_tokens || "";
-  }
-  renderFuzzyAITokenList();
+  if (fuzzyAITokenPending === "saving") return;
+  const list = document.getElementById("fuzzy-ai-token-list");
+  if (!list) return;
+  fuzzyAITokenOwner = null;
+  fuzzyAITokenDrafts = {};
+  delete list.dataset.hive;
+  list.switchHive = showFuzzyAITokenColor;
+  const openSeq = await showFuzzyAITokenColor();
+  if (openSeq !== fuzzyAITokenRenderSeq) return;
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "flex";
 }
 
-function closeFuzzyAITokenPopup() {
+function closeFuzzyAITokenPopup(profileChanged = false) {
+  const saving = fuzzyAITokenPending === "saving";
+  if (saving && !profileChanged) return;
+  fuzzyAITokenRenderSeq++;
+  fuzzyAITokenOwner = null;
+  fuzzyAITokenDrafts = {};
+  // A profile switch hides the old dialog, but its save still owns the lock.
+  if (!saving) setFuzzyAITokenPending(null);
+  hideTokenGroup();
   const modal = document.getElementById("fuzzy-ai-token-modal");
   if (modal) modal.style.display = "none";
 }
@@ -413,24 +452,28 @@ function getSelectedGatherPattern() {
 
 let gatherPatterns = [];
 let hiddenGatherPatterns = [];
+let showDisabledGatherPatterns = false;
 
 async function loadGatherPatterns() {
   gatherPatterns = await eel.getPatterns()();
-  hiddenGatherPatterns = (await loadAllSettings()).hidden_patterns || [];
+  const settings = await loadAllSettings();
+  hiddenGatherPatterns = settings.hidden_patterns || [];
+  showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
   gatherPatternMetadata = {};
   gatherPatterns.forEach((pattern) => {
     gatherPatternMetadata[pattern.value || pattern.name || pattern] = pattern;
   });
 }
 
-// Hidden patterns (Config > Other Settings) are left out, except the one the field already uses.
+// Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
+// So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
     hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
   const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
   const supportsField = (pattern) =>
-    pattern.supported_fields == null || pattern.supported_fields.includes(field);
+    showDisabledGatherPatterns || pattern.supported_fields == null || pattern.supported_fields.includes(field);
   setDropdownData("shape", gatherPatterns
     .filter((pattern) => !isHidden(pattern) &&
       (supportsField(pattern) || pattern.value.toLowerCase() === current))
@@ -457,9 +500,25 @@ function updateInfiniteGatherUI() {
   });
 }
 
+//settings rows are flex forms, so they hide with display none and show with flex
+function showGatherRow(id, show) {
+  const row = document.getElementById(id)?.closest("form");
+  if (row) row.style.display = show ? "flex" : "none";
+}
+
+//rows for gather controls the selected pattern doesn't read are hidden; null controls means the macro can't tell, so all show
+function updateGatherPatternControls(pattern) {
+  const controls = gatherPatternMetadata[pattern]?.controls;
+  ["size", "width", "alignment", "repetitions"].forEach((id) => showGatherRow(id, controls == null || controls.includes(id)));
+  //AI patterns set up their own camera
+  const aiPattern = Boolean(DEFAULT_AI_PATTERN_PRESETS[pattern]);
+  ["camera_tilt", "camera_zoom"].forEach((id) => showGatherRow(id, !aiPattern));
+}
+
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
+  updateGatherPatternControls(pattern);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";
@@ -481,17 +540,29 @@ function updateGatherPatternUI() {
   updateInfiniteGatherUI();
 }
 
-//save the selected field's settings; if that fails, tell the user and show the saved ones again
+//show this gather-list entry's saved settings
+async function loadGatherEntryInputs() {
+  const entry = fieldNo;
+  const data = normalizeGatherFieldData(await eel.loadGatherEntry(entry - 1)());
+  //another entry was selected while this one loaded; its own load will fill the page
+  if (entry !== fieldNo) return;
+  setActiveGatherFieldData(data);
+  showGatherPatternOptions(data.shape);
+  loadInputs(data);
+  updateGatherPatternUI();
+}
+
+//save this gather-list entry's settings; if that fails, tell the user and show the saved ones again
+//the form still shows the previous entry while a newly selected one loads, so edits in that gap are not saved
+let gatherEntryLoading = false;
 async function persistGatherField(fieldData) {
+  if (gatherEntryLoading) return;
   const field = getInputValue("field");
   try {
-    await eel.saveField(field, fieldData)();
+    await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
   } catch (error) {
-    alert(`${field} settings were not saved: ${error?.errorText || error}`);
-    const saved = normalizeGatherFieldData((await eel.loadFields()())[field]);
-    setActiveGatherFieldData(saved);
-    loadInputs(saved);
-    updateGatherPatternUI();
+    alert(`Field ${fieldNo} settings were not saved: ${error?.errorText || error}`);
+    await loadGatherEntryInputs();
   }
 }
 
@@ -545,23 +616,20 @@ function saveFieldPatternChange() {
 }
 //save the fields_enabled
 async function updateFieldEnable(ele) {
-  //save
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
 }
 
-//load the field selected in the dropdown
+//point this entry at the field selected in the dropdown; it starts from that field's default settings
 async function loadAndSaveField(ele) {
-  const data = normalizeGatherFieldData((await eel.loadFields()())[getDropdownValue(ele)]);
-  setActiveGatherFieldData(data);
-  showGatherPatternOptions(data.shape);
-  loadInputs(data);
-  updateGatherPatternUI();
-  //save
-  const fields = (await loadSettings()).fields;
-  fields[fieldNo - 1] = getDropdownValue(ele);
-  await saveSettingValue("profile", "fields", fields);
+  try {
+    await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
+  } catch (error) {
+    await rejectSettingChange("field", String(error?.errorText || error));
+    setDropdownValue(ele, (await loadSettings()).fields[fieldNo - 1]);
+  }
+  await loadGatherEntryInputs();
 }
 
 const MIN_GATHER_FIELD_COUNT = 3;
@@ -581,10 +649,10 @@ function renderGatherTabs(count) {
   addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
 }
 
-//both lists are saved in one write so a running macro never reads them with different lengths
-async function saveGatherFields(fields, fields_enabled) {
+//the lists are saved in one write so a running macro never reads them with different lengths
+async function saveGatherFields(fields, fields_enabled, fields_settings) {
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled })();
+    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings })();
     return true;
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
@@ -596,8 +664,9 @@ async function removeGatherField(number) {
   const settings = await loadSettings();
   const fields = settings.fields.filter((_, i) => i !== number - 1);
   const fields_enabled = settings.fields_enabled.filter((_, i) => i !== number - 1);
+  const fields_settings = (settings.fields_settings || []).filter((_, i) => i !== number - 1);
   if (fields.length < MIN_GATHER_FIELD_COUNT) return;
-  if (!(await saveGatherFields(fields, fields_enabled))) return;
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
   const current = Number(fieldNo);
   const next = number < current ? current - 1 : Math.min(current, fields.length);
   await switchGatherTab(document.getElementById(`field-${next}`));
@@ -607,7 +676,10 @@ async function addGatherField() {
   const settings = await loadSettings();
   const fields = [...settings.fields, "pine tree"];
   const fields_enabled = [...settings.fields_enabled, false];
-  if (!(await saveGatherFields(fields, fields_enabled))) return;
+  //the new entry starts from its field's default settings
+  const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
+  fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
+  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
   renderGatherTabs(fields.length);
   await switchGatherTab(document.getElementById(`field-${fields.length}`));
 }
@@ -618,21 +690,25 @@ async function switchGatherTab(target) {
   if (!target.isConnected) target = document.getElementById("field-1");
   setActiveSubtab("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
-  Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
-    x.classList.remove("active")
-  );
-  target.classList.add("active");
-  document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-  //scroll back to top
-  document.getElementById("gather").scrollTo(0, 0);
-  //load the fields
-  const fieldDropdown = document.getElementById("field");
-  setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
-  document.getElementById("field_enable").checked =
-    settings.fields_enabled[fieldNo - 1];
-  await loadGatherPatterns();
-  //load the inputs
-  loadAndSaveField(fieldDropdown);
+  gatherEntryLoading = true;
+  try {
+    Array.from(document.getElementsByClassName("gather-tab-item")).forEach((x) =>
+      x.classList.remove("active")
+    );
+    target.classList.add("active");
+    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
+    document.getElementById("gather").scrollTo(0, 0);
+    //load the fields
+    const fieldDropdown = document.getElementById("field");
+    setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
+    document.getElementById("field_enable").checked =
+      settings.fields_enabled[fieldNo - 1];
+    await loadGatherPatterns();
+    await loadGatherEntryInputs();
+  } finally {
+    //a newer switch keeps its own load going; only the latest one reopens saving
+    if (target.id.split("-")[1] === fieldNo) gatherEntryLoading = false;
+  }
 }
 
 //a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes
@@ -666,7 +742,7 @@ $("#gather-placeholder")
   .on("click", "#import-patterns-button", async (event) => {
     event.preventDefault();
 
-    // Create a file input to select pattern .py files
+    // Create a file input to select .py or .ahk pattern files
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.py,.ahk';
@@ -711,7 +787,6 @@ $("#gather-placeholder")
   .on("click", "#reset-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -720,9 +795,8 @@ $("#gather-placeholder")
       return;
     }
 
-    // Show confirmation dialog
     const confirmReset = confirm(
-      `Are you sure you want to reset "${currentFieldName}" field settings to default values? This action cannot be undone.`
+      `Reset Field ${fieldNo} (${currentFieldName}) to the macro's default settings? This can't be undone.`
     );
 
     if (!confirmReset) {
@@ -730,17 +804,12 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the reset function
-      const success = await eel.resetFieldToDefault(currentFieldName)();
+      const success = await eel.resetFieldToDefault(currentFieldName, fieldNo - 1)();
 
       if (success) {
-        // Reload the field data and update the UI
-        const data = normalizeGatherFieldData((await eel.loadFields()())[currentFieldName]);
-        setActiveGatherFieldData(data);
-        loadInputs(data);
-        updateGatherPatternUI();
+        await loadGatherEntryInputs();
         alert(
-          `Successfully reset "${currentFieldName}" field settings to defaults.`
+          `Reset Field ${fieldNo} (${currentFieldName}) to the default settings.`
         );
       } else {
         alert(
@@ -752,10 +821,21 @@ $("#gather-placeholder")
       alert("An error occurred while resetting field settings.");
     }
   })
+  .on("click", "#save-field-defaults-button", async (event) => {
+    event.preventDefault();
+    const currentFieldName = getSelectedGatherField();
+    if (!currentFieldName) return;
+    if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
+    try {
+      await eel.saveField(currentFieldName, getGatherFieldDataFromInputs())();
+      alert(`Saved as the defaults for ${currentFieldName}.`);
+    } catch (error) {
+      alert(`The defaults for ${currentFieldName} were not saved: ${error?.errorText || error}`);
+    }
+  })
   .on("click", "#export-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -765,8 +845,7 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the export function
-      const jsonSettings = await eel.exportFieldSettings(currentFieldName)();
+      const jsonSettings = await eel.exportFieldSettings(currentFieldName, fieldNo - 1)();
 
       if (jsonSettings) {
         // Parse JSON to extract metadata
@@ -778,7 +857,6 @@ $("#gather-placeholder")
           // If parsing fails, that's okay - just use empty metadata
         }
 
-        // Copy to clipboard
         await navigator.clipboard.writeText(jsonSettings);
         
         // Build success message with metadata
@@ -802,7 +880,6 @@ $("#gather-placeholder")
   .on("click", "#import-field-button", async (event) => {
     event.preventDefault();
 
-    // Get the currently selected field name
     const fieldDropdown = document.getElementById("field");
     const currentFieldName = getDropdownValue(fieldDropdown);
 
@@ -819,7 +896,6 @@ $("#gather-placeholder")
   })
   .on("click", "#cancel-import-button", (event) => {
     event.preventDefault();
-    // Hide the import modal
     document.getElementById("import-modal").style.display = "none";
   })
   .on("click", "#confirm-import-button", async (event) => {
@@ -836,16 +912,10 @@ $("#gather-placeholder")
     }
 
     try {
-      // Call the import function
-      const result = await eel.importFieldSettings(currentFieldName, jsonSettings)();
+      const result = await eel.importFieldSettings(currentFieldName, jsonSettings, fieldNo - 1)();
 
       if (result && result.success) {
-        // Reload the field data and update the UI
-        const data = (await eel.loadFields()())[currentFieldName];
-        setActiveGatherFieldData(data);
-        loadInputs(data);
-        updateGatherPatternUI();
-        // Hide the modal
+        await loadGatherEntryInputs();
         document.getElementById("import-modal").style.display = "none";
 
         // Build success message with metadata
@@ -888,14 +958,16 @@ $("#gather-placeholder")
   .on("click", "#save-fuzzy-ai-tokens-button", async (event) => {
     event.preventDefault();
     await saveFuzzyAITokenPopup();
-    closeFuzzyAITokenPopup();
   })
   .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
     event.preventDefault();
     const checked = event.currentTarget.id === "select-all-fuzzy-ai-tokens-button";
-    document.querySelectorAll(".fuzzy-ai-token-enabled").forEach((box) => {
-      box.checked = checked;
+    document.querySelectorAll(".fuzzy-ai-token-row:not([hidden])").forEach((row) => {
+      // Select all leaves duped tokens as they are, so they only turn on by hand
+      if (checked && row.tokenMembers[0].name.startsWith("Duped ")) return;
+      setTokenRow(row, checked);
     });
+    renderFuzzyAITokenListFromRows();
   })
   .on("click", "#fuzzy-ai-token-modal", function(event) {
     if (event.target === this) {
@@ -904,15 +976,13 @@ $("#gather-placeholder")
   })
   .on("dragstart", ".fuzzy-ai-token-row", function(event) {
     event.currentTarget.classList.add("dragging");
-    event.currentTarget.style.opacity = "0.45";
     if (event.originalEvent?.dataTransfer) {
       event.originalEvent.dataTransfer.effectAllowed = "move";
-      event.originalEvent.dataTransfer.setData("text/plain", event.currentTarget.dataset.token || "");
+      event.originalEvent.dataTransfer.setData("text/plain", "");
     }
   })
   .on("dragend", ".fuzzy-ai-token-row", function(event) {
     event.currentTarget.classList.remove("dragging");
-    event.currentTarget.style.opacity = "";
     renderFuzzyAITokenListFromRows();
   })
   .on("dragover", "#fuzzy-ai-token-list", function(event) {
@@ -934,24 +1004,8 @@ $("#gather-placeholder")
     event.preventDefault();
     renderFuzzyAITokenListFromRows();
   })
-  .on("click", ".fuzzy-ai-token-up", function(event) {
-    event.preventDefault();
-    const row = event.currentTarget.closest(".fuzzy-ai-token-row");
-    const previous = row?.previousElementSibling;
-    if (row && previous) {
-      row.parentElement.insertBefore(row, previous);
-      renderFuzzyAITokenListFromRows();
-    }
-  })
-  .on("click", ".fuzzy-ai-token-down", function(event) {
-    event.preventDefault();
-    const row = event.currentTarget.closest(".fuzzy-ai-token-row");
-    const next = row?.nextElementSibling;
-    if (row && next) {
-      row.parentElement.insertBefore(next, row);
-      renderFuzzyAITokenListFromRows();
-    }
-  })
+  .on("click", ".fuzzy-ai-token-up", (event) => moveTokenRow(event.currentTarget.closest(".fuzzy-ai-token-row"), -1))
+  .on("click", ".fuzzy-ai-token-down", (event) => moveTokenRow(event.currentTarget.closest(".fuzzy-ai-token-row"), 1))
   .on("click", "#import-modal", function(event) {
     // Close modal when clicking outside the modal content
     if (event.target === this) {

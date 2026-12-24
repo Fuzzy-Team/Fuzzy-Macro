@@ -58,7 +58,6 @@ for i in range(width):
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1*2*1.4)
 	self.keyboard.keyUp(tclrkey, False)
 	self.keyboard.keyUp(afcfbkey, False)
-	#pause here
 	sleep(0.05)
 	#reverse infinity
 	self.keyboard.keyDown(afcfbkey, False)

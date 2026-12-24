@@ -4,7 +4,6 @@ import tempfile
 import threading
 import time
 
-import pyautogui as pag
 
 from modules.controls.keyboard import keys
 
@@ -18,8 +17,9 @@ from modules.screen.screenshot import mssScreenshot
 # tools, so they still need checking on a Mac.
 # The purchase prompt is a blue panel at the window center (just below the
 # middle) with a green button on its left and a red one on its right, each
-# 5.5% of the window width away (clamped to MIN/MAX_ROLL_OFFSET). A single
-# roll clicks the right button, Double Passive the left one.
+# 5.5% of the window width away (clamped to MIN/MAX_ROLL_OFFSET). Double Passive
+# clicks the left one. A single roll presses E and needs no prompt; if the prompt
+# does come up for it, the right button declines the guarantee.
 # The result text is read from a box just right of center.
 RESULT_OFFSET = (20, 20)  # from the window's horizontal center and 0.4 * height
 RESULT_SIZE = (188, 160)
@@ -29,7 +29,7 @@ RESULT_SIZE = (188, 160)
 E_PROMPT_BOX = (-250, 35, 500, 80)  # x from the window center, y below yOffset, width, height
 MIN_ROLL_OFFSET = 70
 MAX_ROLL_OFFSET = 110
-ROLL_INTERVAL = 0.9  # seconds between roll clicks
+ROLL_INTERVAL = 1.2  # seconds between rolls; the generator ignores E for 1 second after a roll
 SETTLE_AFTER_ROLL = 0.75  # seconds for the result to appear after the prompt closes
 
 
@@ -397,6 +397,7 @@ class SsaRollerRunner:
                 key = (tuple(sorted(roll["stats"].items())), tuple(sorted(roll["passives"])))
             if key and key == last_key and key != previous:
                 self._update_status(last_detected_text=" | ".join(texts))
+                roll["text"] = "\n".join(line.strip() for text in texts for line in re.split(r"[|\n]", text) if line.strip())
                 return key, roll
             last_key = key
             self._wait(0.15)
@@ -514,7 +515,7 @@ class SsaRollerRunner:
                     review = matched and config["manual_review"]
                     self._emit(
                         "rolled", rolls=status["rolls"], honey_spent_b=status["honey_spent_b"], review=review,
-                        image=self._save_roll_image(status["rolls"]),
+                        image=self._save_roll_image(status["rolls"]), text=roll["text"],
                     )
                     if matched and (not review or self._wait_for_review()):
                         self._finish(
@@ -528,10 +529,19 @@ class SsaRollerRunner:
                 if limit_b and spent + cost > limit_b:
                     self._finish("stopped", "Honey limit reached.")
                     return
-                self._open_prompt()
-                self._wait(max(0, ROLL_INTERVAL - (time.time() - last_click)))
-                if not self._click_roll(double):
-                    continue  # the prompt closed under us; open it again
+                if double or self._prompt_visible():
+                    self._open_prompt()
+                    self._wait(max(0, ROLL_INTERVAL - (time.time() - last_click)))
+                    if not self._click_roll(double):
+                        continue  # the prompt closed under us; open it again
+                else:
+                    # A single roll needs no prompt: E rolls at once. A "guarantee 2 passives?"
+                    # question can still come up first, and No declines it.
+                    self._wait(max(0, ROLL_INTERVAL - (time.time() - last_click)))
+                    keys.press("e")
+                    self._wait(SETTLE_AFTER_ROLL)
+                    if self._prompt_visible():
+                        self._click_roll(False)
                 last_click = time.time()
                 self._update_status(
                     rolls=self.get_status()["rolls"] + 1,

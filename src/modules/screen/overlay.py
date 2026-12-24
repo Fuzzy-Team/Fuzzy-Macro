@@ -19,13 +19,16 @@ HOLD = 1.0
 FILE = "boxes.json"
 # The helper's error output, read when it stops.
 LOG = "helper.log"
-# RGB colour per box kind.
-COLORS = {
-    "token": (80, 220, 80),
-    "target": (255, 255, 0),
-    "ignored": (120, 120, 120),
-    "sprinkler": (0, 180, 255),
+# Per box kind: RGB colour, opacity and line width.
+STYLES = {
+    "token": ((246, 236, 222), 0.85, 1.5),
+    "target": ((255, 193, 58), 1.0, 3),
+    "ignored": ((150, 142, 134), 0.6, 1.5),
+    "sprinkler": ((104, 196, 255), 0.9, 2),
 }
+LABEL_INK = (30, 20, 12)
+# Sizes below are for a game this wide. Bigger games scale them up.
+BASE_WIDTH = 1280.0
 
 _helper = {"directory": None, "process": None, "failed": False}
 _lock = threading.Lock()
@@ -85,9 +88,31 @@ def _stop():
     shutil.rmtree(_helper["directory"] or "", ignore_errors=True)
 
 
+def _label_font(size):
+    """The rounded system font, or the plain one before macOS 10.15."""
+    from AppKit import NSFont
+
+    font = NSFont.boldSystemFontOfSize_(size)
+    descriptor = font.fontDescriptor()
+    if descriptor.respondsToSelector_("fontDescriptorWithDesign:"):
+        rounded = descriptor.fontDescriptorWithDesign_("NSCTFontUIFontDesignRounded")
+        if rounded is not None:
+            font = NSFont.fontWithDescriptor_size_(rounded, size) or font
+    return font
+
+
 def canvas_class():
     """The NSView that draws the boxes, top-left origin."""
-    from AppKit import NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSString, NSView
+    from AppKit import NSBezierPath, NSColor, NSFontAttributeName, NSForegroundColorAttributeName, NSString, NSView
+
+    def color(rgb, alpha):
+        red, green, blue = (value / 255.0 for value in rgb)
+        return NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, alpha)
+
+    def rounded(left, top, width, height, radius):
+        # AppKit wants a radius no bigger than half the box.
+        radius = min(radius, width / 2.0, height / 2.0)
+        return NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(((left, top), (width, height)), radius, radius)
 
     class Canvas(NSView):
         boxes = []
@@ -96,20 +121,24 @@ def canvas_class():
             return True
 
         def drawRect_(self, rect):
-            font = NSFont.boldSystemFontOfSize_(14)
-            for left, top, right, bottom, text, kind in self.boxes:
-                red, green, blue = COLORS.get(kind, COLORS["token"])
-                color = NSColor.colorWithSRGBRed_green_blue_alpha_(red / 255.0, green / 255.0, blue / 255.0, 1.0)
-                color.set()
-                outline = NSBezierPath.bezierPathWithRect_(((left, top), (max(right - left, 1), max(bottom - top, 1))))
-                outline.setLineWidth_(5 if kind in ("sprinkler", "target") else 2 if kind == "ignored" else 3)
+            scale = max(self.bounds().size.width / BASE_WIDTH, 1.0)
+            attributes = {
+                NSFontAttributeName: _label_font(13 * scale),
+                NSForegroundColorAttributeName: color(LABEL_INK, 1.0),
+            }
+            # The target goes last so no other label covers it.
+            for left, top, right, bottom, text, kind in sorted(self.boxes, key=lambda box: box[5] == "target"):
+                rgb, alpha, line = STYLES.get(kind, STYLES["token"])
+                color(rgb, alpha).set()
+                outline = rounded(left, top, max(right - left, 1), max(bottom - top, 1), 6 * scale)
+                outline.setLineWidth_(line * scale)
                 outline.stroke()
-                attributes = {NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.blackColor()}
                 text = NSString.stringWithString_(text)
                 width, height = text.sizeWithAttributes_(attributes)
-                label_top = max(top - height - 2, 0)
-                NSBezierPath.fillRect_(((left, label_top), (width + 6, height + 2)))
-                text.drawAtPoint_withAttributes_((left + 3, label_top + 1), attributes)
+                label_height = 18 * scale
+                label_top = max(top - 21 * scale, 0)
+                rounded(left, label_top, width + 12 * scale, label_height, 5 * scale).fill()
+                text.drawAtPoint_withAttributes_((left + 6 * scale, label_top + (label_height - height) / 2), attributes)
 
     return Canvas
 

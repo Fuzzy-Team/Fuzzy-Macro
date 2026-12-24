@@ -27,7 +27,8 @@ class RobloxWindowBounds:
                 if setYOffset:
                     raise virtual_display.DisplayError("Roblox has no window on Fuzzy Display.")
                 return
-            self.mx, self.my, self.mw, self.mh = 0, 0, 1920, 1080
+            self.mx, self.my = 0, 0
+            self.mw, self.mh = virtual_display.size()
             return
         # A windowed Roblox includes its title bar in the window bounds. Fullscreen removes it.
         if setYOffset:

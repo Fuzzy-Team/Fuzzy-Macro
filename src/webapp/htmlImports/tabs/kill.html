@@ -6,61 +6,37 @@
   <div id="kill-regular-tab" class="sub-tab-panel">
     <script>
       const regularMobsParent = document.getElementById("kill-regular-tab");
+      // Enable, fields (bugs found in more than one field), loot and minimum time between kills for each bug.
+      const regularMobSettings = (id, title, desc, fields) => [
+        { id, title, desc, type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction } },
+        ...(fields
+          ? [{
+              id: `${id}_fields`,
+              title: `${title}: Fields`,
+              desc: "Fields the bug run kills them in. Quests ignore this.",
+              type: { name: "multicheck", data: fields, variant: "chips", triggerFunction: saveProfileTriggerFunction },
+            }]
+          : []),
+        {
+          id: `${id}_loot`,
+          title: `${title}: Collect Loot`,
+          desc: "Walk the field for loot after the kill. Off leaves right away.",
+          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: `${id}_min_kill_interval`,
+          title: `${title}: Minimum Time Between Kills (Mins)`,
+          desc: "Minutes to wait after the last kill in any field. 0 kills whenever they respawn.",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+      ];
       buildStandardContainer(regularMobsParent, "Regular Mobs 🐞", "", [
-        {
-          id: "ladybug",
-          title: "Ladybugs",
-          desc: "Kill and loot ladybugs",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "rhinobeetle",
-          title: "Rhino Beetles",
-          desc: "Kill and loot rhino beetles",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "scorpion",
-          title: "Scorpions",
-          desc: "Kill and loot scoprions",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mantis",
-          title: "Mantises",
-          desc: "Kill and loot mantises",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "spider",
-          title: "Spider",
-          desc: "Kill and loot the spider",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "werewolf",
-          title: "Werewolf",
-          desc: "Kill and loot the werewolf",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        ...regularMobSettings("ladybug", "Ladybugs", "Kill and loot ladybugs", ["Strawberry", "Mushroom", "Clover"]),
+        ...regularMobSettings("rhinobeetle", "Rhino Beetles", "Kill and loot rhino beetles", ["Clover", "Blue Flower", "Bamboo", "Pineapple"]),
+        ...regularMobSettings("scorpion", "Scorpions", "Kill and loot scorpions", null),
+        ...regularMobSettings("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]),
+        ...regularMobSettings("spider", "Spider", "Kill and loot the spider", null),
+        ...regularMobSettings("werewolf", "Werewolf", "Kill and loot the werewolf", null),
       ]);
 
       buildStandardContainer(regularMobsParent, "Respawn Time Modifiers", "", [
@@ -162,11 +138,29 @@
         {
           id: "mob_target_sense",
           title: "Target Sense Fight",
-          desc: "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern. Untested in game.",
+          desc: "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern.",
           type: {
             name: "checkbox",
             triggerFunction: saveProfileTriggerFunction,
           },
+        },
+        {
+          id: "vic_hop_per_night",
+          title: "Vic Hop: Servers Per Night",
+          desc: "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_hop_minutes_per_server",
+          title: "Vic Hop: Minutes Per Server",
+          desc: "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit",
+          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
+        },
+        {
+          id: "vic_hop_loss_backoff_secs",
+          title: "Vic Hop: Wait After A Lost Fight (secs)",
+          desc: "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat",
+          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
         },
       ]);
 
@@ -219,6 +213,17 @@
           desc: "Walk back to the hive to convert whenever your backpack fills up while attacking, then return to the stump snail.",
           type: {
             name: "checkbox",
+            triggerFunction: saveProfileTriggerFunction,
+          },
+        },
+        {
+          id: "stump_snail_max_kill_time",
+          title: "Max Fight Time (Mins)",
+          desc: "Leave the stump snail after this many minutes and come back to it after the other tasks. Set to 0 for no limit.",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
             triggerFunction: saveProfileTriggerFunction,
           },
         },

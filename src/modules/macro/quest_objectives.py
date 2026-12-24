@@ -65,7 +65,7 @@ class QuestObjectiveMixin:
             # Challenge patterns (check first - specific mini-games like Ant Challenge)
             (r'.*\b(get|earn|achieve)\b.*\b(score|amulet)\b.*\b(challenge)\b.*', 'challenge', r'.*'),
             # Feed patterns (check first as they have specific targets)
-            (r'.*\b(feed|give)\b.*\b(blueberr\w*|strawberr\w*)\b.*', 'feed', r'blueberr\w*|strawberr\w*'),
+            (r'.*\b(feed|give)\b.*\b(blueberr\w*|strawberr\w*|treats?|sunflower\s+seeds?)\b.*', 'feed', r'blueberr\w*|strawberr\w*|treats?|sunflower\s+seeds?'),
             # Pollen collection patterns (color-specific pollen)
             (r'.*\b(collect|get)\b.*\b(\d+)\b.*\b(blue|red|white)\b.*\b(pollen)\b.*', 'pollen', r'blue|red|white'),
             # Token patterns
@@ -81,7 +81,7 @@ class QuestObjectiveMixin:
             # Fallback patterns
             (r'.*\b(blueberr\w*|strawberr\w*)\b.*', 'fieldtoken', r'blueberr\w*|strawberr\w*'),
             (r'.*\b(coconut\s+crabs?|mechsquitos?|scorpions?|mantises?|spiders?|beetles?|ladybugs?|rhinobeetles?|ants?|werewolves?|wolves?|tunnel\s+bear)\b.*', 'kill', r'coconut\s+crabs?|mechsquitos?|scorpions?|mantises?|spiders?|beetles?|ladybugs?|rhinobeetles?|ants?|werewolves?|wolves?|tunnel\s+bear'),
-            (r'.*', 'unknown', r'.*')  # Default fallback changed from 'gather' to 'unknown'
+            (r'.*', 'unknown', r'.*')
         ]
 
         action = None
@@ -90,7 +90,6 @@ class QuestObjectiveMixin:
         for pattern, action_type, target_pattern in patterns:
             if re.search(pattern, text):
                 action = action_type
-                # Extract target using the target pattern
                 target_match = re.search(target_pattern, text)
                 if target_match:
                     target = target_match.group(0).strip()
@@ -266,7 +265,7 @@ class QuestObjectiveMixin:
             elif 'strawberr' in target:
                 normalizedTarget = 'strawberry'
             elif 'sunflower' in target and 'seed' in target:
-                normalizedTarget = 'sunflower_seed'
+                normalizedTarget = 'sunflower seed'  # spelled as the quest catalog has it
             elif 'treat' in target:
                 normalizedTarget = 'treat'
             elif 'pineapple' in target:
@@ -282,7 +281,7 @@ class QuestObjectiveMixin:
             if 'goo' in text.lower():
                 if 'red' in text.lower():
                     # "Collect X goo from red flowers" → gather from red fields
-                    return ['gather_red']  # Gather from red fields for goo
+                    return ['gather_red']
                 elif 'blue' in text.lower():
                     return ['gather_blue']  # Gather from blue fields for goo
                 elif 'stump' in text.lower():
@@ -321,7 +320,7 @@ class QuestObjectiveMixin:
                 return []
 
         elif action == 'kill':
-            # Filter out unsupported boss mobs
+            # Boss and Vicious Bee kills map to their own tasks
             if 'king' in text.lower() and 'beetle' in normalizedTarget:
                 return ['kill_king_beetle']  # Add King Beetle to priority tasks
             if 'tunnel_bear' in normalizedTarget:
@@ -419,5 +418,5 @@ class QuestObjectiveMixin:
             if (len(task) > 50 or '_' not in task or task.count('_') > 3 or
                 'complete' in task or task.startswith('token_') or
                 '_with_' in task):
-                return []  # Skip malformed/completed/token/tool-based tasks
+                return []
             return [task]

@@ -44,7 +44,7 @@ def _load_template_for_display(path_without_ext, display_type):
     if img is None:
         raise IOError(f"Failed to read image {chosen}")
 
-    # If chosen file is already the display-specific asset and display is retina, keep as-is.
+    # If chosen file is already the display-specific asset, keep as-is.
     filename = os.path.basename(chosen)
     if display_type and f"-{display_type}" in filename:
         # If the asset matches display_type, return it directly (most accurate & fastest)
@@ -55,7 +55,6 @@ def _load_template_for_display(path_without_ext, display_type):
         h, w = img.shape[:2]
         new_w = max(1, int(round(w * multi)))
         new_h = max(1, int(round(h * multi)))
-        # Choose interpolation based on enlarging/reducing
         interp = cv2.INTER_LINEAR if multi > 1 else cv2.INTER_AREA
         resized = cv2.resize(img, (new_w, new_h), interpolation=interp)
         return resized

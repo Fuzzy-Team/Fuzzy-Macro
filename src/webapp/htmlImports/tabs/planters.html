@@ -56,16 +56,6 @@
             </form>
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
-                    <label>Fast Planter Paths</label>
-                    <p>Walk straight from one planter field to the next after placing a planter. Disable this to reset and cannon to every field instead.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="manual_planters_fast_paths" data-setting-id="planters_fast_paths" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
                     <label>Planter check</label>
                     <p>Check inventory after looting planters and make sure that the planter was in fact collected.</p>
                 </div>
@@ -134,16 +124,6 @@
             </form>
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
-                    <label>Fast Planter Paths</label>
-                    <p>Walk straight from one planter field to the next after placing a planter. Disable this to reset and cannon to every field instead.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_planters_fast_paths" data-setting-id="planters_fast_paths" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
                     <label>Planter check</label>
                     <p>Check inventory after looting planters and make sure that the planter was in fact collected.</p>
                 </div>
@@ -166,7 +146,7 @@
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
                     <label for="auto_drops_bonus_loot">Bonus Loot</label>
-                    <p>Plant the pairs and field orders that drop other loot, like Glue, Oil, Blue Extract and Neonberries, when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields allowed below.</p>
+                    <p>Plant the pairs and field orders that drop other loot, like Glue, Oil, Blue Extract, Neonberries and a daily Loaded Dice, when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields allowed below.</p>
                     <p id="auto_drops_bonus_loot_hint" style="display: none; color: #6b7280;">Select a planter below that gives this drop to turn it on.</p>
                 </div>
                 <label class="checkbox-container" style="margin-top: 0.6rem;">
@@ -258,12 +238,14 @@
                     src="./assets/cheatsheet/nectar.webp" 
                     alt="Nectar Types Cheat Sheet"
                     class="zoomable-image"
+                    loading="lazy"
+                    decoding="async"
                     style="width: 100%; max-width: 500px; height: auto; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); cursor: pointer;"
                 />
             </div>
         </div>
 
-        <!-- Allowed Planters merged into Planter Field Restrictions (enable toggle moved into each planter panel) -->
+        <!-- Each planter's enable toggle lives inside its panel in Planters Allowed & Restrictions -->
 
         <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
             <h2>Planters Allowed & Restrictions</h2>
@@ -301,6 +283,8 @@
                     src="./assets/cheatsheet/planters.webp" 
                     alt="Wax from Planters Cheat Sheet"
                     class="zoomable-image"
+                    loading="lazy"
+                    decoding="async"
                     style="width: 100%; max-width: 600px; height: auto; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); cursor: pointer;"
                 />
             </div>

@@ -4,6 +4,9 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+#A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
+#Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
+pag.FAILSAFE = False
 from modules.screen import virtual_display
 IS_WINDOWS = sys.platform == "win32"
 if not IS_WINDOWS:
@@ -15,7 +18,8 @@ def runAppleScript(code):
     os.system(cmd)
 
 def isAppOpenMac(app="roblox"):
-    tmp = os.popen("ps -Af").read()
+    #only this macOS account's processes: another account can have its own Roblox open
+    tmp = os.popen("ps -xf").read()
     return app.lower() in tmp.lower()
 
 def _promptAccessibility(ax):
@@ -50,15 +54,32 @@ def _promptAccessibility(ax):
 def useSessionEventTap():
     """macOS 27.3 refuses input posted at the HID event tap unless Terminal has the old Accessibility
     grant, which can no longer be given. The session tap works once Terminal may control Roblox under
-    System & App Protection Override. pyautogui, pynput and the macro's own events all read this name
-    when they post, so when posting is denied, point it at the session tap."""
+    System & App Protection Override. The HID tap also belongs to the account on the physical screen, so
+    from an account running in the background (Screen Sharing, RmacDP) input would go to the wrong desktop.
+    pyautogui, pynput and the macro's own events all post through CGEventPost, so pick the tap there. The
+    account is checked for every event because it can move to the background while the macro runs."""
+    import sys
     import Quartz
+    from pynput.keyboard import _darwin as kb_darwin  # newer versions bind the function when imported, so it needs its own switch
+    mouse_darwin = sys.modules.get("pynput.mouse._darwin")
+    targets = [module for module in (kb_darwin, mouse_darwin) if module is not None and hasattr(module, "CGEventPost")]
+    if hasattr(Quartz.CGEventPost, "hidAllowed"):
+        for module in targets:
+            module.CGEventPost = Quartz.CGEventPost
+        return  # mouse.py and keyboard.py both call this
     preflight = getattr(Quartz, "CGPreflightPostEventAccess", None)  # missing before macOS 10.15
-    if preflight is None or preflight():
-        return
-    Quartz.kCGHIDEventTap = Quartz.kCGSessionEventTap
-    from pynput.keyboard import _darwin  # binds the name when imported, so it needs its own switch
-    _darwin.kCGHIDEventTap = Quartz.kCGSessionEventTap
+    systemPost = Quartz.CGEventPost
+
+    def post(tap, event):
+        if tap == Quartz.kCGHIDEventTap and not (
+                post.hidAllowed and (Quartz.CGSessionCopyCurrentDictionary() or {}).get("kCGSSessionOnConsoleKey", True)):
+            tap = Quartz.kCGSessionEventTap
+        systemPost(tap, event)
+
+    post.hidAllowed = preflight is None or preflight()
+    Quartz.CGEventPost = post
+    for module in targets:
+        module.CGEventPost = post
 
 def missingPermissions():
     """Names of the macOS permissions Terminal still needs. An API missing on an older macOS is skipped."""
@@ -94,13 +115,40 @@ def missingPermissions():
         pass  # framework or function missing on this macOS, so skip the check
     return missing
 
-def openWith(*args):
-    """Run macOS open. It can hang when Launch Services is stuck, so give up after 30 seconds
-    instead of freezing the main app's crash recovery or the macro's rejoin."""
+def openWith(*args, timeout=30):
+    """Run macOS open and return whether it worked. It can hang when Launch Services is stuck, so give up
+    after the timeout instead of freezing the main app's crash recovery or the macro's rejoin."""
     try:
-        subprocess.run(["open", *args], timeout=30)
+        return subprocess.run(["open", *args], timeout=timeout).returncode == 0
     except subprocess.TimeoutExpired:
         print("open timed out")
+        return False
+
+def startRobloxBesideOtherAccount(cancelled=lambda: False):
+    """Start Roblox when only another macOS account has it open. Returns whether it was started.
+    Roblox's Info.plist sets LSMultipleInstancesProhibited, so open refuses to launch it in a second
+    account. Running its executable directly is allowed."""
+    if cancelled():
+        return False
+    try:
+        listing = subprocess.run(["ps", "-Axo", "uid=,comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if cancelled():
+        return False
+    owners = {int(line.split(None, 1)[0]) for line in listing.splitlines() if line.rstrip().endswith("/RobloxPlayer")}
+    if not owners or os.getuid() in owners:
+        return False
+    app = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_("com.roblox.RobloxPlayer")
+    if app is None or cancelled():
+        return False
+    #its own session, so closing Terminal doesn't close Roblox
+    try:
+        subprocess.Popen([os.path.join(app.path(), "Contents/MacOS/RobloxPlayer")], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
 
 def openAppMac(app="Roblox"):
     if not isAppOpenMac(app): return False
@@ -127,17 +175,46 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
-def openDeeplink(link):
-    openWith(link)
+def openDeeplink(link, cancelled=lambda: False):
+    """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
+    if cancelled():
+        return
+    started = startRobloxBesideOtherAccount(cancelled=cancelled)
+    now = time.monotonic()
+    if started:
+        # Keep retrying for the rest of this window even if a cancel starts a second attempt before registration finishes.
+        openDeeplink._retryUntil = now + 20
+    if cancelled():
+        return
+    deadline = getattr(openDeeplink, "_retryUntil", 0.0)
+    if now >= deadline:
+        openWith(link)
+        return
+    #open keeps failing until the new Roblox has registered with macOS
+    while True:
+        if cancelled():
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        # A link sent just before the deadline still needs a few seconds for open to finish.
+        if openWith(link, timeout=max(5, remaining)):
+            openDeeplink._retryUntil = 0.0
+            return
+        if cancelled():
+            return
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
 
 def closeApp(app):
-    pids = [
-        runningApp.processIdentifier()
+    runningApps = [
+        runningApp
         for runningApp in NSWorkspace.sharedWorkspace().runningApplications()
         if (runningApp.localizedName() or "").casefold() == app.casefold()
     ]
     try:
-        subprocess.call(["pkill", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        # -x anchors the name; the pattern matches Roblox's player and helpers but not RobloxStudio.
+        killArgs = ["pkill", "-x", "Roblox([^S].*)?"] if app.casefold() == "roblox" else ["pkill", app]
+        subprocess.call(killArgs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except Exception:
         pass
     try:
@@ -145,12 +222,16 @@ def closeApp(app):
     except subprocess.TimeoutExpired:
         print("quit application timed out")
     deadline = time.monotonic() + 10
-    for pid in pids:
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
+            if time.monotonic() >= deadline:
+                # A disconnected or frozen client can ignore both quit requests.
+                runningApp.forceTerminate()
                 break
+            time.sleep(0.1)
+    deadline = time.monotonic() + 5
+    for runningApp in runningApps:
+        while not runningApp.isTerminated():
             if time.monotonic() >= deadline:
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
@@ -158,7 +239,7 @@ def closeApp(app):
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():
         virtual_display.state(require_window=True)
-        return 0, 0, virtual_display.WIDTH, virtual_display.HEIGHT
+        return (0, 0) + virtual_display.size()
     import Quartz
     
     windowList = Quartz.CGWindowListCopyWindowInfo(
@@ -240,6 +321,7 @@ if IS_WINDOWS:
     user32.FindWindowExW.restype = HWND
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = ctypes.c_long
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
 
 def _robloxPids():
     names = {exe.lower() for exe in ROBLOX_EXES}
@@ -261,9 +343,10 @@ def _storeRobloxContent(hwnd):
         return None
     return user32.FindWindowExW(hwnd, None, "ApplicationFrameInputSinkWindow", None) or None
 
-def _robloxWindows():
+def _robloxWindows(pids=None):
     """Visible windows of the Roblox player. For the Store version this is its content window inside the frame."""
-    pids = _robloxPids()
+    if pids is None:
+        pids = _robloxPids()
     found = []
     if not pids:
         return found
@@ -277,7 +360,7 @@ def _robloxWindows():
             if content:
                 found.append(content)
         return True
-    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)(visit), 0)
+    user32.EnumWindows(_WNDENUMPROC(visit), 0)
     return found
 
 def _clientBounds(hwnd):
@@ -316,7 +399,10 @@ def isAppFocusedWin(app="Roblox"):
     foreground = user32.GetForegroundWindow()
     if not foreground:
         return False
-    return _windowPid(foreground) in _robloxPids() or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows())
+    pids = _robloxPids()
+    if not pids:
+        return False
+    return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
@@ -329,7 +415,7 @@ def openAppWin(app="Roblox"):
         return False
     return user32.GetForegroundWindow() == hwnd
 
-def openDeeplinkWin(link):
+def openDeeplinkWin(link, cancelled=None):
     os.startfile(link)
 
 def closeAppWin(app):
@@ -379,7 +465,6 @@ if IS_WINDOWS:
     enterRobloxFullscreen = enterRobloxFullscreenWin
     missingPermissions = missingPermissionsWin
 else:
-    # Set the functions to use macOS implementations
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac

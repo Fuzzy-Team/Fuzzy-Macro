@@ -85,6 +85,28 @@
           },
         },
         {
+          id: "alignment",
+          title: "Alignment",
+          desc: "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 3,
+            triggerFunction: triggerFunction,
+          },
+        },
+        {
+          id: "repetitions",
+          title: "Repetitions",
+          desc: "Times the pattern repeats before it aligns. Only for patterns that align",
+          type: {
+            name: "textbox",
+            inputType: "int",
+            inputLimit: 2,
+            triggerFunction: triggerFunction,
+          },
+        },
+        {
           id: "invert_lr",
           title: "Invert Left/Right",
           desc: "Invert left and right of the pattern. Instead of going left, it will go right and vice versa",
@@ -105,8 +127,8 @@
       ]);
       buildStandardContainer(
         parentElement,
-        "Rotate Camera",
-        "Rotate camera before gathering",
+        "Camera",
+        "How to set the camera before gathering. Tilt and zoom are undone when the gather ends",
         [
           {
             id: "turn",
@@ -125,6 +147,29 @@
             type: {
               name: "dropdown",
               data: [1, 2, 3, 4],
+              triggerFunction: triggerFunction,
+            },
+          },
+          {
+            id: "camera_tilt",
+            title: "Tilt",
+            desc: "Steps to tilt the camera up or down from where it is",
+            type: {
+              name: "dropdown",
+              data: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
+                value: step,
+                label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
+              })),
+              triggerFunction: triggerFunction,
+            },
+          },
+          {
+            id: "camera_zoom",
+            title: "Zoom In",
+            desc: "Steps to zoom the camera in from where it is",
+            type: {
+              name: "dropdown",
+              data: [0, 1, 2, 3, 4, 5].map((step) => ({ value: step, label: step === 0 ? "None" : String(step) })),
               triggerFunction: triggerFunction,
             },
           },
@@ -165,7 +210,7 @@
         {
           id: "return",
           title: "Return To Hive",
-          desc: "The method used to return to hive", //<br> - Reset is best for blue hives with balloons<br> - Walk is generally good but inconsistent<br> - Rejoin is best for those without balloons",
+          desc: "The method used to return to hive",
           type: {
             name: "dropdown",
             data: ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"],
@@ -181,19 +226,6 @@
             triggerFunction: triggerFunction,
           },
         },
-        /*
-                {
-                    id: "whirligig_slot",
-                    title: "Whirligig slot",
-                    desc: "Hotbar slot of whirligig. Only required if you selected whirligig as the return to hive method",
-                    type: {
-                        name: "dropdown",
-                        data: slotArray,
-                        triggerFunction: triggerFunction
-
-                    }
-                }
-                */
       ]);
       buildStandardContainer(
         parentElement,
@@ -309,19 +341,28 @@
       fuzzyAIContainer.insertAdjacentHTML(
         "beforeend",
         `
-          <input type="hidden" id="fuzzy_ai_preferred_tokens">
-          <input type="hidden" id="fuzzy_ai_ignored_tokens">
           <div id="fuzzy-ai-token-modal" class="modal-overlay" style="display:none;">
-            <div class="modal-dialog poppins-regular" style="max-width: 42rem; width: 90%; max-height: 85vh; overflow: hidden; display:flex; flex-direction:column;">
+            <div class="modal-dialog token-dialog poppins-regular">
               <h3>Preferred Tokens</h3>
-              <p id="fuzzy-ai-token-model-note" style="font-weight:600;">Selected model: Standard. Only tokens detected by this model are shown.</p>
-              <p>Enable tokens AI Gathering should chase. Drag tokens to sort them from highest to lowest priority; disabled tokens are ignored.</p>
-              <div style="display:flex; gap:0.35rem; margin-top:0.5rem;">
-                <button id="select-all-fuzzy-ai-tokens-button" class="import-export-button">Select all</button>
-                <button id="select-none-fuzzy-ai-tokens-button" class="import-export-button">Select none</button>
+              <p>Tokens at the top are chased first. Drag a token to move it. Unchecked tokens are ignored.</p>
+              <div class="profiles-toolbar">
+                <div class="token-colors" role="group" aria-label="Hive color">
+                  <button type="button" data-hive="all">All</button>
+                  <button type="button" data-hive="red">Red</button>
+                  <button type="button" data-hive="blue">Blue</button>
+                  <button type="button" data-hive="white">White</button>
+                </div>
+                <p class="token-color-note" hidden>Each color keeps its own order per field. Other colors' tokens are turned off. Click the color again to restore its preset.</p>
               </div>
-              <div id="fuzzy-ai-token-list" style="overflow:auto; padding-right:0.5rem; margin-top:0.5rem;"></div>
-              <div class="modal-actions" style="margin-top:1rem;">
+              <div class="profiles-toolbar">
+                <div class="token-presets">
+                  <button type="button" id="select-all-fuzzy-ai-tokens-button" class="token-move">Select all</button>
+                  <button type="button" id="select-none-fuzzy-ai-tokens-button" class="token-move">Select none</button>
+                </div>
+                <span class="profiles-count"></span>
+              </div>
+              <div id="fuzzy-ai-token-list" class="token-list"></div>
+              <div class="modal-actions">
                 <button id="cancel-fuzzy-ai-tokens-button" class="btn-cancel">Cancel</button>
                 <button id="save-fuzzy-ai-tokens-button" class="btn-confirm">Save Tokens</button>
               </div>
@@ -362,8 +403,11 @@
         <button id="import-field-button" class="import-export-button">
           Import Settings
         </button>
+        <button id="save-field-defaults-button" class="import-export-button">
+          Save as Field Defaults
+        </button>
         <button id="reset-field-button" class="import-export-button">
-          Reset Field to Default
+          Reset to Default
         </button>
       `;
       parentElement.appendChild(buttonContainer);

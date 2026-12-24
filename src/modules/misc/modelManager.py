@@ -4,11 +4,10 @@ import platform
 import shutil
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import tempfile
 import threading
 import zipfile
-from io import BytesIO
 
 import requests
 from modules.controls.sleep import pause_hang_watchdog
@@ -24,10 +23,6 @@ COREML_MODELS = (
     "bloom_detection_light.mlmodelc",
     "bloom_detection_mini.mlmodelc",
     "sprinkler_detection_standard.mlmodelc",
-    "token_detection_small.mlmodelc",
-    "token_detection_mini.mlmodelc",
-    "loot_detection_small.mlmodelc",
-    "loot_detection_mini.mlmodelc",
 )
 ONNX_MODELS = (
     "token_detection_standard.onnx",
@@ -37,6 +32,22 @@ ONNX_MODELS = (
     "bloom_detection_mini.onnx",
 )
 VICIOUS_MODEL = "vicious_bee.onnx"
+# Text reading where Apple Vision isn't used (modules/screen/onnx_ocr.py)
+TEXT_MODELS = ("text_detection.onnx", "text_recognition.onnx")
+# Models removed from the model repo. Deleted outright if still on disk.
+RETIRED_MODELS = (
+    "token_detection.mlmodelc",
+    "token_detection_eco.mlmodelc",
+    "loot_detection.mlmodelc",
+    "loot_detection_eco.mlmodelc",
+    "sprinkler.mlmodelc",
+    "sprinkler.onnx",
+    "vic_detection.mlmodelc",
+    "token_detection_small.mlmodelc",
+    "token_detection_mini.mlmodelc",
+    "loot_detection_small.mlmodelc",
+    "loot_detection_mini.mlmodelc",
+)
 # Files macOS adds to folders it has opened; never part of a model.
 MACOS_METADATA_FILES = {".DS_Store"}
 DOWNLOAD_LOCK_NAME = ".download.lock"
@@ -114,8 +125,22 @@ class CoreMLModel:
     def _pixelBuffer(self, image):
         import numpy as np
         import Quartz
-        bgr = np.asarray(image.convert("RGB"))[..., ::-1]
-        height, width = bgr.shape[:2]
+        # Prefer a BGRA/BGR numpy frame from the capture path; PIL is still accepted for callers
+        # that have not switched over.
+        if hasattr(image, "convert"):
+            bgr = np.asarray(image.convert("RGB"), dtype=np.uint8)[..., ::-1]
+            bgra = None
+        else:
+            arr = np.asarray(image)
+            if arr.ndim != 3 or arr.shape[2] not in (3, 4):
+                raise TypeError("Core ML pixel input must be a PIL image or HxWx3/4 numpy array")
+            if arr.shape[2] == 4:
+                bgra = np.ascontiguousarray(arr, dtype=np.uint8)
+                bgr = None
+            else:
+                bgr = np.ascontiguousarray(arr, dtype=np.uint8)
+                bgra = None
+        height, width = (bgra if bgra is not None else bgr).shape[:2]
         status, buffer = Quartz.CVPixelBufferCreate(None, width, height, Quartz.kCVPixelFormatType_32BGRA, None, None)
         if status != 0:
             raise RuntimeError(f"Could not create a {width}x{height} pixel buffer ({status})")
@@ -124,7 +149,10 @@ class CoreMLModel:
             rowBytes = Quartz.CVPixelBufferGetBytesPerRow(buffer)
             raw = Quartz.CVPixelBufferGetBaseAddress(buffer).as_buffer(rowBytes * height)
             pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, rowBytes)[:, :width * 4].reshape(height, width, 4)
-            pixels[..., :3] = bgr
+            if bgra is not None:
+                pixels[:] = bgra
+            else:
+                pixels[..., :3] = bgr
             pixels[..., 3] = 255
         finally:
             Quartz.CVPixelBufferUnlockBaseAddress(buffer, 0)
@@ -170,14 +198,24 @@ class CoreMLModel:
         return outputs
 
 
+def onnx_text_reading():
+    """True where text is read with TEXT_MODELS: onnxruntime is installed and Apple Vision (ocrmac)
+    isn't. Checked without importing either."""
+    import importlib.util
+    if importlib.util.find_spec("ocrmac") is not None:
+        return False
+    return importlib.util.find_spec("onnxruntime") is not None
+
+
 def _supported_model_names():
     # Core ML is the native model format on supported macOS versions. Download
     # ONNX only as the cross-platform fallback; fetching both makes startup
     # repeatedly restore ONNX models that the Core ML runtime later removes. If Core ML
     # can't load (an old venv without pyobjc-framework-CoreML), keep the ONNX models.
+    textModels = TEXT_MODELS if onnx_text_reading() else ()
     if import_coreml() is not None:
-        return COREML_MODELS + (VICIOUS_MODEL,)
-    return ONNX_MODELS + (VICIOUS_MODEL,)
+        return COREML_MODELS + (VICIOUS_MODEL,) + textModels
+    return ONNX_MODELS + (VICIOUS_MODEL,) + textModels
 
 
 def _delete_path(path):
@@ -223,6 +261,18 @@ def cleanup_unused_models():
     deleted = []
     # Another process's download is a temporary folder here until it finishes, so hold the lock.
     with _download_lock():
+        for name in RETIRED_MODELS:
+            path = os.path.join(MODEL_DIR, name)
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                elif os.path.lexists(path):
+                    os.remove(path)
+                else:
+                    continue
+                deleted.append(name)
+            except OSError as exc:
+                print(f"[models] Could not delete retired model {path}: {exc}")
         try:
             entries = list(os.scandir(MODEL_DIR))
         except OSError as exc:
@@ -351,42 +401,56 @@ def _download_remote_tree(remote_files, remote_root_path, destination_root):
         raise
 
 
-def _copy_from_repo_zip(model_name, destination_root):
-    response = requests.get(MODELS_ZIP_URL, timeout=90)
-    response.raise_for_status()
-    archive = zipfile.ZipFile(BytesIO(response.content))
-    prefix = None
-    for name in archive.namelist():
-        parts = name.split("/", 1)
-        if len(parts) == 2 and parts[1].startswith(model_name):
-            prefix = parts[0] + "/"
-            break
-    if prefix is None:
-        raise FileNotFoundError(f"{model_name} was not found in the model repository zip.")
+@contextmanager
+def _open_repo_zip():
+    # Shutdown can interrupt a daemon download before a Python cleanup handler runs.
+    with tempfile.TemporaryFile(prefix="fuzzy-models-repo-") as data:
+        with requests.get(MODELS_ZIP_URL, timeout=90, stream=True) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(chunk_size=1024 * 256):
+                if chunk:
+                    data.write(chunk)
+        data.seek(0)
+        with zipfile.ZipFile(data) as archive:
+            yield archive
 
-    model_prefix = prefix + model_name
+
+@contextmanager
+def _repo_zip_cache():
+    archive = None
+
+    def get_archive():
+        nonlocal archive
+        if archive is not None:
+            return archive
+        archive = stack.enter_context(_open_repo_zip())
+        return archive
+
+    with ExitStack() as stack:
+        yield get_archive
+
+
+def _extract_model_from_archive(archive, model_name, destination_root):
     tmp_root = tempfile.mkdtemp(prefix="fuzzy-model-", dir=os.path.dirname(destination_root))
     try:
-        if model_name.endswith(".onnx"):
-            archive.extract(model_prefix, tmp_root)
-            extracted_path = os.path.join(tmp_root, model_prefix)
-            if os.path.exists(destination_root):
-                if os.path.isdir(destination_root):
-                    shutil.rmtree(destination_root)
-                else:
-                    os.remove(destination_root)
-            os.replace(extracted_path, destination_root)
-            return
-
         package_tmp = os.path.join(tmp_root, model_name)
-        for name in archive.namelist():
-            if name == model_prefix or not name.startswith(model_prefix + "/") or name.endswith("/"):
+        for member in archive.infolist():
+            if member.is_dir():
                 continue
-            rel_path = os.path.relpath(name, model_prefix)
-            target = os.path.join(package_tmp, rel_path)
+            parts = member.filename.split("/")
+            if len(parts) < 2 or parts[1] != model_name:
+                continue
+            if (len(parts) == 2) != model_name.endswith(".onnx"):
+                continue
+            # Zip member paths always use '/', even when extracting on Windows.
+            if any(p in {"", ".", ".."} or "\\" in p or ":" in p for p in parts):
+                raise ValueError(f"Unsafe model archive path: {member.filename}")
+            target = os.path.join(tmp_root, *parts[1:])
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            with archive.open(name) as src, open(target, "wb") as dst:
+            with archive.open(member) as src, open(target, "xb") as dst:
                 shutil.copyfileobj(src, dst)
+        if not os.path.exists(package_tmp):
+            raise FileNotFoundError(f"{model_name} was not found in the model repository zip.")
         if os.path.exists(destination_root):
             if os.path.isdir(destination_root):
                 shutil.rmtree(destination_root)
@@ -397,30 +461,39 @@ def _copy_from_repo_zip(model_name, destination_root):
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 
+def _copy_from_repo_zip(model_name, destination_root, archive=None):
+    if archive is not None:
+        _extract_model_from_archive(archive, model_name, destination_root)
+        return
+    with _repo_zip_cache() as get_archive:
+        _extract_model_from_archive(get_archive(), model_name, destination_root)
+
+
 def ensure_supported_models():
     os.makedirs(MODEL_DIR, exist_ok=True)
     downloaded = []
     skipped = []
-    for model_name in _supported_model_names():
-        api_url = f"{MODELS_API_URL}/{model_name}"
-        local_path = os.path.join(MODEL_DIR, model_name)
-        with _download_lock():
-            try:
-                remote_files = _remote_tree(api_url)
-                if _local_matches_remote(local_path, remote_files, model_name):
-                    skipped.append(model_name)
-                    continue
-                print(f"[models] Downloading {model_name}...")
-                _download_remote_tree(remote_files, model_name, local_path)
-                downloaded.append(model_name)
-            except Exception as exc:
-                if os.path.exists(local_path):
-                    print(f"[models] Skipping remote hash check for {model_name}: {exc}")
-                    skipped.append(model_name)
-                    continue
-                print(f"[models] Downloading {model_name} from repository zip...")
-                _copy_from_repo_zip(model_name, local_path)
-                downloaded.append(model_name)
+    with _repo_zip_cache() as get_repo_zip:
+        for model_name in _supported_model_names():
+            api_url = f"{MODELS_API_URL}/{model_name}"
+            local_path = os.path.join(MODEL_DIR, model_name)
+            with _download_lock():
+                try:
+                    remote_files = _remote_tree(api_url)
+                    if _local_matches_remote(local_path, remote_files, model_name):
+                        skipped.append(model_name)
+                        continue
+                    print(f"[models] Downloading {model_name}...")
+                    _download_remote_tree(remote_files, model_name, local_path)
+                    downloaded.append(model_name)
+                except Exception as exc:
+                    if os.path.exists(local_path):
+                        print(f"[models] Skipping remote hash check for {model_name}: {exc}")
+                        skipped.append(model_name)
+                        continue
+                    print(f"[models] Downloading {model_name} from repository zip...")
+                    _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
+                    downloaded.append(model_name)
     if downloaded:
         print(f"[models] Downloaded/updated: {', '.join(downloaded)}")
     elif skipped:
@@ -465,7 +538,7 @@ def ensure_missing_supported_models():
     model_names = _supported_model_names()
     skipped = [name for name in model_names if os.path.exists(os.path.join(MODEL_DIR, name))]
     missing = [name for name in model_names if name not in skipped]
-    with _model_download_progress(len(missing)) as progress:
+    with _model_download_progress(len(missing)) as progress, _repo_zip_cache() as get_repo_zip:
         for index, model_name in enumerate(missing):
             local_path = os.path.join(MODEL_DIR, model_name)
             progress(index, f"Downloading {model_name}...")
@@ -478,7 +551,7 @@ def ensure_missing_supported_models():
                         _download_remote_tree(remote_files, model_name, local_path)
                     except Exception:
                         progress(index, f"Downloading {model_name} from repository zip...")
-                        _copy_from_repo_zip(model_name, local_path)
+                        _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
                     downloaded.append(model_name)
             progress(index + 1, "Models downloaded" if index + 1 == len(missing) else f"Downloaded {model_name}")
     cleanup_unused_models()
@@ -491,40 +564,41 @@ def ensure_missing_models(model_names):
     skipped = []
     missing_remote = []
     failures = {}
-    for model_name in model_names:
-        if model_name not in set(COREML_MODELS).union(ONNX_MODELS, (VICIOUS_MODEL,)):
-            failures[model_name] = "unknown model name"
-            continue
-        local_path = os.path.join(MODEL_DIR, model_name)
-        if os.path.exists(local_path):
-            skipped.append(model_name)
-            continue
-        # a large download on a slow connection can take minutes, as can waiting for the app's own download
-        pause_hang_watchdog()
-        try:
-            with _download_lock():
-                if os.path.exists(local_path):
-                    skipped.append(model_name)  # the app's background download just finished it
-                    continue
-                try:
-                    remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-                    print(f"[models] Downloading missing {model_name}...")
-                    _download_remote_tree(remote_files, model_name, local_path)
-                    downloaded.append(model_name)
-                except Exception as exc:
-                    print(f"[models] Remote check failed for {model_name}: {exc}")
+    with _repo_zip_cache() as get_repo_zip:
+        for model_name in model_names:
+            if model_name not in set(COREML_MODELS).union(ONNX_MODELS, (VICIOUS_MODEL,), TEXT_MODELS):
+                failures[model_name] = "unknown model name"
+                continue
+            local_path = os.path.join(MODEL_DIR, model_name)
+            if os.path.exists(local_path):
+                skipped.append(model_name)
+                continue
+            # a large download on a slow connection can take minutes, as can waiting for the app's own download
+            pause_hang_watchdog()
+            try:
+                with _download_lock():
+                    if os.path.exists(local_path):
+                        skipped.append(model_name)  # the app's background download just finished it
+                        continue
                     try:
-                        print(f"[models] Checking repository zip for {model_name}...")
-                        _copy_from_repo_zip(model_name, local_path)
+                        remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
+                        print(f"[models] Downloading missing {model_name}...")
+                        _download_remote_tree(remote_files, model_name, local_path)
                         downloaded.append(model_name)
-                    except Exception as zip_exc:
-                        missing_remote.append(model_name)
-                        failures[model_name] = (
-                            f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
-                        )
-        except OSError as exc:
-            # without the lock another process may be mid-download, so don't download
-            failures[model_name] = f"could not lock the model folder: {exc}"
+                    except Exception as exc:
+                        print(f"[models] Remote check failed for {model_name}: {exc}")
+                        try:
+                            print(f"[models] Checking repository zip for {model_name}...")
+                            _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
+                            downloaded.append(model_name)
+                        except Exception as zip_exc:
+                            missing_remote.append(model_name)
+                            failures[model_name] = (
+                                f"direct download failed: {exc}; repository zip fallback failed: {zip_exc}"
+                            )
+            except OSError as exc:
+                # without the lock another process may be mid-download, so don't download
+                failures[model_name] = f"could not lock the model folder: {exc}"
 
     # Callers can explicitly request the ONNX fallback on macOS.  Do not run
     # the platform cleanup here, as it would delete that fallback before the

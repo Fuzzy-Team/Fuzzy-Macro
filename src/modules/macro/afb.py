@@ -105,7 +105,7 @@ class AFBMixin:
             if is_stopped():
                 return False
 
-        if not self.travelViaCannon("Auto Field Boost"):
+        if not self.travelToField(targetField, "Auto Field Boost"):
             if glitterslot == 0 and not is_stopped():
                 self.toggleInventory("close")
             return False
@@ -149,6 +149,15 @@ class AFBMixin:
                     self.toggleInventory("close")
                 return False
             if is_stopped():
+                return False
+            if not results.get("glitter"):
+                self.logger.webhook("", "Glitter: Not found in inventory", "red")
+                # go back to dice, or every gather would be interrupted to look for Glitter again
+                self.AFBglitter = False
+                self.cAFBglitter = False
+                # Return to the hive; only convert when not already inside convert().
+                if not is_stopped():
+                    self.reset(convert=not getattr(self, "converting", False))
                 return False
             self.clickYes()
             if is_stopped():
@@ -427,7 +436,7 @@ class AFBMixin:
                         return failedExit()
 
                     if "loaded" in dice:
-                        if not self.travelViaCannon("Auto Field Boost"):
+                        if not self.travelToField(targetFields[0], "Auto Field Boost"):
                             if not is_stopped():
                                 self.keyboard.press("pagedown")
                                 for _ in range(3):
@@ -513,6 +522,7 @@ class AFBMixin:
 
                             if boostedField is not None:
                                 self.logger.webhook("", f"Boosted Field: {boostedField}", "bright green", "blue")
+                                self.fieldBoost = (boostedField, time.time())
                                 returnVal = targetFields
                                 self.keyboard.press("pagedown")
                                 for _ in range(3):
@@ -531,6 +541,7 @@ class AFBMixin:
 
                         if targetBoostedFields:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(targetBoostedFields)}", "blue")
+                            self.fieldBoost = (targetBoostedFields[0], time.time())
                             returnVal = targetFields
                             self.keyboard.press("pagedown")
                             for _ in range(3):

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 from modules.misc.modelManager import CoreMLModel, import_coreml
@@ -45,6 +46,10 @@ INPUT_HEIGHT = ROBLOX_VIEWPORT_HEIGHT - AT_CROP[1] - AT_CROP[3]
 SPRINKLER_INPUT_WIDTH = 736
 SPRINKLER_INPUT_HEIGHT = 736
 NMS_THRESHOLD = 0.5
+ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
+ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
+# Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
+FIELD_BOUND_MARGIN = 2.5
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -216,14 +221,10 @@ def preprocess_coreml_image(frame, input_width, input_height):
     if frame.shape[1] != int(input_width) or frame.shape[0] != int(input_height):
         frame = cv2.resize(frame, (int(input_width), int(input_height)), interpolation=cv2.INTER_LINEAR)
 
+    # CoreMLModel accepts BGRA/BGR numpy directly and avoids a PIL round-trip.
     if frame.ndim == 3 and frame.shape[2] == 4:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
-    else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML inference.")
-    return Image.fromarray(rgb)
+        return np.ascontiguousarray(frame)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
 
 
 def letterbox_rgb(frame, input_width, input_height):
@@ -247,16 +248,22 @@ def letterbox_rgb(frame, input_width, input_height):
 
 def preprocess_petal_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML petal inference.")
-    return Image.fromarray(letterboxed), transform
+    # CoreMLModel accepts BGRA numpy; letterbox_rgb already produced RGB, so swap once.
+    return cv2.cvtColor(letterboxed, cv2.COLOR_RGB2BGRA), transform
+
+
+def _rgb_to_nchw_float32(rgb):
+    height, width, channels = rgb.shape
+    out = np.empty((1, channels, height, width), dtype=np.float32)
+    for c in range(channels):
+        np.copyto(out[0, c], rgb[:, :, c])
+    out /= np.float32(255.0)
+    return out
 
 
 def preprocess_petal_onnx_image(frame, input_width, input_height):
     letterboxed, transform = letterbox_rgb(frame, input_width, input_height)
-    normalized = letterboxed.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0), transform
+    return _rgb_to_nchw_float32(letterboxed), transform
 
 
 def preprocess_onnx_image(frame, input_width, input_height):
@@ -268,9 +275,7 @@ def preprocess_onnx_image(frame, input_width, input_height):
     else:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-    normalized = rgb.astype(np.float32) / 255.0
-    chw = np.transpose(normalized, (2, 0, 1))
-    return np.expand_dims(chw, axis=0)
+    return _rgb_to_nchw_float32(rgb)
 
 
 def postprocess(output, confidence_threshold):
@@ -332,8 +337,19 @@ def postprocess_tokens(output, confidence_threshold):
     return detections
 
 
+def postprocess_head(output, confidence_threshold):
+    """Decode the raw head tensor of an end2end export, shaped [1, 4+nc, N] as xyxy boxes then class scores."""
+    pred = output[0][0].T
+    anchors, classes = np.nonzero(pred[:, 4:] > confidence_threshold)
+    rows = np.column_stack((pred[anchors, :4], pred[anchors, 4 + classes], classes))
+    rows = rows[np.argsort(-rows[:, 4], kind="stable")]
+    return postprocess_tokens([rows[None]], confidence_threshold)[:ONNX_END2END_TOPK]
+
+
 def decode_detections(runtime, prefix, output, confidence_threshold):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
+        if runtime.get(f"{prefix}_output"):
+            return postprocess_head(output, confidence_threshold)
         return postprocess(output, confidence_threshold)
     return postprocess_tokens(output, confidence_threshold)
 
@@ -342,7 +358,8 @@ def build_capture(viewport, capture_backend="auto"):
     from modules.screen import virtual_display
     if virtual_display.active():
         virtual_display.state(require_window=True)
-        return {"backend": "fuzzy", "viewport": viewport, "width": 1920, "height": 1080}
+        width, height = virtual_display.size()
+        return {"backend": "fuzzy", "viewport": viewport, "width": width, "height": height}
     if viewport is not None:
         left = int(getattr(viewport, "mx", 0))
         top = int(getattr(viewport, "my", 0))
@@ -403,8 +420,11 @@ def normalize_capture_frame(frame, capture):
 
 
 def mss_grab_to_array(session, monitor, capture=None):
-    shot = session.grab(monitor)
-    frame = np.frombuffer(shot.raw, dtype=np.uint8).reshape((shot.height, shot.width, 4))
+    from modules.screen import screen_stream
+    frame = screen_stream.grab(monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+    if frame is None:
+        shot = session.grab(monitor)
+        frame = np.frombuffer(shot.raw, dtype=np.uint8).reshape((shot.height, shot.width, 4))
     if capture is not None:
         frame = normalize_capture_frame(frame, capture)
     return frame
@@ -414,7 +434,7 @@ def grab_frame(runtime):
     capture = runtime["capture"]
     if capture["backend"] == "fuzzy":
         from modules.screen.screenshot import mssScreenshotNP
-        return mssScreenshotNP(0, 0, 1920, 1080)
+        return mssScreenshotNP(0, 0, capture["width"], capture["height"])
     if capture["backend"] == "mss":
         monitor = capture["monitor"]
         return mss_grab_to_array(capture["session"], monitor, capture=capture)
@@ -430,14 +450,20 @@ def crop_rect(frame, rect):
     return frame[top:top + height_px, left:left + width_px]
 
 
+_RUNTIME_INIT_LOCK = threading.Lock()
+
+
 def init_frame_mailbox(runtime):
-    if runtime.get("frame_lock") is None:
-        runtime["frame_lock"] = threading.Lock()
-    runtime.setdefault("latest_frame", None)
-    runtime.setdefault("latest_frame_time", 0.0)
-    runtime.setdefault("latest_frame_id", 0)
-    runtime.setdefault("token_last_frame_id", 0)
-    runtime.setdefault("sprinkler_last_frame_id", 0)
+    with _RUNTIME_INIT_LOCK:
+        if runtime.get("frame_lock") is None:
+            runtime["frame_lock"] = threading.Lock()
+        runtime.setdefault("latest_frame", None)
+        runtime.setdefault("latest_frame_time", 0.0)
+        runtime.setdefault("latest_frame_id", 0)
+        runtime.setdefault("token_last_frame_id", 0)
+        runtime.setdefault("sprinkler_last_frame_id", 0)
+        if runtime.get("frame_cond") is None:
+            runtime["frame_cond"] = threading.Condition(runtime["frame_lock"])
 
 
 def publish_frame(runtime, frame):
@@ -449,15 +475,17 @@ def publish_frame(runtime, frame):
         top = round(150 * frame.shape[0] / capture["height"])
         frame = frame.copy()
         frame[top:, :right] = 0
-    lock = runtime.get("frame_lock")
-    if lock is None:
+    cond = runtime.get("frame_cond")
+    if cond is None:
         init_frame_mailbox(runtime)
-        lock = runtime["frame_lock"]
-    with lock:
+        cond = runtime["frame_cond"]
+    with cond:
         runtime["latest_frame"] = frame
         runtime["latest_frame_time"] = time.time()
-        runtime["latest_frame_id"] = int(runtime.get("latest_frame_id", 0)) + 1
-        return runtime["latest_frame_id"]
+        frame_id = int(runtime.get("latest_frame_id", 0)) + 1
+        runtime["latest_frame_id"] = frame_id
+        cond.notify_all()
+        return frame_id
 
 
 def get_latest_frame(runtime, *, copy=True, after_id=None):
@@ -477,16 +505,19 @@ def get_latest_frame(runtime, *, copy=True, after_id=None):
 
 def wait_for_latest_frame(runtime, *, after_id=0, timeout=0.05, copy=True):
     """Return the newest mailbox frame, waiting briefly for a newer id when possible."""
-    deadline = time.time() + max(timeout, 0.0)
     last_id = int(after_id or 0)
-    while True:
-        frame, frame_id, frame_time = get_latest_frame(runtime, copy=copy, after_id=last_id)
-        if frame is not None:
-            return frame, frame_id, frame_time
-        if time.time() >= deadline:
-            # Fall back to whatever is currently published (may be the same id).
-            return get_latest_frame(runtime, copy=copy, after_id=None)
-        time.sleep(0.001)
+    cond = runtime.get("frame_cond")
+    if cond is None:
+        init_frame_mailbox(runtime)
+        cond = runtime["frame_cond"]
+    with cond:
+        cond.wait_for(lambda: runtime.get("latest_frame") is not None and runtime.get("latest_frame_id", 0) > last_id,
+                      timeout=max(timeout, 0.0))
+        # On timeout use the latest publication, even if the id hasn't advanced.
+        frame = runtime.get("latest_frame")
+        if frame is not None and copy:
+            frame = frame.copy()
+        return frame, runtime.get("latest_frame_id", 0), runtime.get("latest_frame_time", 0.0)
 
 
 def capture_loop(runtime, interval, debug_log_fn=None):
@@ -565,13 +596,8 @@ def stop_capture_thread(runtime=None):
 
 
 def wait_for_capture_ready(runtime, timeout=1.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        frame, frame_id, _ = get_latest_frame(runtime, copy=False)
-        if frame is not None and frame_id > 0:
-            return True
-        time.sleep(0.01)
-    return False
+    frame, frame_id, _ = wait_for_latest_frame(runtime, after_id=0, timeout=timeout, copy=False)
+    return frame is not None and frame_id > 0
 
 
 def token_crop_for_capture(capture):
@@ -729,6 +755,9 @@ def ensure_video_writer(runtime, frame, *, filename_prefix, record_video, record
             "-i",
             "-",
             "-an",
+            # libx264 with yuv420p refuses odd frame sizes
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-c:v",
             "libx264",
             "-preset",
@@ -844,7 +873,12 @@ def load_onnx_model(model_path):
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
     model = cv2.dnn.readNetFromONNX(str(model_path))
-    return model, None, None
+    # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
+    # models are read at their raw head and decode_detections does the top-k. The head's layer
+    # name is the "output" for ONNX models; None means run the whole network.
+    layers = model.getLayerNames()
+    head = ONNX_END2END_HEAD if any("TopK" in name for name in layers) and ONNX_END2END_HEAD in layers else None
+    return model, None, head
 
 
 def delete_model_path(model_path, debug_log_fn=None):
@@ -867,7 +901,8 @@ def run_model(runtime, prefix, image):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
         session = runtime[f"{prefix}_session"]
         session.setInput(image)
-        return [session.forward()]
+        head = runtime.get(f"{prefix}_output")
+        return [session.forward(head) if head else session.forward()]
 
     return [
         runtime[f"{prefix}_session"].predict(
@@ -926,11 +961,42 @@ def load_sprinkler_session(sprinkler_path, sprinkler_model_kind, debug_log_fn=No
 
 
 def sprinkler_infer_lock(runtime):
-    lock = runtime.get("sprinkler_infer_lock")
-    if lock is None:
-        lock = threading.Lock()
-        runtime["sprinkler_infer_lock"] = lock
-    return lock
+    with _RUNTIME_INIT_LOCK:
+        if runtime.get("sprinkler_infer_lock") is None:
+            runtime["sprinkler_infer_lock"] = threading.Lock()
+        return runtime["sprinkler_infer_lock"]
+
+
+def _infer_sprinkler_coalesced(runtime, frame):
+    model_kind = runtime.get("sprinkler_model_kind")
+    session = runtime["sprinkler_session"]
+    # Both mailbox readers use copy=False. Share only overlapping reads of the same
+    # frame, without comparing whole arrays or carrying results into the next scan.
+    key = (id(session), model_kind, id(frame))
+    with _RUNTIME_INIT_LOCK:
+        inflight = runtime.setdefault("sprinkler_inflight", {})
+        result = inflight.get(key)
+        owner = result is None
+        if owner:
+            result = inflight[key] = Future()
+    if not owner:
+        return result.result()
+
+    try:
+        if model_kind == "opencv_onnx":
+            image = preprocess_onnx_image(frame, SPRINKLER_INPUT_WIDTH, SPRINKLER_INPUT_HEIGHT)
+        else:
+            image = preprocess_coreml_image(frame, SPRINKLER_INPUT_WIDTH, SPRINKLER_INPUT_HEIGHT)
+        with sprinkler_infer_lock(runtime):
+            output = run_model(runtime, "sprinkler", image)
+        result.set_result(output)
+        return output
+    except BaseException as exc:
+        result.set_exception(exc)
+        raise
+    finally:
+        with _RUNTIME_INIT_LOCK:
+            del inflight[key]
 
 
 def find_sprinkler(
@@ -954,12 +1020,7 @@ def find_sprinkler(
         frame, _, _ = get_latest_frame(runtime, copy=False)
         if frame is None:
             frame = grab_frame(runtime)
-    if runtime.get("sprinkler_model_kind") == "opencv_onnx":
-        image = preprocess_onnx_image(frame, SPRINKLER_INPUT_WIDTH, SPRINKLER_INPUT_HEIGHT)
-    else:
-        image = preprocess_coreml_image(frame, SPRINKLER_INPUT_WIDTH, SPRINKLER_INPUT_HEIGHT)
-    with sprinkler_infer_lock(runtime):
-        output = run_model(runtime, "sprinkler", image)
+    output = _infer_sprinkler_coalesced(runtime, frame)
     decode_threshold = confidence_threshold
     if soft_confidence_threshold is not None:
         decode_threshold = min(confidence_threshold, soft_confidence_threshold)
@@ -967,6 +1028,28 @@ def find_sprinkler(
 
     scale_x = runtime["capture"]["width"] / float(SPRINKLER_INPUT_WIDTH)
     scale_y = runtime["capture"]["height"] / float(SPRINKLER_INPUT_HEIGHT)
+
+    field_bounds = runtime.get("field_dimensions")
+    if isinstance(field_bounds, (list, tuple)) and len(field_bounds) >= 2:
+        forward = coerce_float(field_bounds[0], 0.0)
+        right = coerce_float(field_bounds[1], 0.0)
+        if forward > 0 and right > 0:
+            field_bounds = (forward * 18.0 / 4000.0, right * 18.0 / 4000.0)
+        else:
+            field_bounds = None
+    else:
+        field_bounds = None
+
+    # Offset of the field centre from where the pattern started, (right, up) tiles.
+    # Missing or malformed means the start was not placed (for example skip_travel),
+    # so the bounds check is skipped rather than anchored to the wrong point.
+    field_center = runtime.get("field_center")
+    if isinstance(field_center, (list, tuple)) and len(field_center) >= 2:
+        center_x = coerce_float(field_center[0], float("nan"))
+        center_y = coerce_float(field_center[1], float("nan"))
+        field_center = (center_x, center_y) if math.isfinite(center_x) and math.isfinite(center_y) else None
+    else:
+        field_center = None
 
     best = None
     best_distance = float("inf")
@@ -986,10 +1069,19 @@ def find_sprinkler(
         if distance > max_distance:
             continue
 
+        if field_bounds is not None and field_center is not None:
+            half_forward, half_right = field_bounds
+            if (
+                abs(runtime.get("current_x", 0.0) + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
+                or abs(runtime.get("current_y", 0.0) + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
+            ):
+                continue
+
         if confidence < confidence_threshold:
-            expected_x = -runtime.get("current_x", 0.0)
-            expected_y = -runtime.get("current_y", 0.0)
-            if math.hypot(tx - expected_x, ty - expected_y) > soft_radius:
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+            seen_x = runtime.get("current_x", 0.0) + tx
+            seen_y = runtime.get("current_y", 0.0) + ty
+            if math.hypot(seen_x - spot_x, seen_y - spot_y) > soft_radius:
                 continue
 
         if distance < best_any_distance:
@@ -1024,6 +1116,27 @@ def find_sprinkler(
     return best
 
 
+
+
+def sprinkler_spots(value):
+    """The pattern_sprinkler_spots setting as (right, up) tile offsets from where the pattern
+    started. Sprinklers that place more than one spread them across the field; one sprinkler
+    sits where the pattern starts."""
+    try:
+        spots = [(float(x), float(y)) for x, y in value]
+    except (TypeError, ValueError):
+        spots = []
+    return spots or [(0.0, 0.0)]
+
+
+def nearest_sprinkler_spot(runtime, tx, ty):
+    """The placed sprinkler closest to where a sprinkler seen at (tx, ty) would be,
+    judged from the tracked position. Anchoring to it keeps the position measured from
+    where the pattern started, whichever sprinkler is on screen."""
+    seen_x = runtime.get("current_x", 0.0) + tx
+    seen_y = runtime.get("current_y", 0.0) + ty
+    spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
+    return min(spots, key=lambda spot: math.hypot(seen_x - spot[0], seen_y - spot[1]))
 
 
 def sprinkler_anchor_enabled(field_drift_compensation, use_sprinkler_model):
@@ -1084,8 +1197,9 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)
-    runtime["current_x"] = -tx
-    runtime["current_y"] = -ty
+    spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+    runtime["current_x"] = spot_x - tx
+    runtime["current_y"] = spot_y - ty
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],
@@ -1441,6 +1555,15 @@ def sprinkler_scanner_loop(
             if not sprinkler_detect_should_run(runtime):
                 time.sleep(max(interval, 0.05))
                 continue
+            # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
+            if apply_fn is None and not sprinkler_anchor_should_run(
+                runtime,
+                field_drift_compensation=anchor_kwargs["field_drift_compensation"],
+                use_sprinkler_model=anchor_kwargs["use_sprinkler_model"],
+                anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
+            ):
+                time.sleep(max(interval, 0.05))
+                continue
 
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
             frame, frame_id, _ = wait_for_latest_frame(
@@ -1597,6 +1720,38 @@ def parse_size_and_width(size, sizeword, width):
 
 def shutdown_runtime(runtime, debug_log_fn):
     stop_all_scanner_threads(runtime)
+    # The next gather starts back at the field's start spot, so its tracked position starts at zero.
+    runtime["current_x"] = runtime["current_y"] = 0.0
+    # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
+    # Held under the scan lock so a scanner still publishing cannot write between these values; scans that
+    # outlive the stop are dropped by scan_stopped() at their publish.
+    with scan_lock_for(runtime):
+        runtime.update({
+            "latest_target": None,
+            "latest_targets": [],
+            "locked_target": None,
+            "latest_scan_time": 0.0,
+            "latest_detections": [],
+            "latest_bloom_candidates": [],
+            "movement_requires_fresh_scan": False,
+            "bloom_mode": "patrol",
+            "active_bloom": None,
+            "petal_orbit_center": None,
+            "petal_orbit_deadline": 0.0,
+            "petal_orbit_index": None,
+            "movement_count": 0,
+            "last_anchor_time": 0.0,
+            "last_move_end": 0.0,
+            "movement_active": False,
+            "idle_patrol_active": False,
+            "last_token_time": time.time(),
+            "last_no_target_sweep_time": time.time(),
+            "sweep_index": 0,
+            "last_idle_return_time": time.time(),
+            "idle_square_index": 0,
+            "last_sprinkler_detection": {},
+            "last_rejected_tokens": [],
+        })
     release_video_writer(runtime, debug_log_fn=debug_log_fn)
 
 
@@ -1625,6 +1780,10 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
     """Start the capture, token and sprinkler threads, running one scan first if none has happened."""
     ensure_capture_thread(runtime, interval=0.04, debug_log_fn=debug_log_fn)
     wait_for_capture_ready(runtime, timeout=1.0)
+    # The previous gather left its stop event set; the first scan must not read that as a stop.
+    stop_event = runtime.get("scanner_stop_event")
+    if stop_event is None or stop_event.is_set():
+        runtime["scanner_stop_event"] = threading.Event()
     if not runtime.get("latest_scan_time"):
         scan_fn(runtime)
     ensure_scanner_thread(
@@ -1712,6 +1871,11 @@ def scan_lock_for(runtime):
         scan_lock = threading.Lock()
         runtime["scan_lock"] = scan_lock
     return scan_lock
+
+
+def scan_stopped(stop_event):
+    """True when the scanner that began a scan was stopped while that scan ran."""
+    return stop_event is not None and stop_event.is_set()
 
 
 def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin):
@@ -1871,6 +2035,11 @@ def capture_origin(capture):
     return capture["bbox"][0], capture["bbox"][1]
 
 
+def overlay_label(name):
+    """The name shown over the game. "Pollen Mark Token" reads "Pollen Mark"."""
+    return name[:-len(" Token")] if name.endswith(" Token") else name
+
+
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
     """Show the current detections, target and sprinkler over the game when the overlay setting is on."""
     if not enabled:
@@ -1879,12 +2048,16 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
         from modules.screen import overlay
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
-        boxes = detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height)
+        boxes = [
+            (*box[:4], overlay_label(labels.get(class_id, f"class {class_id}")), box[5])
+            for box, (_, class_id, _) in zip(detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height), detections)
+        ]
         seen = runtime.get("last_sprinkler_detection") or {}
         # A failed sprinkler scan leaves the old detection in place, so skip it once it is as old as the overlay's hold time.
         sprinkler = sprinkler_detection_box(seen, width, height) if time.time() - seen.get("time", 0.0) <= overlay.HOLD else None
         if sprinkler:
-            boxes.append(sprinkler)
+            name = str(seen.get("label") or "Sprinkler")
+            boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
         overlay.publish(capture_origin(capture), (width, height), boxes)
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.

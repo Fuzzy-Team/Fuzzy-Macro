@@ -37,14 +37,44 @@ if errorlevel 1 (
 
 "%PYTHON_EXE%" -m pip install --upgrade pip "setuptools<82" wheel
 if errorlevel 1 goto :failed
-:: Every OpenCV package shares the cv2 module, so keep only the one installed below.
-"%PYTHON_EXE%" -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" torch torchvision easyocr pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+:: Uninstalling another OpenCV variant can leave headless metadata intact but remove shared cv2 files.
+"%PYTHON_EXE%" -c "import importlib.metadata as m, re, sys; variants=('opencv-python','opencv-contrib-python','opencv-contrib-python-headless','opencv-python-headless'); found=[(name,d.version) for d in m.distributions() if d.metadata.get('Name') and (name:=re.sub(r'[-_.]+', '-', d.metadata['Name']).lower()) in variants]; ok=len(found)==1 and found[0][0]=='opencv-python-headless' and re.fullmatch(r'4\.(8|9|10)\.\d+\.\d+',found[0][1] or ''); sys.exit(0 if ok else 1)" >nul 2>&1
+if not errorlevel 1 "%PYTHON_EXE%" -I -c "import cv2; cv2.matchTemplate; cv2.dnn.readNetFromONNX" >nul 2>&1
+if errorlevel 1 "%PYTHON_EXE%" -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
+if errorlevel 1 goto :failed
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+if errorlevel 1 goto :failed
+
+:: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
+"%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
+if not errorlevel 1 goto :onnx_ok
+call :install_vc_runtime
+"%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
+if errorlevel 1 (
+    echo Text reading needs the Microsoft Visual C++ Redistributable. Install it from
+    echo https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this again.
+    goto :failed
+)
+:onnx_ok
+:: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).
+"%PYTHON_EXE%" -m pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja networkx imageio tifffile lazy_loader
+
+:: Download the text models while online, so the macro can read text without internet later.
+pushd "%PROJECT_ROOT%src"
+"%PYTHON_EXE%" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)"
+if errorlevel 1 echo Could not download the text models. The macro will try again the first time it reads text.
+popd
+
+:: Install the tunnel binary alongside Python so no separate install is needed.
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($env:VENV_PATH + '\Scripts\cloudflared.exe.download'); Move-Item -Force ($env:VENV_PATH + '\Scripts\cloudflared.exe.download') ($env:VENV_PATH + '\Scripts\cloudflared.exe') } catch { Write-Error $_; exit 1 }"
+if errorlevel 1 goto :failed
+"%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
 
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
-call "%PROJECT_ROOT%run_macro.bat"
+:: --after-install stops the macro from starting this installer again if it still cannot load a library.
+call "%PROJECT_ROOT%run_macro.bat" --after-install
 exit /b %errorlevel%
 
 :install_python
@@ -56,6 +86,15 @@ echo Installing Python 3.12.10...
 start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
 del "%PY_INSTALLER%" >nul 2>&1
 call :try_python "%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+exit /b 0
+
+:install_vc_runtime
+set "VC_INSTALLER=%TEMP%\vc_redist.x64.exe"
+echo Installing the Microsoft Visual C++ runtime. Choose Yes if Windows asks for permission.
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
+if errorlevel 1 exit /b 0
+start /wait "" "%VC_INSTALLER%" /install /quiet /norestart
+del "%VC_INSTALLER%" >nul 2>&1
 exit /b 0
 
 :try_python

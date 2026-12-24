@@ -1,4 +1,7 @@
 #custom sleep function with pause support
+import contextlib
+from collections import deque
+from contextvars import ContextVar
 import faulthandler
 import os
 import re
@@ -27,10 +30,51 @@ INTERRUPT_STICKER_SPROUT = 5
 INTERRUPT_FIND_ITEM = 6
 
 
+def take_interrupt(slot, expected=None):
+    """Consume a pending action, leaving a different, newer request in place."""
+    if slot is None:
+        return INTERRUPT_NONE
+    if hasattr(slot, "take"):
+        return slot.take(expected)
+    # Plain, single-process callers may only provide a .value attribute.
+    action = int(slot.value)
+    if expected is not None and action != expected:
+        return INTERRUPT_NONE
+    if action != INTERRUPT_NONE:
+        slot.value = INTERRUPT_NONE
+    return action
+
+
 class InterruptRequested(Exception):
     def __init__(self, action):
         self.action = action
+        self._consumed = False
         super().__init__(f"Interrupt requested: {action}")
+
+    def consume(self, slot):
+        # Gather re-raises the same exception. A second take could erase a new request of the same kind.
+        if not self._consumed:
+            take_interrupt(slot, self.action)
+            self._consumed = True
+
+
+_cleaning_interrupt = ContextVar("cleaning_interrupt", default=False)
+
+
+@contextlib.contextmanager
+def interrupt_cleanup(error, slot):
+    """Don't let a sleep during gather cleanup replace the exception being handed to the runner."""
+    if not isinstance(error, InterruptRequested):
+        yield
+        return
+    error.consume(slot)
+    previous = _cleaning_interrupt.get()
+    _cleaning_interrupt.set(True)
+    try:
+        yield
+    finally:
+        _cleaning_interrupt.set(previous)
+
 
 def set_run_state(run):
     """Set the shared run state for pause checking"""
@@ -78,7 +122,7 @@ def get_interrupt_action():
 
 def raise_if_interrupted():
     """Raise on a pending action, but only for a caller that armed interrupts."""
-    if not interrupts_armed():
+    if not interrupts_armed() or _cleaning_interrupt.get():
         return
     action = get_interrupt_action()
     if action != INTERRUPT_NONE:
@@ -100,6 +144,10 @@ def start_hang_watchdog(path):
     global _hangFile, _hangThread
     _hangFile = open(path, "w")
     _hangThread = threading.get_ident()
+
+def hang_watchdog_started():
+    """True only in the process where start_hang_watchdog() has run."""
+    return _hangFile is not None
 
 def heartbeat(anyThread=False):
     """Push the hang deadline back. Re-arms the timer at most once a second."""
@@ -150,29 +198,38 @@ def pause_hang_watchdog():
     faulthandler.cancel_dump_traceback_later()
     _lastBeat = 0.0
 
-# Total seconds spent paused. Every pause loop calls is_paused() about every 0.1s, so the start
+# Total seconds spent paused. Every pause loop checks the state about every 0.1s, so the start
 # and end of a pause are seen whichever loop is waiting, and overlapping waiters count once.
 _pausedTotal = 0.0
 _pausedSince = None
+_pauses = deque(maxlen=64)  # finished pauses as (start, end) on time.monotonic()
 _pauseLock = threading.Lock()
 
-def is_paused():
-    """Check if macro is currently paused (state 6)"""
+def check_run_state():
+    """Return (stopped, paused) with one proxy read on steady-state ticks."""
     global _pausedTotal, _pausedSince
-    paused = _run_state is not None and _run_state.value == 6
+    state = _run_state.value if _run_state is not None else None
+    paused = state == 6
     # while paused every thread waits on purpose, even a main thread joining a worker,
     # so any thread's check keeps the macro alive
     heartbeat(anyThread=paused)
     if paused != (_pausedSince is not None):
         with _pauseLock:
             # another thread may have recorded a newer change while this one waited
-            paused = _run_state is not None and _run_state.value == 6
+            state = _run_state.value if _run_state is not None else None
+            paused = state == 6
             now = time.monotonic()
             if paused and _pausedSince is None:
                 _pausedSince = now
             elif not paused and _pausedSince is not None:
                 _pausedTotal += now - _pausedSince
+                _pauses.append((_pausedSince, now))
                 _pausedSince = None
+    return state == 0, paused
+
+def is_paused():
+    """Check if macro is currently paused (state 6)"""
+    _, paused = check_run_state()
     return paused
 
 def paused_seconds():
@@ -181,6 +238,15 @@ def paused_seconds():
     is_paused()
     with _pauseLock:
         return _pausedTotal + (time.monotonic() - _pausedSince if _pausedSince is not None else 0)
+
+def pauses_since(start):
+    """Pauses that reach past start (a time.monotonic() value), including one still going."""
+    is_paused()
+    with _pauseLock:
+        spans = [span for span in _pauses if span[1] > start]
+        if _pausedSince is not None:
+            spans.append((_pausedSince, time.monotonic()))
+        return spans
 
 def is_stopped():
     """Check if macro stop was requested (state 0)"""
@@ -192,19 +258,27 @@ def is_stopped():
 def wait_while_paused():
     """Wait while the macro is paused, return True if stop was requested"""
     was_paused = False
-    while is_paused():
+    while True:
+        stopped, paused = check_run_state()
+        if stopped:
+            return True
+        if not paused:
+            break
         was_paused = True
         time.sleep(0.1)
     # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
     # the main thread only. Every waiting thread used to run it, so one pause redetected the
     # window once per waiter.
     on_main_thread = threading.current_thread() is threading.main_thread()
-    if was_paused and not is_stopped() and _resume_callback is not None and on_main_thread:
+    if was_paused and _resume_callback is not None and on_main_thread:
+        if is_stopped():
+            return True
         try:
             _resume_callback()
         except Exception:
             pass
-    return is_stopped()
+        return is_stopped()
+    return False
 
 def sleep(duration, get_now=time.perf_counter):
     """Pause-aware sleep function"""
@@ -213,7 +287,6 @@ def sleep(duration, get_now=time.perf_counter):
 
     raise_if_interrupted()
 
-    # Check for pause before sleeping
     if wait_while_paused():
         return  # Stop was requested
 
@@ -221,9 +294,10 @@ def sleep(duration, get_now=time.perf_counter):
     end = now + duration
     while now < end:
         raise_if_interrupted()
-        if is_stopped():
+        stopped, paused = check_run_state()
+        if stopped:
             return
-        if is_paused() and wait_while_paused():
+        if paused and wait_while_paused():
             return
 
         remaining = end - now
@@ -246,10 +320,12 @@ class _PauseAwareTimeModule:
         if threading.current_thread() is not threading.main_thread():
             end = time.perf_counter() + max(0, duration)
             while True:
-                while is_paused():
+                stopped, paused = check_run_state()
+                if paused:
                     time.sleep(0.1)
+                    continue
                 remaining = end - time.perf_counter()
-                if remaining <= 0 or is_stopped():
+                if remaining <= 0 or stopped:
                     return
                 time.sleep(min(0.05, remaining))
         return sleep(duration)
