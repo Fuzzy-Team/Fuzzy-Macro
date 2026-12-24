@@ -87,8 +87,8 @@ def _subkeys(winreg, path):
 
 def _open_with_class(link, name):
     """Open a link with one registered class, whichever app is the Windows default for it."""
-    import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes
+    wintypes = ctypes.wintypes
 
     class ShellExecuteInfo(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG), ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
