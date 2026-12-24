@@ -62,6 +62,7 @@ HIT_REACH = 2.0             # a target can only have been hit if the player came
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a missed one, for a single frame
 PROVEN_SIGHTINGS = 4        # seen less often, it is dropped after as many looks without it: petals and flowers can look like one for a moment
+NEWEST_SHARE = 0.3          # how much the newest of many sightings moves a spot: enough to follow the tracked position drifting
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
@@ -516,8 +517,8 @@ class RedBrain:
         self.field = field
         self.version = 0
         self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
-        self.marks = []     # {name, x, y, seen}
-        self.tokens = []    # {name, x, y, seen}
+        self.marks = []     # {name, x, y, seen, sightings}
+        self.tokens = []    # {name, x, y, seen, sightings}
         self.taken = []     # tokens just walked over: (name, x, y, time)
         self.search = None  # where to walk to find the sprinkler again
         self.hits = deque()
@@ -587,9 +588,20 @@ class RedBrain:
     def _remember(known, name, x, y, now, radius):
         same = [item for item in known if item["name"] == name and distance((item["x"], item["y"]), (x, y)) < radius]
         if same:
-            min(same, key=lambda item: distance((item["x"], item["y"]), (x, y))).update(x=x, y=y, seen=now)
+            item = min(same, key=lambda item: distance((item["x"], item["y"]), (x, y)))
+            RedBrain._see_again(item, x, y)
+            item["seen"] = now
         else:
-            known.append({"name": name, "x": x, "y": y, "seen": now})
+            known.append({"name": name, "x": x, "y": y, "seen": now, "sightings": 1})
+
+    @staticmethod
+    def _see_again(item, x, y):
+        """Nothing on the field moves, but every frame puts it somewhere a little different. Following each one makes the player
+        turn back and forth on the way there, so the spot is the average of the sightings."""
+        item["sightings"] += 1
+        share = max(1 / item["sightings"], NEWEST_SHARE)
+        item["x"] += (x - item["x"]) * share
+        item["y"] += (y - item["y"]) * share
 
     def _see_target(self, kind, x, y, now):
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
@@ -598,7 +610,8 @@ class RedBrain:
                                  "sightings": 1, "unseen": 0, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
-        target.update(x=x, y=y, seen=now, spotted=now, sightings=target["sightings"] + 1, unseen=0)
+        self._see_again(target, x, y)
+        target.update(seen=now, spotted=now, unseen=0)
         if kind == "hit":
             target.update(kind="hit", missed=0)
             target["walked"] = now if target["walked"] is None else target["walked"]

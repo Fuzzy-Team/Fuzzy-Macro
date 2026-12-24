@@ -989,3 +989,25 @@ def test_a_target_the_camera_moved_off_is_not_taken_for_a_mistake():
     # outside what the model sees, but where rings are searched
     red.observe([], 1.0, in_view=lambda _x, _y: False, in_frame=lambda _x, _y: True)
     assert red.choose((0, 0), 1.0) is None
+
+
+def test_a_wobbling_target_does_not_turn_the_walk_around():
+    b = brain(precision=False)
+    ahead, turns, goal = [], 0, None
+    for step in range(20):
+        now = step * .07
+        b.observe([(FAR, 6, .45 * (-1) ** step), ("Token Link", -3, .3 * (-1) ** step)], now)
+        new = b.choose((0, 0), now, goal)
+        turns += goal is not None and not red_ai.same_goal(goal, new)
+        goal = new
+        ahead.append(goal.y)
+    assert goal.kind == "target" and turns <= 1
+    assert max(map(abs, ahead[4:])) < .3
+    assert abs(b.tokens[0]["y"]) < .2
+
+
+def test_a_spot_follows_the_tracked_position_when_that_drifts():
+    b = brain(precision=False)
+    for step in range(20):
+        b.observe([(FAR, 6 + step * .04, 0)], step * .07)
+    assert abs(b.targets[0]["x"] - 6.76) < .15
