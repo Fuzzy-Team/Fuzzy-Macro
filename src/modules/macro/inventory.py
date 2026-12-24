@@ -467,9 +467,6 @@ class InventoryMixin:
     def _findItemInInventoryByText(self, itemName, stop_event=None):
         """For items with no template image: read the inventory with OCR and return the click position
         in the same form as _findItemInInventory (the click lands on the item's row)."""
-        def key(text):
-            return ''.join(c for c in text.lower() if c.isalnum())
-
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         self.toggleInventory("open")
