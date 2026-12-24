@@ -85,6 +85,33 @@ def test_the_keeper_does_not_record_a_paused_macro(clock, monkeypatch):
     assert planter_clock._load() == {"held": HOUR, "seen": clock.now}
 
 
+def test_the_keeper_writes_every_few_seconds_and_once_on_stopping(clock, monkeypatch):
+    run = SimpleNamespace(value=2)
+    writes, loop, ticks = [], [], 0
+    save = settingsManager.saveUserJson
+
+    def sleep(seconds):
+        nonlocal ticks
+        ticks += 1
+        if ticks > 30:
+            raise KeyboardInterrupt  # ends the keeper's endless loop
+        clock.now += seconds
+        run.value = 2 if ticks <= 12 else 6
+
+    monkeypatch.setattr(planter_clock, "time", SimpleNamespace(time=lambda: clock.now, sleep=sleep))
+    monkeypatch.setattr(planter_clock.threading, "Thread",
+                        lambda target, **kwargs: SimpleNamespace(start=lambda: loop.append(target)))
+    monkeypatch.setattr(settingsManager, "saveUserJson",
+                        lambda name, data: (writes.append(clock.now), save(name, data)))
+    began = clock.now
+    planter_clock.start(run)
+    with pytest.raises(KeyboardInterrupt):
+        loop[0]()
+    assert [at - began for at in writes] == [0, 5, 10, 13]
+    assert planter_clock.SAVE_SECONDS + planter_clock.BEAT_SECONDS < planter_clock.GRACE_SECONDS
+    assert planter_clock.heldSeconds() == 30 - 13
+
+
 def test_an_older_profile_gets_holding_turned_off(tmp_path):
     profiles = tmp_path / "profiles"
     store = MacroProfileStore(
