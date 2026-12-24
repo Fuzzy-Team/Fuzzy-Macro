@@ -482,6 +482,9 @@ class QuestMixin:
         self.toggleInventory("close")
         if is_stopped():
             return []
+        # Loaded here so the text models don't first download on the scan's worker, and so a
+        # failed load can't leave the quest menu open.
+        ocr.loadOcrEngine()
         self.toggleQuest()
 
         listEnd = ListEnd()
@@ -529,7 +532,7 @@ class QuestMixin:
 
     def readQuestScreen(self, screen):
         """The text on a quest screen, from the scan's background read if that one was started."""
-        _, read = getattr(self, "questReads", {}).get(id(screen), (None, None))
+        _, read = getattr(self, "questReads", {}).pop(id(screen), (None, None))
         return ocr.ocrRead(screen) if read is None or read.cancelled() else read.result()
 
     def captureQuestWatchScreen(self):

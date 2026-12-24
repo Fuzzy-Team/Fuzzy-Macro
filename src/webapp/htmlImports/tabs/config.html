@@ -56,7 +56,7 @@
         settingCheckbox("haste_compensation", "Enable Haste Compensation", "Adjust the macro's movements based on the amount of haste the player has. This is done by searching for haste and bear morph buffs on the screen"),
         settingCheckbox("pine_tree_fast_return", "Fast Return Path", "Use an alternate glider path when returning from Pine Tree field to the hive. Faster than the default walk path"),
         settingCheckbox("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks."),
-        settingCheckbox("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Dandelion, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider."),
+        settingCheckbox("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider."),
         settingCheckbox("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead."),
       ]);
 
@@ -332,7 +332,7 @@
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
       buildStandardContainer(parentOther, "Beesmas", "", [
-        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on each time it starts. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
+        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
       ]);
       buildStandardContainer(parentOther, "Appearance", "", [
         {
@@ -857,17 +857,17 @@
       <div class="profiles-header-row">
         <h2>User Profiles</h2>
         <div class="profiles-header-actions">
-          <input type="file" id="import-profile-file" accept=".json" style="display: none" />
+          <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
           <button
             type="button"
             class="import-export-button profiles-import-btn"
             id="import-profile-trigger"
             onclick="document.getElementById('import-profile-file').click()"
-          >Import JSON</button>
+          >Import</button>
         </div>
       </div>
 
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 
