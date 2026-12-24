@@ -1127,6 +1127,8 @@ class GatherMixin:
                 fastReturn = self.setdat.get("fast_return_paths", False) or (field == "pine tree" and self.setdat.get("pine_tree_fast_return", False))
                 if field in ("bamboo", "blue flower"):
                     fastReturn = self.setdat.get("blue_hq_return", False) # the HQ's door needs 4 types of blue bees
+                elif field == "dandelion":
+                    fastReturn = False # its shorter walk misses the hives, and updates can leave the old file behind
                 if fastReturn and os.path.isfile(f"../paths/field_to_hive_fast/{field}.py"):
                     pathResult = self.runPath(f"field_to_hive_fast/{field}")
                 else:
