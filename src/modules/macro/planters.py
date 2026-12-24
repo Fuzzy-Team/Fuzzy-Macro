@@ -9,6 +9,7 @@ from modules.controls.keyboard import keyboard
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterFullGrowSeconds
 from modules.macro.planter_plan import scheduledHarvest
+from modules.misc.docs import guide
 from modules.misc.planter_clock import planterTime
 from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
@@ -124,7 +125,8 @@ class PlanterMixin:
                 return
             if is_stopped() or (stop_event is not None and stop_event.is_set()):
                 return
-            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying", "red")
+            help_line = guide("troubleshooting/planters") if attempt else ""
+            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
             self.planterCoords = None
             time.sleep(1)
 
@@ -328,7 +330,7 @@ class PlanterMixin:
             elif placementError == "maxplanters":
                 failMsg = f"Already at max planters, couldn't place {planter.title()}"
             else:
-                failMsg = f"Couldn't confirm {planter.title()} was placed"
+                failMsg = f"Couldn't confirm {planter.title()} was placed" + guide("troubleshooting/planters")
             if is_stopped():
                 updateHourlyTime()
                 return False
@@ -503,7 +505,7 @@ class PlanterMixin:
                         countHarvest()
                     self.logger.webhook("", f"{planter.title()} not found in field, but found in inventory. Marking as collected.", "orange", "screen")
                     return finishCollected()
-                self.logger.webhook("", f"Unable to find Planter: {planter.title()}", "red", "screen")
+                self.logger.webhook("", f"Unable to find Planter: {planter.title()}" + guide("troubleshooting/planters"), "red", "screen")
                 if is_stopped():
                     updateHourlyTime()
                     return False
@@ -540,7 +542,7 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 if self.planterCoords is None:
-                    self.logger.webhook("", f"Couldn't confirm {planter.title()} was harvested", "red", "screen")
+                    self.logger.webhook("", f"Couldn't confirm {planter.title()} was harvested" + guide("troubleshooting/planters"), "red", "screen")
                     self.reset()
                     if attempt == attempts - 1:
                         updateHourlyTime()

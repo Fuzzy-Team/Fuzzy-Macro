@@ -752,10 +752,17 @@
             multiple: true,
             data: [],
             length: 16,
-            triggerFunction: "saveHiddenPatterns(this)",
+            triggerFunction: "savePatternSelectorSetting(this)",
           },
         },
+        {
+          id: "show_disabled_patterns",
+          title: "Show Disabled Patterns in Pattern Selector",
+          desc: "Some patterns only run in the fields they were made for. Turn this on to pick and run them in any field. They may drift off a field they weren't made for.",
+          type: { name: "checkbox", triggerFunction: "savePatternSelectorSetting(this)" },
+        },
       ]);
+      document.getElementById("show_disabled_patterns").setAttribute("aria-label", "Show disabled patterns in pattern selector");
 
       buildStandardContainer(parentOther, "Mini Window", "", [
         {
@@ -1209,7 +1216,7 @@
         },
       ]);
 
-      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. Visit the gitbook for instructions on how to set it up", [
+      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
         {
           id: "enable_stream",
           title: "Enable Stream",

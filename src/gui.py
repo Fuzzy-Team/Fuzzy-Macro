@@ -4,6 +4,7 @@ import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
 from geventwebsocket.websocket import WebSocket
+import re
 import webbrowser
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
@@ -11,6 +12,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
+from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
 import os
 import modules.misc.update as updateModule
@@ -676,6 +678,15 @@ def openInteractiveReport(kind="hourly"):
         return False
     kind = "session" if kind == "session" else "hourly"
     webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report#{kind}", new=2)
+    return True
+
+
+@eel.expose
+def openDocs(page):
+    """Open a docs page in the default browser; the page is a path, never a full URL."""
+    if not re.fullmatch(r"[a-z0-9-]+(/[a-z0-9-]+)*", str(page)):
+        return False
+    webbrowser.open(docsUrl(page), new=2)
     return True
 
 

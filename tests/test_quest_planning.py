@@ -67,3 +67,13 @@ def test_berry_token_row_never_matches_a_gather_row(n, resource, color):
     action = f"fieldtoken_{color}"
     assert not objective_matches_text(action, f"Collect {n} {color.title()} {resource} from the {color.title()} Field")
     assert objective_matches_text(action, f"Collect {n} {color.title()}")
+
+
+def test_compound_ant_rows_are_not_plain_ant_rows():
+    """'Army Ants' contains 'Ants' but is its own mob, so it must not count for the plain ant."""
+    for kind in ("Army", "Fire", "Giant"):
+        text = f"Defeat 10 {kind} Ants"
+        assert not objective_matches_text("kill_ant", text)
+        assert objective_matches_text(f"kill_{kind.lower()}ant", text)
+    assert objective_matches_text("kill_ant", "Defeat 10 Ants")
+    assert not objective_matches_text("kill_armyant", "Defeat 10 Ants")
