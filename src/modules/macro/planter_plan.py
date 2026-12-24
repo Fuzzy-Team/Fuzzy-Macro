@@ -115,6 +115,12 @@ def nectarAfter(percent, seconds):
     return max(0.0, percent - max(0.0, seconds) / NECTAR_SECONDS_PER_PERCENT)
 
 
+def readNectar(buffDetector):
+    '''{nectar: percent} off the buff bar. getNectars looks again for icons it missed, so one miss
+    isn't read as an empty nectar.'''
+    return {name: float(value) for name, value in zip(buffDetector.nectars, buffDetector.getNectars())}
+
+
 def saveNectarReading(values):
     settingsManager.saveUserJson(NECTAR_FILE, {"time": time.time(), "values": values})
 

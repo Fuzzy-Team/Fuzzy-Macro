@@ -1196,8 +1196,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def readNectar():
         '''Read the five nectars off the buff bar and keep them for the forecast, or None'''
         try:
-            screen = macro.buffDetector.screenshotBuffArea()
-            values = {name: float(macro.buffDetector.getNectar(name, screen)) for name in macroModule.nectarNames}
+            values = planterPlan.readNectar(macro.buffDetector)
             planterPlan.saveNectarReading(values)
             return values
         except Exception as error:

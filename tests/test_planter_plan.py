@@ -104,3 +104,27 @@ def test_every_rankable_drop_names_a_real_cooldown():
     known = {row[2] for row in loot.WAXES + loot.SINGLES + loot.SEQUENCES + loot.REPEATS}
     for _, keys in loot.DROPS.values():
         assert keys and set(keys) <= known
+
+
+def test_nectar_read_looks_again_for_a_missed_icon(monkeypatch):
+    from modules.reports import buffs
+
+    # the detector's own order, which isn't the order of nectarNames
+    levels = {"comforting": 40, "invigorating": 10, "motivating": 55, "refreshing": 20, "satisfying": 60}
+    misses = {"motivating": 1}
+
+    class Detector:
+        nectars = dict.fromkeys(levels)
+        getNectars = buffs.BuffDetector.getNectars
+
+        def screenshotBuffArea(self):
+            return None
+
+        def getNectar(self, name, screen=None):
+            if misses.get(name):
+                misses[name] -= 1
+                return 0
+            return levels[name]
+
+    monkeypatch.setattr(buffs, "time", SimpleNamespace(sleep=lambda seconds: None))
+    assert planter_plan.readNectar(Detector()) == levels
