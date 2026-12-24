@@ -565,7 +565,7 @@ class HourlyReportDrawer(CardLayoutMixin):
 
             self._drawActivityCard(statRegions["session"], "SESSION", sessionRows, sessionHoneyGraphData, sessionHoneyGraphLabels)
             x, y, w, _ = statRegions["session"]
-            currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+            currentHoney = hourlyReportStats.get("current_honey", onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0)
             sessionLines = [
                 ("Starting Honey", millify(startHoney, "report")),
                 ("Current Honey", millify(currentHoney, "report")),

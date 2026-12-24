@@ -27,6 +27,9 @@ window.hourlyReportUptimeBuffOptions = [
   { label: "Bloat", value: "bloat", image: `${reportBuffAssetPath}bloat_buff.png` },
   { label: "Tide Blessing", value: "tide_blessing", image: `${reportBuffAssetPath}tide_blessing_buff.png` },
   { label: "Wealth Clock", value: "wealth_clock", image: `${reportBuffAssetPath}wealth_clock_buff.png` },
+  { label: "Puppy Love", value: "puppy_love", image: `${reportBuffAssetPath}puppy_love_buff.png` },
+  { label: "Festive Blessing", value: "festive_blessing", image: `${reportBuffAssetPath}festive_blessing_buff.png` },
+  { label: "Beesmas Cheer", value: "beesmas_cheer", image: `${reportBuffAssetPath}beesmas_cheer_buff.png` },
 ];
 
 window.hourlyReportSideBuffOptions = [
@@ -37,6 +40,7 @@ window.hourlyReportSideBuffOptions = [
   { label: "Bloat", value: "bloat", image: `${reportBuffAssetPath}bloat_buff.png` },
   { label: "Tide Blessing", value: "tide_blessing", image: `${reportBuffAssetPath}tide_blessing_buff.png` },
   { label: "Mondo Chick", value: "mondo", image: `${reportBuffAssetPath}mondo_buff.png` },
+  { label: "Science Enhancement", value: "science_enhancement", image: `${reportBuffAssetPath}science_enhancement_buff.png` },
 ];
 
 // The buffs a hotbar slot can wait for. The macro and the Hotbar Buff tool read these three off the buff bar.

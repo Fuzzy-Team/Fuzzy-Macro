@@ -412,7 +412,7 @@ class CardLayoutMixin:
                          planterData, uptimeBuffsValues, configuredHourlyBuffs):
         """(height, draw(y)) pairs for the sidebar, top to bottom."""
         x = SIDE_X
-        currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+        currentHoney = hourlyReportStats.get("current_honey", onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0)
         avgPerHour = max(0, sessionHoney / (max(sessionTime, 1) / 3600)) if sessionTime > 0 else 0
         peak = max(honeyPerSec or [0])
         stats = [
