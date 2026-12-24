@@ -13,6 +13,7 @@ import modules.controls.mouse as mouse
 import modules.logging.log as logModule
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.docs import docsUrl, guide
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import (
@@ -679,7 +680,7 @@ class macro(
         self.moveMouseToDefault()
         time.sleep(1)
         if self._hasUnscaledMacNotch():
-            messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera" (called "automatically size to fit on screen" on newer macOS)', title='Roblox scaling')
+            messageBox.msgBox(text='It seems like you have not enabled roblox scaling. The macro will not work properly.\n1. Close Roblox\n2. Go to finder -> applications -> right click roblox -> get info -> enable "scale to fit below built-in camera" (called "automatically size to fit on screen" on newer macOS)' + guide("setup/enable-roblox-scaling"), title='Roblox scaling')
         time.sleep(1)
         self.moveMouseToDefault()
 
@@ -690,7 +691,7 @@ class macro(
         time.sleep(0.15)
         newX = mouse.getPos()[0]
         if sys.platform == "darwin" and originalX == newX:
-            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nVisit https://fuzzy-team.gitbook.io/fuzzy-macro/common-fixes/terminal-permissions for detailed instructions\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
+            messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time.\n\nDetailed instructions: ' + docsUrl('setup/terminal-permissions') + '\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
         time.sleep(1)
 
     def start(self):
