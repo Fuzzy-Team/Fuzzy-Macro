@@ -226,3 +226,17 @@ def test_looting_mondo_needs_a_confirmed_defeat(defeated, outcome):
 
     macro.collectMondoBuff = collect
     assert macro.linkLootMondo() == outcome
+
+
+@pytest.mark.parametrize("doing, another, back", [
+    ("attacking", False, True),
+    ("coconut_crab", False, True),
+    ("converting", True, True),
+    ("converting", False, False),  # nobody else to take it, and converting may end in time
+    ("gather_rose", True, False),
+])
+def test_which_waiting_jobs_are_given_back(doing, another, back):
+    macro = Macro()
+    macro.status.value = doing
+    macro.link.peer.has_fighter = lambda kind: another
+    assert macro.linkStuck("vicious") is back

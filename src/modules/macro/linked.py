@@ -32,7 +32,7 @@ class LinkMixin:
                 return
             run = self.run
             self.link = macroLink.Link(config, lambda: run is None or run.value not in (0, 3), self.linkDescribe,
-                                       lambda: self.status.value in LONG_FIGHTS)
+                                       self.linkStuck)
             self.link.start()
         except Exception as error:  # a broken link must never stop the macro
             self.link = None
@@ -49,6 +49,12 @@ class LinkMixin:
                 or getattr(self, "location", "") == "hive hub"  # there is no hive there to reset to
                 or self.setdat.get("macro_mode") == "night" or doing.startswith("alt_waiting"))
         return doing, not busy
+
+    def linkStuck(self, kind):
+        """Whether to give back a job that's waiting to start. Read from the link's thread."""
+        doing = self.status.value
+        # converting is often short, so only give the job up if another macro can take it now
+        return doing in LONG_FIGHTS or (doing == "converting" and self.link.peer.has_fighter(kind))
 
     def linkJobWaiting(self):
         return bool(self.link and self.link.peer.job_waiting())

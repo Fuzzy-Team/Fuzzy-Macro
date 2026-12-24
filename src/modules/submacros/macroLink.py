@@ -600,13 +600,13 @@ class Peer:
     """One macro's connection to the host. Reconnects on its own and never raises into the macro."""
 
     def __init__(self, config, host, port, running=lambda: True, describe=lambda: ("", True), counts=None,
-                 stuck=lambda: False):
+                 stuck=lambda kind: False):
         self.config = config
         self.host = host
         self.port = port
         self.running = running
         self.describe = describe  # () -> (what the macro is doing, whether it can take a job now)
-        self.stuck = stuck  # () -> True once the macro is in something too long to hold a job through
+        self.stuck = stuck  # (kind) -> True when a job that hasn't started should go back to the host
         self.counts = {name: (counts or {}).get(name, 0) for name in COUNTS}
         if not _COUNTS(self.counts):
             self.counts = dict.fromkeys(COUNTS, 0)
@@ -689,7 +689,8 @@ class Peer:
             if now - sentAt >= SEND_EVERY:
                 sentAt = now
                 channel.send({"type": "status", **self._info()})
-            if self._job and self.stuck():
+            job = self._job
+            if job and self.stuck(job["kind"]):
                 self._give_back(channel)
             line = channel.receive()
             if line is None:
@@ -791,7 +792,7 @@ class Peer:
 class Link:
     """What the macro process runs: the peer, the hub when hosting, and the status file for the GUI."""
 
-    def __init__(self, config, running, describe, stuck=lambda: False):
+    def __init__(self, config, running, describe, stuck=lambda kind: False):
         self.config = config
         self.running = running
         self.hub = None

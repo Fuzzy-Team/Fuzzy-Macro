@@ -348,7 +348,7 @@ def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(netwo
     assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
     assert hopper.offer("vicious", SERVER) == ("assigned", "First")
 
-    first.stuck = lambda: True
+    first.stuck = lambda kind: True
 
     assert until(second.job_waiting)
     assert not first.job_waiting()
