@@ -337,14 +337,9 @@ class InventoryMixin:
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             #most likely the correct item, stop searching
-            if max_val > 0.7:
-                itemScreenshot = mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+(max_loc[1]//self.robloxWindow.multi)+60, 220, 60)
-                itemOCRText = _normalizeItemOCRText(
-                    ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]), stripPlanter)
-                if itemOCRName in itemOCRText or self.getStringSimilarity(itemOCRName, itemOCRText) > 0.7:
-                    print(itemOCRText)
-                    bestY = max_loc[1]
-                    break
+            if max_val > 0.7 and self._rowNamesItem(max_loc[1], itemOCRName, stripPlanter):
+                bestY = max_loc[1]
+                break
 
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
@@ -355,8 +350,41 @@ class InventoryMixin:
             if not (self.run is not None and is_stopped()) and not (stop_event is not None and stop_event.is_set()):
                 self.logger.webhook("", f"Could not find {itemName} in inventory", "orange")
             return None
-        bestY //= self.robloxWindow.multi
-        return (40, bestY+80)
+        return self._positionAtMatch(bestY)
+
+    def _rowNamesItem(self, matchY, itemOCRName, stripPlanter):
+        '''Read the label beside a template match to check it is the item'''
+        itemScreenshot = mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+(matchY//self.robloxWindow.multi)+60, 220, 60)
+        itemOCRText = _normalizeItemOCRText(
+            ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]), stripPlanter)
+        if itemOCRName in itemOCRText or self.getStringSimilarity(itemOCRName, itemOCRText) > 0.7:
+            print(itemOCRText)
+            return True
+        return False
+
+    def _positionAtMatch(self, matchY):
+        return (40, matchY//self.robloxWindow.multi+80)
+
+    def findVisibleItemInInventory(self, itemName):
+        '''Click position of the item in the list as it is on screen now, without opening or scrolling it.
+        None when its row isn't showing.'''
+        with self.inventoryInteraction():
+            if self.checkPauseAndWait():
+                return None
+            try:
+                itemImg = self.adjustImage("./images/inventory", itemName)
+            except FileNotFoundError:
+                itemImg = None
+            if itemImg is not None:
+                listCapture = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180)
+                listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
+                max_val, max_loc = locateImageInScreen(itemImg, listBGR) or (0, None)
+                stripPlanter = "planter" in itemName.lower()
+                if max_val > 0.7 and self._rowNamesItem(
+                        max_loc[1], _normalizeItemOCRText(itemName.lower(), stripPlanter), stripPlanter):
+                    return self._positionAtMatch(max_loc[1])
+            page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
+            return self._itemPositionInText(itemName, page)
 
     @staticmethod
     def _mergeOCRBoxesByRow(ocrBoxes):
@@ -401,16 +429,47 @@ class InventoryMixin:
             merged.append(([(left, top), (right, top), (right, bottom), (left, bottom)], (text, conf)))
         return merged
 
-    def _findItemInInventoryByText(self, itemName, stop_event=None):
-        """For items with no template image: read the inventory with OCR and return the click position
-        in the same form as _findItemInInventory (the click lands on the item's row)."""
+    def _itemPositionInText(self, itemName, page):
+        '''Click position of the row on this page of the inventory whose label reads as the item, or None'''
         def key(text):
             return ''.join(c for c in text.lower() if c.isalnum())
 
         query = key(itemName)
         #10+ character names still match with one misread character; shorter ones would collide
         typoThreshold = (len(query) - 1) / len(query) if len(query) >= 10 else None
-        multi = self.robloxWindow.multi
+        boxes = list(ocr.ocrRead(page))
+        #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
+        merged = self._mergeOCRBoxesByRow(boxes)
+        def inMergedRow(bbox):
+            if len(bbox) < 4:
+                return False
+            cy = sum(point[1] for point in bbox) / len(bbox)
+            return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
+        boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
+        partial = None
+        for bbox, (text, _conf) in boxes:
+            rowText = key(text)
+            title = re.sub(r"x?\d+$", "", rowText)
+            # A short name only counts as the whole title ("Treat", not "Star Treat" or "Atomic Treat").
+            matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
+            if not matches and typoThreshold is not None:
+                matches = self.getStringSimilarity(query, title) >= typoThreshold
+            if not matches:
+                continue
+            rowCenter = sum(point[1] for point in bbox) / len(bbox) / self.robloxWindow.multi
+            position = (40, int(90 + rowCenter - 15))
+            # "treat" must not pick "Star Treat": on a page, take a row named exactly that, else the first that contains it.
+            if title in (query, query + "s"):
+                return position
+            partial = partial or position
+        return partial
+
+    def _findItemInInventoryByText(self, itemName, stop_event=None):
+        """For items with no template image: read the inventory with OCR and return the click position
+        in the same form as _findItemInInventory (the click lands on the item's row)."""
+        def key(text):
+            return ''.join(c for c in text.lower() if c.isalnum())
+
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         self.toggleInventory("open")
@@ -429,33 +488,9 @@ class InventoryMixin:
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
-            boxes = list(ocr.ocrRead(page))
-            #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
-            merged = self._mergeOCRBoxesByRow(boxes)
-            def inMergedRow(bbox):
-                if len(bbox) < 4:
-                    return False
-                cy = sum(point[1] for point in bbox) / len(bbox)
-                return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
-            boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
-            partial = None
-            for bbox, (text, _conf) in boxes:
-                rowText = key(text)
-                title = re.sub(r"x?\d+$", "", rowText)
-                # A short name only counts as the whole title ("Treat", not "Star Treat" or "Atomic Treat").
-                matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
-                if not matches and typoThreshold is not None:
-                    matches = self.getStringSimilarity(query, title) >= typoThreshold
-                if not matches:
-                    continue
-                rowCenter = sum(point[1] for point in bbox) / len(bbox) / multi
-                position = (40, int(90 + rowCenter - 15))
-                # "treat" must not pick "Star Treat": on a page, take a row named exactly that, else the first that contains it.
-                if title in (query, query + "s"):
-                    return position
-                partial = partial or position
-            if partial:
-                return partial
+            position = self._itemPositionInText(itemName, page)
+            if position:
+                return position
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             hash = average_hash(page)
