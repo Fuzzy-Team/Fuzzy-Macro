@@ -259,12 +259,11 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             if usable(p, f):
                 candidates.append((p, f))
 
+    # (planter, field, fields left to harvest, cooldown key); some pairs give two drops
     others = []
-    keyOf = {}
 
     def add(p, f, key):
-        others.append((p, f, [f]))
-        keyOf[(p, f)] = key
+        others.append((p, f, [f], key))
 
     if setdat.get("planter_monthly_waxes"):
         for p, f, key, _ in WAXES:
@@ -283,8 +282,7 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
     chainStarts = []
     for p, fields, name, _ in chains:
         if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime"):
-            chainStarts.append((p, fields[0], fields))
-            keyOf[(p, fields[0])] = name
+            chainStarts.append((p, fields[0], fields, name))
 
     takenPlanters, takenFields = set(), set()
     remainingNectarHours = dict(nectarHours)
@@ -304,10 +302,17 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             break
         if p not in takenPlanters and f not in takenFields:
             take(p, f)
-    tiers = (others, chainStarts)
+    # each pair is listed once, at the best rank of the drops it gives
+    rows = others + chainStarts
     if ranking:
-        tiers = [[row for row in others + chainStarts if rankOf[keyOf[row[:2]]] == rank]
-                 for rank in range(len(ranking))]
+        rows = sorted(rows, key=lambda row: rankOf[row[3]])
+    unique = {}
+    for row in rows:
+        unique.setdefault(row[:2], row)
+    if ranking:
+        tiers = [[row[:3] for row in unique.values() if rankOf[row[3]] == rank] for rank in range(len(ranking))]
+    else:
+        tiers = [[row[:3] for row in unique.values() if (row in chainStarts) == chain] for chain in (False, True)]
     for tier in tiers:
         if len(picks) == numberToPlant:
             break

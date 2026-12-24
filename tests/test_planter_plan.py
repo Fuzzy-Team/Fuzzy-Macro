@@ -1,3 +1,4 @@
+import datetime
 import time
 from types import SimpleNamespace
 
@@ -56,6 +57,29 @@ def test_times_of_day(clock):
     assert planter_plan.scheduledHarvest({"planter_slot1_schedule": "clock"}, 0) is None
 
 
+def test_a_negative_number_is_not_a_time():
+    assert planter_plan.clockTimes("-1:00, -12:30") == []
+    assert planter_plan.clockTimes("8:00-20:00") == [(8, 0), (20, 0)]
+
+
+def test_a_time_the_clock_change_skips_does_not_jump_the_queue(monkeypatch):
+    # 2:30 doesn't exist on the night the clocks go forward, so it comes out as 3:30
+    made = {(2, 30): 3.5 * HOUR, (3, 0): 3 * HOUR}
+    monkeypatch.setattr(planter_plan, "time", SimpleNamespace(
+        mktime=lambda parts: made[parts[3:5]] + (parts[2] - 1) * 24 * HOUR))
+    monkeypatch.setattr(planter_plan.datetime, "datetime", SimpleNamespace(
+        fromtimestamp=lambda when: SimpleNamespace(date=lambda: datetime.date(2027, 3, 1))))
+    assert planter_plan.nextClockTime([(2, 30), (3, 0)], 0) == 3 * HOUR
+
+
+def test_an_early_harvest_keeps_the_scheduled_time(clock):
+    setdat = {"planter_slot2_schedule": "timer", "planter_slot2_hours": 3, "planter_schedule_restart": False}
+    start = clock.now
+    assert planter_plan.scheduledHarvest(setdat, 1) == start + 3 * HOUR
+    clock.now = start + HOUR
+    assert planter_plan.scheduledHarvest(setdat, 1) == start + 3 * HOUR
+
+
 @pytest.mark.parametrize("restart, expected", [(True, 7), (False, 6)])
 def test_timer_after_a_late_harvest(clock, restart, expected):
     setdat = {"planter_slot2_schedule": "timer", "planter_slot2_hours": 3, "planter_schedule_restart": restart}
@@ -97,6 +121,23 @@ def test_ranked_drops_limit_and_order_the_bonus_picks(tmp_path, monkeypatch):
     assert picks(["stingers", "glue"]) == [stingers, glue]
     assert picks(["glue", "stingers"]) == [glue, stingers]
     assert picks(["glue"]) == [glue]
+
+
+def test_a_pair_that_gives_two_drops_takes_its_best_rank_once(tmp_path, monkeypatch):
+    loot = planter_bonus_loot
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    setdat = {"planter_bonus_loot": True, "planter_monthly_waxes": True}
+    for field in ("stump", "clover", "spider", "cactus"):
+        setdat[f"auto_field_{field}"] = True
+    listed = []
+    order = loot.orderPicks
+    monkeypatch.setattr(loot, "orderPicks",
+                        lambda setdat, rows, *args: (listed.extend(row[:2] for row in rows), order(setdat, rows, *args))[1])
+    # red clay in clover gives caustic wax and starts the stinger chain
+    setdat["planter_drop_order"] = ["caustic_wax", "glue", "stingers"]
+    picks = loot.choosePicks(setdat, ["candy", "red_clay"], ["mountain top", "cactus"], 3, {}, lambda field: 0)[0]
+    assert picks[:2] == [("red_clay", "clover"), ("candy", "stump")]
+    assert len(listed) == len(set(listed))
 
 
 def test_every_rankable_drop_names_a_real_cooldown():

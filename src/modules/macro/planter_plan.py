@@ -44,7 +44,7 @@ def nectarThreshold(setdat):
 def clockTimes(text):
     '''(hour, minute) pairs from "8:00, 20:30", leaving out anything that isn't a time'''
     times = set()
-    for match in re.finditer(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])", str(text or "")):
+    for match in re.finditer(r"(?<![\d:])(?<!(?<!\d)-)(\d{1,2}):(\d{2})(?![\d:])", str(text or "")):
         hour, minute = int(match.group(1)), int(match.group(2))
         if hour < 24 and minute < 60:
             times.add((hour, minute))
@@ -54,13 +54,13 @@ def clockTimes(text):
 def nextClockTime(times, after):
     '''The first of these local times of day at or after a wall time'''
     day = datetime.datetime.fromtimestamp(after).date()
+    # not the first match in order: a time the spring clock change skips comes out an hour later
+    candidates = []
     for offset in range(3):
         date = day + datetime.timedelta(days=offset)
         for hour, minute in times:
-            when = time.mktime((date.year, date.month, date.day, hour, minute, 0, 0, 0, -1))
-            if when >= after:
-                return when
-    return None
+            candidates.append(time.mktime((date.year, date.month, date.day, hour, minute, 0, 0, 0, -1)))
+    return min((when for when in candidates if when >= after), default=None)
 
 
 def _loadSchedule():
@@ -97,7 +97,7 @@ def scheduledHarvest(setdat, slot):
         previous = _number(schedule.get(str(slot)), 0)
         if previous > 0:
             steps = math.ceil((placed + MIN_GROW_SECONDS - previous) / interval)
-            due = previous + max(1, steps) * interval
+            due = previous + max(0, steps) * interval
     schedule[str(slot)] = due
     settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
     return due
