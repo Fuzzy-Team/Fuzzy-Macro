@@ -372,7 +372,7 @@ function initializeTicketPriceCalculator() {
 }
 
 function getAutoClickerInterval() {
-  const input = document.getElementById("autoclicker_interval_ms");
+  const input = document.getElementById("autoclicker-interval-ms");
   if (!input) return AUTOCLICKER_DEFAULT_INTERVAL;
 
   let interval = parseInt(input.value, 10);
@@ -384,7 +384,7 @@ function getAutoClickerInterval() {
 }
 
 function getAutoClickerStartDelay() {
-  const input = document.getElementById("autoclicker_start_delay_seconds");
+  const input = document.getElementById("autoclicker-start-delay-seconds");
   if (!input) return AUTOCLICKER_DEFAULT_START_DELAY;
 
   let delay = parseInt(input.value, 10);
@@ -459,23 +459,32 @@ async function refreshToolStopHotkey() {
 }
 
 function onAutoClickerIntervalChange() {
-  saveToolInput("autoclicker_interval_ms", getAutoClickerInterval());
+  saveToolInput("autoclicker-interval-ms", getAutoClickerInterval());
 }
 
 function onAutoClickerStartDelayChange() {
-  saveToolInput("autoclicker_start_delay_seconds", getAutoClickerStartDelay());
+  saveToolInput("autoclicker-start-delay-seconds", getAutoClickerStartDelay());
 }
 
 // The Auto Clicker and Auto Gifted Basic Bee inputs saved with the profile. An id with _ for - is the setting's name.
-const TOOL_INPUTS = "#autoclicker_interval_ms, #autoclicker_start_delay_seconds, #auto-gifted-basic-bee-delay, [id^='auto-gifted-basic-bee-pause-']";
+// The ids differ from the names so loadInputs, which also runs on late replies, leaves these to fillToolInputs.
+const TOOL_INPUTS = "#autoclicker-interval-ms, #autoclicker-start-delay-seconds, #auto-gifted-basic-bee-delay, [id^='auto-gifted-basic-bee-pause-']";
 const toolInputSetting = (id) => id.replace(/-/g, "_");
+const editedToolInputs = new Set(); // changed since the last settings read began, so its reply is out of date for them
+let toolSettingsRead = 0;
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches(TOOL_INPUTS)) editedToolInputs.add(event.target.id);
+});
 
 function saveToolInput(id, value) {
+  editedToolInputs.add(id);
   eel.saveProfileSetting(toolInputSetting(id), value)().catch((error) => console.error(`Failed to save ${id}:`, error));
 }
 
 function fillToolInputs(settings) {
   document.querySelectorAll(TOOL_INPUTS).forEach((input) => {
+    if (editedToolInputs.has(input.id)) return;
     const value = settings[toolInputSetting(input.id)];
     if (value !== undefined) input[input.type === "checkbox" ? "checked" : "value"] = value;
   });
@@ -591,11 +600,11 @@ async function stopAutoClicker() {
 }
 
 function initializeAutoClickerTool() {
-  const intervalInput = document.getElementById("autoclicker_interval_ms");
+  const intervalInput = document.getElementById("autoclicker-interval-ms");
   if (intervalInput && !intervalInput.value) {
     intervalInput.value = AUTOCLICKER_DEFAULT_INTERVAL;
   }
-  const startDelayInput = document.getElementById("autoclicker_start_delay_seconds");
+  const startDelayInput = document.getElementById("autoclicker-start-delay-seconds");
   if (startDelayInput && !startDelayInput.value) {
     startDelayInput.value = AUTOCLICKER_DEFAULT_START_DELAY;
   }
@@ -767,9 +776,12 @@ async function restoreSsaRollerSettings() {
   const mainSelect = document.getElementById("ssa-main-passive");
   if (!mainSelect || !mainSelect.options.length) return;
 
+  const read = ++toolSettingsRead;
+  editedToolInputs.clear();
   let saved = {};
   try {
     const settings = await loadAllSettings();
+    if (read !== toolSettingsRead) return; // a newer read has begun, maybe for another profile
     fillToolInputs(settings);
     saved = settings.ssa_roller_settings || {};
   } catch (error) {
