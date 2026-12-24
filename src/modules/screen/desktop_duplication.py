@@ -25,6 +25,7 @@ MATCH_ATTEMPTS = 5
 MIN_STILL_SHARE = 0.1
 MIN_MATCH_SHARE = 0.98
 SPEED_SAMPLES = 5
+SMALL_AREA = (100, 40)  # about the size of most of the macro's captures
 
 DXGI_ERROR_NOT_FOUND = 0x887A0002
 DXGI_ERROR_UNSUPPORTED = 0x887A0004
@@ -196,6 +197,7 @@ class _Capture:
     def __init__(self):
         self._owned = []
         self._hasFrame = False
+        self.waitMs = 0.0  # how long the last crop waited for the graphics card
         try:
             self._open()
         except BaseException:
@@ -279,7 +281,9 @@ class _Capture:
         self._context.call(CONTEXT_COPY_REGION, self._staging.pointer, 0, 0, 0, 0,
                            self._latest.pointer, 0, ctypes.byref(box))
         mapped = MAPPED_SUBRESOURCE()
+        started = time.perf_counter()
         self._context.check("Map", CONTEXT_MAP, self._staging.pointer, 0, D3D11_MAP_READ, 0, ctypes.byref(mapped))
+        self.waitMs = (time.perf_counter() - started) * 1000
         try:
             pixels = (ctypes.c_ubyte * (mapped.RowPitch * h)).from_address(mapped.pData)
             region = np.frombuffer(pixels, dtype=np.uint8).reshape(h, mapped.RowPitch // 4, 4)[:, :w].copy()
@@ -325,6 +329,18 @@ def _median_ms(grab):
     return statistics.median(times)
 
 
+def _compare_speed(capture, area):
+    """(ms, mss ms, summary) of capturing an area both ways."""
+    waits = []
+
+    def crop():
+        capture.crop(*area)
+        waits.append(capture.waitMs)
+
+    fast, slow = _median_ms(crop), _median_ms(lambda: _mss_grab(*area))
+    return fast, slow, f"{fast:.1f} ms ({statistics.median(waits):.1f} ms waiting for the graphics card), mss {slow:.1f} ms"
+
+
 def _open_checked():
     capture = _Capture()
     try:
@@ -333,9 +349,10 @@ def _open_checked():
             raise DuplicationError("The screen was moving too much to compare with mss")
         if not matches:
             raise NotUsable("its colours differ from mss (HDR or colour management)")
-        area = (0, 0, capture.width, capture.height)
-        fast, slow = _median_ms(lambda: capture.crop(*area)), _median_ms(lambda: _mss_grab(*area))
-        speeds = f"{fast:.1f} ms a full screen, mss {slow:.1f} ms"
+        fast, slow, full = _compare_speed(capture, (0, 0, capture.width, capture.height))
+        w, h = min(SMALL_AREA[0], capture.width), min(SMALL_AREA[1], capture.height)
+        small = _compare_speed(capture, ((capture.width - w) // 2, (capture.height - h) // 2, w, h))[2]
+        speeds = f"full screen {capture.width}x{capture.height} {full}; small area {w}x{h} {small}"
         if fast >= slow:
             raise NotUsable(f"it is not faster ({speeds})")
         print(f"[screen stream] Using Desktop Duplication: {speeds}")

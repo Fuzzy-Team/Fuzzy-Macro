@@ -131,7 +131,7 @@ def desktop(monkeypatch):
     monkeypatch.setattr(dd, "_create_device", lambda adapter: (give(fake.device), give(fake.context)))
     monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: fake.screen[y:y + h, x:x + w].copy())
     speeds = iter([1.0, 15.0] * 10)
-    monkeypatch.setattr(dd, "_median_ms", lambda grab: next(speeds))
+    monkeypatch.setattr(dd, "_median_ms", lambda grab: (grab(), next(speeds))[1])
     for name, value in {"_enabled": False, "_capture": None, "_failures": 0, "_openFailuresOnly": True,
                         "_retryAt": 0.0}.items():
         monkeypatch.setattr(dd, name, value)
@@ -177,8 +177,8 @@ def test_display_that_mss_handles_better_is_left_to_mss(desktop, monkeypatch, re
     if reason == "colours":
         monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: desktop.screen[y:y + h, x:x + w] // 2)
     elif reason == "speed":
-        speeds = iter([15.0, 1.0])
-        monkeypatch.setattr(dd, "_median_ms", lambda grab: next(speeds))
+        speeds = iter([15.0, 1.0] * 2)
+        monkeypatch.setattr(dd, "_median_ms", lambda grab: (grab(), next(speeds))[1])
     else:
         desktop.rotation = 2
     assert not dd.start()
@@ -239,6 +239,14 @@ def test_a_display_that_keeps_dropping_waits_longer_between_tries(desktop, monke
     desktop.error = ACCESS_LOST
     assert dd.grab(0, 0, 4, 4) is None
     assert dd._failures == 1 and dd._retryAt == pytest.approx(now[0] + dd.RETRY_SECONDS[0])
+
+
+def test_the_log_compares_both_capture_sizes(desktop, capsys):
+    assert dd.start()
+    line, = [line for line in capsys.readouterr().out.splitlines() if "Using Desktop Duplication" in line]
+    height, width = desktop.screen.shape[:2]
+    assert f"full screen {width}x{height} 1.0 ms (" in line and "small area " in line
+    assert line.count("waiting for the graphics card") == 2 and line.count("mss 15.0 ms") == 2
 
 
 def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
