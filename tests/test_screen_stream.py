@@ -17,7 +17,7 @@ class _Recorder(types.ModuleType):
     def __getattr__(self, name):
         self.read.add(name)
         if name == "CVPixelBufferGetBaseAddress":
-            return lambda _buffer: types.SimpleNamespace(as_buffer=lambda size: bytes(size))
+            return lambda _buffer: types.SimpleNamespace(as_buffer=bytes)
         sizes = {"CVPixelBufferGetWidth": 4, "CVPixelBufferGetHeight": 4, "CVPixelBufferGetBytesPerRow": 16}
         return lambda *_args: sizes.get(name, 0)
 
@@ -45,7 +45,7 @@ def test_a_new_stream_looks_up_every_quartz_name_crop_uses(monkeypatch):
 
     def output():
         made = types.SimpleNamespace()
-        made.alloc = lambda: types.SimpleNamespace(init=lambda: types.SimpleNamespace())
+        made.alloc = lambda: types.SimpleNamespace(init=types.SimpleNamespace)
         return made
 
     monkeypatch.setattr(screen_stream, "_output_class", output)
