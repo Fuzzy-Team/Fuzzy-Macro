@@ -121,7 +121,12 @@ def percentile(stats, fraction):
 
 
 def _isRunning(control):
-    return bool(control and control.get("capture") and time.time() < control.get("deadline", 0))
+    if not isinstance(control, dict) or not control.get("capture") or not control.get("id"):
+        return False
+    try:
+        return time.time() < float(control.get("deadline", 0))
+    except (TypeError, ValueError):
+        return False
 
 
 def _activeSession():
@@ -131,7 +136,7 @@ def _activeSession():
             _nextCheck = time.monotonic() + CHECK_SECONDS
             control = readJson(controlPath())
             if _isRunning(control):
-                _session = {"id": control["id"], "backends": {}, "dirty": False}
+                _session = {"id": control["id"], "backends": {}, "dirty": False, "deadline": control.get("deadline", 0)}
                 if not _flushAtExit:
                     # Unlike atexit, this also runs when a multiprocessing child finishes.
                     from multiprocessing.util import Finalize
@@ -177,8 +182,27 @@ def _flushUntilOver(session):
     global _session
     while True:
         time.sleep(FLUSH_SECONDS)
-        control = readJson(controlPath())
-        running = _isRunning(control) and control.get("id") == session["id"]
+        try:
+            deadline = float(session.get("deadline", 0))
+        except (TypeError, ValueError):
+            deadline = 0
+        if time.time() >= deadline:
+            with _lock:
+                if _session is session:
+                    _session = None
+            _flush(session)
+            return
+        path = controlPath()
+        control = readJson(path)
+        if control is None:
+            # A missing file means the session ended; a file that is still there but unreadable
+            # (Windows sharing violation) is only a transient failure until the session deadline.
+            try:
+                running = os.path.exists(path)
+            except OSError:
+                running = False
+        else:
+            running = _isRunning(control) and control.get("id") == session["id"]
         if not running:
             with _lock:
                 if _session is session:

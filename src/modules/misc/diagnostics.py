@@ -28,6 +28,7 @@ BACKEND_NAMES = {
 }
 
 _labels = {}  # pid -> what the app started it as
+_labelCreated = {}  # pid -> that process's create time, so a reused pid gets a fresh label
 _lock = threading.Lock()
 _recorder = None
 
@@ -50,7 +51,21 @@ def readUsage(process):
 
 
 def labelProcess(pid, label):
+    if pid is None:
+        return
     _labels[pid] = label
+    try:
+        _labelCreated[pid] = psutil.Process(pid).create_time()
+    except psutil.Error:
+        # Without the start time a later process with the same pid could take this label.
+        _labels.pop(pid, None)
+        _labelCreated.pop(pid, None)
+
+
+def _labelFor(process, createTime, fallback):
+    label = _labels.get(process.pid, fallback)
+    created = _labelCreated.get(process.pid)
+    return fallback if created is not None and created != createTime else label
 
 
 def _describe(process):
@@ -162,7 +177,7 @@ class _Recorder:
             usage = readUsage(process)
             if usage is None:
                 continue
-            label = _labels.get(process.pid, fallback)
+            label = _labelFor(process, key[1], fallback)
             if label not in labels and label not in self.result["processes"] and len(self.result["processes"]) + len(labels) >= MAX_PROCESS_LABELS:
                 label = "other"
             entry = labels.setdefault(label, [None, 0])
@@ -209,13 +224,21 @@ class _Recorder:
 
 
 def _removeControl():
+    path = capture_timing.controlPath()
     try:
-        capture_timing.retryWhileOpen(os.remove, capture_timing.controlPath())
+        capture_timing.retryWhileOpen(os.remove, path)
+    except FileNotFoundError:
+        pass  # nothing is timing captures, so there is nothing to mark as ended
     except OSError:
-        pass  # already gone; a file that stays behind expires at its own deadline
+        # If Windows won't delete the file, replace it with an ended marker so capture processes
+        # stop timing now rather than waiting for the original deadline.
+        try:
+            capture_timing.writeJson(path, {"id": "", "capture": False, "deadline": 0})
+        except OSError:
+            pass
 
 
-def _finishResult(result, reason):
+def _mergeCaptureParts(result):
     parts = capture_timing.partsFolder()
     try:
         names = os.listdir(parts)
@@ -225,12 +248,18 @@ def _finishResult(result, reason):
         if name.startswith(f"{result.get('session')}-") and name.endswith(".json"):
             for backend, stats in (capture_timing.readJson(os.path.join(parts, name)) or {}).items():
                 capture_timing.addStats(result["capture"].setdefault(backend, {}), stats)
+
+
+def _finishResult(result, reason):
+    parts = capture_timing.partsFolder()
+    _mergeCaptureParts(result)
     result["state"] = "finished"
     result["ended"] = reason
     try:
         capture_timing.writeJson(resultPath(), result)
     except OSError as error:
         print(f"Could not save the diagnostics result: {error}")
+        return
     shutil.rmtree(parts, ignore_errors=True)
 
 
@@ -260,14 +289,31 @@ def stop(reason="stopped by user", wait=False):
         recorder.thread.join(timeout=5)
 
 
+def _removeTemporaryFiles():
+    folder = capture_timing.folder()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(("result.json.", "session.json.")) and name.endswith(".tmp"):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
+
+
 def recover():
     """Close off a session the app never finished, for example after it was force quit."""
     if isRunning():
         return
     _removeControl()
+    _removeTemporaryFiles()
     result = capture_timing.readJson(resultPath())
     if result and result.get("state") == "recording":
         _finishResult(result, "app closed unexpectedly")
+    else:
+        shutil.rmtree(capture_timing.partsFolder(), ignore_errors=True)
 
 
 def clear():
@@ -275,8 +321,9 @@ def clear():
     with _lock:
         if isRunning():
             return False
-        shutil.rmtree(capture_timing.folder(), ignore_errors=True)
-        return True
+        folder = capture_timing.folder()
+        shutil.rmtree(folder, ignore_errors=True)
+        return not os.path.exists(folder)
 
 
 def status():
@@ -293,7 +340,11 @@ def status():
 def savedReport():
     """The saved result as text, or "" when there is none. A running session gives what it has so far."""
     result = capture_timing.readJson(resultPath())
-    return report(result) if result else ""
+    if not result:
+        return ""
+    if result.get("state") == "recording" and result.get("capture_on"):
+        _mergeCaptureParts(result)
+    return report(result)
 
 
 def _clock(seconds):

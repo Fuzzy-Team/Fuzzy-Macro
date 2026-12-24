@@ -1449,8 +1449,9 @@ function saveDiagnostics() {
 
 async function clearDiagnostics() {
   if (!confirm("Delete the saved diagnostics result?")) return;
-  showDiagnostics(await eel.clearDiagnostics()());
-  document.getElementById("diagnostics_status").textContent = "Result cleared.";
+  const state = await eel.clearDiagnostics()();
+  showDiagnostics(state);
+  document.getElementById("diagnostics_status").textContent = state.report ? "Could not clear the saved result." : "Result cleared.";
 }
 
 function openLogFolder() {

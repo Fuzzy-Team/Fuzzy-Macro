@@ -203,3 +203,118 @@ def test_every_mss_session_is_timed_once():
         patched = Session.grab
         assert mss_session.new_mss().grab({}) == "frame"
     assert patched.timesCaptures and Session.grab is patched
+
+
+def test_a_transient_control_read_failure_keeps_the_session_and_its_stats(isolated, monkeypatch):
+    os.makedirs(capture_timing.partsFolder(), exist_ok=True)
+    session = {"id": "s1", "backends": {}, "dirty": False, "deadline": time.time() + 60}
+    capture_timing._record(session, "screenshot", milliseconds=2.0)
+    capture_timing._record(session, "screenshot", milliseconds=3.0)
+    capture_timing.writeJson(capture_timing.controlPath(),
+                             {"id": "s1", "capture": True, "deadline": session["deadline"]})
+    realRead = capture_timing.readJson
+    replies = iter([None, {"id": "s1", "capture": True, "deadline": session["deadline"]},
+                    {"id": "", "capture": False, "deadline": 0}])
+    kept = []
+    def fakeRead(path):
+        reply = next(replies)
+        kept.append(capture_timing._session is session)
+        return reply
+    monkeypatch.setattr(capture_timing, "readJson", fakeRead)
+    monkeypatch.setattr(capture_timing, "FLUSH_SECONDS", 0)
+    monkeypatch.setattr(capture_timing, "_session", session)
+    capture_timing._flushUntilOver(session)
+    assert kept == [True, True, True]
+    assert capture_timing._session is None
+    part = realRead(os.path.join(capture_timing.partsFolder(), f"s1-{os.getpid()}.json"))
+    assert part["screenshot"]["count"] == 2
+
+
+def test_a_failed_final_result_write_keeps_parts_for_the_next_recovery(isolated, monkeypatch):
+    os.makedirs(capture_timing.partsFolder(), exist_ok=True)
+    result = {"state": "recording", "ended": None, "session": "5", "capture": {}, "samples": 1}
+    capture_timing.writeJson(diagnostics.resultPath(), result)
+    capture_timing.writeJson(os.path.join(capture_timing.partsFolder(), "5-1.json"),
+                             {"screenshot": {"count": 3, "max_ms": 2, "failures": {}, "buckets": {"0": 3}}})
+    realWrite = capture_timing.writeJson
+    def failResult(path, data):
+        if path == diagnostics.resultPath():
+            raise OSError("disk full")
+        return realWrite(path, data)
+    monkeypatch.setattr(capture_timing, "writeJson", failResult)
+    diagnostics.recover()
+    assert os.path.exists(capture_timing.partsFolder())
+    assert savedResult()["state"] == "recording"
+    monkeypatch.setattr(capture_timing, "writeJson", realWrite)
+    diagnostics.recover()
+    saved = savedResult()
+    assert saved["state"] == "finished" and saved["ended"] == "app closed unexpectedly"
+    assert saved["capture"]["screenshot"]["count"] == 3
+    assert not os.path.exists(capture_timing.partsFolder())
+
+
+def test_a_control_file_that_cannot_be_deleted_is_marked_ended(isolated, monkeypatch):
+    os.makedirs(capture_timing.folder(), exist_ok=True)
+    capture_timing.writeJson(capture_timing.controlPath(),
+                             {"id": "s1", "capture": True, "deadline": time.time() + 60})
+    monkeypatch.setattr(capture_timing, "retryWhileOpen", lambda action, *args: action(*args))
+    monkeypatch.setattr(capture_timing.os, "remove", lambda path: (_ for _ in ()).throw(PermissionError("locked")))
+    diagnostics._removeControl()
+    control = capture_timing.readJson(capture_timing.controlPath())
+    assert control and control["capture"] is False
+    assert not capture_timing._isRunning(control)
+
+
+def test_a_missing_control_file_leaves_nothing_behind(isolated):
+    os.makedirs(capture_timing.folder(), exist_ok=True)
+    for _ in range(3):
+        diagnostics._removeControl()
+        assert not os.path.exists(capture_timing.controlPath())
+    os.makedirs(capture_timing.partsFolder(), exist_ok=True)
+    for _ in range(3):
+        diagnostics.recover()
+        assert not os.path.exists(capture_timing.controlPath())
+
+
+def test_a_process_that_cannot_be_read_gets_no_label(monkeypatch):
+    labels, created = {}, {}
+    monkeypatch.setattr(diagnostics, "_labels", labels)
+    monkeypatch.setattr(diagnostics, "_labelCreated", created)
+    monkeypatch.setattr(diagnostics.psutil, "Process", mock.Mock(side_effect=diagnostics.psutil.NoSuchProcess(99999999)))
+    diagnostics.labelProcess(99999999, "gone")
+    assert labels == {} and created == {}
+    assert diagnostics._labelFor(mock.Mock(pid=99999999), 1.0, "python helper") == "python helper"
+
+
+def test_export_during_recording_includes_the_capture_stats_so_far(isolated):
+    timedGrab = capture_timing.timed("screenshot", lambda: "frame")
+    assert diagnostics.start(2, capture=True)
+    timedGrab()
+    waitFor(lambda: capture_timing._session is not None)
+    capture_timing._flush(capture_timing._session)
+    report = diagnostics.savedReport()
+    assert "Screen captures: none" not in report
+    assert "- all: 1" in report
+    diagnostics.stop(wait=True)
+
+
+def test_clear_reports_failure_when_the_folder_stays(isolated, monkeypatch):
+    os.makedirs(isolated, exist_ok=True)
+    monkeypatch.setattr(diagnostics.shutil, "rmtree", lambda *args, **kwargs: None)
+    assert diagnostics.clear() is False
+
+
+def test_recover_removes_leftover_parts_for_a_finished_result(isolated):
+    os.makedirs(capture_timing.partsFolder(), exist_ok=True)
+    capture_timing.writeJson(diagnostics.resultPath(), {"state": "finished", "ended": "time limit", "capture": {}})
+    diagnostics.recover()
+    assert not os.path.exists(capture_timing.partsFolder())
+
+
+def test_a_reused_pid_does_not_take_the_old_process_label(monkeypatch):
+    process = mock.Mock(pid=4242)
+    monkeypatch.setattr(diagnostics, "_labels", {4242: "macro"})
+    monkeypatch.setattr(diagnostics, "_labelCreated", {4242: 10.0})
+    assert diagnostics._labelFor(process, 10.0, "python helper") == "macro"
+    assert diagnostics._labelFor(process, 11.0, "python helper") == "python helper"
+    assert diagnostics._labelFor(mock.Mock(pid=9), 1.0, "python helper") == "python helper"
