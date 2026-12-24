@@ -18,8 +18,6 @@ from .settings_defaults import (
     DEFAULT_BLENDER,
     DEFAULT_CURRENT_PROFILE,
     DEFAULT_FIELDS,
-    DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-    DEFAULT_BLOOMS_AI_PATTERN_PRESET,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
     DEFAULT_GENERAL_SETTINGS,
@@ -38,6 +36,20 @@ from .settings_defaults import (
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
 _app_run_state = None
+
+
+def emptyAutoPlanterSlot():
+    return {
+        "planter": "",
+        "nectar": "",
+        "field": "",
+        "harvest_time": 0,
+        "nectar_est_percent": 0,
+        "placed_time": 0,
+        "grow_duration": 0,
+        "natural_grow_duration": 0,
+        "bonus": False,
+    }
 
 # File to store current profile persistence (defined after getProjectRoot)
 CURRENT_PROFILE_FILE = None
@@ -249,10 +261,12 @@ def ensureUserFile(filename):
         "planter_schedule.json": lambda: _writeJsonFile(path, {}),
         "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
+        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
         "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
         "hourly_report_main.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)),
         "hourly_report_bg.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_BG)),
+        "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
         "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),
     }
     writer = writers.get(filename)
@@ -538,14 +552,6 @@ def _saveFieldPatternPreset(presets, pattern, settings):
     preset["shape"] = pattern
     presets[pattern] = preset
 
-def getDefaultFuzzyAIGatherPatternPreset():
-    """Return a copy of the default AI Gathering pattern preset for the UI."""
-    return dict(DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET)
-
-def getDefaultBloomsAIPatternPreset():
-    """Return a copy of the default BloomsAI pattern preset for the UI."""
-    return dict(DEFAULT_BLOOMS_AI_PATTERN_PRESET)
-
 def _applyFieldPatternPresets(existing_settings, incoming_settings):
     incoming_shape = incoming_settings.get("shape")
     existing_shape = (
@@ -814,36 +820,6 @@ def deleteProfile(name):
         return True, f"Deleted profile: {name}"
     except Exception as e:
         return False, f"Failed to delete profile: {str(e)}"
-
-def renameProfile(old_name, new_name):
-    """Rename a profile"""
-    global profileName
-    profiles_dir = getProfilesDir()
-    
-    # Sanitize the new name
-    new_name = new_name.strip().replace(' ', '_').lower()
-    if not new_name:
-        return False, "New profile name cannot be empty"
-    if not _isValidProfileName(old_name) or not _isValidProfileName(new_name):
-        return False, "Invalid profile name"
-
-    old_path = os.path.join(profiles_dir, old_name)
-    new_path = os.path.join(profiles_dir, new_name)
-    
-    if not os.path.exists(old_path):
-        return False, f"Profile '{old_name}' not found"
-    
-    if os.path.exists(new_path):
-        return False, f"Profile '{new_name}' already exists"
-    
-    try:
-        os.rename(old_path, new_path)
-        if old_name == profileName:
-            profileName = new_name
-            saveCurrentProfile()
-        return True, f"Renamed profile from '{old_name}' to '{new_name}'"
-    except Exception as e:
-        return False, f"Failed to rename profile: {str(e)}"
 
 def duplicateProfile(source_name, new_name):
     """Duplicate an existing profile with a new name"""
@@ -1464,19 +1440,6 @@ def exportProfile(profile_name):
     except Exception as e:
         return False, f"Failed to export profile: {str(e)}"
 
-def importProfile(import_path, new_profile_name=None):
-    """Import a profile from a JSON file"""
-    if not os.path.exists(import_path):
-        return False, f"Import file '{import_path}' not found"
-
-    try:
-        with open(import_path, 'r', encoding='utf-8') as f:
-            import_data = json.load(f)
-
-        return _importProfileData(import_data, new_profile_name)
-    except Exception as e:
-        return False, f"Failed to import profile: {str(e)}"
-
 def importProfileContent(json_content, new_profile_name=None):
     """Import a profile from JSON content string"""
     try:
@@ -1486,6 +1449,22 @@ def importProfileContent(json_content, new_profile_name=None):
         return False, "Invalid JSON content"
     except Exception as e:
         return False, f"Failed to import profile: {str(e)}"
+
+def importNatroConfig(ini_content, new_profile_name=None):
+    """Import a Natro Macro nm_config.ini as a new profile. Returns (success, message)."""
+    from modules.misc import natro_import
+    try:
+        if "[Gather]" not in ini_content or "FieldName1" not in ini_content:
+            return False, "This isn't a Natro settings file (settings/nm_config.ini)"
+        import_data, notes = natro_import.convert(ini_content)
+        success, message = _importProfileData(import_data, new_profile_name or "natro")
+        if success:
+            message += ". Webhook and server links aren't copied: paste them in yourself"
+            if notes:
+                message += ". Not carried over: " + "; ".join(notes)
+        return success, message
+    except Exception as e:
+        return False, f"Failed to import the Natro settings: {str(e)}"
 
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""

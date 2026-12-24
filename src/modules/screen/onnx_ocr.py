@@ -50,8 +50,14 @@ def load():
             result = modelManager.ensure_missing_models(modelManager.TEXT_MODELS)
             if result["failures"]:
                 raise RuntimeError("Could not download the text reading models: {}".format(result["failures"]))
+            options = onnxruntime.SessionOptions()
+            # The arena would keep the working memory of the largest read for as long as the process runs
+            options.enable_cpu_mem_arena = False
+            # Idle worker threads would otherwise busy-wait for more work after each read
+            if hasattr(options, "add_session_config_entry"):  # missing from the old releases old Macs get
+                options.add_session_config_entry("session.intra_op.allow_spinning", "0")
             sessions = tuple(
-                onnxruntime.InferenceSession(os.path.join(modelManager.MODEL_DIR, name), providers=["CPUExecutionProvider"])
+                onnxruntime.InferenceSession(os.path.join(modelManager.MODEL_DIR, name), options, providers=["CPUExecutionProvider"])
                 for name in modelManager.TEXT_MODELS  # detector, then recognizer
             )
             _inputNames = tuple(session.get_inputs()[0].name for session in sessions)

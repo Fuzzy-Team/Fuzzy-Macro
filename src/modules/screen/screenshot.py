@@ -133,6 +133,8 @@ def screenshotRobloxWindow(filename = None, regionMultipliers = None):
 
 def benchmarkMSS():
     global usePillow
+    if sys.platform == "win32":
+        screen_stream.start()
     if sys.platform != "darwin":  # the slow capture and the screencapture fallback are macOS-only
         return True
     try:
@@ -149,6 +151,7 @@ def benchmarkMSS():
             print(f"MSS is fast enough: {duration:.2f}s")
             if not virtual_display.active():
                 screen_stream.start()
+                screen_stream.grab(0, 0, 8, 8)  # open the stream now, so a failure is known at startup
             return True
     except Exception as e:
         print(f"[ERROR] MSS failed: {e} — switching to Pillow.")

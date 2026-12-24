@@ -1,0 +1,86 @@
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from modules.misc import update
+
+ROOT = Path(__file__).parents[1]
+
+
+def write(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+@pytest.fixture
+def folders(tmp_path):
+    installed, shipped = tmp_path / "installed", tmp_path / "shipped"
+    names = ("run_macro.command", "src/main.py", "src/modules/misc/update.py", "src/webapp/version.txt",
+             "src/webapp/z.js")
+    write(installed, {name: "old" for name in names})
+    write(shipped, {name: "new" for name in names})
+    return installed, shipped
+
+
+def apply(folders):
+    installed, shipped = folders
+    update._apply_update_files(str(shipped), str(installed), [], [])
+
+
+def test_an_update_that_stops_partway_is_offered_again(folders, monkeypatch):
+    installed, _ = folders
+    copy, copied = shutil.copy2, []
+
+    def fail_at_the_end(src, dst):
+        if len(copied) == 4:
+            raise OSError("disk full")
+        copied.append(dst)
+        return copy(src, dst)
+
+    monkeypatch.setattr(update.shutil, "copy2", fail_at_the_end)
+    with pytest.raises(OSError):
+        apply(folders)
+    assert (installed / "src/webapp/version.txt").read_text() == "old"
+
+    monkeypatch.setattr(update.shutil, "copy2", copy)
+    apply(folders)
+    assert {path.read_text() for path in installed.rglob("*") if path.is_file() and path.suffix != ".json"} == {"new"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_the_running_launcher_is_not_changed_under_the_shell(folders):
+    installed, shipped = folders
+    launcher = installed / "run_macro.command"
+    launcher.write_text("echo ready\nread -r _\necho finished\n")
+    (shipped / "run_macro.command").write_text("# a longer first line\necho wrong\n" * 9)
+    shell = subprocess.Popen(["/bin/bash", str(launcher)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+    try:
+        assert shell.stdout.readline() == "ready\n"
+        apply(folders)
+        output, _ = shell.communicate("go\n", timeout=10)
+    finally:
+        shell.kill()
+    assert output == "finished\n"
+    assert not list(installed.glob("*.new"))
+    # The unzipped file isn't executable, and Terminal won't open one that isn't.
+    assert os.access(launcher, os.X_OK)
+
+
+def test_an_older_windows_launcher_stops_in_the_new_file():
+    """cmd reopens a batch file after each command and goes on at the byte it had reached."""
+    text = (ROOT / "run_macro.bat").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    guard = text.index(b"if not defined FUZZY_LAUNCHER_STARTED exit /b")
+    start = text.index(b'"%PYTHON_EXE%" main.py')
+    assert text.index(b'set "FUZZY_LAUNCHER_STARTED=1"') < guard < start
+    # Where 1.4.1, main between them, and 1.5.0a go on after main.py closes.
+    assert max(1989, 1998, 2211) <= guard
+    # Later versions are safe because the last line holds everything this copy still has to do.
+    assert re.fullmatch(rb'"%PYTHON_EXE%" main\.py & \(if errorlevel 1 pause\) & exit /b\r\n', text[start:])

@@ -81,13 +81,7 @@ class AFBMixin:
         if not isinstance(timing, float) and not isinstance(timing, int):
             print(f"Timing is not a valid number? {timing}")
             timing = 0 #treat a corrupted entry as never done
-        mobRespawnBonus = 1
-        if applyMobRespawnBonus:
-            mobRespawnBonus -= 0.15 if self.setdat["gifted_vicious"] else 0
-            mobRespawnBonus -= self.setdat["stick_bug_amulet"]/100 
-            mobRespawnBonus -= self.setdat["icicles_beequip"]/100 
-
-        return time.time() - timing >= cooldown*mobRespawnBonus
+        return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
 
     def _AFBApplyGlitter(self, targetField, glitterslot):
         self.logger.webhook("", "Rebuffing: Glitter", "pink")

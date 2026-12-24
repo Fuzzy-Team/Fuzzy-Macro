@@ -528,7 +528,7 @@ class ViciousMixin:
 
 
     def _loadViciousModel(self):
-        import cv2
+        from modules.misc import ort_backend
         from modules.misc.modelManager import MODEL_DIR, VICIOUS_MODEL, ensure_missing_models
         import os
 
@@ -536,15 +536,17 @@ class ViciousMixin:
             result = ensure_missing_models((VICIOUS_MODEL,))
             if result["failures"]:
                 raise RuntimeError(f"Could not download Vicious Bee model: {result['failures']}")
-            self._viciousModel = cv2.dnn.readNetFromONNX(os.path.join(MODEL_DIR, VICIOUS_MODEL))
+            self._viciousModel = ort_backend.read_net(os.path.join(MODEL_DIR, VICIOUS_MODEL))
 
     def detectViciousBee(self, frame=None):
         """Detect Vicious Bee in a BGRA frame, or capture the Roblox client."""
         import cv2
         import numpy as np
+        from modules.misc import ort_backend
         from modules.screen.screenshot import mssScreenshotNP
         self._loadViciousModel()
         if frame is None:
+            ort_backend.wait_turn(self._viciousModel)
             win = self.robloxWindow
             frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         resized = cv2.resize(frame, (736, 736), interpolation=cv2.INTER_LINEAR)

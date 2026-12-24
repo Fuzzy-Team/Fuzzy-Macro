@@ -74,7 +74,6 @@ BLOOM_WORK_TIMEOUT = 2.0
 IDLE_SQUARE_SIDE = 1.2
 IDLE_SPRINKLER_NEAR = 0.85
 IDLE_RETURN_STEP = 1.35
-IDLE_WALK_CHUNK = 0.08
 IDLE_PATROL_MAX_SIDES = 4
 IDLE_SPRINKLER_MAX_AGE = 1.25
 BLOOM_MODEL_VARIANTS = {
@@ -239,10 +238,6 @@ def onGatherEnd():
     agc.shutdown_runtime(runtime, _debug_log)
     if counts["blooms"]:
         self.logger.webhook("", f"Blooms AI: caught about {counts['petals']} petals from {counts['blooms']} blooms", "light blue")
-
-
-def _bloom_detections(detections):
-    return [detection for detection in detections if LABELS_BLOOMS.get(detection[1]) == BLOOM_LABEL]
 
 
 def _record_debug_frame(runtime, frame, detections, target):
@@ -621,7 +616,6 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
             tclrkey,
             afclrkey,
             should_stop=lambda: _bloom_seen_for_patrol(runtime),
-            chunk_tiles=IDLE_WALK_CHUNK,
         )
         if abs(moved_x) > 1e-9 or abs(moved_y) > 1e-9:
             runtime["current_x"] += moved_x
@@ -1258,6 +1252,7 @@ if (
 ):
     _stop_petal_feed(runtime)
     agc.shutdown_runtime(runtime, _debug_log)
+    runtime = _runtime_state()
     runtime["ready"] = False
 if not runtime.get("ready"):
     _stop_petal_feed(runtime)

@@ -332,7 +332,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <tr>
                 <td>
                     <h4 class="poppins-regular">Gather in Planter Field:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match<br>those in the gather tab</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match <br>those in the gather tab</div>
                 </td>
                 
                 <td><label class="checkbox-container" style="margin-top:-0.6rem">
@@ -351,7 +351,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <tr>
                 <td>
                     <h4 class="poppins-regular">Glitter:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when the placing a planter.<br>Speeds up planter growth by 25%</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when placing a planter. <br>Speeds up planter growth by 25%</div>
                 </td>
                 <td><label class="checkbox-container" style="margin-top:-1.2rem">
                     <input type="checkbox" id = "cycle${i}_1_glitter" onchange="saveSetting(this, 'profile')">
@@ -537,95 +537,65 @@ function togglePlanterEnabledStyle(planterName){
 }
 
 function changePreset(ele){
+    const presetMins = {
+        auto_priority_0_min: 70,
+        auto_priority_1_min: 80,
+        auto_priority_2_min: 80,
+        auto_priority_3_min: 80,
+        auto_priority_4_min: 40,
+    };
+    const presetFields = {
+        auto_field_sunflower: true,
+        auto_field_dandelion: true,
+        auto_field_mushroom: false,
+        auto_field_blue_flower: true,
+        auto_field_clover: true,
+        auto_field_strawberry: true,
+        auto_field_spider: true,
+        auto_field_pineapple: true,
+        auto_field_stump: false,
+        auto_field_cactus: true,
+        auto_field_pine_tree: true,
+        auto_field_rose: true,
+        auto_field_mountain_top: false,
+        auto_field_pepper: true,
+        auto_field_coconut: false,
+    };
     const presetData = {
-        "blue": {
-            "auto_priority_0_nectar": "comforting",
-            "auto_priority_1_nectar": "motivating",
-            "auto_priority_2_nectar": "satisfying",
-            "auto_priority_3_nectar": "refreshing",
-            "auto_priority_4_nectar": "invigorating",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": false,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": false,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
+        blue: {
+            auto_priority_0_nectar: "comforting",
+            auto_priority_1_nectar: "motivating",
+            auto_priority_2_nectar: "satisfying",
+            auto_priority_3_nectar: "refreshing",
+            auto_priority_4_nectar: "invigorating",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: false,
+            auto_field_pumpkin: false,
         },
-        "red": {
-            "auto_priority_0_nectar": "invigorating",
-            "auto_priority_1_nectar": "refreshing",
-            "auto_priority_2_nectar": "motivating",
-            "auto_priority_3_nectar": "satisfying",
-            "auto_priority_4_nectar": "comforting",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": true,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": true,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
+        red: {
+            auto_priority_0_nectar: "invigorating",
+            auto_priority_1_nectar: "refreshing",
+            auto_priority_2_nectar: "motivating",
+            auto_priority_3_nectar: "satisfying",
+            auto_priority_4_nectar: "comforting",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: true,
+            auto_field_pumpkin: true,
         },
-        "white": {
-            "auto_priority_0_nectar": "satisfying",
-            "auto_priority_1_nectar": "motivating",
-            "auto_priority_2_nectar": "refreshing",
-            "auto_priority_3_nectar": "comforting",
-            "auto_priority_4_nectar": "invigorating",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": true,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": false,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
-        }
-    }
+        white: {
+            auto_priority_0_nectar: "satisfying",
+            auto_priority_1_nectar: "motivating",
+            auto_priority_2_nectar: "refreshing",
+            auto_priority_3_nectar: "comforting",
+            auto_priority_4_nectar: "invigorating",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: true,
+            auto_field_pumpkin: false,
+        },
+    };
     saveSetting(ele, "profile")
     const preset = getInputValue(ele.id)
     if (preset in presetData){

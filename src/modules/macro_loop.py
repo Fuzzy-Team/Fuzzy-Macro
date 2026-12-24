@@ -347,6 +347,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     macro.noteTaskRun = noteTaskRun
 
+    chainedKills = set()  # mobs the current queue task walked on to, so their fields stay one run
+
+    def chainKillHeld(mob):
+        """Whether the rules keep a mob run from walking on to this mob."""
+        taskId = "kill_" + mob
+        return taskId != runningTask and taskId not in chainedKills and taskHeld(taskId)
+
+    def noteChainedKill(mob):
+        taskId = "kill_" + mob
+        if taskId == runningTask or isQuestRequired(taskId):
+            return
+        (recordRuleRun if taskId in chainedKills else noteTaskRun)(taskId)
+        chainedKills.add(taskId)
+
+    macro.chainKillHeld = chainKillHeld
+    macro.noteChainedKill = noteChainedKill
+
     def recordRunningTask():
         """Stop ends the process a second later, so a run is saved as soon as it counts."""
         if runningTask and runningTask not in countedThisPass:
@@ -360,6 +377,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
             countedBefore = countedRuns[taskId]
             runningTask = taskId
+            chainedKills.clear()
             yield taskId
             runningTask = None
             if countedRuns[taskId] != countedBefore:
@@ -370,18 +388,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         return [giver for giver in quest_giver_order(macro.setdat)
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
-    def emptyAutoPlanterSlot():
-        return {
-            "planter": "",
-            "nectar": "",
-            "field": "",
-            "harvest_time": 0,
-            "nectar_est_percent": 0,
-            "placed_time": 0,
-            "grow_duration": 0,
-            "natural_grow_duration": 0,
-            "bonus": False,
-        }
+    emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
     def clearCollectedPlanterState(command):
         nonlocal planterDataRaw
@@ -642,6 +649,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 def noteWork(name):
                     """func got as far as gathering, or saved the cooldown `name`."""
                     nonlocal worked
+                    if name == "gather" and func != macro.gather:
+                        # Clover and sprout tasks gather too, so the conversion rules wait after them as well.
+                        ruleTracker.gather_started(getattr(macro, "conversions", 0))
                     # A conversion or rejoin on the way there saves a timing too, and is not the task.
                     if name == "gather" or (func != macro.gather and name not in ("convert_balloon", "rejoin_every", "mondo")):
                         worked = True
@@ -1051,6 +1061,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         questCache.clear()
         freshQuestReads.clear()
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         taskCompleted = False
         def scanQuestProgress():
@@ -1127,6 +1138,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.clear()
             freshQuestReads.clear()
             questScanScreens = None
+            macro.questReads = {}
             questScanOcrCache = {}
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
@@ -1270,7 +1282,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
-                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)):
+                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
                         if macro.hasStickerStackRespawned():
@@ -1322,6 +1334,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
             return False
 
+    def clickWhileIdle():
+        """Keep Roblox active during long cooldowns without reopening the quest menu."""
+        nonlocal lastIdleClick
+        if time.time() - lastIdleClick >= 60:
+            mouse.click()
+            lastIdleClick = time.time()
+
     def waitForReadyTask():
         nonlocal lastIdleClick
         if taskCompleted or run.value == 0:
@@ -1349,10 +1368,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if macro.location != "spawn":
             runTask(macro.reset, resetAfter=False, allowAFB=False)
         macro.set_task_status("waiting_for_task", activity="Waiting for next task")
-        # Keep Roblox active during long cooldowns without reopening the quest menu.
-        if time.time() - lastIdleClick >= 60:
-            mouse.click()
-            lastIdleClick = time.time()
+        clickWhileIdle()
         time.sleep(1)
 
     guiRefresh = _GuiRefreshTracker()
@@ -1374,7 +1390,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         skippedCalls.clear()
         runBeforeGather = lambda: None
         countedThisPass.clear()
+        chainedKills.clear()
         questRequiredTasks.clear()
+        ruleTracker.pass_started()
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
@@ -1401,6 +1419,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.questObservations.pop(giver)
                 questCache.pop(giver, None)
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         passHadTask = taskCompleted
         taskCompleted = False
@@ -1495,6 +1514,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
+                clickWhileIdle()
                 idle_wait(1.0, run)
             continue
 
@@ -1697,6 +1717,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         def runRuledTask(taskId):
             """Run one task from the queue and keep what its rules need to know."""
             nonlocal runningTask
+            chainedKills.clear()
             rules = {} if isQuestRequired(taskId) else rulesFor(taskId)
             if not rules:
                 outerTask, runningTask = runningTask, None
@@ -1721,10 +1742,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if countedRuns[taskId] == countedBefore:
                 return result
             recordRuleRun(taskId)
-            # A collect that finished without starting its cooldown did not happen.
+            # A collect that finished without starting its cooldown did not happen. One that gave up can save a wait of its own.
             collectCalls = {("collect", (collectName,)), ("collectStickerPrinter", ()), ("collectStickerSprout", ())}
             if retries and finishedCalls & collectCalls and not is_stopped():
-                failed = macro.getTiming(collectName) == lastTiming
+                failed = macro.getTiming(collectName) == lastTiming or getattr(macro, "collectBackedOff", None) == collectName
                 ruleTracker.record_result(taskId, failed, time.time())
                 if failed and ruleTracker.failures[taskId][0] > rules.get("max_retries", float("inf")):
                     macro.logger.webhook("", f"{collectName.replace('_', ' ').title()} is out of retries, leaving it until the macro restarts", "orange")
@@ -1828,7 +1849,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Regular collect items
                 if collectName in macroModule.collectData:
-                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
+                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and not macro.beesmasSkips(collectName) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
                         if collectName == "wreath" and not isBackpackReadyForWreath():
                             macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                             return False
@@ -2859,7 +2880,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Fallback to old order if no priority order is set
             #collect
             for k, _ in macroModule.collectData.items():
-                if macro.setdat[k] and macro.hasRespawned(k, macro.collectCooldowns[k]):
+                if macro.setdat[k] and not macro.beesmasSkips(k) and macro.hasRespawned(k, macro.collectCooldowns[k]):
                     if k == "wreath" and not isBackpackReadyForWreath():
                         macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                         continue

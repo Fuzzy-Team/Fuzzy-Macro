@@ -1,3 +1,17 @@
+async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = []) {
+  if (!window.eel || typeof eel[methodName] !== "function") return;
+  try {
+    const result = await eel[methodName](...args)();
+    const message = document.getElementById(messageId);
+    if (message && result && result.message) {
+      message.textContent = result.message;
+    }
+    await refreshFn();
+  } catch (error) {
+    console.error(errorLabel, error);
+  }
+}
+
 let autoClickerTimer = null;
 let toolSessionSynced = false;
 const TOOL_SESSION_ID = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -372,7 +386,7 @@ function initializeTicketPriceCalculator() {
 }
 
 function getAutoClickerInterval() {
-  const input = document.getElementById("autoclicker_interval_ms");
+  const input = document.getElementById("autoclicker-interval-ms");
   if (!input) return AUTOCLICKER_DEFAULT_INTERVAL;
 
   let interval = parseInt(input.value, 10);
@@ -384,7 +398,7 @@ function getAutoClickerInterval() {
 }
 
 function getAutoClickerStartDelay() {
-  const input = document.getElementById("autoclicker_start_delay_seconds");
+  const input = document.getElementById("autoclicker-start-delay-seconds");
   if (!input) return AUTOCLICKER_DEFAULT_START_DELAY;
 
   let delay = parseInt(input.value, 10);
@@ -459,11 +473,35 @@ async function refreshToolStopHotkey() {
 }
 
 function onAutoClickerIntervalChange() {
-  getAutoClickerInterval();
+  saveToolInput("autoclicker-interval-ms", getAutoClickerInterval());
 }
 
 function onAutoClickerStartDelayChange() {
-  getAutoClickerStartDelay();
+  saveToolInput("autoclicker-start-delay-seconds", getAutoClickerStartDelay());
+}
+
+// The Auto Clicker and Auto Gifted Basic Bee inputs saved with the profile. An id with _ for - is the setting's name.
+// The ids differ from the names so loadInputs, which also runs on late replies, leaves these to fillToolInputs.
+const TOOL_INPUTS = "#autoclicker-interval-ms, #autoclicker-start-delay-seconds, #auto-gifted-basic-bee-delay, [id^='auto-gifted-basic-bee-pause-']";
+const toolInputSetting = (id) => id.replace(/-/g, "_");
+const editedToolInputs = new Set(); // changed since the last settings read began, so its reply is out of date for them
+let toolSettingsRead = 0;
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches(TOOL_INPUTS)) editedToolInputs.add(event.target.id);
+});
+
+function saveToolInput(id, value) {
+  editedToolInputs.add(id);
+  eel.saveProfileSetting(toolInputSetting(id), value)().catch((error) => console.error(`Failed to save ${id}:`, error));
+}
+
+function fillToolInputs(settings) {
+  document.querySelectorAll(TOOL_INPUTS).forEach((input) => {
+    if (editedToolInputs.has(input.id)) return;
+    const value = settings[toolInputSetting(input.id)];
+    if (value !== undefined) input[input.type === "checkbox" ? "checked" : "value"] = value;
+  });
 }
 
 function renderAutoClickerStatus(status) {
@@ -576,11 +614,11 @@ async function stopAutoClicker() {
 }
 
 function initializeAutoClickerTool() {
-  const intervalInput = document.getElementById("autoclicker_interval_ms");
+  const intervalInput = document.getElementById("autoclicker-interval-ms");
   if (intervalInput && !intervalInput.value) {
     intervalInput.value = AUTOCLICKER_DEFAULT_INTERVAL;
   }
-  const startDelayInput = document.getElementById("autoclicker_start_delay_seconds");
+  const startDelayInput = document.getElementById("autoclicker-start-delay-seconds");
   if (startDelayInput && !startDelayInput.value) {
     startDelayInput.value = AUTOCLICKER_DEFAULT_START_DELAY;
   }
@@ -660,41 +698,28 @@ async function refreshAutoGiftedBasicBeeStatus() {
 
 async function startAutoGiftedBasicBeeTool() {
   if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function") return;
-  const delay = getAutoGiftedBasicBeeDelay();
-  const pauseSettings = getAutoGiftedBasicBeePauseSettings();
-
-  try {
-    const result = await eel.startAutoGiftedBasicBeeTool(delay, pauseSettings)();
-    const message = document.getElementById("auto-gifted-basic-bee-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshAutoGiftedBasicBeeStatus();
-  } catch (error) {
-    console.error("Failed to start Auto Gifted Basic Bee tool:", error);
-  }
+  await runToolCall(
+    "startAutoGiftedBasicBeeTool",
+    "auto-gifted-basic-bee-message",
+    refreshAutoGiftedBasicBeeStatus,
+    "Failed to start Auto Gifted Basic Bee tool:",
+    [getAutoGiftedBasicBeeDelay(), getAutoGiftedBasicBeePauseSettings()],
+  );
 }
 
 async function stopAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.stopAutoGiftedBasicBeeTool !== "function") return;
-
-  try {
-    const result = await eel.stopAutoGiftedBasicBeeTool()();
-    const message = document.getElementById("auto-gifted-basic-bee-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshAutoGiftedBasicBeeStatus();
-  } catch (error) {
-    console.error("Failed to stop Auto Gifted Basic Bee tool:", error);
-  }
+  await runToolCall("stopAutoGiftedBasicBeeTool", "auto-gifted-basic-bee-message", refreshAutoGiftedBasicBeeStatus, "Failed to stop Auto Gifted Basic Bee tool:");
 }
 
 function initializeAutoGiftedBasicBeeTool() {
   const delayInput = document.getElementById("auto-gifted-basic-bee-delay");
-  if (delayInput && !delayInput.value) {
-    delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+  if (delayInput) {
+    if (!delayInput.value) delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
+    delayInput.addEventListener("change", () => saveToolInput(delayInput.id, getAutoGiftedBasicBeeDelay()));
   }
+  document.querySelectorAll("[id^='auto-gifted-basic-bee-pause-']").forEach((box) => {
+    box.addEventListener("change", () => saveToolInput(box.id, box.checked));
+  });
 
   refreshAutoGiftedBasicBeeStatus();
 }
@@ -748,9 +773,14 @@ async function restoreSsaRollerSettings() {
   const mainSelect = document.getElementById("ssa-main-passive");
   if (!mainSelect || !mainSelect.options.length) return;
 
+  const read = ++toolSettingsRead;
+  editedToolInputs.clear();
   let saved = {};
   try {
-    saved = (await loadAllSettings()).ssa_roller_settings || {};
+    const settings = await loadAllSettings();
+    if (read !== toolSettingsRead) return; // a newer read has begun, maybe for another profile
+    fillToolInputs(settings);
+    saved = settings.ssa_roller_settings || {};
   } catch (error) {
     // Keep the current form when settings cannot be read; clearing it would turn
     // a temporary RPC failure into data loss on the next edit.
@@ -1095,33 +1125,11 @@ async function refreshHotbarBuffStatus() {
 }
 
 async function startHotbarBuffTool() {
-  if (!window.eel || typeof eel.startHotbarBuffTool !== "function") return;
-
-  try {
-    const result = await eel.startHotbarBuffTool()();
-    const message = document.getElementById("hotbar-buff-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshHotbarBuffStatus();
-  } catch (error) {
-    console.error("Failed to start hotbar buff tool:", error);
-  }
+  await runToolCall("startHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to start hotbar buff tool:");
 }
 
 async function stopHotbarBuffTool() {
-  if (!window.eel || typeof eel.stopHotbarBuffTool !== "function") return;
-
-  try {
-    const result = await eel.stopHotbarBuffTool()();
-    const message = document.getElementById("hotbar-buff-message");
-    if (message && result && result.message) {
-      message.textContent = result.message;
-    }
-    await refreshHotbarBuffStatus();
-  } catch (error) {
-    console.error("Failed to stop hotbar buff tool:", error);
-  }
+  await runToolCall("stopHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to stop hotbar buff tool:");
 }
 
 async function toggleHotbarBuffPause() {

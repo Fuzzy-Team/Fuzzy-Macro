@@ -64,12 +64,39 @@ BUFF_RENDER_CONFIG = {
 }
 
 
-# The most stacks each recorded uptime series can have; a higher reading is a misread.
+# The usual most stacks of each recorded uptime series, without hive combos.
 UPTIME_BUFF_MAX_VALUES = {
     dataKey: maxY
     for key, (chartType, maxY, colorInfo, _) in BUFF_RENDER_CONFIG.items()
     for dataKey in ([k for k, _ in colorInfo] if chartType == "multi" else [key])
 }
+
+
+# Stacks that hive combos can add on top of the usual cap, with every combo for that buff active at once.
+# Colour boosts share Limit Breakers (+1) and Bet It All On Boosts (+3).
+HIVE_COMBO_EXTRA_STACKS = {
+    "red_boost": 6,    # + The Radicals (+1), Red Faction (+1)
+    "blue_boost": 5,   # + The Non-Chalanters (+1)
+    "white_boost": 4,
+    "focus": 3,        # Locked In (+1), Fleeting Focus (+2)
+    "haste": 2,        # The Sprinters
+    "bomb_combo": 1,   # Detonation Team
+    "pine_tree_boost": 1, "bamboo_boost": 1, "blue_flower_boost": 1,  # Fertile Fields
+    "honey_mark": 2, "pollen_mark": 2,  # Fleeting Marks
+}
+
+
+def capUptimeStacks(key, value):
+    """The stacks to record for a reading. More than hive combos allow is a misread, so it counts as the usual cap."""
+    cap = UPTIME_BUFF_MAX_VALUES.get(key)
+    if cap is None or value <= cap + HIVE_COMBO_EXTRA_STACKS.get(key, 0):
+        return value
+    return cap
+
+
+def uptimeChartMax(key, seriesList):
+    """Top of a buff's chart: its usual cap, or the highest recorded stack when a hive combo raised it."""
+    return max([BUFF_RENDER_CONFIG[key][1], *(value or 0 for series in seriesList for value in series or [])])
 
 
 # Names shown on report cards
@@ -215,7 +242,8 @@ def normalizeHourlyBuffSelection(rawBuffs, fallback=None):
 # Pixel-colour detection for buffs on the buff bar: key -> [colour (ARGB), minimum blob size].
 UPTIME_BUFF_COLORS = {
     "baby_love":    [0xff8de4f3, (5, 1)],
-    "haste":        [0xfff0f0f0, (5, 1)],
+    # wider than the digits on other buffs, which are nearly the same white
+    "haste":        [0xfff0f0f0, (20, 1)],
     "melody":       [0xff242424, (3, 2)],
     "focus":        [0xff22ff06, (5, 1)],
     "bomb_combo":   [0xff272727, (5, 1)],
@@ -296,7 +324,6 @@ class BuffDetector():
             "refreshing": [[np.array([50, 144, 70]), np.array([70, 151, 75])], (-2,2)],
             "satisfying": [[np.array([130, 163, 36]), np.array([140, 168, 40])], (-2,0)]
         }
-        self.nectarKernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
         self._preprocessedTileCache = OrderedDict()
         self._preprocessedTileCacheMax = 128
         self._tileCacheLock = Lock()
@@ -546,10 +573,13 @@ class BuffDetector():
         x = int(buffRect[0])
         if xOffset is None:
             xOffset = -16 * scale
-        cropX = int(np.clip(x + xOffset, 0, max(0, width - self.buffSize - 5)))
+        # The colour can start at the tile's own edge, and the number to its left would then be read
+        iconX = x + buffRect[2] // 2
+        tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
+        cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
-        right = self._tileCropRight(bgrScreen, cropX, x + buffRect[2] // 2, buff)
+        right = self._tileCropRight(bgrScreen, cropX, iconX, buff)
         tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:right]
         if tile.size == 0:
             return "0"
@@ -611,6 +641,18 @@ class BuffDetector():
             return int(x)
         return None
 
+    def _withoutBalloonAura(self, screen):
+        """The strip with Balloon Aura's tile blanked. It is a blue balloon too, so the Blessing image matched it.
+        Only its background is this yellow."""
+        yellow = np.array([UPTIME_BUFF_COLORS["balloon_aura"][0] >> shift & 0xFF for shift in (0, 8, 16)])
+        isYellow = (np.abs(screen[:, :, :3].astype(int) - yellow) <= UPTIME_BUFF_COLOR_VARIATIONS["balloon_aura"]).all(axis=2)
+        screen = screen.copy()
+        width = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        for left in range(0, screen.shape[1], width):
+            if isYellow[:, left:left + width].mean() > 0.2:
+                screen[:, left:left + width] = 0
+        return screen
+
     def getBuffsWithImage(self, buffs, save=False, screen = None, threshold=0.7):
         buffQuantity = []
         buffs = buffs.items()
@@ -641,7 +683,8 @@ class BuffDetector():
                     iconX = self.findBlessingIconWindows(screen)
                     res = None if iconX is None else (1.0, (iconX, 0))
                 else:
-                    res = locateTransparentImage(buffTemplate, screen, threshold, colour=colourMatch)
+                    searched = self._withoutBalloonAura(screen) if buff == "blessing" else screen
+                    res = locateTransparentImage(buffTemplate, searched, threshold, colour=colourMatch)
 
                 if not res: 
                     finalBuffValues.append(0)
