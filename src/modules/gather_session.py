@@ -4,6 +4,7 @@ import dis
 import os
 import threading
 
+from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
 
 
@@ -38,28 +39,12 @@ def pattern_supports_field(pattern, field):
 PATTERN_SIZES = {"xs": 0.25, "s": 0.5, "m": 1, "l": 1.5, "xl": 2}
 
 
-def coercePatternInt(value, default):
-    """A pattern setting as an int. The UI sends dropdown values as strings such as "3"."""
-    if isinstance(value, bool):
-        return default
-    try:
-        return int(float(value))
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def coercePatternBool(value):
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "on")
-    return bool(value)
-
-
 def field_pattern_variables(field_setting):
     """Names a gather pattern reads for a field: movement, camera and zoom keys (with its invert settings), size, width, alignment and repetitions."""
     fwdkey, leftkey, backkey, rightkey = "w", "a", "s", "d"
-    invert_lr = coercePatternBool(field_setting.get("invert_lr", False))
-    invert_fb = coercePatternBool(field_setting.get("invert_fb", False))
-    sizeword = str(field_setting.get("size", "m") or "m").strip().lower()
+    invert_lr = bool(field_setting.get("invert_lr", False))
+    invert_fb = bool(field_setting.get("invert_fb", False))
+    sizeword = field_setting.get("size", "m")
     return {
         "fwdkey": fwdkey,
         "leftkey": leftkey,
@@ -79,9 +64,9 @@ def field_pattern_variables(field_setting):
         "facingcorner": 0,
         "sizeword": sizeword,
         "size": PATTERN_SIZES.get(sizeword, 1),
-        "width": coercePatternInt(field_setting.get("width", 1), 1),
-        "alignment": coercePatternInt(field_setting.get("alignment", 0), 0),
-        "repetitions": coercePatternInt(field_setting.get("repetitions", 1), 1),
+        "width": field_setting.get("width", 1),
+        "alignment": field_setting.get("alignment", 0),
+        "repetitions": field_setting.get("repetitions", 1),
     }
 
 
@@ -279,7 +264,6 @@ class GatherPatternRunner:
         except Exception as exc:
             if self.active_pattern == FALLBACK_PATTERN:
                 raise
-            from modules.controls.keyboard import keyboard
             keyboard.releaseMovement()
             self._activate_fallback(self.active_pattern, exc)
             self._run(FALLBACK_PATTERN, namespace)

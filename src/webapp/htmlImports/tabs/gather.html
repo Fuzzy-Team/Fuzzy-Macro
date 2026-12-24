@@ -326,39 +326,44 @@
             <div id="gather-preview-content" class="model-download-content">
               <p>The field as you see it when you land. Drag the character to set the sprinkler offset, or the arrow in front of them to turn the camera. You can also click the map, then press the arrow keys to move and comma or period to turn.</p>
               <div id="gather-preview-map">
-                <canvas id="gather-preview-canvas" tabindex="0" role="img" aria-label="Field preview"></canvas>
+                <div class="gather-preview-field">
+                  <canvas id="gather-preview-canvas" tabindex="0" role="img" aria-label="Field preview"></canvas>
+                  <svg viewBox="-36 -36 72 92" aria-hidden="true">
+                    <circle r="36" fill="#0e160d" fill-opacity="0.86" />
+                    <circle r="31.5" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="4" stroke-dasharray="1.5 23.24" stroke-dashoffset="0.75" />
+                    <g id="gather-preview-hives" fill="#ffd24a">
+                      <path d="M0-12 5 0H-5Z" />
+                      <path d="M0 16 5 0H-5Z" fill="#fff" fill-opacity="0.4" />
+                      <path d="M10-25 5-16.3H-5L-10-25-5-33.7H5Z" stroke="#14240f" stroke-width="2.5" />
+                      <circle cy="-25" r="3.2" fill="#a8690f" />
+                    </g>
+                    <text y="52" text-anchor="middle">Hives</text>
+                  </svg>
+                </div>
                 <div class="gather-preview-details">
-                  <dl>
-                    <div>
-                      <dt>Facing</dt>
-                      <dd id="gather-preview-facing" aria-live="polite"></dd>
-                      <dd class="gather-preview-actions">
-                        <button type="button" id="gather-preview-turn-left" class="import-export-button" aria-label="Turn left 45°" title="Turn left 45°">&#8634;</button>
-                        <button type="button" id="gather-preview-turn-right" class="import-export-button" aria-label="Turn right 45°" title="Turn right 45°">&#8635;</button>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Sprinkler offset</dt>
-                      <dd id="gather-preview-offset" aria-live="polite"></dd>
-                      <dd class="gather-preview-actions">
-                        <button type="button" id="gather-preview-reset" class="import-export-button">Reset</button>
-                      </dd>
-                    </div>
-                    <div><dt>One loop</dt><dd id="gather-preview-loop"></dd></div>
-                    <div><dt>Covers</dt><dd id="gather-preview-covers"></dd></div>
-                    <div><dt>On the field</dt><dd id="gather-preview-on-field"></dd></div>
-                  </dl>
-                  <ul class="gather-preview-legend" aria-hidden="true">
-                    <li><i class="path"></i>First loop</li>
-                    <li><i class="path later"></i>Later loops</li>
-                    <li><i class="walked"></i>Flowers walked over</li>
-                    <li><i class="sprinkler"></i>Sprinkler</li>
-                    <li><i class="start"></i>Start location before the offset</li>
-                    <li><i class="wall"></i>Wall</li>
+                  <div>
+                    <span>Facing<output id="gather-preview-facing"></output></span>
+                    <button type="button" id="gather-preview-turn-left" class="import-export-button" aria-label="Turn left 45°" title="Turn left 45°">&#8634;</button>
+                    <button type="button" id="gather-preview-turn-right" class="import-export-button" aria-label="Turn right 45°" title="Turn right 45°">&#8635;</button>
+                  </div>
+                  <div>
+                    <span>Sprinkler offset<output id="gather-preview-offset"></output></span>
+                    <button type="button" id="gather-preview-reset" class="import-export-button">Reset</button>
+                  </div>
+                  <div><span>One loop<output id="gather-preview-loop"></output></span></div>
+                  <div><span>Covers<output id="gather-preview-covers"></output></span></div>
+                  <div><span>On the field<output id="gather-preview-on-field"></output></span></div>
+                  <ul aria-hidden="true">
+                    <li><i style="background: #ffd24a; height: 3px; width: 16px"></i>First loop</li>
+                    <li><i style="background: #ffd24a80; height: 3px; width: 16px"></i>Later loops</li>
+                    <li><i style="background: #24542b"></i>Flowers walked over</li>
+                    <li><i style="background: #62dcea; border-radius: 50%"></i>Sprinkler</li>
+                    <li><i style="border: 2px solid var(--text-main); border-radius: 50%"></i>Start location before the offset</li>
+                    <li><i style="background: #2f6fe0"></i>Wall</li>
                   </ul>
                 </div>
               </div>
-              <p id="gather-preview-note" class="gather-preview-note" hidden></p>
+              <p id="gather-preview-note" hidden></p>
             </div>
           </details>
         `
