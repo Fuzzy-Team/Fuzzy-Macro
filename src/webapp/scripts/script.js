@@ -332,9 +332,6 @@ window.refreshCurrentTabContent = async function (profile) {
 
     // SSA Roller settings are profile data outside loadInputs; refresh them even
     // when another main tab is visible, since switchTab does not reload tab data.
-    if (typeof restoreToolInputs === "function") {
-      await restoreToolInputs();
-    }
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }

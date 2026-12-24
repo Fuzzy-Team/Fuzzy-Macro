@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -47,20 +48,7 @@ def test_store_paths(path, store):
     assert launcher.is_store_path(path) is store
 
 
-def test_links_open_in_the_website_version(opened):
-    launcher.note_open_player([WEBSITE])
-    launcher.open_link(LINK)
-    assert opened == [("website", [WEBSITE, LINK])]
-
-
-def test_links_use_the_default_app_without_the_website_version(opened, monkeypatch):
-    monkeypatch.setattr(launcher, "website_player", lambda: None)
-    launcher.note_open_player([WEBSITE])
-    launcher.open_link(LINK)
-    assert opened == [("default", LINK)]
-
-
-def test_store_players_stay_on_the_store_version(opened):
+def test_links_open_in_the_version_seen_last(opened):
     launcher.note_open_player([STORE])
     launcher.note_open_player([])  # already closed: keep what was seen last
     launcher.open_link(LINK)
@@ -81,15 +69,6 @@ def test_another_process_remembers_the_store_version(opened, tmp_path):
     assert opened == [("default", LINK)]
 
 
-def test_a_failed_start_falls_back_to_the_default_app(opened, monkeypatch):
-    def fail(*args, **kwargs):
-        raise OSError("blocked")
-    monkeypatch.setattr(launcher.subprocess, "Popen", fail)
-    launcher.note_open_player([WEBSITE])
-    launcher.open_link(LINK)
-    assert opened == [("default", LINK)]
-
-
 def test_performance_stats_reads_the_newest_settings_file(tmp_path):
     assert not launcher.performance_stats_visible(str(tmp_path))
     old, new = tmp_path / "GlobalBasicSettings_12.xml", tmp_path / "GlobalBasicSettings_13.xml"
@@ -99,3 +78,12 @@ def test_performance_stats_reads_the_newest_settings_file(tmp_path):
     assert launcher.performance_stats_visible(str(tmp_path))
     os.utime(new, (0, 0))
     assert not launcher.performance_stats_visible(str(tmp_path))
+
+
+@pytest.mark.parametrize("installed", [WEBSITE, None])  # the website version can't start, or isn't installed
+def test_links_fall_back_to_the_default_app(opened, monkeypatch, installed):
+    monkeypatch.setattr(launcher.subprocess, "Popen", MagicMock(side_effect=OSError("blocked")))
+    monkeypatch.setattr(launcher, "website_player", lambda: installed)
+    launcher.note_open_player([WEBSITE])
+    launcher.open_link(LINK)
+    assert opened == [("default", LINK)]

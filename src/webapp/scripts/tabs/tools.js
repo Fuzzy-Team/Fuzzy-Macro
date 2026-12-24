@@ -466,37 +466,18 @@ function onAutoClickerStartDelayChange() {
   saveToolInput("autoclicker_start_delay_seconds", getAutoClickerStartDelay());
 }
 
-// Setting name of each Auto Clicker and Auto Gifted Basic Bee input, by element id
-const TOOL_INPUT_SETTINGS = {
-  autoclicker_interval_ms: "autoclicker_interval_ms",
-  autoclicker_start_delay_seconds: "autoclicker_start_delay_seconds",
-  "auto-gifted-basic-bee-delay": "auto_gifted_basic_bee_delay",
-  "auto-gifted-basic-bee-pause-gifted-other": "auto_gifted_basic_bee_pause_gifted_other",
-  "auto-gifted-basic-bee-pause-legendary": "auto_gifted_basic_bee_pause_legendary",
-  "auto-gifted-basic-bee-pause-mythic": "auto_gifted_basic_bee_pause_mythic",
-};
+// The Auto Clicker and Auto Gifted Basic Bee inputs saved with the profile. An id with _ for - is the setting's name.
+const TOOL_INPUTS = "#autoclicker_interval_ms, #autoclicker_start_delay_seconds, #auto-gifted-basic-bee-delay, [id^='auto-gifted-basic-bee-pause-']";
+const toolInputSetting = (id) => id.replace(/-/g, "_");
 
 function saveToolInput(id, value) {
-  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
-  eel.saveProfileSetting(TOOL_INPUT_SETTINGS[id], value)().catch((error) => {
-    console.error(`Failed to save ${id}:`, error);
-  });
+  eel.saveProfileSetting(toolInputSetting(id), value)().catch((error) => console.error(`Failed to save ${id}:`, error));
 }
 
-async function restoreToolInputs() {
-  if (!document.getElementById("autoclicker_interval_ms")) return;
-  let saved;
-  try {
-    saved = await loadAllSettings();
-  } catch (error) {
-    console.error("Failed to load the tool settings:", error);
-    return;
-  }
-  Object.entries(TOOL_INPUT_SETTINGS).forEach(([id, setting]) => {
-    const input = document.getElementById(id);
-    if (!input || saved[setting] === undefined) return;
-    if (input.type === "checkbox") input.checked = !!saved[setting];
-    else input.value = saved[setting];
+function fillToolInputs(settings) {
+  document.querySelectorAll(TOOL_INPUTS).forEach((input) => {
+    const value = settings[toolInputSetting(input.id)];
+    if (value !== undefined) input[input.type === "checkbox" ? "checked" : "value"] = value;
   });
 }
 
@@ -788,7 +769,9 @@ async function restoreSsaRollerSettings() {
 
   let saved = {};
   try {
-    saved = (await loadAllSettings()).ssa_roller_settings || {};
+    const settings = await loadAllSettings();
+    fillToolInputs(settings);
+    saved = settings.ssa_roller_settings || {};
   } catch (error) {
     // Keep the current form when settings cannot be read; clearing it would turn
     // a temporary RPC failure into data loss on the next edit.
@@ -1578,7 +1561,6 @@ async function loadTools() {
   initializeBondTreatCalculator();
   initializeTicketPriceCalculator();
   initializeAutoGiftedBasicBeeTool();
-  restoreToolInputs();
   initializeSsaRollerTool();
   initializeMutationRollingTool();
   initializeHotbarBuffTool();

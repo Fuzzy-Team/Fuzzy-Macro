@@ -246,6 +246,8 @@ def ensureUserFile(filename):
         "auto_planters.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_AUTO_PLANTERS)),
         "planter_bonus_loot.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
+        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
+        "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
         "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
         "hourly_report_main.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)),
@@ -1485,7 +1487,7 @@ def importNatroConfig(ini_content, new_profile_name=None):
     """Import a Natro Macro nm_config.ini as a new profile. Returns (success, message)."""
     from modules.misc import natro_import
     try:
-        if not natro_import.looks_like_natro(ini_content):
+        if "[Gather]" not in ini_content or "FieldName1" not in ini_content:
             return False, "This isn't a Natro settings file (settings/nm_config.ini)"
         import_data, notes = natro_import.convert(ini_content)
         success, message = _importProfileData(import_data, new_profile_name or "natro")

@@ -37,8 +37,6 @@ fieldBoosterCandidateFields = {
 #fields fireflies land in at night, leaving Moon Charms for whoever touches them
 FIREFLY_FIELDS = ("rose", "cactus", "pineapple", "spider", "strawberry", "bamboo")
 
-CRAB_WAIT = 60 * 60  # seconds before going back to the Coconut Dispenser after every trip failed
-
 
 def keptStickerIn(text, keptLetters):
     """The kept sticker a question names, or empty. Every known name is compared and only the one explaining the most
@@ -637,7 +635,7 @@ class CollectiblesMixin:
             # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
             if objective == "coconut_dispenser" and not is_stopped():
                 self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
-                self.saveTiming(objective, remaining=CRAB_WAIT)
+                self.saveTiming(objective, remaining=60*60)
             updateHourlyTime()
             return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):

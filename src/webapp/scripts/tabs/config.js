@@ -964,9 +964,6 @@ async function refreshAllSettings(profile) {
     }
 
     // SSA Roller settings are profile data outside loadInputs; refresh its form too.
-    if (typeof restoreToolInputs === "function") {
-      await restoreToolInputs();
-    }
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }

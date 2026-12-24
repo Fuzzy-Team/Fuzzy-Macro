@@ -10,39 +10,22 @@ import os
 import re
 import subprocess
 
-STORE_MARKERS = ("\\windowsapps\\", "\\xboxgames\\")
-# the older Store app, and the Windows program that owns its window
-STORE_PROGRAMS = ("\\windows10universal.exe", "\\applicationframehost.exe")
+from modules.misc import settingsManager
 
-# Remembered in a file: the process that closes Roblox after a disconnect isn't the one that opens the next link.
-LAST_PLAYER_FILE = "last_roblox_player.txt"
+# the last two are the older Store app and the Windows program that owns its window
+STORE_MARKERS = ("\\windowsapps\\", "\\xboxgames\\", "\\windows10universal.exe", "\\applicationframehost.exe")
 
 
 def is_store_path(path):
-    path = (path or "").replace("/", "\\").lower()
-    return any(marker in path for marker in STORE_MARKERS) or path.endswith(STORE_PROGRAMS)
+    path = path.replace("/", "\\").lower()
+    return any(marker in path for marker in STORE_MARKERS)
 
 
 def note_open_player(paths):
-    """Call with the paths of the running Roblox players, so later links open the same version."""
-    paths = [path for path in paths if path]
-    if not paths:
-        return
-    from modules.misc import settingsManager
-    try:
-        settingsManager.saveUserText(LAST_PLAYER_FILE, "store" if all(is_store_path(path) for path in paths) else "website")
-    except OSError as exc:
-        print(f"Could not remember which Roblox was open: {exc}")
-
-
-def last_player():
-    """'store', 'website', or None when no Roblox has been seen running yet."""
-    from modules.misc import settingsManager
-    try:
-        with open(settingsManager.getUserDataPath(LAST_PLAYER_FILE), encoding="utf-8") as f:
-            return f.read().strip() or None
-    except (OSError, ValueError):
-        return None
+    """Call with the paths of the running Roblox players, so later links open the same version.
+    Kept in a file: the process that closes Roblox after a disconnect isn't the one that opens the next link."""
+    if paths:
+        settingsManager.saveUserText("last_roblox_player.txt", "store" if all(map(is_store_path, paths)) else "website")
 
 
 def program_from_command(command):
@@ -79,7 +62,7 @@ def performance_stats_visible(folder=None):
 
 def open_link(link):
     # until a version has been seen, Windows picks: guessing the website one would be wrong for Store players
-    program = website_player() if last_player() == "website" else None
+    program = website_player() if settingsManager.loadUserText("last_roblox_player.txt").strip() == "website" else None
     if program:
         try:
             subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)

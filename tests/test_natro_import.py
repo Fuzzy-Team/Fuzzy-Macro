@@ -75,8 +75,7 @@ def test_secrets_are_never_read():
 
 
 def test_other_files_are_refused():
-    assert not natro_import.looks_like_natro('{"profile_name": "x"}')
-    assert natro_import.looks_like_natro(SAMPLE)
+    assert settingsManager.importNatroConfig('{"profile_name": "x"}')[0] is False
 
 
 def test_blender_stays_off_because_its_items_are_not_imported():

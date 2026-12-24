@@ -873,7 +873,6 @@ def load_onnx_model(model_path):
         raise RuntimeError("OpenCV is required for ONNX AI gathering.")
 
     from modules.misc import ort_backend
-
     model = ort_backend.read_net(model_path)
     # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
     # models are read at their raw head and decode_detections does the top-k. The head's layer
@@ -1807,10 +1806,9 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
 
 def next_scan_frame(runtime, scan_interval):
     """Newest captured frame, or a direct grab when the capture thread has nothing new."""
-    for prefix in ("token", "bloom"):
-        waitTurn = getattr(runtime.get(f"{prefix}_session"), "wait_turn", None)
-        if waitTurn:
-            waitTurn()  # wait for the frame cap here, so the frame isn't old by the time the model runs
+    from modules.misc import ort_backend
+    ort_backend.wait_turn(runtime.get("token_session"))
+    ort_backend.wait_turn(runtime.get("bloom_session"))
     after_id = int(runtime.get("token_last_frame_id", 0))
     frame, frame_id, _ = wait_for_latest_frame(
         runtime,

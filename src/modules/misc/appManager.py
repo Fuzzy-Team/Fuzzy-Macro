@@ -420,7 +420,8 @@ def openDeeplinkWin(link, cancelled=None):
     noteOpenRoblox()
     roblox_launcher.open_link(link)
 
-def _robloxPaths():
+def noteOpenRoblox():
+    """Windows: remember which Roblox version is running, so join links open the same one."""
     paths = []
     # only players with a window: a version left in the tray isn't the one being played
     for pid in {_windowPid(hwnd) for hwnd in _robloxWindows()}:
@@ -428,11 +429,7 @@ def _robloxPaths():
             paths.append(psutil.Process(pid).exe())
         except psutil.Error:
             pass # it closed in the meantime, or Windows won't say where it runs from
-    return paths
-
-def noteOpenRoblox():
-    """Windows: remember which Roblox version is running, so join links open the same one."""
-    roblox_launcher.note_open_player(_robloxPaths())
+    roblox_launcher.note_open_player(paths)
 
 def closeAppWin(app):
     noteOpenRoblox()

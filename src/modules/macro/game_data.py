@@ -587,4 +587,3 @@ PING_SETTING_KEYS = [
 # Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
 BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",
                               "lid_art", "candles", "winter_memory_match"})
-BEESMAS_OFF_FILE = "beesmas_off.txt"  # says "off" while the macro is skipping those tasks
