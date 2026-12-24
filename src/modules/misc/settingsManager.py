@@ -246,6 +246,7 @@ def ensureUserFile(filename):
         "auto_planters.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_AUTO_PLANTERS)),
         "planter_bonus_loot.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
+        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
         "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
         "hourly_report_main.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)),
