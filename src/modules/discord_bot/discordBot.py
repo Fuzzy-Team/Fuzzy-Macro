@@ -780,27 +780,15 @@ _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhoo
 
 def send_with_fallback_webhook(data):
     """Send a message Discord refused from the bot through the user's webhook, then delete its temporary image."""
+    imagePath = data.get("imagePath")
     try:
-        imagePath = data.get("imagePath")
-        if imagePath and not os.path.exists(imagePath):
-            imagePath = None
-        desc = data.get("desc", "") or ""
-        if data.get("title") == "SSA Roller Review":
-            desc = desc.replace("Use the buttons, or send ", "Send ")  # a webhook message has no buttons
-        response = logWebhook.webhook(
-            data["fallback_webhook"], data.get("title", "") or "", desc, data.get("time", ""), data.get("color", "FFFFFF"),
-            imagePath, data.get("ping_user_id"), data.get("time_format", 24), data.get("fields"),
-        )
-        if response is not None:
+        if logWebhook.webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"],
+                              imagePath if os.path.exists(imagePath or "") else None,
+                              data["ping_user_id"], data["time_format"], data["fields"]):
             print("Sent it through the webhook instead")
-    except Exception as e:
-        print(f"Webhook fallback error: {type(e).__name__}")
     finally:
         if data.get("_temporaryImage"):
-            try:
-                os.remove(data["_temporaryImage"])
-            except OSError:
-                pass  # the copy is already gone
+            os.remove(imagePath)
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):

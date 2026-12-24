@@ -190,7 +190,7 @@ def _handle_ssa_roller_event(event_name, payload=None):
                 "SSA Roller Review",  # the Discord bot adds buttons to messages with this title
                 f"Roll {rolls} matches. Approve to stop here and keep this result open, or deny to keep rolling.\n"
                 f"{payload['text']}\n"
-                "Use the buttons, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
+                "Use the buttons if there are any, or send /ssa approve or /ssa deny (fuzz!ssa approve / fuzz!ssa deny).",
                 "purple", image_path=payload["image"], route_category="default",  # OCR text must not pick the channel
             )
         else:
