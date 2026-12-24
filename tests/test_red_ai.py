@@ -1011,3 +1011,23 @@ def test_a_spot_follows_the_tracked_position_when_that_drifts():
     for step in range(20):
         b.observe([(FAR, 6 + step * .04, 0)], step * .07)
     assert abs(b.targets[0]["x"] - 6.76) < .15
+
+
+@pytest.mark.parametrize("scale", (1, 2))
+def test_precision_stacks_are_read_with_the_real_buff_reader(pattern, monkeypatch, scale):
+    """The reader is given what it needs. A stand-in for it once hid that it wasn't, and Red AI crashed at its first Precision."""
+    import time
+    from types import SimpleNamespace
+    from modules.reports.buffs import BuffDetector
+    window = SimpleNamespace(isRetina=scale == 2, multi=scale, display_type="retina")
+    detector = BuffDetector(window)
+    crops = []
+    monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda image, *_args, **_kwargs: crops.append(image) or "6")
+    pattern.runtime["red_brain"] = brain(precision=False, now=time.monotonic())
+    pattern.variables["self"].robloxWindow = window
+    pattern.variables["self"].buffDetector = detector
+    strip = buff_bar("stinger", "precision0.5", "dark heat", scale=scale)
+    stacks, left = pattern.variables["_read_precision"](pattern.runtime, strip)
+    assert stacks == 6 and left == pytest.approx(30, abs=2)
+    tile = strip[-crops[0].shape[0]:, 38 * scale:76 * scale]
+    np.testing.assert_array_equal(crops[0][:, :38 * scale], tile)

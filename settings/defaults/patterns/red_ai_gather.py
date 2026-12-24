@@ -190,7 +190,8 @@ def _read_precision(runtime, strip):
             and not _target_waiting(runtime)):
         runtime["stacks_read_at"] = time.monotonic()
         try:
-            stacks = float(self.buffDetector.getBuffQuantityFromDetectedRect(strip, (left, 0), xOffset=0))
+            icon = red_ai.BUFF_TILE * self.robloxWindow.multi
+            stacks = float(self.buffDetector.getBuffQuantityFromDetectedRect(strip, (left, 0, icon, icon), xOffset=0))
         except ValueError:
             stacks = 0
         stacks = int(stacks) if stacks <= 10 else 0     # a misread, so keep filling
