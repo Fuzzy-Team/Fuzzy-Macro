@@ -43,7 +43,7 @@ collectData = {
     "coconut_dispenser": [["use", "dispenser"], "s", 4*60*60], #4hr
     "royal_jelly_dispenser": [["claim", "royal"], "a",22*60*60], #22hr
     "treat_dispenser": [["use", "treat"], "w", 1*60*60], #1hr
-    "ant_pass_dispenser": [["use", "free"], "w", 2*60*60], #2hr
+    "ant_pass_dispenser": [["use", "free", "ant pass", "antpass"], "w", 2*60*60], #2hr
     # "Spend 10 Tickets to Use the Ant Pass Dispenser" — same inventory cap as free
     "buy_ant_pass": [["spend", "ticket"], "w", 0],
     "robo_pass_dispenser": [["use", "free", "robo", "pass", "passes"], None, 22*60*60], #22hr

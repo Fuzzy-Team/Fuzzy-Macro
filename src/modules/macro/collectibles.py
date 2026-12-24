@@ -627,20 +627,25 @@ class CollectiblesMixin:
                     reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
-            if objective in ("ant_pass_dispenser", "buy_ant_pass"):
+            if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
             if i != 2: self.reset(convert=False)
         
-        if not reached: 
+        if not reached:
+            # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
+            if objective == "coconut_dispenser" and not is_stopped():
+                self.logger.webhook("", "The Coconut Crab may be in the way; trying again in an hour", "orange")
+                self.saveTiming(objective, remaining=60*60)
             updateHourlyTime()
             return
-        if objective == "robo_pass_dispenser":
+        if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
+            kind = objective.split("_")[0]
             if (
-                ("already" in reachedText and "robo" in reachedText and "pass" in reachedText)
-                or ("10" in reachedText and "more" in reachedText and "robo" in reachedText)
+                kind in reachedText
+                and (("already" in reachedText and "pass" in reachedText) or ("10" in reachedText and "more" in reachedText))
             ):
-                self.logger.webhook("", "Maybe you have maxed out robo passes?", "orange", "screen")
+                self.logger.webhook("", f"You already have the most {kind} passes", "orange", "screen")
                 if not is_stopped():
                     self.saveTiming(objective)
                 updateHourlyTime()
