@@ -16,6 +16,7 @@ PORTABLE_TESTS = [
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_quest_planning.py",
+    "tests/test_roblox_launcher.py",
     "tests/test_server_hop.py",
     "tests/test_settingsManager.py",
     "tests/test_statistics.py",

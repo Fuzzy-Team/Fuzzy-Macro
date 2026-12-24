@@ -270,6 +270,12 @@
           },
         },
         settingTextbox("rejoin_attempts", "Rejoin Attempts Per Private Server", "Number of attempts the macro makes on each private server link before moving on to the next one, then to a public server. Raise it if your connection can stay down for a while.", "int", 2, saveGeneralTriggerFunction),
+        ...(isMac ? [] : [settingDropdown("roblox_version", "Roblox Version", "Which installed Roblox opens join links. Last Used is the version that was open last. Windows Default is the one Windows uses for roblox links.", [
+          { label: "Last Used", value: "auto" },
+          { label: "Website", value: "website" },
+          { label: "Microsoft Store", value: "store" },
+          { label: "Windows Default", value: "windows" },
+        ], saveGeneralTriggerFunction)]),
       ]);
 
       buildStandardContainer(parentRejoin, "Scheduled Rejoin", "", [

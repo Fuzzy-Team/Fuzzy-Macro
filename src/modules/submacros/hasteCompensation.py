@@ -232,6 +232,10 @@ class HasteCompensationRevamped():
             if digits[-1].shape[1] <= oneWidth:
                 return 11
             return 12 if self._closestDigit(digits[-1], {value: masks[value] for value in (0, 2)}) == 2 else 10
+        #only an 8 has two closed loops, and at normal size it can look closer to the 3
+        background = (~np.pad(digits[0], 1)).astype(np.uint8)
+        if cv2.connectedComponents(background, connectivity=4)[0] == 4: #the digit itself, around it, and its two loops
+            return 8
         return self._closestDigit(digits[0], {value: mask for value, mask in masks.items() if value}) or 1
 
     def _closestDigit(self, digit, masks):
