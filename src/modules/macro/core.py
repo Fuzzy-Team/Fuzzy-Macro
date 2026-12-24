@@ -845,7 +845,7 @@ class macro(
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         
         if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
-            self.hourlyReport.setSessionStats(self.getHoney(), time.time())
+            self.hourlyReport.setSessionStats(self.getSettledHoney(), time.time())
 
         if is_stopped():
             return False

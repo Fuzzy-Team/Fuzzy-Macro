@@ -7,7 +7,10 @@ from modules.reports.buffs import BuffDetector
 from modules.reports.theme import resolveReportTheme
 
 # These never expire, so a "0" from the screen is a missed icon. For any other buff it can also mean the buff ended.
-PERMANENT_BUFFS = ("tabby_love", "polar_power")
+PERMANENT_BUFFS = ("tabby_love", "polar_power", "science_enhancement")
+
+# Readings in a row, one a minute, that must agree before a lower honey level counts as spent honey
+SPENT_HONEY_READS = 5
 
 
 class FinalReportDrawer(HourlyReportDrawer):
@@ -53,10 +56,40 @@ class FinalReport:
         return snapshot.get("item_timeline") or {}, False
 
     @staticmethod
+    def _isShortRead(value, level):
+        """Whether value is level with digits missing from its start (228.4T read as 8.4T) or its end."""
+        digits, levelDigits = len(str(int(value))), len(str(int(level)))
+        if digits >= levelDigits:
+            return False
+        margin = level * 0.01
+        missingEnd = abs(value * 10 ** (levelDigits - digits) - level) <= margin
+        return missingEnd or any((value - level) % 10 ** kept <= min(margin, 10 ** kept * 0.05) for kept in range(digits, levelDigits))
+
+    @staticmethod
+    def _isSpentHoney(numericValues, index, level, deltaCap):
+        """Whether the drop from level at index is honey that was spent. A misread jumps back up within a few readings."""
+        value = numericValues[index]
+        if FinalReport._isShortRead(value, level):
+            return False
+        reads = [read for read in numericValues[index:] if read > 0][:SPENT_HONEY_READS]
+        if len(reads) < SPENT_HONEY_READS:
+            return False
+        limit = (level - value) / 2
+        if deltaCap is not None:
+            limit = min(limit, deltaCap)
+        return all(0 <= after - before <= limit for before, after in zip(reads, reads[1:]))
+
+    @staticmethod
     def _normalizeCumulativeHoneySeries(values, baseline=None):
         """Return a stable cumulative honey series while preserving sample count."""
+        return FinalReport._normalizeHoney(values, baseline)[0]
+
+    @staticmethod
+    def _normalizeHoney(values, baseline=None):
+        """The stable cumulative series and the honey spent during it. The series carries on through spending, so
+        its last value minus the spent honey is the honey held now."""
         if not values:
-            return [0]
+            return [0], 0
 
         numericValues = []
         for value in values:
@@ -65,20 +98,24 @@ class FinalReport:
             except (TypeError, ValueError):
                 numericValues.append(0.0)
 
-        # Honey only goes up, so the first readings cannot sit above the middle of the hour. A bad
-        # first read would otherwise become the floor, flatten every real reading after it and
-        # report 0 honey earned. Treat those leading readings as failed reads.
+        # Without spending honey only goes up, so one or two first readings above the middle of the hour
+        # are bad. They would otherwise become the floor, flatten every real reading after them and
+        # report 0 honey earned. Treat them as failed reads. A longer run is the level before honey was spent.
         positives = [value for value in numericValues if value > 0]
         if len(positives) >= 3:
             median = statistics.median(positives)
+            leading = []
             for i, value in enumerate(numericValues):
                 if value <= 0:
                     continue
                 if value <= median:
                     break
-                numericValues[i] = 0.0
-            if baseline is not None and float(baseline or 0.0) > median:
-                baseline = None
+                leading.append(i)
+            if len(leading) < 3:
+                for i in leading:
+                    numericValues[i] = 0.0
+                if baseline is not None and float(baseline or 0.0) > median:
+                    baseline = None
 
             # A read that lost its leading digits sits far below the level the hour opens at. It
             # would become the floor for the hour and report the missing honey as earned, so treat
@@ -136,7 +173,8 @@ class FinalReport:
             deltaCap = max(1.0, medianDelta * 8.0, medianDelta + mad * 10.0, p95Trimmed * 1.5)
 
         stabilized = [numericValues[0]]
-        valueCount = len(numericValues)
+        spent = 0
+        shortDrops = []  # (honey before the drop, amount) for drops to fewer digits, which can still be misreads
         for i, value in enumerate(numericValues[1:], start=1):
             prev = stabilized[-1]
 
@@ -144,29 +182,35 @@ class FinalReport:
                 stabilized.append(prev)
                 continue
 
+            # Honey that lost a digit for many readings looked spent until one reading put it all back
+            if shortDrops and value >= shortDrops[-1][0] and value + spent - prev >= shortDrops[-1][1] * 0.9:
+                spent -= shortDrops.pop()[1]
+            value += spent
             if value < prev:
+                held = prev - spent
+                if FinalReport._isSpentHoney(numericValues, i, held, deltaCap):
+                    if len(str(int(value - spent))) < len(str(int(held))):
+                        shortDrops.append((held, prev - value))
+                    spent += prev - value
                 stabilized.append(prev)
                 continue
 
             delta = value - prev
             if deltaCap is not None and delta > deltaCap:
-                nextValue = None
-                for lookAhead in range(i + 1, valueCount):
-                    candidate = numericValues[lookAhead]
-                    if candidate > 0:
-                        nextValue = candidate
-                        break
+                nextValues = [read + spent for read in numericValues[i + 1:] if read > 0][:2]
 
-                # Ignore obvious OCR spikes that immediately collapse back to the normal range.
-                if nextValue is not None and nextValue < value - deltaCap:
+                # Ignore OCR spikes that collapse back to the normal range within two readings.
+                if any(nextValue < value - deltaCap for nextValue in nextValues):
                     stabilized.append(prev)
                     continue
 
-                value = prev + deltaCap
+                # Later readings that stay up confirm a large conversion. The newest reading has none yet.
+                if not nextValues:
+                    value = prev + deltaCap
 
             stabilized.append(value)
 
-        return stabilized
+        return stabilized, spent
 
     @staticmethod
     def _buildHoneyPerSec(cumulativeHoney):
@@ -339,8 +383,9 @@ class FinalReport:
         originalHoneySampleCount = len(rawHoneyPerMin)
 
         startHoney = self.hourlyReport.hourlyReportStats.get("start_honey", 0)
-        normalizedHoneyPerMin = self._normalizeCumulativeHoneySeries(rawHoneyPerMin, baseline=startHoney)
+        normalizedHoneyPerMin, spentHoney = self._normalizeHoney(rawHoneyPerMin, baseline=startHoney)
         sourceStats["honey_per_min"] = normalizedHoneyPerMin
+        sourceStats["current_honey"] = normalizedHoneyPerMin[-1] - spentHoney
 
         honeyPerSec = self._buildHoneyPerSec(normalizedHoneyPerMin)
         

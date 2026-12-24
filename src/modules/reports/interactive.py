@@ -84,8 +84,8 @@ def _honeySeries(raw, baseline):
     from modules.reports.final import FinalReport
     raw = [value for value in (raw or [])]
     if not raw:
-        return []
-    return FinalReport._normalizeCumulativeHoneySeries(raw, baseline=baseline or None)
+        return [], 0
+    return FinalReport._normalizeHoney(raw, baseline=baseline or None)
 
 
 def _trimLeading(values, t0, step):
@@ -185,7 +185,7 @@ def _hourly(report, setdat, savedAt, selection):
 
     rawHoney = stats.get("honey_per_min") or []
     startHoney = _number(stats.get("start_honey", 0))
-    honey = _honeySeries(rawHoney, next((v for v in rawHoney if v), 0) or startHoney)
+    honey, spent = _honeySeries(rawHoney, next((v for v in rawHoney if v), 0) or startHoney)
     honeyValues, honeyT0 = _tail(honey, minuteEnd, HONEY_STEP)
     backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], minuteEnd, HONEY_STEP)
 
@@ -203,6 +203,7 @@ def _hourly(report, setdat, savedAt, selection):
         "clock": True, "honey": {"t0": honeyT0, "step": HONEY_STEP, "total": honeyValues},
         "backpack": {"t0": backpackT0, "step": HONEY_STEP, "values": backpack},
         "buffs": buffs, "split": _split(stats), "counts": _counts(stats), "earned": earned,
+        "current": honey[-1] - spent if honey else 0,
     }
 
 
@@ -213,7 +214,7 @@ def _session(report, setdat, savedAt, selection):
     startHoney = _number(hourly.get("start_honey", 0))
 
     rawHoney = stats.get("honey_per_min") or []
-    honey = _honeySeries(rawHoney, startHoney)
+    honey, spent = _honeySeries(rawHoney, startHoney)
     count = max(len(rawHoney), len(stats.get("backpack_per_min") or []))
     duration = max(0, savedAt - startTime) if startTime else max(0, (count - 1) * HONEY_STEP)
     origin = startTime or (savedAt - duration)
@@ -236,16 +237,14 @@ def _session(report, setdat, savedAt, selection):
         "honey": {"t0": honeyT0, "step": HONEY_STEP, "total": honeyValues},
         "backpack": {"t0": backpackT0, "step": HONEY_STEP, "values": backpack},
         "buffs": buffs, "split": _split(stats), "counts": _counts(stats), "earned": earned,
-        "duration": duration, "startHoney": startHoney,
+        "duration": duration, "startHoney": startHoney, "current": honey[-1] - spent if honey else 0,
     }
 
 
 def _finish(kind, data, session):
     """Add the figures both reports share."""
-    total = data["honey"]["total"]
     data["kind"] = kind
     data["title"] = "Hourly Report" if kind == "hourly" else "Session Report"
-    data["current"] = total[-1] if total else 0
     data["sessionHoney"] = session["earned"]
     data["sessionTime"] = session["duration"]
     data["startHoney"] = session["startHoney"]
