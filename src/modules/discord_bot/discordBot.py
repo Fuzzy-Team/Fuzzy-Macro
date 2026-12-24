@@ -20,10 +20,11 @@ import functools
 import json
 import ast
 import math
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, InterruptRequested
 
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
@@ -776,6 +777,23 @@ async def _to_thread(func, *args):
 
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
+# The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
+_FALLBACK_LIMIT = 100
+_fallbackSlots = threading.BoundedSemaphore(_FALLBACK_LIMIT)
+
+
+def _queue_fallback(data):
+    """Hand a refused message to the one fallback worker, unless too many are already waiting."""
+    if not _fallbackSlots.acquire(blocking=False):
+        print("Warning: Discord fallback webhook queue is full. Dropping refused message.")
+        return False
+    try:
+        sent = _fallbackExecutor.submit(send_with_fallback_webhook, data)
+    except RuntimeError:  # the app is closing
+        _fallbackSlots.release()
+        return False
+    sent.add_done_callback(lambda _: _fallbackSlots.release())
+    return True
 
 
 def send_with_fallback_webhook(data):
@@ -788,7 +806,10 @@ def send_with_fallback_webhook(data):
             print("Sent it through the webhook instead")
     finally:
         if data.get("_temporaryImage"):
-            os.remove(imagePath)
+            try:
+                os.remove(data["_temporaryImage"])
+            except OSError:
+                pass
 
 
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
@@ -1079,8 +1100,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
-                _fallbackExecutor.submit(send_with_fallback_webhook, dict(data))
-                data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
+                if _queue_fallback(dict(data)):
+                    data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
@@ -1097,8 +1118,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         
                         if channel_id:
                             await pin_message_by_search(channel_id, search_text)
+                    except InterruptRequested:
+                        raise
                     except Exception as e:
                         print(f"Error processing pin request: {e}")
+            except InterruptRequested:
+                raise
             except Exception as e:
                 print(f"Error in process_pin_requests loop: {e}")
                 await asyncio.sleep(1)
@@ -3204,47 +3229,34 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.followup.send(f"❌ Failed to unmute audio: {e}")
     
+    async def _set_field_goo(interaction: discord.Interaction, field: str, enabled: bool):
+        try:
+            from modules.misc.settingsManager import loadFields, updateGatherEntries
+
+            fieldSettings = loadFields()
+            fieldKey = field.lower().strip()
+            if fieldKey not in fieldSettings:
+                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
+                return
+
+            updateGatherEntries(fieldKey, {"goo": enabled})
+            state = "enabled" if enabled else "disabled"
+            await interaction.response.send_message(f"✅ Goo {state} for field: {fieldKey.title()}")
+        except Exception as e:
+            action = "enabling" if enabled else "disabling"
+            await interaction.response.send_message(f"❌ Error {action} goo: {str(e)}")
+
     @bot.tree.command(name = "disablegoo", description = "Disable goo for a specific field")
     @requires_discord_permission("configuration")
     async def disable_goo(interaction: discord.Interaction, field: str):
         print("disablegoo command called")
-        try:
-            from modules.misc.settingsManager import loadFields, updateGatherEntries
-            
-            fieldSettings = loadFields()
-            fieldKey = field.lower().strip()
-            if fieldKey not in fieldSettings:
-                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
-                return
-            
-            # the field's settings and every gather-list entry in it
-            updateGatherEntries(fieldKey, {"goo": False})
-            
-            await interaction.response.send_message(f"✅ Goo disabled for field: {fieldKey.title()}")
-            
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error disabling goo: {str(e)}")
-    
+        await _set_field_goo(interaction, field, False)
+
     @bot.tree.command(name = "enablegoo", description = "Enable goo for a specific field")
     @requires_discord_permission("configuration")
     async def enable_goo(interaction: discord.Interaction, field: str):
         print("enablegoo command called")
-        try:
-            from modules.misc.settingsManager import loadFields, updateGatherEntries
-            
-            fieldSettings = loadFields()
-            fieldKey = field.lower().strip()
-            if fieldKey not in fieldSettings:
-                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
-                return
-            
-            # the field's settings and every gather-list entry in it
-            updateGatherEntries(fieldKey, {"goo": True})
-            
-            await interaction.response.send_message(f"✅ Goo enabled for field: {fieldKey.title()}")
-            
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error enabling goo: {str(e)}")
+        await _set_field_goo(interaction, field, True)
     
     @bot.tree.command(name = "goostatus", description = "Check goo status for all fields")
     @requires_discord_permission("configuration")
@@ -3564,41 +3576,27 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         return choices[:25]
 
+    def _name_autocomplete(names, current):
+        choices = []
+        for name in names:
+            if current.lower() in name.lower():
+                choices.append(app_commands.Choice(name=name.replace("_", " ").title(), value=name))
+        return choices[:25]
+
     async def collectible_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for collectible names"""
-        collectibles = [
-            "wealth_clock", "blueberry", "strawberry", "coconut", "royal_jelly", "ant_pass",
-            "buy_ant_pass", "treat", "glue", "honeystorm"
-        ]
-        choices = []
-
-        for collectible in collectibles:
-            display_name = collectible.replace("_", " ").title()
-            if current.lower() in collectible.lower():
-                choices.append(app_commands.Choice(name=display_name, value=collectible))
-
-        return choices[:25]
+        return _name_autocomplete(
+            ["wealth_clock", "blueberry", "strawberry", "coconut", "royal_jelly", "ant_pass",
+             "buy_ant_pass", "treat", "glue", "honeystorm"],
+            current,
+        )
 
     async def mob_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for mob names"""
-        mobs = ["ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "stump_snail"]
-        choices = []
-
-        for mob in mobs:
-            display_name = mob.replace("_", " ").title()
-            if current.lower() in mob.lower():
-                choices.append(app_commands.Choice(name=display_name, value=mob))
-
-        return choices[:25]
-
-    async def planter_mode_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
-        """Auto-complete function for planter modes"""
-        modes = [
-            app_commands.Choice(name="Disabled", value="0"),
-            app_commands.Choice(name="Manual", value="1"),
-            app_commands.Choice(name="Auto", value="2")
-        ]
-        return modes
+        return _name_autocomplete(
+            ["ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "stump_snail"],
+            current,
+        )
 
     async def planter_reset_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete active planter timers that can be reset"""
@@ -3770,46 +3768,43 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     # === COLLECTIBLES MANAGEMENT COMMANDS ===
 
-    @bot.tree.command(name="collectibles", description="View collectibles configuration")
-    @requires_discord_permission("configuration")
-    async def view_collectibles(interaction: discord.Interaction):
-        """View current collectibles configuration"""
+    async def _send_enabled_embed(interaction: discord.Interaction, title: str, labeled_settings, error_label: str):
         try:
             settings = get_cached_settings()
-
-            collectible_settings = {
-                "🕒 **Wealth Clock**": settings.get("wealth_clock", False),
-                "🫐 **Blueberry Dispenser**": settings.get("blueberry_dispenser", False),
-                "🍓 **Strawberry Dispenser**": settings.get("strawberry_dispenser", False),
-                "🥥 **Coconut Dispenser**": settings.get("coconut_dispenser", False),
-                "👑 **Royal Jelly Dispenser**": settings.get("royal_jelly_dispenser", False),
-                "🎫 **Ant Pass Dispenser**": settings.get("ant_pass_dispenser", False),
-                "🎟️ **Buy Ant Pass**": settings.get("buy_ant_pass", False),
-                "🍬 **Treat Dispenser**": settings.get("treat_dispenser", False),
-                "🧪 **Glue Dispenser**": settings.get("glue_dispenser", False),
-                "🟧 **Honey Storm**": settings.get("honeystorm", False)
-            }
-
-            embed = discord.Embed(title="🎁 Collectibles Configuration", color=0x00ff00)
-
+            embed = discord.Embed(title=title, color=0x00ff00)
             enabled = []
             disabled = []
-
-            for collectible, is_enabled in collectible_settings.items():
-                if is_enabled:
-                    enabled.append(collectible)
-                else:
-                    disabled.append(collectible)
-
+            for label, key in labeled_settings:
+                (enabled if settings.get(key, False) else disabled).append(label)
             if enabled:
                 embed.add_field(name="✅ **Enabled**", value="\n".join(enabled), inline=False)
             if disabled:
                 embed.add_field(name="❌ **Disabled**", value="\n".join(disabled), inline=False)
-
             await interaction.response.send_message(embed=embed)
-
         except Exception as e:
-            await interaction.response.send_message(f"❌ Error retrieving collectible settings: {str(e)}")
+            await interaction.response.send_message(f"❌ Error retrieving {error_label}: {str(e)}")
+
+    @bot.tree.command(name="collectibles", description="View collectibles configuration")
+    @requires_discord_permission("configuration")
+    async def view_collectibles(interaction: discord.Interaction):
+        """View current collectibles configuration"""
+        await _send_enabled_embed(
+            interaction,
+            "🎁 Collectibles Configuration",
+            [
+                ("🕒 **Wealth Clock**", "wealth_clock"),
+                ("🫐 **Blueberry Dispenser**", "blueberry_dispenser"),
+                ("🍓 **Strawberry Dispenser**", "strawberry_dispenser"),
+                ("🥥 **Coconut Dispenser**", "coconut_dispenser"),
+                ("👑 **Royal Jelly Dispenser**", "royal_jelly_dispenser"),
+                ("🎫 **Ant Pass Dispenser**", "ant_pass_dispenser"),
+                ("🎟️ **Buy Ant Pass**", "buy_ant_pass"),
+                ("🍬 **Treat Dispenser**", "treat_dispenser"),
+                ("🧪 **Glue Dispenser**", "glue_dispenser"),
+                ("🟧 **Honey Storm**", "honeystorm"),
+            ],
+            "collectible settings",
+        )
 
     @bot.tree.command(name="collectible", description="Enable or disable a specific collectible")
     @requires_discord_permission("configuration")
@@ -4001,42 +3996,23 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("configuration")
     async def view_mobs(interaction: discord.Interaction):
         """View current mob run configuration"""
-        try:
-            settings = get_cached_settings()
-
-            mob_settings = {
-                "🐞 **Ladybug**": settings.get("ladybug", False),
-                "🪲 **Rhinobeetle**": settings.get("rhinobeetle", False),
-                "🦂 **Scorpion**": settings.get("scorpion", False),
-                "🦗 **Mantis**": settings.get("mantis", False),
-                "🕷️ **Spider**": settings.get("spider", False),
-                "🐺 **Werewolf**": settings.get("werewolf", False),
-                "🦀 **Coconut Crab**": settings.get("coconut_crab", False),
-                "🪲 **King Beetle**": settings.get("king_beetle", False),
-                "🐻 **Tunnel Bear**": settings.get("tunnel_bear", False),
-                "🐌 **Stump Snail**": settings.get("stump_snail", False)
-            }
-
-            embed = discord.Embed(title="🐛 Mob Run Configuration", color=0x00ff00)
-
-            enabled = []
-            disabled = []
-
-            for mob, is_enabled in mob_settings.items():
-                if is_enabled:
-                    enabled.append(mob)
-                else:
-                    disabled.append(mob)
-
-            if enabled:
-                embed.add_field(name="✅ **Enabled**", value="\n".join(enabled), inline=False)
-            if disabled:
-                embed.add_field(name="❌ **Disabled**", value="\n".join(disabled), inline=False)
-
-            await interaction.response.send_message(embed=embed)
-
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error retrieving mob settings: {str(e)}")
+        await _send_enabled_embed(
+            interaction,
+            "🐛 Mob Run Configuration",
+            [
+                ("🐞 **Ladybug**", "ladybug"),
+                ("🪲 **Rhinobeetle**", "rhinobeetle"),
+                ("🦂 **Scorpion**", "scorpion"),
+                ("🦗 **Mantis**", "mantis"),
+                ("🕷️ **Spider**", "spider"),
+                ("🐺 **Werewolf**", "werewolf"),
+                ("🦀 **Coconut Crab**", "coconut_crab"),
+                ("🪲 **King Beetle**", "king_beetle"),
+                ("🐻 **Tunnel Bear**", "tunnel_bear"),
+                ("🐌 **Stump Snail**", "stump_snail"),
+            ],
+            "mob settings",
+        )
 
     @bot.tree.command(name="mob", description="Enable or disable a specific mob run")
     @requires_discord_permission("configuration")
@@ -4044,20 +4020,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(mob=mob_autocomplete, enabled=boolean_autocomplete)
     async def set_mob(interaction: discord.Interaction, mob: str, enabled: str):
         """Enable or disable a specific mob run"""
-        mob_mapping = {
-            "ladybug": "ladybug",
-            "rhinobeetle": "rhinobeetle",
-            "scorpion": "scorpion",
-            "mantis": "mantis",
-            "spider": "spider",
-            "werewolf": "werewolf",
-            "coconut_crab": "coconut_crab",
-            "king_beetle": "king_beetle",
-            "tunnel_bear": "tunnel_bear",
-            "stump_snail": "stump_snail"
-        }
-
-        mob_key = mob_mapping.get(mob.lower().replace(" ", "_"))
+        mob_key = mob.lower().replace(" ", "_")
+        if mob_key not in {"ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "stump_snail"}:
+            mob_key = None
         if not mob_key:
             await interaction.response.send_message("❌ Invalid mob name")
             return

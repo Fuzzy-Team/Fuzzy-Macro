@@ -292,8 +292,8 @@ class InventoryMixin:
             return self._findItemInInventoryByText(itemName, stop_event)
 
         itemNameLower = itemName.lower()
-        itemOCRName = itemNameLower.replace("planter", "") #the name of the item used to check with the ocr to verify its correct
         stripPlanter = "planter" in itemNameLower
+        itemOCRName = _normalizeItemOCRText(itemNameLower, stripPlanter) #the name of the item used to check with the ocr to verify its correct
         itemH, itemW, *_ = itemImg.shape
         itemW //= self.robloxWindow.multi
         itemH //= self.robloxWindow.multi

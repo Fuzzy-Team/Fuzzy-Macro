@@ -1,7 +1,6 @@
 """Collect hourly and session stats and build the hourly report."""
 import ast
 import copy
-import numpy as np
 import os
 import pickle
 import tempfile
@@ -16,7 +15,7 @@ from modules.reports.buffs import (
     BuffDetector,
     UPTIME_BUFF_COLORS,
     UPTIME_BUFF_COLOR_VARIATIONS,
-    UPTIME_BUFF_MAX_VALUES,
+    capUptimeStacks,
     expandUptimeBuffDataKeys,
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,
@@ -202,7 +201,7 @@ class HourlyReport():
                 value = float(sampleValues.get(buffName, 0) or 0)
             except (TypeError, ValueError):
                 value = 0.0
-            value = min(value, float(UPTIME_BUFF_MAX_VALUES.get(buffName, value)))
+            value = float(capUptimeStacks(buffName, value))
             if value.is_integer():
                 value = int(value)
             if buffName not in self.uptimeBuffsValues:
@@ -232,25 +231,6 @@ class HourlyReport():
             for buffName, values in self.sessionUptimeBuffsValues.items():
                 self.sessionUptimeBuffsValues[buffName] = values[::2]
             self.sessionUptimeStride *= 2
-
-    def filterOutliers(self, values, threshold=3):
-        nonZeroValues = [x for x in values if x]
-        
-        if len(nonZeroValues) < 2:
-            return values
-        
-        mean = np.mean(nonZeroValues)
-        std_dev = np.std(nonZeroValues)
-
-        #standard deviation is 0, no outliers, prevent division by zero
-        if std_dev == 0:
-            return values 
-        
-        z_scores = [(x - mean) / std_dev for x in values]
-        
-        filtered_values = [x for x, z in zip(values, z_scores) if abs(z) < threshold or not x]
-        
-        return filtered_values
 
     def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
         """Build old-style Discord embed text fields for hybrid embed+image output."""
@@ -645,9 +625,8 @@ class HourlyReport():
             self.itemMonitorSnapshot = data.get("itemMonitorSnapshot")
             # older saves kept misread stacks above a buff's cap
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
-                for key, cap in UPTIME_BUFF_MAX_VALUES.items():
-                    if key in series:
-                        series[key] = [min(value, cap) for value in series[key]]
+                for key, values in series.items():
+                    series[key] = [capUptimeStacks(key, value) for value in values]
         except Exception as exc:
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"

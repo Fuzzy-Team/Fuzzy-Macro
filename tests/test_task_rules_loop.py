@@ -40,7 +40,10 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
 
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
         monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    if "time" in (hooks or {}):
+        monkeypatch.setattr(macro_loop.time, "time", hooks["time"])
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
+    monkeypatch.setattr(macro_loop.mouse, "click", (hooks or {}).get("click", lambda: None))
     import modules.macro as real_macro_module
     fake = real_macro_module.macro
     if "mobs" in (hooks or {}):
@@ -58,6 +61,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     for attribute, value in {
         "getTiming": lambda self, name: timings.get(name, 0),
         "questWantsCollect": lambda self, name: False,
+        "beesmasSkips": lambda self, name: False,
         "backOffFailedQuestCollect": lambda self, name: None,
         "questItemIsShort": lambda self, objective: False,
         "fireflyField": lambda self, field: None,
@@ -175,6 +179,24 @@ def test_retry_cap_stops_a_collect_that_keeps_failing(monkeypatch, tmp_path):
     calls, _, webhooks = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=4,
                               hooks={"collect_saves": lambda _name: False})
     assert calls == [CLOCK, CLOCK]
+    assert any("out of retries" in text for _, text in webhooks)
+
+
+def test_a_wait_saved_after_failing_still_uses_up_the_retries(monkeypatch, tmp_path):
+    macros = []
+
+    def fails_and_waits(name):
+        macros[-1].collectBackedOff = name  # what collect does when the Coconut Dispenser can't be reached
+        return True
+
+    def notes_macro(self, name):
+        macros.append(self)
+        return False
+
+    rules = {"collect_wealth_clock": {"max_retries": 0}}
+    calls, _, webhooks = _run(monkeypatch, tmp_path, _settings(["collect_wealth_clock"], rules), passes=3,
+                              hooks={"collect_saves": fails_and_waits}, stubs={"questWantsCollect": notes_macro})
+    assert calls == [CLOCK]
     assert any("out of retries" in text for _, text in webhooks)
 
 
@@ -419,3 +441,102 @@ def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypa
     with pytest.raises(Stop):
         sprouts.SproutMixin.collectStickerSprout(host)
     assert noted[-1] == "sticker_sprout"
+
+
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+def test_a_mob_run_that_walks_on_to_another_mob_keeps_that_mobs_rules(monkeypatch, tmp_path, mode):
+    chained, saved = [], {}
+
+    def killMob(self, mob, field):
+        if not self.chainKillHeld("spider"):
+            self.noteChainedKill("spider")
+            chained.append("spider")
+
+    stubs = {
+        "killMob": killMob,
+        "bugRunAllows": lambda self, mob, field: True,
+        "hasMobRespawned": lambda self, mob, field: True,
+    }
+    hooks = {"mobs": {"clover": ["ladybug"]}}
+    settings = _settings(["kill_ladybug"], {"kill_spider": {"per_session": 1}}, ladybug=True, macro_mode=mode)
+    _run(monkeypatch, tmp_path, settings, passes=3, hooks=hooks, stubs=stubs, saved=saved)
+    assert chained == ["spider"]
+    assert len(saved["kill_spider"]) == 1
+
+
+def test_a_mob_held_by_its_rules_is_left_out_of_the_walk(monkeypatch):
+    from types import SimpleNamespace
+
+    import modules.macro.mobs as mobs
+
+    monkeypatch.setattr(mobs, "regularMobTypesInFields", {"clover": ["ladybug", "rhino_beetle"]})
+    host = SimpleNamespace(setdat={"ladybug": True, "rhino_beetle": True}, bugRunAllows=lambda mob, field: True,
+                           hasMobRespawned=lambda mob, field: True, chainKillHeld=lambda mob: mob == "ladybug")
+    assert mobs.MobMixin.getRespawnedMobs(host, "clover") == ["rhino_beetle"]
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_gathers_that_wait_for_a_conversion_run_when_nothing_else_can(monkeypatch, tmp_path, mode):
+    """The startup conversion comes before the queue, and only a gather brings the next one, so this waited for good."""
+    settings = _settings(["gather_rose"], {"gather_rose": {"after_convert": True}}, macro_mode=mode, cooldown_field="none")
+    calls, sleeps, _ = _run(monkeypatch, tmp_path, settings, passes=4, stubs={"conversions": 1})
+    assert calls == [ROSE] * 2
+    assert len(sleeps) == 2  # one pass with nothing to do before each gather
+
+
+@pytest.mark.parametrize("cooldownField", ["none", "rose"])
+def test_a_task_that_runs_every_pass_does_not_keep_a_waiting_gather_held(monkeypatch, tmp_path, cooldownField):
+    settings = _settings(ORDER, {"gather_rose": {"after_convert": True}}, wealth_clock=False, cooldown_field=cooldownField)
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=4, stubs={"conversions": 1})
+    assert calls == [HONEY, HONEY, ROSE, HONEY, HONEY, ROSE]
+
+
+def test_a_collect_waits_again_once_a_held_gather_has_run(monkeypatch, tmp_path):
+    rules = {"gather_rose": {"after_convert": True}, "collect_wealth_clock": {"after_convert": True}}
+    settings = _settings(["gather_rose", "collect_wealth_clock"], rules, cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=2, stubs={"conversions": 1})
+    assert calls == [ROSE]
+
+
+def test_a_waiting_collect_does_not_hold_up_the_cooldown_field(monkeypatch, tmp_path):
+    """It ran on every pass, so the pass never got to the cooldown gather that it waits for."""
+    settings = _settings(["collect_honey_dispenser", "collect_wealth_clock"],
+                         {"collect_wealth_clock": {"after_convert": True}}, fields_enabled=[False], cooldown_field="rose")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1})
+    assert CLOCK not in calls
+
+
+def test_an_idle_pass_lets_a_waiting_collect_run_where_nothing_gathers(monkeypatch, tmp_path):
+    rules = {"collect_wealth_clock": {"after_convert": True}}
+    settings = _settings(["collect_wealth_clock"], rules, macro_mode="resources", cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=2, stubs={"conversions": 1})
+    assert calls == [CLOCK]
+
+
+def test_a_collect_still_waits_for_a_conversion_while_something_gathers(monkeypatch, tmp_path):
+    settings = _settings(ORDER, {"collect_wealth_clock": {"after_convert": True}})
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1})
+    assert calls == [HONEY, ROSE] * 3
+
+
+def test_a_collect_that_gathers_keeps_other_tasks_waiting_for_a_conversion(monkeypatch, tmp_path):
+    held = []
+
+    def collect(self, name):
+        self.noteWork("gather")  # GatherMixin.gather does this when Clover or a sprout task calls it
+        held.append(self.taskHeld("collect_wealth_clock"))
+
+    settings = _settings(["collect_honey_dispenser"], {"collect_wealth_clock": {"after_convert": True}},
+                         fields_enabled=[False], cooldown_field="none")
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1, "collect": collect})
+    assert held == [True] * 3
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, mode):
+    clicks, clock = [], iter(range(1000, 10**6, 5))
+    settings = _settings(["gather_rose"], {"gather_rose": {"when": "night"}}, macro_mode=mode, cooldown_field="none")
+    calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=20, hooks={
+        "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
+    assert calls == [] and len(clicks) > 1
+    assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))

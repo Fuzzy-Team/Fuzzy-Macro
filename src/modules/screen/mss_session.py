@@ -72,6 +72,13 @@ def new_mss(**options):
     return session
 
 
+def grab_untimed(region):
+    """A grab with this thread's session that diagnostics leave out, for measuring captures."""
+    session = get_mss()
+    grab = type(session).grab
+    return getattr(grab, "__wrapped__", grab)(session, region)
+
+
 def get_mss(with_cursor=False):
     """This thread's mss session, created on first use and closed when the thread exits.
 

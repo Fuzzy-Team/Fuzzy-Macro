@@ -40,39 +40,9 @@
       ]);
 
       buildStandardContainer(regularMobsParent, "Respawn Time Modifiers", "", [
-        {
-          id: "gifted_vicious",
-          title: "Gifted Vicious Bee",
-          desc: "Apply the 15% respawn time bonus from gifted vicious bee",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "stick_bug_amulet",
-          title: "Stick Bug Amulet",
-          desc: "Apply the -X% Monster Respawn Time from stick bug amulet",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-            length: 8,
-          },
-        },
-        {
-          id: "icicles_beequip",
-          title: "Icicles Beequip",
-          desc: "Apply the -X% Monster Respawn Time from the icicles beequip",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            triggerFunction: saveGeneralTriggerFunction,
-            length: 8,
-          },
-        },
+        settingCheckbox("gifted_vicious", "Gifted Vicious Bee", "Apply the 15% respawn time bonus from gifted vicious bee", saveGeneralTriggerFunction),
+        settingTextbox("stick_bug_amulet", "Stick Bug Amulet", "Apply the -X% Monster Respawn Time from stick bug amulet", "int", 2, saveGeneralTriggerFunction, { length: 8 }),
+        settingTextbox("icicles_beequip", "Icicles Beequip", "Apply the -X% Monster Respawn Time from the icicles beequip", "int", 2, saveGeneralTriggerFunction, { length: 8 }),
       ]);
     </script>
   </div>
@@ -81,288 +51,50 @@
     <script>
       const bossMobsParent = document.getElementById("kill-boss-tab");
       buildStandardContainer(bossMobsParent, "Stinger Hunt 🌙", "", [
-        {
-          id: "stinger_hunt",
-          title: "Enable Task",
-          desc: "Hunt and kill vicious bee when it is night",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stinger_spider",
-          title: "Spider",
-          desc: "Search for vicious bee in spider field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stinger_cactus",
-          title: "Cactus",
-          desc: "Search for vicious bee in cactus field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stinger_rose",
-          title: "Rose",
-          desc: "Search for vicious bee in rose field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stinger_mountain_top",
-          title: "Mountain Top",
-          desc: "Search for vicious bee in mountain top field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stinger_pepper",
-          title: "Pepper",
-          desc: "Search for vicious bee in pepper field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mob_target_sense",
-          title: "Target Sense Fight",
-          desc: "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "vic_hop_per_night",
-          title: "Vic Hop: Servers Per Night",
-          desc: "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit",
-          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "vic_hop_minutes_per_server",
-          title: "Vic Hop: Minutes Per Server",
-          desc: "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "vic_hop_loss_backoff_secs",
-          title: "Vic Hop: Wait After A Lost Fight (secs)",
-          desc: "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat",
-          type: { name: "textbox", inputType: "int", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingCheckbox("stinger_hunt", "Enable Task", "Hunt and kill vicious bee when it is night"),
+        settingCheckbox("stinger_spider", "Spider", "Search for vicious bee in spider field"),
+        settingCheckbox("stinger_cactus", "Cactus", "Search for vicious bee in cactus field"),
+        settingCheckbox("stinger_rose", "Rose", "Search for vicious bee in rose field"),
+        settingCheckbox("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
+        settingCheckbox("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
+        settingCheckbox("mob_target_sense", "Target Sense Fight", "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern."),
+        settingTextbox("vic_hop_per_night", "Vic Hop: Servers Per Night", "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit", "int", 4),
+        settingTextbox("vic_hop_minutes_per_server", "Vic Hop: Minutes Per Server", "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit", "int", 3),
+        settingTextbox("vic_hop_loss_backoff_secs", "Vic Hop: Wait After A Lost Fight (secs)", "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat", "int", 4),
       ]);
 
       buildStandardContainer(bossMobsParent, "Stump Snail 🐌", "", [
-        {
-          id: "stump_snail",
-          title: "Enable Task",
-          desc: "Kill stump snail",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stump_snail_amulet",
-          title: "Amulet",
-          desc: "What to do with the stump snail amulet.<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)",
-          type: {
-            name: "dropdown",
-            data: ["Keep", "Replace", "Stop", "Wait for command"],
-            triggerFunction: saveProfileTriggerFunction,
-            length: 12,
-          },
-        },
-        {
-          id: "stump_snail_pattern",
-          title: "Pattern",
-          desc: "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models.",
-          type: {
-            name: "dropdown",
-            data: ["Click", "AI Gather"],
-            triggerFunction: saveProfileTriggerFunction,
-            length: 12,
-          },
-        },
-        {
-          id: "stump_snail_balloon_interval",
-          title: "Regain Balloons Every (Minutes)",
-          desc: "Return to the Pine Field to regain balloons after this many minutes of attacking. Set to 0 to disable periodic balloon recovery.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stump_snail_convert",
-          title: "Convert When Backpack Is Full",
-          desc: "Walk back to the hive to convert whenever your backpack fills up while attacking, then return to the stump snail.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stump_snail_max_kill_time",
-          title: "Max Fight Time (Mins)",
-          desc: "Leave the stump snail after this many minutes and come back to it after the other tasks. Set to 0 for no limit.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("stump_snail", "Enable Task", "Kill stump snail"),
+        settingDropdown("stump_snail_amulet", "Amulet", "What to do with the stump snail amulet.<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)", ["Keep", "Replace", "Stop", "Wait for command"], saveProfileTriggerFunction, 12),
+        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models.", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
+        settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every (Minutes)", "Return to the Pine Field to regain balloons after this many minutes of attacking. Set to 0 to disable periodic balloon recovery.", "int", 3),
+        settingCheckbox("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert whenever your backpack fills up while attacking, then return to the stump snail."),
+        settingTextbox("stump_snail_max_kill_time", "Max Fight Time (Mins)", "Leave the stump snail after this many minutes and come back to it after the other tasks. Set to 0 for no limit.", "int", 3),
       ]);
 
       buildStandardContainer(bossMobsParent, "Coconut Crab", "", [
-        {
-          id: "coconut_crab",
-          title: "Enable Task",
-          desc: "Kill coconut crab. The macro's ability to kill it depends on your hive level, attack and lag",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "coconut_crab_max_kill_time",
-          title: "Coconut Crab Max Kill Time (Mins)",
-          desc: "Maximum minutes to attempt killing Coconut Crab before timing out.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
+        settingCheckbox("coconut_crab", "Enable Task", "Kill coconut crab. The macro's ability to kill it depends on your hive level, attack and lag"),
+        settingTextbox("coconut_crab_max_kill_time", "Coconut Crab Max Kill Time (Mins)", "Maximum minutes to attempt killing Coconut Crab before timing out.", "int", 3, saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(bossMobsParent, "King Beetle", "", [
-        {
-          id: "king_beetle",
-          title: "Enable Task",
-          desc: "Kill king beetle. The macro's ability to kill it depends on your hive level, attack and lag",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("king_beetle", "Enable Task", "Kill king beetle. The macro's ability to kill it depends on your hive level, attack and lag"),
       ]);
 
       buildStandardContainer(bossMobsParent, "Tunnel Bear", "", [
-        {
-          id: "tunnel_bear",
-          title: "Enable Task",
-          desc: "Kill tunnel bear. The macro's ability to kill it depends on your hive level, attack and lag",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("tunnel_bear", "Enable Task", "Kill tunnel bear. The macro's ability to kill it depends on your hive level, attack and lag"),
       ]);
 
       buildStandardContainer(bossMobsParent, "Mondo Buff 🐣", "", [
-        {
-          id: "mondo_buff",
-          title: "Enable Task",
-          desc: "Collect the Mondo Chick buff. The macro will only go to Mondo shortly before the hour and in the first 10 minutes of the hour.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_prep_time",
-          title: "Prep time (seconds)",
-          desc: "How many seconds before the hour to stop and walk to Mondo, so you're in place when it spawns. 0 waits until it has spawned.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_buff_damage",
-          title: "Damage Mondo instead of waiting",
-          desc: "Attack Mondo Chick for the duration below, then leave without waiting for it to be defeated or collecting its loot.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_buff_wait",
-          title: "Damage / wait time (minutes)",
-          desc: "Duration for damage mode, or idle time when looting is disabled. Decimals are allowed, e.g. 1.5 minutes = 90 seconds.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 5,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_buff_loot",
-          title: "Collect Loot From Mondo",
-          desc: "Collect loot when mondo chick is defeated.<br>Ignores the 'Damage Mondo for X mins' setting ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_buff_hop",
-          title: "Hop Servers For More Mondos",
-          desc: "Requires 'Collect Loot From Mondo' active<br>After looting, join a new public server and do Mondo again until minute 14.75. Returns to your private server afterwards.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_loot_times",
-          title: "Loops",
-          desc: "Requires 'Collect Loot From Mondo' active <br>How many loops while collecting loot<br>One loop is going up then down once.<br>1-2 is recommended",
-          type: {
-            name: "dropdown",
-            data: [1, 2, 3, 4, 5],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_collect_token",
-          title: "Collect Tokens From Bees",
-          desc: "Only used when 'Collect Loot From Mondo' and 'Damage Mondo' are off.<br>Collect tokens during from bees by moving every few seconds. <br> Recommend if you don't have a Cub Buddy.<br>Note: Your avatar may move slightly and drift away from the wall.<br> It is recommend to have a animation that minimizes slight movement.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mondo_buff_interrupt_gathering",
-          title: "Mondo Buff Interrupts gathering",
-          desc: "If mondo respawns while gathering, stop and collect its buff",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("mondo_buff", "Enable Task", "Collect the Mondo Chick buff. The macro will only go to Mondo shortly before the hour and in the first 10 minutes of the hour."),
+        settingTextbox("mondo_prep_time", "Prep time (seconds)", "How many seconds before the hour to stop and walk to Mondo, so you're in place when it spawns. 0 waits until it has spawned.", "int", 3),
+        settingCheckbox("mondo_buff_damage", "Damage Mondo instead of waiting", "Attack Mondo Chick for the duration below, then leave without waiting for it to be defeated or collecting its loot."),
+        settingTextbox("mondo_buff_wait", "Damage / wait time (minutes)", "Duration for damage mode, or idle time when looting is disabled. Decimals are allowed, e.g. 1.5 minutes = 90 seconds.", "float", 5),
+        settingCheckbox("mondo_buff_loot", "Collect Loot From Mondo", "Collect loot when mondo chick is defeated.<br>Ignores the 'Damage Mondo for X mins' setting "),
+        settingCheckbox("mondo_buff_hop", "Hop Servers For More Mondos", "Requires 'Collect Loot From Mondo' active<br>After looting, join a new public server and do Mondo again until minute 14.75. Returns to your private server afterwards."),
+        settingDropdown("mondo_loot_times", "Loops", "Requires 'Collect Loot From Mondo' active <br>How many loops while collecting loot<br>One loop is going up then down once.<br>1-2 is recommended", [1, 2, 3, 4, 5]),
+        settingCheckbox("mondo_collect_token", "Collect Tokens From Bees", "Only used when 'Collect Loot From Mondo' and 'Damage Mondo' are off.<br>Collect tokens during from bees by moving every few seconds. <br> Recommend if you don't have a Cub Buddy.<br>Note: Your avatar may move slightly and drift away from the wall.<br> It is recommend to have a animation that minimizes slight movement."),
+        settingCheckbox("mondo_buff_interrupt_gathering", "Mondo Buff Interrupts gathering", "If mondo respawns while gathering, stop and collect its buff"),
       ]);
     </script>
   </div>

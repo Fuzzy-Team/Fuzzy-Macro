@@ -86,11 +86,14 @@ class HiveMixin:
         return conv_setting == "every" and self.hasRespawned("convert_balloon", int(self.setdat.get("convert_balloon_every", 30))*60)
 
     def convert(self, bypass = False, forced_convert_balloon=None):
+        return bool(self._tryConvert(bypass, forced_convert_balloon))
+
+    def _tryConvert(self, bypass=False, forced_convert_balloon=None):
+        """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
         self.location = "spawn"
-        if not bypass:
-            if not self.isBesideEImage("makehoney"): 
-                self.alreadyConverted = False
-                return False
+        if not bypass and not self.isBesideEImage("makehoney"):
+            self.alreadyConverted = False
+            return None
         #start convert
         #check that the game has started converting
         for _ in range(3):  #must always be an odd number

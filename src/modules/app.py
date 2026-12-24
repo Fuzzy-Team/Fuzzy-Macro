@@ -4,6 +4,7 @@ import eel
 import gevent
 import json
 import multiprocessing
+import os
 import pyautogui as pag
 import signal
 import subprocess
@@ -57,6 +58,31 @@ def isRobloxPlayerRunningMac():
     return False
 
 
+def offerFastCapture():
+    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
+    from modules.misc import settingsManager
+    from modules.screen import screen_stream
+    if not screen_stream.package_missing():
+        return
+    print("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
+    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
+    # nobody may be there to answer when the launcher starts the macro
+    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
+        return
+    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
+    if choice is None:
+        return
+    if not choice:
+        with open(declined, "w") as file:
+            file.write("1")
+        return
+    error = screen_stream.install_package()
+    if error:
+        print(f"Could not install fast screen capture: {error}")
+        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+    else:
+        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -69,7 +95,6 @@ def runApp(macroTarget):
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
-    import os
 
     logModule.installCrashLog()
 
@@ -94,7 +119,8 @@ def runApp(macroTarget):
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
     #6: paused (resume with F2 or /resume)
-    run = manager.Value('i', 3)
+    # Shared memory, because walks read it every 10 ms. It has no lock, so killing a process can't strand one.
+    run = multiprocessing.Value('i', 3, lock=False)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
@@ -377,6 +403,8 @@ def runApp(macroTarget):
                     \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
         except Exception as e:
             print("Error reading Full Keyboard Access:", e)
+
+        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -814,7 +842,7 @@ def runApp(macroTarget):
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
                 if "Accessibility" in missingPerms:
-                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
+                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
                 text += guide("setup/terminal-permissions")
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
@@ -822,7 +850,8 @@ def runApp(macroTarget):
                 showRunState(3)
                 continue
             try:
-                if setdat.get("use_1080p_virtual_display", False):
+                # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
+                if sys.platform == "darwin" and setdat.get("use_1080p_virtual_display", False):
                     displaySession.start(setdat.get("virtual_display_resolution", virtual_display.DEFAULT_SIZE))
                 else:
                     displaySession.close()
@@ -856,6 +885,11 @@ def runApp(macroTarget):
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
+            if sys.platform == "win32":
+                from modules.misc import roblox_launcher
+                appManager.noteOpenRoblox()
+                if roblox_launcher.performance_stats_visible():
+                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
@@ -975,7 +1009,6 @@ def runApp(macroTarget):
             try:
                 print("Generating final report...")
                 from modules.reports.final import FinalReport
-                import os
                 
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())

@@ -2,6 +2,7 @@
 //avoids repetition of building the same elements
 
 //commonly used
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const slotArray = [1, 2, 3, 4, 5, 6, 7];
 
 function toTitleCase(str) {
@@ -14,6 +15,23 @@ function toTitleCase(str) {
 const stripHTMLTags = str => str.replace(/<[^>]*(?:>|$)/g, '');
 const saveGeneralTriggerFunction = "saveSetting(this, 'general')";
 const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
+
+function settingCheckbox(id, title, desc, triggerFunction = saveProfileTriggerFunction) {
+  return { id, title, desc, type: { name: "checkbox", triggerFunction } };
+}
+
+function settingTextbox(id, title, desc, inputType = "int", inputLimit, triggerFunction = saveProfileTriggerFunction, extra) {
+  const type = { name: "textbox", inputType, triggerFunction };
+  if (inputLimit) type.inputLimit = inputLimit;
+  if (extra) Object.assign(type, extra);
+  return { id, title, desc, type };
+}
+
+function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTriggerFunction, length) {
+  const type = { name: "dropdown", data, triggerFunction };
+  if (length) type.length = length;
+  return { id, title, desc, type };
+}
 
 //id: id of input element
 /*
@@ -104,7 +122,10 @@ function toggleMultiCheckOption(option, event) {
   const willCheck = !input.checked;
   if (willCheck && maxSelections > 0) {
     const selected = Array.from(list.querySelectorAll("input[type='checkbox']:checked"));
-    if (selected.length >= maxSelections) return;
+    if (selected.length >= maxSelections) {
+      alert(`You can pick up to ${maxSelections} here. Unpick one first.`);
+      return;
+    }
   }
   input.checked = willCheck;
   input.dispatchEvent(new Event("change"));

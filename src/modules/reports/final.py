@@ -22,7 +22,6 @@ class FinalReportDrawer(HourlyReportDrawer):
         uptimeBuff_list = configuredUptimeBuffs if configuredUptimeBuffs is not None else DEFAULT_UPTIME_BUFFS
         hourlyBuff_list = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
 
-        self.sidebarX = self.canvasW - self.sidebarWidth + self.sidebarPadding
         sessionTime = sessionStats.get("total_session_time", 0)
 
         return self._drawStatMonitorReport(
