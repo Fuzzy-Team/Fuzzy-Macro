@@ -1395,17 +1395,17 @@
       <div class="profiles-header-row">
         <h2>User Profiles</h2>
         <div class="profiles-header-actions">
-          <input type="file" id="import-profile-file" accept=".json" style="display: none" />
+          <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
           <button
             type="button"
             class="import-export-button profiles-import-btn"
             id="import-profile-trigger"
             onclick="document.getElementById('import-profile-file').click()"
-          >Import JSON</button>
+          >Import</button>
         </div>
       </div>
 
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings.</p>
+      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 

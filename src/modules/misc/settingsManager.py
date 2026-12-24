@@ -1481,6 +1481,22 @@ def importProfileContent(json_content, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import profile: {str(e)}"
 
+def importNatroConfig(ini_content, new_profile_name=None):
+    """Import a Natro Macro nm_config.ini as a new profile. Returns (success, message)."""
+    from modules.misc import natro_import
+    try:
+        if "[Gather]" not in ini_content or "FieldName1" not in ini_content:
+            return False, "This isn't a Natro settings file (settings/nm_config.ini)"
+        import_data, notes = natro_import.convert(ini_content)
+        success, message = _importProfileData(import_data, new_profile_name or "natro")
+        if success:
+            message += ". Webhook and server links aren't copied: paste them in yourself"
+            if notes:
+                message += ". Not carried over: " + "; ".join(notes)
+        return success, message
+    except Exception as e:
+        return False, f"Failed to import the Natro settings: {str(e)}"
+
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""
     try:
