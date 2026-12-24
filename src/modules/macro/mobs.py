@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
+from modules.misc.docs import guide
 from modules.reports import statistics
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
 import modules.macro.pattern_environment as patternEnvironment
@@ -653,7 +654,7 @@ class MobMixin:
                 patternName,
                 alert=lambda failedPattern, error: self.logger.webhook(
                     "Gather Pattern Failed",
-                    f"{failedPattern}: {error}. Using e_lol for the rest of this side task.",
+                    f"{failedPattern}: {error}. Using e_lol for the rest of this side task." + guide("troubleshooting/gathering"),
                     "red",
                     ping_category="ping_critical_errors",
                 ),

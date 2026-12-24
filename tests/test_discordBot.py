@@ -683,3 +683,12 @@ def test_a_timeout_is_not_resent(monkeypatch):
     import asyncio
 
     assert _runBotMessage(monkeypatch, asyncio.TimeoutError()) == []
+
+
+def test_streamurl_missing_stream_points_to_the_stream_guide():
+    import inspect
+    from modules.discord_bot import discordBot
+
+    source = inspect.getsource(discordBot)
+    assert 'docsUrl("troubleshooting/reports")' not in source
+    assert source.count('docsUrl("discord-setup/stream-setup")') == 2

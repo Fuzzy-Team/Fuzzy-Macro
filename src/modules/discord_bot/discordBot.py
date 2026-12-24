@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -3353,9 +3354,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if _has_video_stream_key(stream_url):
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
-                    await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
+                    await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
             else:
-                await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.")
+                await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
 
         except Exception as e:
             await interaction.response.send_message(f"❌ Error getting stream URL: {str(e)}")
