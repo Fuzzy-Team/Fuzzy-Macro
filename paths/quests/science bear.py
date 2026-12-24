@@ -29,11 +29,12 @@ self.keyboard.tileWalk("s", 12)
 self.keyboard.tileWalk("d", 4.5)
 self.keyboard.tileWalk("w", 32)
 self.keyboard.multiTileWalk(["w", "d"], 20)
-# The slide stops against the step at the back right of the white disk in front of Science Bear: step back and left onto the disk until his prompt shows.
+# The slide stops against the step at the back right of the white disk in front of Science Bear: slide left along the back wall until his prompt shows.
+# Stepping back here can drop the player into Tunnel Bear.
 for _ in range(12):
     if is_stopped():
         break
     sleep(0.6)
     if self.isBesideE(["talk", "science"]):
         break
-    self.keyboard.multiTileWalk(["s", "a"], 0.5)
+    self.keyboard.multiTileWalk(["w", "a"], 0.5)
