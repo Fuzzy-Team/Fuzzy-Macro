@@ -183,7 +183,8 @@ def test_a_target_seen_for_one_frame_does_not_pull_the_player_off_the_set():
 
 def test_a_target_survives_frames_that_miss_it():
     b = brain(precision=False)
-    b.observe([SET[0]], 0)
+    for now in (-.3, -.2, -.1, 0):
+        b.observe([SET[0]], now)
     b.observe([], 1)
     assert b.choose((0, 0), 1).kind == "target"
     b.observe([], 2)
@@ -954,3 +955,37 @@ def test_the_precision_number_is_not_read_while_a_target_waits(pattern, monkeypa
     assert pattern.variables["_read_precision"](runtime, None) == (0, 30.0) and not reads
     runtime["red_brain"].targets.clear()
     assert pattern.variables["_read_precision"](runtime, None) == (5, 30.0) and reads
+
+
+def test_something_that_looks_like_a_target_for_a_moment_is_not_followed():
+    red = brain(precision=False)
+    red.observe([(NEAR, 4, 2)], 0.0)
+    assert red.choose((0, 0), 0.0).kind == "target"     # no time is lost on a real one
+    red.observe([], 0.07)
+    assert red.choose((0, 0), 0.07) is None
+    red.observe([(NEAR, 4, 2)], 0.14)                   # a second look, and it is one after all
+    assert red.choose((0, 0), 0.14).kind == "target"
+    red.observe([], 0.21)
+    assert red.choose((0, 0), 0.21).kind == "target"
+    red.observe([], 0.28)
+    assert red.choose((0, 0), 0.28) is None
+
+
+def test_a_target_seen_often_is_kept_while_flames_cover_it():
+    red = brain(precision=False)
+    for look in range(4):
+        red.observe([(NEAR, 4, 2)], look * 0.07)
+    for look in range(4, 15):
+        red.observe([], look * 0.07)
+        assert red.choose((0, 0), look * 0.07).kind == "target"
+
+
+def test_a_target_the_camera_moved_off_is_not_taken_for_a_mistake():
+    red = brain(precision=False)
+    red.observe([(NEAR, 4, 2)], 0.0)
+    for look in range(1, 10):
+        red.observe([], look * 0.1, in_view=lambda _x, _y: False)
+    assert red.choose((0, 0), 0.9).kind == "target"
+    # outside what the model sees, but where rings are searched
+    red.observe([], 1.0, in_view=lambda _x, _y: False, in_frame=lambda _x, _y: True)
+    assert red.choose((0, 0), 1.0) is None

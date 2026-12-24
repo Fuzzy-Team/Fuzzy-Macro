@@ -113,9 +113,10 @@ def _ground_offset(runtime, name, box):
     return agc.relative_distance(x, y, runtime["homography"])
 
 
-def _view(runtime, x, y):
-    """Whether a spot on the ground was inside the scanned part of the frame, for a player at (x, y)."""
-    left, top, crop_w, crop_h = runtime["token_crop"]
+def _view(runtime, x, y, area=None):
+    """Whether a spot on the ground was inside an area of the frame, for a player at (x, y). Without an area, the part the
+    model gets."""
+    left, top, crop_w, crop_h = area or runtime["token_crop"]
     to_screen = np.linalg.inv(runtime["homography"])
     edge = crop_h * 0.05    # a target cut off by the edge may not be detected
 
@@ -165,7 +166,8 @@ def _scan_once(runtime):
         # When the frame was taken, not now: a slow computer reads it seconds later, and it may still show what the
         # player has picked up or hit since.
         seen_at = time.monotonic() - (time.time() - runtime["token_frame_time"])
-        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y), was_near)
+        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y), was_near,
+                                     _view(runtime, x, y, _target_area(runtime, frame)))
         runtime["latest_scan_time"] = time.time()
     agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, None, labels, IGNORED_TOKENS)

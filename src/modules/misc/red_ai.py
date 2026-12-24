@@ -61,6 +61,7 @@ TOKEN_MEMORY = 0.5
 HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a missed one, for a single frame
+PROVEN_SIGHTINGS = 4        # seen less often, it is dropped after as many looks without it: petals and flowers can look like one for a moment
 SET_SECONDS = 8.0           # the three hits of one full set land within this long
 SET_SPREAD = 2.0            # targets first seen within this long of each other are one set
 HOME_SLACK = 1.5
@@ -531,17 +532,20 @@ class RedBrain:
 
     # --- what is on the field ---
 
-    def observe(self, seen, now, in_view=None, was_near=None):
+    def observe(self, seen, now, in_view=None, was_near=None, in_frame=None):
         """seen: (token label, x, y) for every detection in one frame, taken at now. in_view(x, y): whether the frame showed
         that spot. A target there that wasn't detected is gone, one outside it may still be waiting.
+        in_frame(x, y): the same for the larger area that is searched for target rings.
         was_near(x, y): whether the player has just been at that spot. Only the player hits targets, so one that looks hit
         anywhere else isn't."""
         self.version += 1
+        flashes = []
         for name, x, y in seen:
             if name in TARGET_KINDS:
                 kind = TARGET_KINDS[name]
                 if kind == "hit" and was_near and not was_near(x, y):
                     if name != "Fully Collected Target":
+                        flashes.append((x, y))
                         continue        # green flashes and the circles under falling coconuts look like hit targets
                     kind = "far"        # the violet one is nearly the same colour
                 self._see_target(kind, x, y, now)
@@ -550,13 +554,17 @@ class RedBrain:
             elif name not in self.ignored and not any(
                     name == taken and distance((x, y), (tx, ty)) < SAME_TARGET for taken, tx, ty, _ in self.taken):
                 self._remember(self.tokens, name, x, y, now, SAME_TOKEN)
+        looked_at = in_frame or in_view or (lambda _x, _y: True)
         for target in self.targets:
+            spot = target["x"], target["y"]
+            if target["spotted"] != now and looked_at(*spot) and not any(distance(spot, flash) < SAME_TARGET for flash in flashes):
+                target["unseen"] += 1
             if in_view and now - target["spotted"] <= TARGET_LIFE and not in_view(target["x"], target["y"]):
                 target["seen"] = now
         self._mark_started_sets()
         self._count_full_set(now)
         gone = [t for t in self.targets if now - t["seen"] > TARGET_MEMORY]
-        if any(t["walked"] is None and self._sure(t) for t in gone):
+        if any(t["walked"] is None and self._sure(t) and self._still_there(t) for t in gone):
             self.hits.clear()   # one was left, so that set gives no Precision
         self.targets = [t for t in self.targets if t not in gone]
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
@@ -587,10 +595,10 @@ class RedBrain:
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
         if not near:
             self.targets.append({"kind": kind, "far": kind == "far", "x": x, "y": y, "born": now, "seen": now, "spotted": now,
-                                 "sightings": 1, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False})
+                                 "sightings": 1, "unseen": 0, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
-        target.update(x=x, y=y, seen=now, spotted=now, sightings=target["sightings"] + 1)
+        target.update(x=x, y=y, seen=now, spotted=now, sightings=target["sightings"] + 1, unseen=0)
         if kind == "hit":
             target.update(kind="hit", missed=0)
             target["walked"] = now if target["walked"] is None else target["walked"]
@@ -629,11 +637,15 @@ class RedBrain:
             self.precision_at = now
 
     def open_targets(self):
-        return [t for t in self.targets if t["walked"] is None and self._in_field(t)]
+        return [t for t in self.targets if t["walked"] is None and self._in_field(t) and self._still_there(t)]
 
     @staticmethod
     def _sure(target):
         return target["sightings"] >= SURE_SIGHTINGS
+
+    @staticmethod
+    def _still_there(target):
+        return target["sightings"] >= PROVEN_SIGHTINGS or target["unseen"] < target["sightings"]
 
     def _in_leash(self, item):
         return math.hypot(item["x"], item["y"]) <= self.leash
