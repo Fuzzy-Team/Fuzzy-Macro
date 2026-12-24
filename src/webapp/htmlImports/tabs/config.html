@@ -523,6 +523,21 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
+        ...(isMac ? [] : [{
+          id: "roblox_version",
+          title: "Roblox Version",
+          desc: "Which installed Roblox opens join links. Last Used is the version that was open last. Windows Default is the one Windows uses for roblox links.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "Last Used", value: "auto" },
+              { label: "Website", value: "website" },
+              { label: "Microsoft Store", value: "store" },
+              { label: "Windows Default", value: "windows" },
+            ],
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        }]),
       ]);
 
       buildStandardContainer(parentRejoin, "Scheduled Rejoin", "", [
