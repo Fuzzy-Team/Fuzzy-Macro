@@ -386,7 +386,9 @@ def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypa
     from types import SimpleNamespace
     from unittest import mock
 
-    from modules.macro import collectibles, mobs, sprouts
+    import modules.macro.collectibles as collectibles
+    import modules.macro.mobs as mobs
+    import modules.macro.sprouts as sprouts
 
     noted = []
     monkeypatch.setattr(mobs, "regularMobTypesInFields", {"clover": ["ladybug"]})
