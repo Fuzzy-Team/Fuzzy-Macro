@@ -487,6 +487,19 @@ def test_a_collect_still_waits_for_a_conversion_while_something_gathers(monkeypa
     assert calls == [HONEY, ROSE] * 3
 
 
+def test_a_collect_that_gathers_keeps_other_tasks_waiting_for_a_conversion(monkeypatch, tmp_path):
+    held = []
+
+    def collect(self, name):
+        self.noteWork("gather")  # GatherMixin.gather does this when Clover or a sprout task calls it
+        held.append(self.taskHeld("collect_wealth_clock"))
+
+    settings = _settings(["collect_honey_dispenser"], {"collect_wealth_clock": {"after_convert": True}},
+                         fields_enabled=[False], cooldown_field="none")
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs={"conversions": 1, "collect": collect})
+    assert held == [True] * 3
+
+
 @pytest.mark.parametrize("mode", ["normal", "field"])
 def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, mode):
     clicks, clock = [], iter(range(1000, 10**6, 5))

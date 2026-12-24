@@ -634,6 +634,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 def noteWork(name):
                     """func got as far as gathering, or saved the cooldown `name`."""
                     nonlocal worked
+                    if name == "gather" and func != macro.gather:
+                        # Clover and sprout tasks gather too, so the conversion rules wait after them as well.
+                        ruleTracker.gather_started(getattr(macro, "conversions", 0))
                     # A conversion or rejoin on the way there saves a timing too, and is not the task.
                     if name == "gather" or (func != macro.gather and name not in ("convert_balloon", "rejoin_every", "mondo")):
                         worked = True
