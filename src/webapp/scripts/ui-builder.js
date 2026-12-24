@@ -2,6 +2,7 @@
 //avoids repetition of building the same elements
 
 //commonly used
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const slotArray = [1, 2, 3, 4, 5, 6, 7];
 
 function toTitleCase(str) {
@@ -104,7 +105,10 @@ function toggleMultiCheckOption(option, event) {
   const willCheck = !input.checked;
   if (willCheck && maxSelections > 0) {
     const selected = Array.from(list.querySelectorAll("input[type='checkbox']:checked"));
-    if (selected.length >= maxSelections) return;
+    if (selected.length >= maxSelections) {
+      alert(`You can pick up to ${maxSelections} here. Unpick one first.`);
+      return;
+    }
   }
   input.checked = willCheck;
   input.dispatchEvent(new Event("change"));
@@ -289,10 +293,40 @@ function buildInput(id, type) {
     }
 ]
 */
+// Sections with a matching docs page get a Guide button in their heading.
+const SECTION_GUIDES = {
+  "Gather Field": "using-the-macro/gathering-and-converting",
+  "Regular Mobs 🐞": "using-the-macro/mobs-and-bosses",
+  "Stinger Hunt 🌙": "using-the-macro/mobs-and-bosses",
+  "Field Boosters": "using-the-macro/boosts-and-hotbar",
+  "Account Role": "using-the-macro/multiple-accounts",
+  "Regular ⏳": "using-the-macro/collect",
+  "Blender": "using-the-macro/blender-craft-queue",
+  "Quest Scheduling": "using-the-macro/quests",
+  "Converting": "using-the-macro/gathering-and-converting",
+  "AI Models": "using-the-macro/ai-gathering",
+  "Joining": "troubleshooting/rejoining",
+  "Updates": "using-the-macro/updates",
+  "Export Debug": "troubleshooting/getting-support",
+  "Setup": "discord-setup/discord-bot-setup",
+  "Hourly / Session Reports": "discord-setup/reports-and-pings",
+  "Stream": "discord-setup/stream-setup",
+};
+
+// The label is drawn by CSS so settings search does not read it as part of the heading.
+function docsButton(page) {
+  return `<button type="button" class="docs-link" data-docs="${page}" aria-label="Open the guide" title="Open the guide"></button>`;
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("[data-docs]");
+  if (link) eel.openDocs(link.dataset.docs)();
+});
+
 function buildStandardContainer(parentElement, title, desc, settings) {
   const parts = [`
         <div class = "poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-            <h2 id="${title.toLowerCase().replaceAll(" ", "-")}">${title}</h2>
+            <h2 id="${title.toLowerCase().replaceAll(" ", "-")}">${title}${SECTION_GUIDES[title] ? docsButton(SECTION_GUIDES[title]) : ""}</h2>
             <p style = "font-weight:500; font-size:1rem;">${desc}</p>
             <div class="seperator"></div>
     `];

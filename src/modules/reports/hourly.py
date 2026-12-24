@@ -15,7 +15,7 @@ from modules.reports.buffs import (
     BuffDetector,
     UPTIME_BUFF_COLORS,
     UPTIME_BUFF_COLOR_VARIATIONS,
-    UPTIME_BUFF_MAX_VALUES,
+    capUptimeStacks,
     expandUptimeBuffDataKeys,
     normalizeHourlyBuffSelection,
     normalizeUptimeBuffSelection,
@@ -195,7 +195,7 @@ class HourlyReport():
                 value = float(sampleValues.get(buffName, 0) or 0)
             except (TypeError, ValueError):
                 value = 0.0
-            value = min(value, float(UPTIME_BUFF_MAX_VALUES.get(buffName, value)))
+            value = float(capUptimeStacks(buffName, value))
             if value.is_integer():
                 value = int(value)
             if buffName not in self.uptimeBuffsValues:
@@ -638,9 +638,8 @@ class HourlyReport():
             self.itemMonitorSnapshot = data.get("itemMonitorSnapshot")
             # older saves kept misread stacks above a buff's cap
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
-                for key, cap in UPTIME_BUFF_MAX_VALUES.items():
-                    if key in series:
-                        series[key] = [min(value, cap) for value in series[key]]
+                for key, values in series.items():
+                    series[key] = [capUptimeStacks(key, value) for value in values]
         except Exception as exc:
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"

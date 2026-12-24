@@ -4,6 +4,7 @@ import traceback
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
+from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
@@ -301,7 +302,7 @@ class GatherMixin:
             pattern,
             alert=lambda failed_pattern, error: self.logger.webhook(
                 "Gather Pattern Failed",
-                f"{failed_pattern}: {error}. Using e_lol for the rest of this gather.",
+                f"{failed_pattern}: {error}. Using e_lol for the rest of this gather." + guide("troubleshooting/gathering"),
                 "red",
                 "screen",
                 ping_category="ping_critical_errors",
@@ -309,7 +310,7 @@ class GatherMixin:
             ),
             fatal_exceptions=(InterruptRequested,),
         )
-        if not pattern_supports_field(pattern, normalized_field):
+        if not self.setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, normalized_field):
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
@@ -320,7 +321,7 @@ class GatherMixin:
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
-            if not self.setdat.get("wreath", False):
+            if not self.setdat.get("wreath", False) or self.beesmasSkips("wreath"):
                 return False
 
             fields_enabled = list(self.setdat.get("fields_enabled", []))
@@ -335,7 +336,7 @@ class GatherMixin:
 
         def isHoneyWreathReady():
             cooldown = self.collectCooldowns.get("wreath", collectData["wreath"][2])
-            return self.hasRespawned("wreath", cooldown)
+            return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         def isHoneyWreathBackpackReady(backpack=None):
             if backpack is None:
@@ -494,6 +495,7 @@ class GatherMixin:
             self.logger.webhook("Sprouts", f"Planting sprout in {field.title()} ({self.sproutBeansUsed + 1}/{self._sproutBeanLimit()})", "light blue", "screen", route_category="activities")
             self.keyboard.press(sproutSlot)
             self.markSproutBeanUsed()
+            getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
             time.sleep(0.6)
             for _ in range(5):
@@ -573,6 +575,11 @@ class GatherMixin:
         else:
             gatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
             gatherNameSpace["setPatternYaw"] = setPatternYaw
+        # Drop any offset saved by an earlier non-walk gather so a pre-cycle exit cannot reuse it.
+        if pattern in aiPatternLabels:
+            for stale_state in (getattr(self, f"_{pattern}_state", None), gatherNameSpace.get(f"_{pattern.upper()}_STATE")):
+                if isinstance(stale_state, dict):
+                    stale_state.pop("gather_end_offset", None)
         if isSproutGather:
             self.set_task_status("collect_sprouts", task="collect", field=field, activity="sprouts")
         else:
@@ -625,7 +632,7 @@ class GatherMixin:
                 if badgeInfo and badgeInfo["status"] != "not_found":
                     badgeMenuKeptOpen = True
                     badgeWatchTier = badgeInfo["tier"]
-                    if badgeInfo["status"] == "claimable":
+                    if badgeInfo["status"] in ("claimable", "done"):
                         keepGathering = False
                     self.moveMouseToDefault()
                 else:
@@ -656,6 +663,7 @@ class GatherMixin:
         # Add goo status to webhook message
         gooStatus = " - Goo Enabled" if useGoo else ""
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
+        getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
             self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
         else:
@@ -739,6 +747,8 @@ class GatherMixin:
                 # serialize input state here, never wait for the inventory operation.
                 with self._gatherInputLock:
                     self.isGathering = False
+                    # An inventory timer can leave the gather click held when the loop exits before its next pair.
+                    mouse.mouseUp()
                     if isGatherPaused():
                         return
                     if self._gatherShiftLockEnabled:
@@ -797,6 +807,9 @@ class GatherMixin:
                 if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
                     self.useHotbar(tapping=True)
 
+                if not isHiveHubField:
+                    self.useInventoryTimers()
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -850,7 +863,7 @@ class GatherMixin:
                     lastBadgeCheck = time.time()
                     try:
                         badgeInfo = self.findBadge(badgeName, badgeScreens=[self.captureBadgeWatchScreen()], logDetection=False)
-                        if badgeInfo["status"] == "claimable" or (
+                        if badgeInfo["status"] in ("claimable", "done") or (
                                 badgeInfo["tier"] and badgeWatchTier and badgeInfo["tier"] != badgeWatchTier):
                             self.logger.webhook("Badge tier ready", badgeInfo["display_name"], "light green", route_category="badges")
                             keepGathering = False
@@ -973,11 +986,13 @@ class GatherMixin:
                     and self.setdat["sticker_stack"]
                     and self.setdat.get("sticker_stack_interrupt_gathering", False)
                     and self.hasStickerStackRespawned()
+                    and not getattr(self, "taskHeld", lambda _id: False)("collect_sticker_stack")
                 ):
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Sticker Stack", "orange")
                     self.reset(convert=False)
                     self.collect("sticker_stack")
+                    getattr(self, "noteTaskRun", lambda _id: None)("collect_sticker_stack")
                     break
                 elif not altMode:
                     questMobsByGiver = getattr(self, "questGatherInterruptMobs", {})
@@ -1095,9 +1110,29 @@ class GatherMixin:
         else:
             stopGather()
 
-        def walkToHive(convertAtHive=True):
+        def walkToHive(convertAtHive=True, returnToSprinkler=True):
             if is_stopped():
                 return False
+            if returnToSprinkler and pattern in aiPatternLabels:
+                runtime = getattr(self, f"_{pattern}_state", None)
+                if not isinstance(runtime, dict):
+                    runtime = gatherNameSpace.get(f"_{pattern.upper()}_STATE")
+                if isinstance(runtime, dict):
+                    keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
+                            gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
+                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
+                    turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
+                    if runtime.get("sprinkler_session") is not None and (
+                        keys != ("w", "s", "a", "d")
+                        or (turned and any(x or y for x, y in runtime.get("sprinkler_spots") or []))
+                    ):
+                        runtime.pop("gather_end_offset", None)
+                    else:
+                        import modules.misc.ai_gather_common as ai_gather_common
+                        ai_gather_common.return_to_sprinkler(runtime, self.keyboard, *keys, is_stopped=is_stopped)
+                    if is_stopped():
+                        return False
             #face correct direction (towards hive)
             if fieldSetting["turn"] == "left":
                 for _ in range(fieldSetting["turn_times"]):
@@ -1115,6 +1150,10 @@ class GatherMixin:
                     pass
                 self.logger.webhook("",f"Walking back to hive: {field.title()}", "light blue")
                 fastReturn = self.setdat.get("fast_return_paths", False) or (field == "pine tree" and self.setdat.get("pine_tree_fast_return", False))
+                if field in ("bamboo", "blue flower"):
+                    fastReturn = self.setdat.get("blue_hq_return", False) # the HQ's door needs 4 types of blue bees
+                elif field == "dandelion":
+                    fastReturn = False # its shorter walk misses the hives, and updates can leave the old file behind
                 if fastReturn and os.path.isfile(f"../paths/field_to_hive_fast/{field}.py"):
                     pathResult = self.runPath(f"field_to_hive_fast/{field}")
                 else:
@@ -1216,6 +1255,7 @@ class GatherMixin:
                     #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                     if walkToHive(convertAtHive=False):
                         self.location = "spawn"
+                        self.clear_task_status()
                 else:
                     self.reset(convert=False)
                 gooTimerActive = False
@@ -1225,6 +1265,7 @@ class GatherMixin:
             if walkToHive(convertAtHive=False):
                 self.logger.webhook("", "Claiming Honey Wreath before converting", "dark brown", "screen")
                 self.collect("wreath")
+                getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
                 self.reset(convert=True)
             gooTimerActive = False
             return
@@ -1234,15 +1275,14 @@ class GatherMixin:
         elif returnType == "rejoin":
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
         elif returnType == "whirligig":
-            self.useItemInInventory("whirligig")
+            whirligigUsed = self.useItemInInventory("whirligig")
             time.sleep(1)
-            if not self.convert(forced_convert_balloon=(str(self.setdat.get("convert_balloon","")).lower().replace(" ","_")=="every_gather")):
+            converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
+            if converted is None:
                 self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
-                walkToHive()
-                gooTimerActive = False
-                return
-            #whirligig sucessful
-            self.reset(convert=False)
+                walkToHive(returnToSprinkler=not whirligigUsed)
+            elif converted:
+                self.reset(convert=False)
         elif returnType == "walk":
             walkToHive()
         
