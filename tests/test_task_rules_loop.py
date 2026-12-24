@@ -443,7 +443,8 @@ def test_saving_a_mob_blender_or_sticker_sprout_cooldown_notes_the_work(monkeypa
     assert noted[-1] == "sticker_sprout"
 
 
-def test_a_mob_run_that_walks_on_to_another_mob_keeps_that_mobs_rules(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+def test_a_mob_run_that_walks_on_to_another_mob_keeps_that_mobs_rules(monkeypatch, tmp_path, mode):
     chained, saved = [], {}
 
     def killMob(self, mob, field):
@@ -457,10 +458,21 @@ def test_a_mob_run_that_walks_on_to_another_mob_keeps_that_mobs_rules(monkeypatc
         "hasMobRespawned": lambda self, mob, field: True,
     }
     hooks = {"mobs": {"clover": ["ladybug"]}}
-    settings = _settings(["kill_ladybug"], {"kill_spider": {"per_session": 1}}, ladybug=True)
+    settings = _settings(["kill_ladybug"], {"kill_spider": {"per_session": 1}}, ladybug=True, macro_mode=mode)
     _run(monkeypatch, tmp_path, settings, passes=3, hooks=hooks, stubs=stubs, saved=saved)
     assert chained == ["spider"]
     assert len(saved["kill_spider"]) == 1
+
+
+def test_a_mob_held_by_its_rules_is_left_out_of_the_walk(monkeypatch):
+    from types import SimpleNamespace
+
+    import modules.macro.mobs as mobs
+
+    monkeypatch.setattr(mobs, "regularMobTypesInFields", {"clover": ["ladybug", "rhino_beetle"]})
+    host = SimpleNamespace(setdat={"ladybug": True, "rhino_beetle": True}, bugRunAllows=lambda mob, field: True,
+                           hasMobRespawned=lambda mob, field: True, chainKillHeld=lambda mob: mob == "ladybug")
+    assert mobs.MobMixin.getRespawnedMobs(host, "clover") == ["rhino_beetle"]
 
 
 @pytest.mark.parametrize("mode", ["normal", "field"])

@@ -369,6 +369,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
             countedBefore = countedRuns[taskId]
             runningTask = taskId
+            chainedKills.clear()
             yield taskId
             runningTask = None
             if countedRuns[taskId] != countedBefore:
@@ -1347,6 +1348,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         skippedCalls.clear()
         runBeforeGather = lambda: None
         countedThisPass.clear()
+        chainedKills.clear()
         questRequiredTasks.clear()
         ruleTracker.pass_started()
 
