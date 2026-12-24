@@ -627,7 +627,7 @@ class GatherMixin:
                 if badgeInfo and badgeInfo["status"] != "not_found":
                     badgeMenuKeptOpen = True
                     badgeWatchTier = badgeInfo["tier"]
-                    if badgeInfo["status"] == "claimable":
+                    if badgeInfo["status"] in ("claimable", "done"):
                         keepGathering = False
                     self.moveMouseToDefault()
                 else:
@@ -858,7 +858,7 @@ class GatherMixin:
                     lastBadgeCheck = time.time()
                     try:
                         badgeInfo = self.findBadge(badgeName, badgeScreens=[self.captureBadgeWatchScreen()], logDetection=False)
-                        if badgeInfo["status"] == "claimable" or (
+                        if badgeInfo["status"] in ("claimable", "done") or (
                                 badgeInfo["tier"] and badgeWatchTier and badgeInfo["tier"] != badgeWatchTier):
                             self.logger.webhook("Badge tier ready", badgeInfo["display_name"], "light green", route_category="badges")
                             keepGathering = False
