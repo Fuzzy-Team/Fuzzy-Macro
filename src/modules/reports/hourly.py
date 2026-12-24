@@ -537,11 +537,12 @@ class HourlyReport():
                 self.saveHourlyReportData()
     
     def checkStartHoney(self, honey):
-        """Compare the start with a second read taken before any pollen is converted. If only the first digits differ,
-        the start lost them. The next reading of the session has to agree before the start is changed.
-        Below 1B a round reward could add up to the same thing, so those starts are left alone."""
+        """Compare the start with a second read taken before any pollen is converted. If that is the same number with
+        more digits in front or at the end, the start lost them. The next reading of the session has to agree before
+        the start is changed. Small and round starts are left alone, because real honey could add up to the same thing."""
         start = self.hourlyReportStats["start_honey"]
-        if start >= 10 ** 9 and honey > start and str(honey).endswith(str(start)):
+        if start >= 10 ** 9 and start % 1000 and honey > start and (
+                str(honey).endswith(str(start)) or str(honey).startswith(str(start))):
             self._fullStartHoney = honey
 
     def setSessionStats(self, start_honey, start_time):

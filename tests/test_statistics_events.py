@@ -115,7 +115,11 @@ FULL = 228_451_234_567_890
 @pytest.mark.parametrize("start, before_converting, later, expected", [
     (8_451_234_567_890, FULL, FULL + 5 * B, FULL),  # lost its first two digits
     (51_234_567_890, 200_051_234_567_890, 200_052 * B, 200_051_234_567_890),  # and the zeros after them
+    (503_897_495_412, 5_038_974_954_126, 5_038_975_248_153, 5_038_974_954_126),  # lost its last digit
     (8_451_234_567_890, FULL, 0, 8_451_234_567_890),  # not confirmed yet
+    (503_897_495_412, 503_897_495_412, 5_038_974_954_126, 503_897_495_412),  # real honey after a correct start
+    (100 * B, 100 * B, 1000 * B, 100 * B),
+    (100 * B, 1000 * B, 1001 * B, 100 * B),
     (FULL, FULL, FULL + 5 * B, FULL),  # nothing lost
     (FULL, 8_451_234_567_890, FULL + 5 * B, FULL),  # the second read lost them
     (FULL, 0, FULL + 5 * B, FULL),  # the second read failed
