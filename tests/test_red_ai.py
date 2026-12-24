@@ -202,6 +202,22 @@ def test_full_bag_stands_on_a_hit_target_but_never_during_a_star():
     assert b.mode(20) == "marks"     # nothing shot the bag empty, so carry on
 
 
+def test_full_bag_finishes_the_set_before_standing_on_it():
+    def after_a_hit(precision, hit, other, born=1.0, now=1.2):
+        b = brain(precision=precision, bag_full=True)
+        b.speed = 7
+        b.observe([(hit, 2, 0)], 1)
+        b.arrived(Goal("target", "", 2, 0), 1)
+        b.observe([(HIT, 2, 0), (other, 2, -4)], born)
+        return b.choose((2, 0), now)
+    assert after_a_hit(False, NEAR, NEAR) == Goal("target", "near", 2, -4)
+    assert after_a_hit(False, FAR, NEAR) == Goal("target", "near", 2, -4)
+    assert after_a_hit(True, NEAR, FAR) == Goal("target", "far", 2, -4)     # only a full set counts
+    assert after_a_hit(True, FAR, NEAR).kind == "shot"                      # already dropped its mark
+    assert after_a_hit(False, NEAR, NEAR, now=3.8).kind == "shot"           # too late to get there
+    assert after_a_hit(False, NEAR, NEAR, born=3.5, now=3.6).kind == "shot"     # another set would keep it from being shot
+
+
 def test_standing_on_a_hit_target_after_a_practice_is_optional():
     def after_a_hit(on, now=1.0, seen=(), **buffs):
         b = RedBrain(RED_ORDER, {"Focus"}, leash=8, stand_on_hits=on)

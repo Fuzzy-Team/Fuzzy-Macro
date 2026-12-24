@@ -715,8 +715,8 @@ class RedBrain:
         return now - self.star_seen <= STAR_GRACE
 
     def mode(self, now):
-        """'star' and 'fill' go for whole sets, 'marks' for the far target of sets not started yet, and 'convert' stands on a hit
-        target to be shot. Being shot spends Flame Heat, so 'convert' never runs during Scorching Star."""
+        """'star' and 'fill' go for whole sets, 'marks' for the far target of sets not started yet, and 'convert' finishes the set
+        it is on and then stands on a hit target to be shot. Being shot spends Flame Heat, so 'convert' never runs during Scorching Star."""
         if self.star_active(now):
             return "star"
         if self.bag_full_since is not None and now - self.bag_full_since <= BAG_HIT_SECONDS:
@@ -740,7 +740,7 @@ class RedBrain:
         still a good one, so close calls don't make the player dither."""
         mode = self.mode(now)
         if mode == "convert":
-            goal = self._shot_goal(position)
+            goal = self._target_goal(position, now, mode, current) or self._shot_goal(position)
             if goal:
                 return goal
         return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
@@ -766,6 +766,11 @@ class RedBrain:
         targets = self.open_targets()
         if mode == "marks":
             targets = [t for t in targets if t["kind"] == "far" or t["started"]]
+        elif mode == "convert" and any(t["walked"] is not None for t in self.targets):
+            # the hit ones are only shot when their time is up, so there is time to finish their set but not to start another
+            hits = [t["born"] for t in self.targets if t["walked"] is not None]
+            targets = [t for t in targets if t["started"] or (
+                not self.precision_safe(now) and any(abs(t["born"] - born) <= SET_SPREAD for born in hits))]
         elif mode == "star" and self.precision_safe(now):
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
             targets = [t for t in targets if self._in_leash(t)
