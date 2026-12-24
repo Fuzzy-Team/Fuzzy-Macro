@@ -117,3 +117,70 @@ def test_blessing_is_not_read_from_the_balloon_aura_tile(monkeypatch, size, plat
         assert count == "25" and middles[0] // tile == 2 + order.index("blessing")
     else:
         assert count == "0"
+
+
+# Tiles of a red hive's buff bar on a Retina Mac, in order: Haste, Precision x6, Focus, Flame Fuel, Scorching Star,
+# Dark Heat x4, Pollen Mark, Baby Love, Honey Mark, Flame Heat (its last quarter was cut off and is filled in with
+# its red) and the game's Precise Mark icon.
+RED_TILES = {"precision": 1, "flame_fuel": 3, "dark_heat": 5, "flame_heat": 9, "precise_mark": 10}
+
+
+def red_bar(scale, slots=range(11), start=2):
+    sheet = cv2.imread(str(TESTS / "red-buffs-retina.png"))
+    tile = 38 * scale
+    tiles = [cv2.resize(sheet[:, slot * 76:(slot + 1) * 76], (tile, tile), interpolation=cv2.INTER_AREA) for slot in slots]
+    screen = np.full((45 * scale, 700 * scale, 3), (70, 110, 70), np.uint8)
+    bottom = len(screen) - (3 if scale == 1 else 4)
+    screen[bottom - tile:bottom, start * tile:(start + len(tiles)) * tile] = np.hstack(tiles)
+    return screen, bottom
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("key", list(buffs.TILE_UPTIME_BUFFS))
+def test_red_hive_buffs_are_told_apart(scale, key):
+    detector, slot = reader(scale), RED_TILES[key]
+    screen, _ = red_bar(scale)
+    left, _ = detector.findBuffTile(screen, key)
+    assert left == (2 + slot) * 38 * scale
+    screen, _ = red_bar(scale, [other for other in range(11) if other != slot])
+    assert detector.findBuffTile(screen, key) is None
+
+
+def test_other_buffs_and_plain_colours_are_not_red_hive_buffs():
+    for name, scale in (("buff-bar-retina", 2), ("buff-counts-standard", 1)):
+        tiles = cv2.imread(str(TESTS / f"{name}.png"))[-(82 if scale == 2 else 38):]
+        screen = np.zeros((45 * scale, tiles.shape[1], 3), np.uint8)
+        screen[-tiles.shape[0] - (0 if scale == 2 else 3):][:tiles.shape[0]] = tiles
+        assert not [key for key in buffs.TILE_UPTIME_BUFFS if reader(scale).findBuffTile(screen, key)]
+    for key, (background, *_) in buffs.TILE_UPTIME_BUFFS.items():
+        wall = np.full((90, 800, 3), [background >> shift & 0xFF for shift in (0, 8, 16)], np.uint8)
+        assert reader(2).findBuffTile(wall, key) is None
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("filled", [1.0, 0.5, 0.2, 0.05])
+def test_flame_heat_is_read_from_how_full_its_tile_is(scale, filled):
+    screen, bottom = red_bar(scale, [5, 9, 1])
+    tile = 38 * scale
+    area = screen[bottom - tile:bottom, 3 * tile:4 * tile]
+    empty = area[:round(tile * (1 - filled))]
+    empty[(np.abs(empty.astype(int) - (6, 26, 232)) <= 10).all(axis=2)] = (46, 54, 56)
+    assert reader(scale).readBuffTile(screen, "flame_heat") == pytest.approx(1 + filled, abs=0.04)
+
+
+@pytest.mark.parametrize("key, crop_slot", [("precision", 1), ("dark_heat", 5)])
+def test_red_hive_stacks_are_read_from_their_own_tile(monkeypatch, key, crop_slot):
+    detector = reader(2)
+    crops = []
+    monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda img, *args, **kwargs: crops.append(img) or "6")
+    screen, _ = red_bar(2)
+    assert detector.readBuffTile(screen, key) == 6
+    left = (2 + crop_slot) * 76
+    np.testing.assert_array_equal(crops[0][:, :76], screen[90 - 78:, left:left + 76])
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_scorching_star_is_found_behind_its_count_and_flame_heat_is_not_it(scale):
+    detector = reader(scale)
+    assert not detector.findBuffColour(red_bar(scale, [slot for slot in range(11) if slot != 4])[0], "scorching_star")
+    assert detector.findBuffColour(red_bar(scale, [9, 4])[0], "scorching_star")

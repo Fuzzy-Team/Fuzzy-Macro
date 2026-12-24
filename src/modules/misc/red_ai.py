@@ -261,7 +261,7 @@ def star_running(strip, scale):
     """Whether the bar shows Scorching Star: a red star in the middle of an icon that isn't red at its sides.
     Stinger and Flame Heat are red icons too, but their red is the background. The red leaf has no left arm."""
     return any(_share(tile, (0.42, 0.37, 0.58, 0.53), *STAR_REDS) > 0.6
-               and _share(tile, (0.2, 0.4, 0.3, 0.46), *STAR_REDS) > 0.5
+               and _share(tile, (0.2, 0.4, 0.3, 0.46), *STAR_REDS) > 0.3
                and _share(tile, (0.0, 0.3, 0.11, 0.95), *STAR_REDS) < 0.2
                and _share(tile, (0.9, 0.3, 1.0, 0.6), *STAR_REDS) < 0.2
                for _, tile in _buff_tiles(strip, scale))
