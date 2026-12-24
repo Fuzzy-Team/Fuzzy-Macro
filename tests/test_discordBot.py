@@ -599,3 +599,87 @@ def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags
     with pytest.raises(MacroProfileError):
         settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
     assert settingsManager.loadSettings()["fields"][0] == "clover"
+
+
+def _bothModeLogger(webhookURL="https://discord.com/api/webhooks/1/main", enableWebhook=True, **routes):
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "both", "discord_bot_token": "token", **routes}
+    queue = Queue()
+    return log(Queue(), enableWebhook, webhookURL, False, discordMessageQueue=queue,
+               enableDiscordBot=not enableWebhook, routeSettings=build_route_settings(settings)), queue
+
+
+def test_bot_messages_carry_the_webhook_to_use_if_discord_refuses_the_bot():
+    """A category sent to a channel the bot can't see was dropped although the webhook worked."""
+    logger, queue = _bothModeLogger(route_macro_status="123")
+    logger.webhook("Macro Started", "", "purple", route_category="macro_status")
+    data = queue.get_nowait()
+    assert data["channel_id"] == "123"
+    assert data["fallback_webhook"] == "https://discord.com/api/webhooks/1/main"
+
+
+def test_bot_only_delivery_never_falls_back_to_a_webhook():
+    logger, queue = _bothModeLogger(enableWebhook=False, route_macro_status="123")
+    logger.webhook("Macro Started", "", "purple", route_category="macro_status")
+    assert queue.get_nowait()["fallback_webhook"] == ""
+
+
+def _runBotMessage(monkeypatch, error):
+    """Run the bot's real message loop on one queued message whose channel raises error."""
+    import asyncio
+    from queue import Queue
+    from modules.discord_bot import discordBot as module
+
+    sent = []
+    monkeypatch.setattr(module.logWebhook, "webhook", lambda *args: sent.append(args) or object())
+
+    class Channel:
+        name = "reports"
+
+        async def send(self, **kwargs):
+            raise error
+
+    monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: Channel())
+    queue = Queue()
+    queue.put({"channel_id": "123", "title": "Hourly Report", "desc": "", "time": "10:00:00", "color": "FFFFFF",
+               "fallback_webhook": "https://discord.com/api/webhooks/1/main"})
+    loops = {}
+
+    def run(self, *args, **kwargs):
+        # on_ready starts the loops; take the message loop out of its closure instead of logging in
+        for cell in self.on_ready.__closure__ or ():
+            if getattr(cell.cell_contents, "__name__", "") == "process_discord_messages":
+                loops["messages"] = cell.cell_contents
+
+    monkeypatch.setattr(module.commands.Bot, "run", run)
+    module.discordBot("token", None, None, None, discord_message_queue=queue)
+
+    async def drain():
+        try:
+            await asyncio.wait_for(loops["messages"](), 1.8)
+        except asyncio.TimeoutError:
+            pass
+
+    asyncio.run(drain())
+    assert queue.empty()
+    return sent
+
+
+class _Response:
+    status, reason = 403, "Forbidden"
+
+
+def test_a_refused_bot_message_goes_through_the_webhook(monkeypatch):
+    import discord
+
+    sent = _runBotMessage(monkeypatch, discord.Forbidden(_Response(), "Missing Access"))
+    assert [args[:2] for args in sent] == [("https://discord.com/api/webhooks/1/main", "Hourly Report")]
+
+
+def test_a_timeout_is_not_resent(monkeypatch):
+    """The bot's message may have been posted before the timeout, so sending it again could double it."""
+    import asyncio
+
+    assert _runBotMessage(monkeypatch, asyncio.TimeoutError()) == []

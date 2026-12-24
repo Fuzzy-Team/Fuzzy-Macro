@@ -501,7 +501,7 @@ class log:
         except (EOFError, OSError, NotImplementedError):
             return True  # The put below reports a broken queue.
 
-    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False):
+    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False, fallbackWebhook=""):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
             return None
@@ -517,6 +517,7 @@ class log:
             "ping_user_id": ping_user_id,
             "time_format": time_format if time_format is not None else self.webhookTimeFormat,
             "fields": fields,
+            "fallback_webhook": fallbackWebhook,
         }
         if imageCopy != imagePath:
             data["_temporaryImage"] = imageCopy
@@ -591,7 +592,9 @@ class log:
             self.webhookQueue.add_to_queue(webhookData)
             return
         if resolved_type == "bot":
-            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage)
+            # The bot process sends the message here if Discord refuses the bot in its channel
+            fallbackWebhook = resolve_webhook_route(self.routeSettings, resolved_category, self.webhookURL)[0] if self.enableWebhook else ""
+            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage, fallbackWebhook=fallbackWebhook)
             return
         print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 

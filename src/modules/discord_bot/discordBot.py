@@ -25,6 +25,7 @@ from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import settingsManager
+from modules.logging import webhook as logWebhook
 from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
@@ -771,6 +772,21 @@ async def _to_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
 
 
+def send_with_fallback_webhook(data):
+    """Send a message Discord refused from the bot through the user's webhook. Returns whether it was sent."""
+    url = data.get("fallback_webhook")
+    if not url:
+        return False
+    imagePath = data.get("imagePath")
+    if imagePath and not os.path.exists(imagePath):
+        imagePath = None
+    response = logWebhook.webhook(
+        url, data.get("title", "") or "", data.get("desc", "") or "", data.get("time", ""), data.get("color", "FFFFFF"),
+        imagePath, data.get("ping_user_id"), data.get("time_format", 24), data.get("fields"),
+    )
+    return response is not None
+
+
 def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
@@ -1038,13 +1054,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not channel_id.isdigit():
             print(f"Invalid Discord channel route: {channel_id}")
             return
-        channel = bot.get_channel(int(channel_id))
-        if not channel:
-            channel = await bot.fetch_channel(int(channel_id))
-        if not channel:
-            print(f"Discord channel not found: {channel_id}")
-            return
-
+        channel = None
         content = None
         if data.get("ping_user_id"):
             content = f"<@{data.get('ping_user_id')}>"
@@ -1052,6 +1062,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         image_path = data.get("imagePath")
         file_obj = None
         try:
+            channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
@@ -1060,7 +1071,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 options["view"] = SsaReviewView()
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
-            print(f"Discord logger send error: {e}")
+            what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
+            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            # Only a refusal is certain not to have posted; after a timeout this could send it twice.
+            if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                # In a thread, since the webhook request would block the bot's event loop
+                if await _to_thread(send_with_fallback_webhook, data):
+                    print("Sent it through the webhook instead")
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
