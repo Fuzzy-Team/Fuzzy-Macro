@@ -35,7 +35,6 @@ TOGGLES = {
     "GummyBeaconCheck": "gummy_beacon",
     "StickerPrinterCheck": "sticker_printer",
     "StickerStackCheck": "sticker_stack",
-    "BlenderCheck": "blender_enable",
     "NormalMemoryMatchCheck": "memory_match",
     "MegaMemoryMatchCheck": "mega_memory_match",
     "ExtremeMemoryMatchCheck": "extreme_memory_match",
@@ -127,6 +126,10 @@ def convert(text):
             settings[booster] = True
     if natro.get("ConvertBalloon", "").strip().lower() in ("gather", "always", "never"):
         settings["convert_balloon"] = {"gather": "every gather"}.get(natro["ConvertBalloon"].strip().lower(), natro["ConvertBalloon"].strip().lower())
+
+    # Natro has its Blender on by default with nothing to craft, which Fuzzy warns about on every start
+    if _on(natro.get("BlenderCheck")) and any(natro.get(f"BlenderItem{n}", "None").strip().lower() not in ("", "none") for n in range(1, 4)):
+        notes.append("Blender: choose its items in Fuzzy, then turn it on")
 
     slot = _number(natro.get("HiveSlot"), None)
     if slot in range(1, 7):

@@ -12,7 +12,8 @@ import subprocess
 
 STORE_MARKERS = ("\\windowsapps\\", "\\xboxgames\\")
 
-_store_was_open = False
+# Remembered in a file: the process that closes Roblox after a disconnect isn't the one that opens the next link.
+LAST_PLAYER_FILE = "last_roblox_player.txt"
 
 
 def is_store_path(path):
@@ -21,11 +22,24 @@ def is_store_path(path):
 
 
 def note_open_player(paths):
-    """Call with the paths of the running Roblox players before closing them, so the same version is reopened."""
-    global _store_was_open
+    """Call with the paths of the running Roblox players, so later links open the same version."""
     paths = [path for path in paths if path]
-    if paths:
-        _store_was_open = all(is_store_path(path) for path in paths)
+    if not paths:
+        return
+    from modules.misc import settingsManager
+    try:
+        settingsManager.saveUserText(LAST_PLAYER_FILE, "store" if all(is_store_path(path) for path in paths) else "website")
+    except OSError as exc:
+        print(f"Could not remember which Roblox was open: {exc}")
+
+
+def store_was_open():
+    from modules.misc import settingsManager
+    try:
+        with open(settingsManager.getUserDataPath(LAST_PLAYER_FILE), encoding="utf-8") as f:
+            return f.read().strip() == "store"
+    except (OSError, ValueError):
+        return False
 
 
 def program_from_command(command):
@@ -61,7 +75,7 @@ def performance_stats_visible(folder=None):
 
 
 def open_link(link):
-    program = None if _store_was_open else website_player()
+    program = None if store_was_open() else website_player()
     if program:
         try:
             subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)

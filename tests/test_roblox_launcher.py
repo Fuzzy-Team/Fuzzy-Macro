@@ -1,8 +1,11 @@
 import os
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
-from modules.misc import roblox_launcher as launcher
+from modules.misc import roblox_launcher as launcher, settingsManager
 
 WEBSITE = r"C:\Users\A B\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.exe"
 STORE = r"C:\Program Files\WindowsApps\ROBLOXCorporation.RobloxGDK_2\RobloxPlayerBeta.exe"
@@ -10,11 +13,11 @@ LINK = "roblox://placeID=1"
 
 
 @pytest.fixture
-def opened(monkeypatch):
+def opened(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(launcher, "_store_was_open", False)
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(launcher, "website_player", lambda: WEBSITE)
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda args, **kwargs: calls.append(("website", args)))
+    monkeypatch.setattr(launcher, "subprocess", SimpleNamespace(Popen=lambda args, **kwargs: calls.append(("website", args))))
     monkeypatch.setattr(launcher.os, "startfile", lambda link: calls.append(("default", link)), raising=False)
     return calls
 
@@ -48,6 +51,17 @@ def test_store_players_stay_on_the_store_version(opened):
     launcher.note_open_player([WEBSITE])
     launcher.open_link(LINK)
     assert opened[-1] == ("website", [WEBSITE, LINK])
+
+
+def test_another_process_remembers_the_store_version(opened, tmp_path):
+    # the main process closes Roblox after a disconnect, and a new macro process opens the link
+    code = ("import sys; from modules.misc import roblox_launcher, settingsManager; "
+            "settingsManager.getUserDataPath = lambda name: sys.argv[1] + '/' + name; "
+            "roblox_launcher.note_open_player([sys.argv[2]])")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    subprocess.run([sys.executable, "-c", code, str(tmp_path), STORE], check=True, env=env)
+    launcher.open_link(LINK)
+    assert opened == [("default", LINK)]
 
 
 def test_a_failed_start_falls_back_to_the_default_app(opened, monkeypatch):

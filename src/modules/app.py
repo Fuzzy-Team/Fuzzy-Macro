@@ -842,6 +842,7 @@ def runApp(macroTarget):
                         break
             if sys.platform == "win32":
                 from modules.misc import roblox_launcher
+                appManager.noteOpenRoblox()
                 if roblox_launcher.performance_stats_visible():
                     logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
             #check if blender is enabled but there are no items to craft

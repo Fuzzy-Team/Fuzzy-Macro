@@ -417,19 +417,25 @@ def openAppWin(app="Roblox"):
     return user32.GetForegroundWindow() == hwnd
 
 def openDeeplinkWin(link, cancelled=None):
+    noteOpenRoblox()
     roblox_launcher.open_link(link)
 
 def _robloxPaths():
     paths = []
-    for pid in _robloxPids():
+    # a version left in the tray doesn't count while another one has its window open
+    for pid in {_windowPid(hwnd) for hwnd in _robloxWindows()} or _robloxPids():
         try:
             paths.append(psutil.Process(pid).exe())
         except psutil.Error:
-            pass
+            pass # it closed in the meantime, or Windows won't say where it runs from
     return paths
 
-def closeAppWin(app):
+def noteOpenRoblox():
+    """Windows: remember which Roblox version is running, so join links open the same one."""
     roblox_launcher.note_open_player(_robloxPaths())
+
+def closeAppWin(app):
+    noteOpenRoblox()
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 

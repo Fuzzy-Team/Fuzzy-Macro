@@ -68,3 +68,10 @@ def test_secrets_are_never_read():
 def test_other_files_are_refused():
     assert not natro_import.looks_like_natro('{"profile_name": "x"}')
     assert natro_import.looks_like_natro(SAMPLE)
+
+
+def test_blender_stays_off_because_its_items_are_not_imported():
+    data, notes = natro_import.convert(SAMPLE + "[Blender]\nBlenderCheck=1\nBlenderItem1=None\n")
+    assert data["settings"]["blender_enable"] is False and not any("Blender" in note for note in notes)
+    data, notes = natro_import.convert(SAMPLE + "[Blender]\nBlenderCheck=1\nBlenderItem1=RedExtract\n")
+    assert data["settings"]["blender_enable"] is False and any("Blender" in note for note in notes)
