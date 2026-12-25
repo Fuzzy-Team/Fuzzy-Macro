@@ -188,12 +188,14 @@ const full = {color: "Blue", level: 16, bees: 45, sprinkler: 5, ssa: "yes", pass
 const empty = {color: "", level: null, bees: null, sprinkler: null, ssa: "", passives: [],
   beeCounts: {buoyant: bee(null, null), tadpole: bee(null, null), fuzzy: bee(null, null), windy: bee(null, null)}};
 const short = {...full, level: 15, sprinkler: 4, ssa: "no", passives: []};
-console.log(JSON.stringify([full, empty, short].map((profile) =>
+const filtersOnly = {...empty, color: "Blue", level: 17, bees: 50};
+console.log(JSON.stringify([full, empty, short, filtersOnly].map((profile) =>
   [finderProfileIsSet(profile), finderCheck(server, profile), finderVerdict(finderCheck(server, profile)).text])));
 """
-    full, empty, short = json.loads(subprocess.run(
+    full, empty, short, filtersOnly = json.loads(subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert full == [True, {"missing": [], "unknown": []}, "You qualify"]
     assert empty[0] is False and empty[1]["missing"] == []
+    assert filtersOnly[0] is False
     assert short[1]["missing"] == ["level 16", "Supreme Saturator", "Supreme Star Amulet", "Pop Star"]
     assert short[2] == "Needs level 16 +3"

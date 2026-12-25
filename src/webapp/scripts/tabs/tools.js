@@ -1537,7 +1537,7 @@ async function stopServerHopTool() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null, gear: null };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1557,24 +1557,25 @@ function finderGearInputs() {
 // blank, or 0 for bees and level, means the player hasn't said
 function finderProfile() {
   const value = (id) => document.getElementById(id).value;
-  const amount = (id) => (value(id) === "" ? null : Number(value(id)));
-  const gear = (name) => `server-finder-${name}`;
+  const gear = cachedSettings.server_finder_gear || {};
+  const amount = (name) => (gear[name] === undefined ? null : Number(gear[name]));
   const bees = {};
-  for (const kind of FINDER_BEE_KINDS) bees[kind] = { count: amount(gear(kind)), gifted: amount(gear(`${kind}-gifted`)) };
-  bees.windy = { count: amount(gear("windy")), gifted: null };
+  for (const kind of FINDER_BEE_KINDS) bees[kind] = { count: amount(kind), gifted: amount(`${kind}-gifted`) };
+  bees.windy = { count: amount("windy"), gifted: null };
   return {
     color: value("server_finder_hive_color") === "any" ? "" : value("server_finder_hive_color"),
     bees: Number(value("server_finder_bees")) || null,
     level: Number(value("server_finder_level")) || null,
-    sprinkler: amount(gear("sprinkler")),
-    ssa: value(gear("ssa")),
-    passives: [value(gear("passive-1")), value(gear("passive-2"))].filter(Boolean),
+    sprinkler: amount("sprinkler"),
+    ssa: gear.ssa || "",
+    passives: [gear["passive-1"], gear["passive-2"]].filter(Boolean),
     beeCounts: bees,
   };
 }
 
+// colour, bees and level alone already work as filters, so they don't turn the labels on
 function finderProfileIsSet(profile) {
-  return !!(profile.color || profile.bees || profile.level || profile.sprinkler || profile.ssa || profile.passives.length ||
+  return !!(profile.sprinkler || profile.ssa || profile.passives.length ||
     Object.values(profile.beeCounts).some((bee) => bee.count !== null || bee.gifted !== null));
 }
 
@@ -1629,21 +1630,28 @@ function finderVerdict({ missing, unknown }) {
 
 function finderMatches() {
   const value = (id) => document.getElementById(id).value;
+  const color = value("server_finder_hive_color");
   const field = value("server-finder-field");
   const region = value("server-finder-region");
+  const bees = Number(value("server_finder_bees"));
+  const level = Number(value("server_finder_level"));
   const profile = finderProfile();
-  const qualifyOnly = document.getElementById("server-finder-qualify").checked;
+  const hasProfile = finderProfileIsSet(profile);
+  const qualifyOnly = hasProfile && document.getElementById("server-finder-qualify").checked;
   const rank = (server) => ({ qualify: 0, unknown: 1, missing: 2 })[finderVerdict(finderCheck(server, profile)).kind];
   const noSsa = document.getElementById("server-finder-no-ssa").checked;
   return serverFinder.servers
     .filter((server) =>
+      (color === "any" || server.hiveColor === color || server.hiveColor === "Any") &&
       (!field || server.field === field) &&
       (!region || server.region === region) &&
+      (!bees || server.bees <= bees) &&
+      (!level || server.level <= level) &&
       (!qualifyOnly || !finderCheck(server, profile).missing.length) &&
       (!noSsa || !server.ssa) &&
       // a full server can't be joined, so it is only listed while it is the one open
       (server.hives !== 0 || server.id === serverFinder.open))
-    .sort((a, b) => (finderProfileIsSet(profile) ? rank(a) - rank(b) : 0) || (b.hives ?? -1) - (a.hives ?? -1) || b.updated.localeCompare(a.updated));
+    .sort((a, b) => (hasProfile ? rank(a) - rank(b) : 0) || (b.hives ?? -1) - (a.hives ?? -1) || b.updated.localeCompare(a.updated));
 }
 
 function finderNeeds(server) {
@@ -1712,11 +1720,10 @@ function finderDetails(server) {
 
 function finderFilterKey() {
   return ["server_finder_hive_color", "server-finder-field", "server-finder-region",
-    "server_finder_bees", "server_finder_level", "server-finder-no-ssa", "server-finder-qualify",
-    ...finderGearInputs().map((name) => `server-finder-${name}`)].map((id) => {
+    "server_finder_bees", "server_finder_level", "server-finder-no-ssa", "server-finder-qualify"].map((id) => {
       const element = document.getElementById(id);
       return element ? (element.type === "checkbox" ? element.checked : element.value) : "";
-    }).join("\u001f");
+    }).concat(JSON.stringify(cachedSettings.server_finder_gear || {})).join("\u001f");
 }
 
 function renderServerFinder() {
@@ -1727,6 +1734,9 @@ function renderServerFinder() {
   serverFinder.filterKey = filterKey;
   const matches = finderMatches();
   const profile = finderProfile();
+  const hasProfile = finderProfileIsSet(profile);
+  list.classList.toggle("with-verdict", hasProfile);
+  document.getElementById("server-finder-qualify-label").style.display = hasProfile ? "" : "none";
   const rows = matches.slice(0, serverFinder.shown).map((server) => {
     const row = document.createElement("li");
     const summary = finderElement("button", "server-finder-row");
@@ -1739,11 +1749,12 @@ function renderServerFinder() {
       finderElement("span", "", server.hiveColor === "Any" ? "Any hive" : `${server.hiveColor} hive`),
       finderElement("span", "", server.region),
       finderElement("span", "", finderNeeds(server)),
-      finderProfileIsSet(profile)
-        ? (({ kind, text }) => finderElement("span", `server-finder-verdict ${kind}`, text))(finderVerdict(finderCheck(server, profile)))
-        : finderElement("span"),
       finderElement("span", "server-detail", server.hives === null ? "" : `${server.hives} of 6 hives open`),
     );
+    if (hasProfile) {
+      const { kind, text } = finderVerdict(finderCheck(server, profile));
+      summary.lastChild.before(finderElement("span", `server-finder-verdict ${kind}`, text));
+    }
     summary.addEventListener("click", () => toggleFinderServer(server.id));
     row.append(summary);
     if (open) row.append(finderDetails(server));
@@ -1777,7 +1788,6 @@ function fillFinderOptions(id, values) {
 
 function applyFinderState(state) {
   let changed = state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error;
-  if (loadServerFinderGear()) changed = true;
   Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version });
   if (state.servers) {
     serverFinder.servers = state.servers;
@@ -1788,29 +1798,39 @@ function applyFinderState(state) {
   if (changed || finderFilterKey() !== serverFinder.filterKey) renderServerFinder();
 }
 
-// fills the gear inputs when the saved gear differs from what was last shown, such as after a profile switch
-function loadServerFinderGear() {
-  const gear = cachedSettings.server_finder_gear || {};
-  const saved = JSON.stringify(gear);
-  if (saved === serverFinder.gear) return false;
-  serverFinder.gear = saved;
+// hive colour, bees and level are the same settings as the filters on the page
+const FINDER_PROFILE_FILTERS = { "profile-color": "server_finder_hive_color", "profile-bees": "server_finder_bees", "profile-level": "server_finder_level" };
+
+async function openFinderProfile() {
+  const settings = await loadAllSettings();
+  const gear = settings.server_finder_gear || {};
   for (const name of finderGearInputs()) document.getElementById(`server-finder-${name}`).value = gear[name] ?? "";
-  return true;
+  for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
+    document.getElementById(`server-finder-${name}`).value = settings[key] || "";
+  }
+  document.getElementById("server-finder-profile").style.display = "flex";
 }
 
-async function saveServerFinderGear() {
-  const gear = {};
-  for (const name of finderGearInputs()) {
+function closeFinderProfile() {
+  document.getElementById("server-finder-profile").style.display = "none";
+}
+
+async function saveFinderProfile() {
+  const read = (name) => {
     const element = document.getElementById(`server-finder-${name}`);
-    if (element.type === "number" && element.value !== "") {
-      element.value = Math.min(Number(element.max), Math.max(0, parseInt(element.value, 10) || 0));
-    }
-    if (element.value !== "") gear[name] = element.value;
+    if (element.type !== "number" || element.value === "") return element.value;
+    return String(Math.min(Number(element.max), Math.max(0, parseInt(element.value, 10) || 0)));
+  };
+  const gear = Object.fromEntries(finderGearInputs().map((name) => [name, read(name)]).filter(([, value]) => value !== ""));
+  if (!(await saveSettingValue("general", "server_finder_gear", gear))) return;
+  closeFinderProfile();
+  for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
+    const filter = document.getElementById(key);
+    filter.value = filter.type === "number" ? read(name) || 0 : read(name);
+    await saveServerFinderFilter(filter);
   }
-  serverFinder.gear = JSON.stringify(gear);
-  cachedSettings.server_finder_gear = gear;
+  await loadAllSettings();
   renderServerFinder();
-  await saveSettingValue("general", "server_finder_gear", gear);
 }
 
 async function refreshServerFinderStatus() {
@@ -1823,7 +1843,6 @@ async function refreshServerFinderStatus() {
         await loadAllSettings();
         await eel.refreshServerFinder()();
         serverFinder.started = true;
-        loadServerFinderGear();
         renderServerFinder();
       } finally {
         serverFinder.starting = false;
@@ -1841,7 +1860,7 @@ async function refreshServerFinder() {
 }
 
 async function saveServerFinderFilter(element) {
-  if (element.type === "number" && element.value !== "") {
+  if (element.type === "number") {
     element.value = Math.min(Number(element.max), Math.max(0, parseInt(element.value, 10) || 0));
   }
   serverFinder.shown = FINDER_PAGE_SIZE;

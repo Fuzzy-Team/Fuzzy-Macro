@@ -3753,7 +3753,7 @@ select:focus {
 
 .server-finder-row {
   display: grid;
-  grid-template-columns: 0.9fr 0.9fr 0.4fr 1.3fr 1.2fr 1.3fr;
+  grid-template-columns: 1.2fr 1fr 0.5fr 1.4fr 1.2fr;
   gap: 0.75rem;
   box-sizing: border-box;
   width: 100%;
@@ -3777,21 +3777,18 @@ select:focus {
   text-align: right;
 }
 
-.server-finder-profile {
-  margin-bottom: 0.75rem;
+.server-finder-list.with-verdict .server-finder-row {
+  grid-template-columns: 0.9fr 0.9fr 0.4fr 1.3fr 1.2fr 1.3fr;
 }
 
-.server-finder-profile .server-finder-filters {
-  margin-top: 0.5rem;
+.server-finder-list.with-verdict .server-detail {
+  white-space: nowrap;
 }
 
-.server-finder-profile .server-finder-bees {
+.server-finder-filters.server-finder-bees {
   display: grid;
   grid-template-columns: repeat(4, max-content);
-}
-
-.server-finder-row .server-detail {
-  white-space: nowrap;
+  margin-top: 1rem;
 }
 
 .server-finder-verdict.qualify {
@@ -3855,7 +3852,12 @@ select:focus {
 }
 
 @media (max-width: 700px) {
-  .server-finder-row {
+  .server-finder-row,
+  .server-finder-list.with-verdict .server-finder-row {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .server-finder-filters.server-finder-bees {
+    grid-template-columns: repeat(2, max-content);
   }
 }
