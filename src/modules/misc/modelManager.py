@@ -379,10 +379,11 @@ def _download_file(url, destination):
                 if fh.tell() > furthest:
                     furthest = fh.tell()
                     failures = 0
-                failures += 1
+                else:
+                    failures += 1
                 if failures == DOWNLOAD_TRIES:
                     raise
-                time.sleep(2 ** (failures - 1))
+                time.sleep(2 ** max(failures - 1, 0))
 
 
 def _continue_download(url, fh):

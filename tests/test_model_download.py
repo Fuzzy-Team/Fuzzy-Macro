@@ -41,8 +41,8 @@ class Server:
                 self.end_headers()
                 if outer.cuts:
                     body = body[:outer.cuts.pop(0)]
-                self.wfile.write(body)
                 outer.sent += len(body)
+                self.wfile.write(body)
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.http.server_port}/{MODEL}"
@@ -107,8 +107,8 @@ def test_a_download_that_gets_no_further_gives_up(server, tmp_path, waits, range
     server.cuts = [320 * KB] + [0 if ranges else 320 * KB] * 50
     with pytest.raises(requests.RequestException):
         modelManager._download_file(server.url, str(tmp_path / MODEL))
-    assert len(server.requests) <= modelManager.DOWNLOAD_TRIES + 1
-    assert sum(waits) <= 16
+    assert len(server.requests) == 1 + modelManager.DOWNLOAD_TRIES
+    assert waits == [1, 1, 2, 4, 8]
 
 
 def test_a_refused_file_is_not_retried(server, tmp_path):
