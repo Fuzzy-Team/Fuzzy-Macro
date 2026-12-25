@@ -128,6 +128,13 @@ class PlanterMixin:
             self.planterCoords = None
             time.sleep(1)
 
+    def refindPlanterInInventory(self, name):
+        '''The walk to the planter spot can add or remove inventory rows above the planter, which moves
+        it, so read its row again before the click and search again if it has left the list.'''
+        self.planterCoords = self.findVisibleItemInInventory(f"{name}planter")
+        if self.planterCoords is None:
+            self.findPlanterInInventory(name)
+
     def getPlanterHotbarSlot(self, planter):
         settingName = planter.lower().replace(" ", "_")
         try:
@@ -235,6 +242,9 @@ class PlanterMixin:
                 # An early return, stop, or InterruptRequested from goToPlanter must not
                 # leave the inventory thread scrolling after the macro moves on.
                 joinInventorySearch(stop=True)
+
+            if not hotbarSlot and self.planterCoords is not None and not is_stopped():
+                self.refindPlanterInInventory(name)
 
             #Couldn't find planter
             if not hotbarSlot and self.planterCoords is None:
