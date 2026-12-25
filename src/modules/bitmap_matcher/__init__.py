@@ -1,5 +1,6 @@
 """
-Bitmap Matcher - loads the compiled extension built for this Python version and CPU
+Bitmap Matcher - loads the compiled extension built for this Python version and CPU.
+Linux has no extension and uses portable.py.
 """
 import sys
 import platform
@@ -21,6 +22,11 @@ def find_compatible_so():
 
 def load_bitmap_matcher():
     """Load the bitmap_matcher extension module."""
+    if sys.platform.startswith("linux"):
+        # The .so files here are for macOS, even where the Python version and CPU match.
+        from modules.bitmap_matcher import portable
+        return portable
+
     so_path = find_compatible_so()
     if so_path is None:
         available = ", ".join(f.name for f in Path(__file__).parent.glob(f"*{EXTENSION}"))

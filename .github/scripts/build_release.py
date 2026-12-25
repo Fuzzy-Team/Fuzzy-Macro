@@ -16,6 +16,7 @@ import sys
 REQUIRED_FILES = (
     ".gitignore",
     "run_macro.command",
+    "run_macro.sh",
     "src/main.py",
     "src/modules/misc/update.py",
     "src/webapp/version.txt",

@@ -690,7 +690,7 @@ def _merge_overwrite(src, dst, protected_files, old_manifest, new_manifest):
     to_copy.sort(key=lambda pair: os.path.basename(pair[1]) == "version.txt")
     for src_file, dest_file in to_copy:
         os.makedirs(os.path.dirname(dest_file), exist_ok=True)
-        if dest_file.endswith(".command"):
+        if dest_file.endswith((".command", ".sh")):
             # The shell that started the macro is still reading this file, so swap it instead of writing into it.
             shutil.copy2(src_file, dest_file + ".new")
             os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
@@ -988,8 +988,10 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
             # Leftover .newN files are optional cleanup after the update already applied.
             pass
 
-        run_macroPath = os.path.join(destination, "run_macro.command")
-        if os.path.exists(run_macroPath):
+        for launcher in ("run_macro.command", "run_macro.sh", "install_dependencies.sh"):
+            run_macroPath = os.path.join(destination, launcher)
+            if not os.path.exists(run_macroPath):
+                continue
             try:
                 st = os.stat(run_macroPath)
                 os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
@@ -1021,11 +1023,13 @@ def _run_install_script(destination):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                  creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
             return
-        script = os.path.join(destination, "install_dependencies.command")
+        linux = sys.platform.startswith("linux")
+        script = os.path.join(destination, "install_dependencies.sh" if linux else "install_dependencies.command")
         if os.path.exists(script):
             st = os.stat(script)
             os.chmod(script, st.st_mode | stat.S_IEXEC)
-            subprocess.Popen(["sh", script],
+            # nothing can answer the Linux installer's password prompt here, so only its libraries are updated
+            subprocess.Popen(["bash", script, "--libraries-only"] if linux else ["sh", script],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                              start_new_session=True, close_fds=True)
     except Exception:

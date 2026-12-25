@@ -1,0 +1,213 @@
+"""Linux support that can be checked without a Linux desktop. The modules only touch devices when used."""
+import json
+import random
+import struct
+import sys
+
+import pytest
+
+if sys.platform == "win32":
+    pytest.skip("needs fcntl", allow_module_level=True)
+
+np = pytest.importorskip("numpy")
+Image = pytest.importorskip("PIL.Image")
+
+from modules.bitmap_matcher import portable
+from modules.controls import linux_input
+from modules.screen import linux_screen, linux_screen_share
+
+
+# ---- bitmap matcher ----
+def _slow_matches(screen, bitmap, x, y, w, h, variance):
+    """The matcher's rules written out plainly."""
+    screen, bitmap = np.asarray(screen.convert("RGB"), int), np.asarray(bitmap.convert("RGBA"), int)
+    mask = bitmap[:, :, 3] > 128
+    height, width = mask.shape
+    if not mask.any():
+        return []
+    right = min(screen.shape[1] if w is None else x + w, screen.shape[1] - width + 1)
+    bottom = min(screen.shape[0] if h is None else y + h, screen.shape[0] - height + 1)
+    return [(left, top) for left in range(max(0, x), right) for top in range(max(0, y), bottom)
+            if (abs(screen[top:top + height, left:left + width] - bitmap[:, :, :3]).max(axis=2)[mask] <= variance).all()]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_portable_matcher_finds_what_the_rules_say(seed):
+    chance = random.Random(seed)
+    pixels = np.random.default_rng(seed)
+    screen = Image.fromarray(pixels.integers(0, 3, (24, 30, 3), np.uint8) * 5)
+    left, top, width, height = chance.randrange(24), chance.randrange(20), chance.randint(1, 4), chance.randint(1, 3)
+    bitmap = np.asarray(screen.crop((left, top, left + width, top + height)).convert("RGBA")).copy()
+    bitmap[:, :, 3] = pixels.choice([0, 128, 129, 255], bitmap.shape[:2])
+    area = chance.choice([(0, 0, None, None), (3, 2, 15, 12), (-2, -1, 20, 18), (28, 22, 9, 9)])
+    variance = chance.choice([0, 0, 4, 5, 300])
+    expected = _slow_matches(screen, Image.fromarray(bitmap), *area, variance)
+    matchers = [portable]
+    if sys.platform == "darwin":
+        from modules import bitmap_matcher  # the compiled one, which the portable one has to agree with
+        matchers.append(bitmap_matcher)
+    for matcher in matchers:
+        found = matcher.find_all_bitmap_cython(screen, Image.fromarray(bitmap), *area, variance)
+        assert [tuple(match) for match in found] == expected
+        assert matcher.find_bitmap_cython(screen, Image.fromarray(bitmap), *area, variance) == (expected[0] if expected else None)
+        assert len(matcher.find_all_bitmap_cython(screen, Image.fromarray(bitmap), *area, variance, max_matches=2)) == min(2, len(expected))
+
+
+# ---- shared frames ----
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    monkeypatch.setattr(linux_screen, "SLOT_BYTES", 64 * 64 * 4)
+    monkeypatch.setattr(linux_screen, "SHARE_BYTES", linux_screen.HEADER_SIZE + 3 * 64 * 64 * 4)
+    for name in ("SLOT_BYTES", "SHARE_BYTES"):
+        monkeypatch.setattr(linux_screen_share.layout, name, getattr(linux_screen, name))
+    monkeypatch.setattr(linux_screen, "is_wayland", lambda: True)
+    path = str(tmp_path / "frames")
+    writer = linux_screen_share.FrameWriter(path)
+    monkeypatch.setenv(linux_screen.SHARE_VARIABLE, path)
+    return writer
+
+
+def _write(writer, frame, padding=0):
+    height, width = frame.shape[:2]
+    rows = np.zeros((height, width * 4 + padding), np.uint8)
+    rows[:, :width * 4] = frame.reshape(height, -1)
+    writer.write(rows.tobytes(), width, height, width * 4 + padding)
+
+
+@pytest.mark.parametrize("padding", [0, 24])
+def test_shared_screen_is_read_like_an_mss_session(shared, padding):
+    pytest.importorskip("mss")
+    for seed in range(5):  # more frames than there are slots
+        frame = np.random.default_rng(seed).integers(0, 256, (40, 50, 4), np.uint8)
+        frame[:, :, 3] = 255
+        _write(shared, frame, padding)
+        with linux_screen.ScreenShareSession() as session:
+            assert session.monitors[1] == {"left": 0, "top": 0, "width": 50, "height": 40}
+            shot = session.grab({"left": 10, "top": 5, "width": 20, "height": 8})
+            assert (np.asarray(shot) == frame[5:13, 10:30]).all() and shot.size == (20, 8)
+            assert (np.asarray(session.grab((10, 5, 30, 13))) == frame[5:13, 10:30]).all()
+            edge = np.asarray(session.grab({"left": 45, "top": -2, "width": 10, "height": 6}))
+            assert (edge[2:, :5] == frame[:4, 45:]).all() and not edge[:2, :, :3].any() and not edge[:, 5:, :3].any()
+
+
+def test_a_share_that_ended_is_an_error_and_a_still_screen_is_not(shared, monkeypatch):
+    pytest.importorskip("mss")
+    region = {"left": 0, "top": 0, "width": 4, "height": 4}
+    session = linux_screen.ScreenShareSession()
+    with pytest.raises(linux_screen.ScreenShareError):
+        session.grab(region)  # nothing sent yet
+    _write(shared, np.full((40, 50, 4), 7, np.uint8))
+    now = linux_screen.time.monotonic()
+    monkeypatch.setattr(linux_screen.time, "monotonic", lambda: now + 60)
+    with pytest.raises(linux_screen.ScreenShareError):
+        session.grab(region)
+    shared.still_alive()
+    assert np.asarray(session.grab(region))[0, 0, 0] == 7
+
+
+# ---- Sober ----
+@pytest.mark.parametrize("link, expected", [
+    ("roblox://placeID=1", "roblox://experiences/start?placeId=1"),
+    ("roblox://placeID=1&linkCode=23", "roblox://experiences/start?placeId=1&linkCode=23"),
+    ("roblox://placeId=1&gameInstanceId=a-b", "roblox://experiences/start?placeId=1&gameInstanceId=a-b"),
+    ("roblox://navigation/share_links?code=c&type=Server", "roblox://navigation/share_links?code=c&type=Server"),
+])
+def test_join_links_take_the_form_sober_opens(link, expected):
+    assert linux_screen.sober_link(link) == expected
+
+
+def test_system_programs_do_not_get_the_macros_python_or_certificates(monkeypatch):
+    for name in ("SSL_CERT_FILE", "PYTHONPATH", "VIRTUAL_ENV"):
+        monkeypatch.setenv(name, "/macro")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    environment = linux_screen.clean_environment()
+    assert "/macro" not in environment.values() and environment["WAYLAND_DISPLAY"] == "wayland-0"
+
+
+# ---- input ----
+class FakeDevice:
+    def __init__(self, log):
+        self.log = log
+
+    def send(self, *events):
+        self.log.append((linux_input.time.monotonic(), events))
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    log = []
+    device = FakeDevice(log)
+    monkeypatch.setattr(linux_input._devices, "_made", (device, device, device))
+    monkeypatch.setattr(linux_input, "_pressed_at", {})
+    monkeypatch.setattr(linux_input, "_last_camera_key", 0.0)
+    monkeypatch.setattr(linux_input, "_last_sent", None)
+    monkeypatch.setattr(linux_screen, "x_key", lambda char: None)
+    return log
+
+
+def test_every_key_the_macro_and_patterns_name_exists():
+    named = "wasdeorzxqtp0123456789,./" + "\\"
+    for key in [*named, "space", "enter", "esc", "shift", "pageup", "pagedown", "left", "right", "up", "down", "f11"]:
+        assert key in linux_input.KEY_CODES
+    # spot checks against linux/input-event-codes.h
+    assert [linux_input.KEY_CODES[key][0] for key in ("1", "0", "w", "a", "/", "f1", "f10", "f13", "num0")] == [2, 11, 17, 30, 53, 59, 68, 183, 82]
+    assert linux_input.KEY_CODES["?"] == (53, True)
+
+
+def test_a_tapped_key_is_held_long_enough_for_sober(sent):
+    linux_input.key_down("e")
+    linux_input.key_up("e")
+    (pressed, down), (released, up) = sent
+    assert down == ((1, 18, 1),) and up == ((1, 18, 0),)
+    assert released - pressed >= linux_input.MIN_KEY_SECONDS
+
+
+def test_camera_keys_keep_their_distance_and_others_do_not_wait(sent):
+    for key in (",", "."):
+        linux_input.key_down(key)
+    assert sent[1][0] - sent[0][0] >= linux_input.CAMERA_KEY_SECONDS * 0.95
+    linux_input.key_down("w")
+    assert sent[2][0] - sent[1][0] < 0.05
+
+
+def test_moving_to_the_same_place_again_still_moves(sent, monkeypatch):
+    monkeypatch.setattr(linux_screen, "pointer_space", lambda: (1920, 1080))
+    linux_input.move_to(960, 540)
+    linux_input.move_to(960, 540)
+    assert len(sent) == 3 and sent[0][1] == sent[2][1] != sent[1][1]
+    for (_, _, value), size, pixel in zip(sent[0][1], (1920, 1080), (960, 540)):
+        assert value * size // linux_input.ABS_RANGE == pixel  # how the desktop turns it back into pixels
+
+
+def test_typing_follows_the_layout_but_controls_do_not(sent, monkeypatch):
+    monkeypatch.setattr(linux_screen, "x_key", lambda char: (2, True) if char == "1" else None)  # as on AZERTY
+    linux_input.type_text("1", 0)
+    assert [events[0][1:] for _, events in sent] == [(42, 1), (2, 1), (2, 0), (42, 0)]
+    sent.clear()
+    linux_input.key_down("1")
+    assert [events[0][1:] for _, events in sent] == [(2, 1)]
+
+
+def test_hotkeys_get_the_names_settings_use(monkeypatch):
+    from modules.controls.hotkeys import listener_key_name
+    monkeypatch.setattr(linux_screen, "x_key_char", lambda code: None)
+    events = [(1, 59, 1), (0, 0, 0), (1, 59, 0), (1, 29, 1), (1, 34, 1), (1, 79, 1), (1, 104, 1), (1, 272, 1), (1, 57, 2)]
+    names = []
+    listener = linux_input.HotkeyListener(lambda key: names.append("+" + listener_key_name(key)),
+                                          lambda key: names.append("-" + listener_key_name(key)))
+    listener._read_events(b"".join(struct.pack("llHHi", 0, 0, *event) for event in events))
+    assert names == ["+F1", "-F1", "+Ctrl", "+G", "+Numpad1", "+PageUp", "+Space"]
+
+
+# ---- scripts ----
+def test_share_helper_reports_missing_libraries(tmp_path):
+    """The parent reads this line, so a Python without GStreamer must end cleanly instead of with a traceback."""
+    import subprocess
+    helper = subprocess.Popen([sys.executable, "-S", linux_screen_share.__file__, str(tmp_path / "frames"), str(tmp_path / "token")],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert json.loads(helper.stdout.readline())["reason"] in ("libraries", "portal")
+        assert helper.wait(timeout=30) == 1
+    finally:
+        helper.kill()
+        helper.communicate()

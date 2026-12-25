@@ -15,10 +15,17 @@ if sys.platform == "win32":
     import ctypes
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
 
+# Linux: this must also happen before pyautogui is imported, in every process.
+if sys.platform.startswith("linux"):
+    from modules.controls import linux_input
+    linux_input.install()
+
+INSTALLER = {"win32": "install_dependencies.bat", "linux": "install_dependencies.sh"}.get(sys.platform, "install_dependencies.command")
+
 
 def exitForMissingDependencies(message):
     windows = sys.platform == "win32"
-    script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "install_dependencies.bat" if windows else "install_dependencies.command"))
+    script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", INSTALLER))
     try:
         if os.path.exists(script):
             if windows:
@@ -49,6 +56,14 @@ def is_bundled_module_name(module_name):
 if __name__ == "__main__":
     defer_install = os.environ.pop("FUZZY_DEFER_INSTALL", None) == "1"
     after_install = os.environ.pop("FUZZY_AFTER_INSTALL", None) == "1"
+    if sys.platform.startswith("linux"):
+        # The screen size below comes from the shared screen. A problem here is shown when the macro is started.
+        from modules.screen import linux_screen
+        if linux_screen.is_wayland():
+            print("Sharing the screen. If your desktop asks, choose the screen Roblox is on.")
+            problem = linux_screen.start_share()
+            if problem:
+                print(problem)
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
@@ -70,7 +85,7 @@ if __name__ == "__main__":
             # pip skips a damaged package it still lists as installed, so installing again would loop.
             messageBox.msgBox(
                 title="Dependencies still missing",
-                text=f"{exc.name} still could not be loaded after installing dependencies. Delete the fuzzy-macro-env folder in your user folder, then run install_dependencies.bat again.",
+                text=f"{exc.name} still could not be loaded after installing dependencies. Delete the fuzzy-macro-env folder in your user folder, then run {INSTALLER} again.",
             )
             sys.exit(1)
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")

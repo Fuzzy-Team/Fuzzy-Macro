@@ -678,7 +678,7 @@ def openLogFolder():
     if sys.platform == "win32":
         os.startfile(logModule.getLogDir())
     else:
-        subprocess.call(["open", logModule.getLogDir()])
+        subprocess.call(["open" if sys.platform == "darwin" else "xdg-open", logModule.getLogDir()])
 
 @eel.expose
 def start():

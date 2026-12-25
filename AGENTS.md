@@ -1,12 +1,12 @@
 # Fuzzy Macro
 
-Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 through 3.12. Apple Silicon requires macOS 13+.
+Keep shared features working on Windows 10+, macOS 10.12+ and Linux (Roblox through Sober, on X11 and Wayland) with Python 3.9 through 3.12. Apple Silicon requires macOS 13+.
 
 ## Platform changes
 
 - Keep macro logic shared. Put native input in `src/modules/controls` and capture, OCR and window handling in `src/modules/screen`.
-- Check each OS explicitly before native imports and permission prompts. Leave Linux outside both branches for future support. Port OS-specific features such as the macOS virtual display only on request.
-- For startup or dependency changes, check both launchers and installers. Keep the installers parallel and declare each platform's dependencies directly in its `.bat` or `.command` file.
+- Check each OS explicitly before native imports and permission prompts. Never use a bare `else` for macOS; Linux would run it. Port OS-specific features such as the macOS virtual display only on request.
+- For startup or dependency changes, check all three launchers and installers. Keep the installers parallel and declare each platform's dependencies directly in its `.bat`, `.command` or `.sh` file.
 
 ## Runtime behavior
 

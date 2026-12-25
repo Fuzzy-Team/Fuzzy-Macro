@@ -3129,6 +3129,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         state = "discharging"
                     await interaction.response.send_message(f"Battery is at {status.BatteryLifePercent}% and is currently {state}.")
                 return
+            if sys.platform.startswith("linux"):
+                import psutil
+                battery = psutil.sensors_battery()
+                if battery is None:
+                    await interaction.response.send_message("Battery information not found.")
+                else:
+                    state = "plugged in" if battery.power_plugged else "discharging"
+                    await interaction.response.send_message(f"Battery is at {round(battery.percent)}% and is currently {state}.")
+                return
             output = subprocess.check_output(["pmset", "-g", "batt"], text=True)
             for line in output.split("\n"):
                 if "InternalBattery" in line:

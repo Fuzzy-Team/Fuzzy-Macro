@@ -2,11 +2,16 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from pynput import keyboard
 import modules.controls.mouse as mouse
 from modules.controls.keyboard import keyboard as keyboardModule
 import modules.misc.settingsManager as settingsManager
 from modules.misc import messageBox
+
+if sys.platform.startswith("linux"):
+    # Wayland hides key presses from pynput
+    from modules.controls.linux_input import HotkeyListener as Listener
+else:
+    from pynput.keyboard import Listener
 
 DEBOUNCE_SECONDS = 0.3
 STUCK_KEY_RESET_SECONDS = 5.0
@@ -85,7 +90,7 @@ else:
 
 
 def listener_key_name(key):
-    """The canonical name of a key from the pynput listener."""
+    """The canonical name of a key from the listener."""
     char = getattr(key, "char", None)
     if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
         return NUMPAD_DIGITS[key.vk]
@@ -245,7 +250,7 @@ def watch_for_hotkeys(run):
         if threading.current_thread() is not threading.main_thread():
             print("Warning: Keyboard listener should be started on main thread on macOS")
         try:
-            listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+            listener = Listener(on_press=on_press, on_release=on_release)
             listener.start()
             return listener
         except Exception as e:
@@ -254,7 +259,7 @@ def watch_for_hotkeys(run):
         def retry():
             time.sleep(1)
             try:
-                keyboard.Listener(on_press=on_press, on_release=on_release).start()
+                Listener(on_press=on_press, on_release=on_release).start()
                 print("Keyboard listener restarted successfully")
             except Exception as e:
                 print(f"Failed to restart keyboard listener: {e}")

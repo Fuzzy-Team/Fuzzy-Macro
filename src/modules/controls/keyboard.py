@@ -34,10 +34,14 @@ if sys.platform == "win32":
         return wrapper
     keys.keyDown = _pageKeys(keys.keyDown, False)
     keys.keyUp = _pageKeys(keys.keyUp, True)
-else:
+elif sys.platform == "darwin":
     from modules.misc.appManager import useSessionEventTap
     useSessionEventTap()
     keys = pag
+else:
+    keys = pag
+if sys.platform.startswith("linux"):
+    from modules.controls import linux_input
 
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
@@ -189,7 +193,7 @@ class keyboard:
                 keyboard.keyUp(k, False)
 
     @staticmethod
-    # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
+    # press through the platform key backend (pyautogui on macOS and Linux, pydirectinput on Windows)
     def pagPress(k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         keys.press(k)
@@ -219,6 +223,9 @@ class keyboard:
 
     def write(self, text, interval = 0.1):
         if virtual_display.active(): virtual_display.state(require_window=True)
+        if sys.platform.startswith("linux"):
+            linux_input.type_text(text, interval)
+            return
         pag.typewrite(text, interval)
     #pyautogui with the pause
     def slowPress(self,k):

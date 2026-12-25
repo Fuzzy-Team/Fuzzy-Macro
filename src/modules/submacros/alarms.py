@@ -5,6 +5,7 @@ repeat, alert ("sound", "voice" or "off"), keybind and start_with_macro. The clo
 holds what is running. A finished alarm alerts until it is silenced or reset.
 """
 import base64
+import shutil
 import subprocess
 import sys
 import threading
@@ -16,11 +17,16 @@ TICK_SECONDS = 0.25
 # Pause between alerts, so a sound or a spoken name doesn't run into the next one.
 ALERT_GAP_SECONDS = 0.5
 MAC_SOUND = "/System/Library/Sounds/Glass.aiff"
+LINUX_SOUND = "/usr/share/sounds/freedesktop/stereo/complete.oga"
 
 
 def _alert_command(alert, name):
     if sys.platform == "darwin":
         return ["say", "--", name] if alert == "voice" else ["afplay", MAC_SOUND]
+    if sys.platform.startswith("linux"):
+        if alert == "voice" and shutil.which("spd-say"):
+            return ["spd-say", "--wait", "--", name]
+        return ["paplay", LINUX_SOUND]
     if alert == "voice":
         # Only base64 characters enter the script, so the name is never program text. Quoting it
         # instead would break on the curly quotes PowerShell also treats as quote marks.

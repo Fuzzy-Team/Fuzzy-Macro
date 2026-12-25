@@ -2,17 +2,22 @@ import pyautogui as pag
 import sys
 from modules.screen import virtual_display
 import time
-from pynput.mouse import Button, Controller
 from modules.controls.sleep import heartbeat
 
 IS_WINDOWS = sys.platform == "win32"
+IS_LINUX = sys.platform.startswith("linux")
+if IS_LINUX:
+    from modules.controls import linux_input
+    from modules.controls.linux_input import Button, MouseController as Controller
+else:
+    from pynput.mouse import Button, Controller
 if IS_WINDOWS:
     import ctypes
     from modules.misc.appManager import robloxWindowGone
     MOUSEEVENTF_MOVE = 0x0001
     MOUSEEVENTF_WHEEL = 0x0800
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
-else:
+elif sys.platform == "darwin":
     import Quartz
     from modules.misc.appManager import useSessionEventTap
     useSessionEventTap()
@@ -49,6 +54,10 @@ def postLeftButton(eventType):
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN if eventType == "down" else MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
         time.sleep(pag.PAUSE)
         return
+    if IS_LINUX:
+        (linux_input.button_down if eventType == "down" else linux_input.button_up)()
+        time.sleep(pag.PAUSE)
+        return
     event = Quartz.CGEventCreateMouseEvent(None, eventType, tuple(pag.position()), Quartz.kCGMouseButtonLeft)
     Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
@@ -57,10 +66,10 @@ def postLeftButton(eventType):
 #send a single press/release; posting through both pynput and pyautogui doubled every event
 def mouseDown():
     if virtual_display.active(): virtual_display.state(require_window=True)
-    postLeftButton("down" if IS_WINDOWS else Quartz.kCGEventLeftMouseDown)
+    postLeftButton("down" if IS_WINDOWS or IS_LINUX else Quartz.kCGEventLeftMouseDown)
 
 def mouseUp():
-    postLeftButton("up" if IS_WINDOWS else Quartz.kCGEventLeftMouseUp)
+    postLeftButton("up" if IS_WINDOWS or IS_LINUX else Quartz.kCGEventLeftMouseUp)
 
 def moveBy(x = 0,y = 0, pause=True):
     if virtual_display.active(): virtual_display.state(require_window=True)
@@ -73,6 +82,9 @@ def rightDragBy(x, y):
     if IS_WINDOWS:
         #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
+        return
+    if IS_LINUX:
+        linux_input.move_by(x, y)
         return
     currentX, currentY = pag.position()
     event = Quartz.CGEventCreateMouseEvent(
@@ -123,9 +135,9 @@ def dragTo(x, y, duration=0.6, button="left"):
         pag.dragTo(gx, gy, duration, button=button)
         return
 
-    if IS_WINDOWS:
+    if IS_WINDOWS or IS_LINUX:
         # a press while Roblox has no window would land on whatever is in front
-        if robloxWindowGone():
+        if IS_WINDOWS and robloxWindowGone():
             return
         mouseDown()
         try:

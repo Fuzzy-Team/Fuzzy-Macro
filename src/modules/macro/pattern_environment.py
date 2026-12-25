@@ -33,7 +33,6 @@ import numpy as np
 import threading
 from modules.submacros.backpack import bpc
 from modules.screen.imageSearch import *
-from pynput.keyboard import Controller
 import cv2
 from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color
 from datetime import timedelta, datetime, timezone
@@ -59,4 +58,8 @@ import json
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro.game_data import *
 
+if sys.platform.startswith("linux"):
+    from modules.controls.linux_input import KeyboardController as Controller
+else:
+    from pynput.keyboard import Controller
 pynputKeyboard = Controller()

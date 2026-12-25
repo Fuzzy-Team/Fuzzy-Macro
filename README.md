@@ -15,7 +15,7 @@
 ![Repo Stars](https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=Stars&color=fff240&logo=github&logocolor=white&link=https://github.com/Fuzzy-Team/Fuzzy-Macro/stargazers)
 ![Version](https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro)
 <br>
-Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon) & Windows 10+. Free, open source, and actively maintained!<br>
+Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon), Windows 10+ & Linux (through Sober). Free, open source, and actively maintained!<br>
 <br>
 [Discord](https://discord.gg/rGRVG8Rpsb) - [Existance vs. Fuzzy Macro Comparison](https://www.fuzzymacro.com/docs/about/fuzzy-vs-existance) - [Docs](https://www.fuzzymacro.com/docs) - [Our Website](https://fuzzymacro.com)
 </div>
@@ -23,6 +23,20 @@ Roblox Bee Swarm Simulator macro for macOS 10.12+ (macOS 13+ on Apple Silicon) &
 ## Getting Started
 
 Follow our [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-install) to get started, if you have any questions or need help feel free to [join our discord](https://discord.gg/rGRVG8Rpsb).
+
+### Linux
+
+Roblox runs on Linux through [Sober](https://sober.vinegarhq.org), so install that first and sign in. Then open a terminal in the macro's folder:
+
+```sh
+./install_dependencies.sh
+./run_macro.sh
+```
+
+The installer supports Fedora, Debian, Ubuntu, Arch and openSUSE. It asks for your password to add a rule that lets your account press keys and read the keyboard for hotkeys. Every program you run gets that access too. To take it back, delete `/etc/udev/rules.d/70-fuzzy-macro.rules` and `/etc/modules-load.d/fuzzy-macro.conf`, then restart.
+
+- Use one monitor and play in fullscreen (F11 in Sober).
+- On Wayland, your desktop asks which screen to share the first time the macro opens. Choose the one Roblox is on.
 
 ## Contributing
 

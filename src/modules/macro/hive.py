@@ -117,7 +117,7 @@ class HiveMixin:
             # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
             # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
             # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
-            if bypass and sys.platform == "win32":
+            if bypass and sys.platform != "darwin":
                 for step in range(5):
                     prompt = self.getTextBesideE()
                     if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):
@@ -495,11 +495,13 @@ class HiveMixin:
                 return _finish_reset(False)
             self.keyboard.releaseMovement()
             time.sleep(0.15)
+            # Sober's menu slides in, and keys pressed before it is open are lost
+            menuExtra, promptExtra = (0.35, 0.25) if sys.platform.startswith("linux") else (0, 0)
             for _ in range(2):
                 self.keyboard.press('esc')
-                time.sleep(0.3)
+                time.sleep(0.3 + menuExtra)
                 self.keyboard.press('r')
-                time.sleep(0.25)
+                time.sleep(0.25 + promptExtra)
                 self.keyboard.press('w')
                 time.sleep(0.25)
                 self.keyboard.press('enter')
@@ -647,9 +649,9 @@ class HiveMixin:
         self.keyboard.tileWalk(key, studs / self._STUDS_PER_TILE)
 
     def stepBackAfterClaim(self):
-        # On Windows the walk ends no more than about 4 studs inside the front of the pad, so this step
+        # On Windows and Linux the walk ends no more than about 4 studs inside the front of the pad, so this step
         # often took the player off it, where the convert that follows can't start.
-        if sys.platform != "win32":
+        if sys.platform == "darwin":
             # convert(bypass=True) skips its makehoney template gate and presses E blind, so
             # step off only when the make-honey text prompt is not showing.
             promptVisible = False
@@ -745,17 +747,17 @@ class HiveMixin:
 
     def _claimHivePromptVisibleState(self, walking=False, screen=None, *, share_capture=True):
         """Return (visible, used_ocr) so callers skip stale pre-OCR frames."""
-        if share_capture and screen is None and walking and sys.platform == "win32":
+        if share_capture and screen is None and walking and sys.platform != "darwin":
             screen = self._tryCaptureBesideEPrompt()
         try:
             if self.isBesideEImage("claimhive", screen=screen):
                 return True, False
         except Exception:
             pass
-        # On Windows a text read takes about a second, long enough to walk past an open pad. While
+        # On Windows and Linux a text read takes about a second, long enough to walk past an open pad. While
         # walking, only read when the E key is up and the images haven't shown that the hive is taken.
         # A standing check always reads, since a Roblox pop-up can cover the E key and part of the prompt.
-        if walking and sys.platform == "win32":
+        if walking and sys.platform != "darwin":
             if self.occupiedHiveImageVisible(screen=screen) or not self.isBesideEImage("ebutton", screen=screen):
                 return False, False
             # Stand still for the read. Walking on, the player reaches the next pad, and the next step
@@ -776,11 +778,11 @@ class HiveMixin:
         return False
 
     def occupiedHivePromptVisible(self, walking=False, screen=None, *, share_capture=True):
-        if share_capture and screen is None and walking and sys.platform == "win32":
+        if share_capture and screen is None and walking and sys.platform != "darwin":
             screen = self._tryCaptureBesideEPrompt()
         if self.occupiedHiveImageVisible(screen=screen):
             return True
-        if walking and sys.platform == "win32":
+        if walking and sys.platform != "darwin":
             if not self.isBesideEImage("ebutton", screen=screen):
                 return False
             self.keyboard.releaseMovement()
@@ -794,7 +796,7 @@ class HiveMixin:
 
     def hivePromptKind(self, walking=False):
         """Return the currently observed hive-prompt type, if any."""
-        screen = self._tryCaptureBesideEPrompt() if walking and sys.platform == "win32" else None
+        screen = self._tryCaptureBesideEPrompt() if walking and sys.platform != "darwin" else None
         claim_visible, used_ocr = self._claimHivePromptVisibleState(walking, screen=screen)
         if claim_visible:
             return "claim"
@@ -854,7 +856,7 @@ class HiveMixin:
                 # Sharing frames can exhaust the poll cap while still on the same pad.
                 if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True, share_capture=False):
                     break
-                if sys.platform == "win32":
+                if sys.platform != "darwin":
                     self.keyboard.keyDown(direction, False)  # a text read stops the walk
                 time.sleep(0.01)
             # Walk until the next pad's claim/occupied prompt appears.
@@ -864,7 +866,7 @@ class HiveMixin:
                 if time.monotonic() >= deadline:
                     self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
                     break
-                if sys.platform == "win32":
+                if sys.platform != "darwin":
                     self.keyboard.keyDown(direction, False)
                 prompt = self.hivePromptKind(walking=True)
                 if prompt == "claim":
@@ -1074,7 +1076,7 @@ class HiveMixin:
             available = self.detectOpenHiveSlotsFromSpawn()
             # Some Windows joins start with the camera facing straight away from the hives, and the spin check
             # above never matches at spawn. A pad is always open here, so seeing none means look behind.
-            if not available and sys.platform == "win32":
+            if not available and sys.platform != "darwin":
                 for turn in range(2): # turn round, and back again if that shows nothing either
                     for _ in range(4):
                         self.keyboard.press(".")

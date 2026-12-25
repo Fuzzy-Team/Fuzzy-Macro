@@ -6,6 +6,11 @@ import mss
 
 from modules.screen import capture_timing
 
+WAYLAND = False
+if sys.platform.startswith("linux"):
+    from modules.screen import linux_screen
+    WAYLAND = linux_screen.is_wayland()
+
 _local = threading.local()
 
 
@@ -63,7 +68,7 @@ class _OwnedSession:
 
 def new_mss(**options):
     """mss.mss() whose grabs diagnostics can time. Open every session through here or get_mss()."""
-    session = mss.mss(**options)
+    session = linux_screen.ScreenShareSession(**options) if WAYLAND else mss.mss(**options)
     # Set on the class: newer mss sessions use __slots__ and refuse an instance attribute.
     cls = type(session)
     grab = getattr(cls, "grab", None)

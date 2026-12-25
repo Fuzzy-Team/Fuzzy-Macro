@@ -185,6 +185,8 @@ def open_mini(url, on_top, browser=None, command=None):
             return
         _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{_height}"])
         threading.Thread(target=_fit_new_mini_window, daemon=True).start()
+    elif sys.platform.startswith("linux"):
+        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{_height}"])
 
 
 def _send_mac_helper(line):

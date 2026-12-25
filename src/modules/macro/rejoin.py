@@ -485,7 +485,7 @@ class RejoinMixin:
             threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
             # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
             # longer than 36 seconds.
-            loadTimeout = 90 if sys.platform == "win32" else 60
+            loadTimeout = 60 if sys.platform == "darwin" else 90
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
@@ -842,7 +842,7 @@ class RejoinMixin:
             else:
                 # The convert itself can travel (Auto Field Boost), and it starts on the claimed pad. Without
                 # this, Windows walked to the cannon as if the hive had never been found, and missed it.
-                if sys.platform == "win32":
+                if sys.platform != "darwin":
                     self.cannonFromHive = True
                 self.convert(bypass=True)
             self.cannonFromHive = True

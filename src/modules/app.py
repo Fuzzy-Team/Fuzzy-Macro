@@ -46,6 +46,14 @@ def killProcess(proc):
     except PermissionError:
         print(f"Process {proc.pid} did not exit after terminate")
 
+def keepAwakeCommand(pid):
+    """A command that keeps the computer and its screen on until the process ends."""
+    if sys.platform == "darwin":
+        return ["/usr/bin/caffeinate", "-di", "-w", str(pid)]
+    return ["systemd-inhibit", "--what=idle:sleep", "--who=Fuzzy Macro", "--why=The macro is running",
+            "tail", f"--pid={pid}", "-f", "/dev/null"]
+
+
 def isRobloxPlayerRunningMac():
     """True while this macOS account runs the Roblox player; Roblox Studio and Roblox's menu bar helper do not match."""
     try:
@@ -221,8 +229,8 @@ def runApp(macroTarget):
             return True
         try:
             standbyCaffeinateProc = subprocess.Popen(
-                # -w ends caffeinate when the macro exits, even if it is killed
-                ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())],
+                # both end when the macro exits, even if it is killed
+                keepAwakeCommand(os.getpid()),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -327,11 +335,11 @@ def runApp(macroTarget):
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
-        if sys.platform == "darwin":
+        if sys.platform != "win32":
             try:
                 # Watch the worker so Stop, crashes and forced termination release the assertion.
                 subprocess.Popen(
-                    ["/usr/bin/caffeinate", "-di", "-w", str(proc.pid)],
+                    keepAwakeCommand(proc.pid),
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
@@ -844,12 +852,15 @@ def runApp(macroTarget):
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
             disconnectDetected = False
             missingPerms = missingPermissions()
-            if missingPerms:
+            if missingPerms and sys.platform.startswith("linux"):
+                text = "\n\n".join(missingPerms)
+            elif missingPerms:
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
                 if "Accessibility" in missingPerms:
                     text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
                 text += guide("setup/terminal-permissions")
+            if missingPerms:
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
                 run.value = 3
@@ -1230,9 +1241,10 @@ def runApp(macroTarget):
             # Closing Roblox on Windows shows no pop-up, and the macro kept sending keys to other windows for
             # almost three minutes. A rejoin closes Roblox itself, and a new macro may not have opened it yet.
             # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
-            # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
-            if sys.platform in ("win32", "darwin"):
-                if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
+            # macOS and Linux have no pop-up either when Roblox crashes or is quit, so they check for the process instead.
+            if sys.platform in ("win32", "darwin", "linux"):
+                if {"win32": lambda: appManager.hasRobloxWindow(), "darwin": isRobloxPlayerRunningMac,
+                        "linux": lambda: appManager.isAppOpen()}[sys.platform]():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
                 elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
                     robloxWindowMisses += 1

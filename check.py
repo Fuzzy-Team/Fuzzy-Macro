@@ -88,7 +88,8 @@ def lint():
                 failed_code = result.returncode
         if failed_code:
             sys.exit(failed_code)
-    run("shellcheck", "-S", "warning", "run_macro.command", "install_dependencies.command")
+    run("shellcheck", "-S", "warning", "run_macro.command", "install_dependencies.command",
+        "run_macro.sh", "install_dependencies.sh")
 
 
 if __name__ == "__main__":

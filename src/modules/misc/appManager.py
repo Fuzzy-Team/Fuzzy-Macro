@@ -10,7 +10,11 @@ from modules.misc import roblox_launcher
 pag.FAILSAFE = False
 from modules.screen import virtual_display
 IS_WINDOWS = sys.platform == "win32"
-if not IS_WINDOWS:
+IS_LINUX = sys.platform.startswith("linux")
+if IS_LINUX:
+    from modules.controls import linux_input
+    from modules.screen import linux_screen
+elif not IS_WINDOWS:
     from AppKit import NSWorkspace
 mw,mh = pag.size()
 
@@ -469,7 +473,78 @@ def enterRobloxFullscreenWin():
 def missingPermissionsWin():
     return []
 
-if IS_WINDOWS:
+# ---- Linux ----
+# Roblox runs in Sober. X11 and Wayland both give the macro its window, unless Sober runs directly on Wayland,
+# which lets no app see another one's windows. The macro then takes Roblox to be fullscreen, as it asks for.
+
+def isAppOpenLinux(app="roblox"):
+    return linux_screen.is_roblox_open()
+
+def isAppFocusedLinux(app="Roblox"):
+    window = linux_screen.roblox_window()
+    if window:
+        return window["focused"]
+    # Without a window to look at, only an app that X does see can be known to have the focus instead.
+    return linux_screen.is_wayland() and not linux_screen.x_app_focused() and linux_screen.is_roblox_open()
+
+def openAppLinux(app="Roblox"):
+    if not linux_screen.is_roblox_open():
+        return False
+    if linux_screen.focus_roblox():
+        time.sleep(0.3)
+    return True
+
+def openDeeplinkLinux(link, cancelled=lambda: False):
+    if cancelled():
+        return
+    try:
+        linux_screen.open_roblox(link)
+    except OSError as error:
+        print(f"Could not start Sober: {error}")
+
+def closeAppLinux(app):
+    if not linux_screen.close_roblox():
+        raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
+
+def getWindowSizeLinux(windowName):
+    window = linux_screen.roblox_window()
+    # Window not found, most likely fullscreen
+    if not window or window["fullscreen"]:
+        return 0, 0, mw, mh
+    return window["bounds"]
+
+_fullscreenAsked = None #the window fullscreen was last requested for
+
+def enterRobloxFullscreenLinux():
+    global _fullscreenAsked
+    window = linux_screen.roblox_window()
+    if not window or window["fullscreen"] or window["id"] == _fullscreenAsked:
+        return
+    _fullscreenAsked = linux_screen.make_roblox_fullscreen()
+    time.sleep(1.5) # the fullscreen animation
+
+def missingPermissionsLinux():
+    """What stops the macro from working, in words for the user. Shares the screen again if that has ended."""
+    problems = linux_input.input_problems()
+    if problems:
+        problems.append("Run install_dependencies.sh again to allow it. If it still does not work after that, log out and back in.")
+    shareProblem = linux_screen.start_share()
+    if shareProblem:
+        problems.append(shareProblem)
+    elif linux_screen.screen_size() != (mw, mh):
+        problems.append("The screen size has changed since Fuzzy Macro was opened. Restart Fuzzy Macro.")
+    return problems
+
+if IS_LINUX:
+    openApp = openAppLinux
+    isAppOpen = isAppOpenLinux
+    isAppFocused = isAppFocusedLinux
+    openDeeplink = openDeeplinkLinux
+    closeApp = closeAppLinux
+    getWindowSize = getWindowSizeLinux
+    enterRobloxFullscreen = enterRobloxFullscreenLinux
+    missingPermissions = missingPermissionsLinux
+elif IS_WINDOWS:
     openApp = openAppWin
     isAppOpen = isAppOpenWin
     isAppFocused = isAppFocusedWin
