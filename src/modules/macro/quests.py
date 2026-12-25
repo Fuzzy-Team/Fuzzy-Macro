@@ -1808,7 +1808,7 @@ class QuestMixin:
         dialogImgRef = self.adjustImage("./images/menu", "dialog")
         x = self.robloxWindow.mw // 2
         y = int(self.robloxWindow.mh * 2 / 3)
-        a = locateImageOnScreen(dialogImgRef, self.robloxWindow.mx + (x), self.robloxWindow.my + (y), 300, self.robloxWindow.mh // 3, 0.8 if mustFindDialog else 0.5)
+        a = locateImageOnScreen(dialogImgRef, self.robloxWindow.mx + (x), self.robloxWindow.my + (y), 300, self.robloxWindow.mh // 3, 0.8 if mustFindDialog else 0.5, prescreen=mustFindDialog)
         if a:
             _, loc = a
             xr, yr = [j // self.robloxWindow.multi for j in loc]
