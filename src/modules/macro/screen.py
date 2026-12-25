@@ -289,7 +289,7 @@ class ScreenMixin:
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = self.robloxWindow.my
-        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8, prescreen=True)
         if res:
             ix, iy = [j//self.robloxWindow.multi for j in res[1]]
             return x+ix+5, y+iy+5
