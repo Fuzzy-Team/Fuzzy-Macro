@@ -81,6 +81,22 @@ def test_only_the_attack_check_reads_the_popup_strip(monkeypatch):
     assert [size for size, _ in sizes] == [(1920, 1080)]
 
 
+def test_live_attack_check_captures_down_past_the_popup(monkeypatch):
+    areas = []
+
+    def capture(x, y, width, height):
+        areas.append((x, y, width, height))
+        return np.zeros((height, width, 4), np.uint8)
+
+    monkeypatch.setattr("modules.screen.screenshot.mssScreenshotNP", capture)
+    monkeypatch.setattr(ocr, "ocrRead", lambda image: [])
+    macro = ViciousMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=63, mw=1920, mh=1000)
+    macro._viciousAnnouncementCounts(includePopup=True)
+    macro._viciousAnnouncementCounts()
+    assert areas == [(960, 63, 960, 700), (960, 63, 960, 500)]
+
+
 def test_fight_check_counts_a_defeat_after_a_bracketed_icon(monkeypatch):
     assert fight(monkeypatch, [line("[A] Vicious Bee has been defeated!", 100, 100)])["vicdead"] == 1
 
@@ -123,6 +139,7 @@ def test_misread_popup_and_corner_message_are_one_attack():
 
 @pytest.mark.parametrize("second, isNew", (
     ("vicious bee is attacking howsiang2212 in the spider field!", False),
+    ("vicious bee is attacking howsiang2 2023 20in the spider field!", False),
     ("vicious bee is attacking builderman in the spider field!", True),
     ("vicious bee is attacking howsiang2212 in the rose field!", True),
 ))
@@ -133,6 +150,30 @@ def test_the_same_attack_with_the_player_misread(second, isNew):
     macro._viciousAttackTarget = None
     macro.detectViciousAnnouncement(second, 6)
     assert (macro._viciousAttackTarget is not None) == isNew
+
+
+@pytest.mark.parametrize("popup", ("player1 in the splder fieldl", "player1", ""))
+@pytest.mark.parametrize("corner", (
+    "howsiang2212 found windy bee in the mountain top field!",
+    "bob found windy bee in the rose field!",
+    "a supreme sprout has appeared in the spider field!",
+    "a sprout appeared in the spider field!",
+    "bob planted a rare sprout in the rose field!",
+    "+5 honey (from werewolf)bob found something in the rose field!",
+))
+def test_misread_popup_does_not_take_another_message_field(popup, corner):
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement("vicious bee is attacking" + popup + corner, 5)
+    assert getattr(macro, "_viciousAttackTarget", None) is None
+
+
+@pytest.mark.parametrize("player", ("sprout123", "abcdefghij_klmnopqrs", "windy", "implanted_"))
+def test_player_names_that_look_like_messages(player):
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement(f"vicious bee is attacking{player}in the spider field!", 5)
+    assert macro._viciousAttackTarget == ("spider", 5)
 
 
 def test_popup_and_corner_message_are_one_attack():
