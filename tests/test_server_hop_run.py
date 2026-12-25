@@ -17,7 +17,6 @@ class Macro(vicious.ViciousMixin):
         self.run = SimpleNamespace(value=2)
         self.logger = SimpleNamespace(
             webhook=lambda title, message, *args, **kwargs: self.messages.append(message),
-            webhookQueue=SimpleNamespace(wait=lambda seconds: None),
         )
         ids = iter(f"server{number}" for number in range(100))
         self._serverHopFailures = 0

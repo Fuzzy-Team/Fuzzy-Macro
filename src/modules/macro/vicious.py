@@ -630,7 +630,7 @@ class ViciousMixin:
         if self.rejoin(rejoinMsg="Night Hop", usePrivateServer=False, nightOnly=True, claimHive=False):
             self.logger.webhook("Night Hop", "Found a night server", "bright green", "screen", ping_category="ping_night")
             # Stopping ends this process, so give the queued message time to send first.
-            self.logger.webhookQueue.wait(15)
+            finishMessages()
             if self.run is not None:
                 self.run.value = 0
 
@@ -650,7 +650,7 @@ class ViciousMixin:
             history.setProgress(options["run"], hops, message, done=True)
             self.logger.webhook("Server Hop", message, color, "screen", ping_category=ping)
             # Stopping ends this process, so give the queued message time to send first.
-            self.logger.webhookQueue.wait(15)
+            finishMessages()
             if self.run is not None:
                 self.run.value = 0
 

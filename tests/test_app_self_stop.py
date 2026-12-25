@@ -1,0 +1,165 @@
+"""The app loop next to a real macro process that stops itself, with the screen, input and Roblox faked."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from queue import Queue
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
+
+PLAN = "FUZZY_TEST_PLAN"
+SPEED = 20  # the app checks for a pop-up every 5 seconds
+
+
+def fakeMacro(status, logQueue, updateGUI, run, *args):
+    """Runs in the macro process. Each process takes the next step of the plan."""
+    plan = Path(os.environ[PLAN])
+    steps = json.loads(plan.read_text())
+    plan.write_text(json.dumps(steps[1:]))
+    if not steps or steps[0] == "play":
+        status.value = "playing"
+    elif steps[0] == "disconnect":
+        status.value = "popup"
+    else:
+        from modules.logging import log as logModule
+        from modules.macro import rejoin
+
+        def slowSend(**data):
+            time.sleep(0.3)
+            status.value = "popup"
+            time.sleep(1.5)
+            if steps[0] == "crash while stopping":
+                os._exit(1)
+
+        logModule.logWebhook.webhook = slowSend
+        rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+        macro = rejoin.RejoinMixin()
+        url = "https://discord.com/api/webhooks/1/token"
+        macro.logger, macro.run = logModule.log(Queue(), True, url, False, robloxWindow=MagicMock()), run
+        if steps[0] == "join error seen by the app first":
+            status.value = "popup"
+            time.sleep(0.3)
+        macro._applyJoinError({"code": "267", "reason": "a kick", "action": "abort"}, False, "", set())
+        return
+    while run.value:
+        time.sleep(0.01)
+
+
+class Done(BaseException):
+    pass
+
+
+@pytest.fixture
+def runPlan(monkeypatch, tmp_path):
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    from modules import app
+    import modules.controls.keyboard as keyboard
+    import modules.logging.log as logModule
+    import modules.misc.settingsManager as settingsManager
+    import modules.screen.screenData as screenData
+    import modules.screen.virtual_display as virtual_display
+    import modules.submacros.stream as stream
+
+    gui, appManager, logger = MagicMock(), MagicMock(), MagicMock()
+    gui.takeServerHopRequest.return_value = gui.takeNightHopRequest.return_value = None
+    monkeypatch.setitem(sys.modules, "gui", gui)
+
+    def closeRoblox(name):
+        gui.remoteStatus.value = "closed"  # its pop-up goes with it
+
+    appManager.closeApp.side_effect = closeRoblox
+    for name, fake in {
+        "modules.misc.appManager": appManager, "modules.misc.diagnostics": MagicMock(),
+        "modules.reports.hourly": MagicMock(), "modules.reports.final": MagicMock(),
+        "modules.reports.vicious": MagicMock(), "modules.misc.roblox_launcher": MagicMock(),
+    }.items():
+        package, attribute = name.rsplit(".", 1)
+        monkeypatch.setitem(sys.modules, name, fake)
+        monkeypatch.setattr(__import__(package, fromlist=["_"]), attribute, fake, raising=False)
+    monkeypatch.setattr(keyboard, "keyboard", MagicMock())
+    monkeypatch.setattr(logModule, "installCrashLog", lambda: None)
+    monkeypatch.setattr(logModule, "log", lambda *a, **k: logger)
+    monkeypatch.setattr(virtual_display, "DisplaySession", MagicMock())
+    monkeypatch.setattr(screenData, "setScreenData", lambda: None)
+    monkeypatch.setattr(stream, "cloudflaredStream", MagicMock())
+    for name in ("ensureRuntimeData", "initializeMacroProfile", "saveSettingFile", "setAppRunState"):
+        monkeypatch.setattr(settingsManager, name, lambda *a, **k: None)
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(tmp_path))
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0})
+    for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
+                 "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
+        monkeypatch.setattr(app, name, MagicMock())
+    monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "gather_entries", lambda *a: [])
+    monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)
+    monkeypatch.setattr(app, "time", SimpleNamespace(
+        time=lambda: time.time() * SPEED, monotonic=time.monotonic, sleep=lambda seconds: None))
+
+    def popup(*args, **kwargs):
+        if gui.remoteStatus.value != "popup":
+            return False
+        time.sleep(0.6)  # long enough for the macro to decide to stop in the meantime
+        return True
+
+    monkeypatch.setattr(app, "locateImageOnScreen", popup)
+    monkeypatch.setenv("FUZZY_AUTOSTART", "1")
+    plan = tmp_path / "plan.json"
+    monkeypatch.setenv(PLAN, str(plan))
+
+    def runUntil(steps, finished):
+        """Run the app until finished(run, steps left) is true."""
+        plan.write_text(json.dumps(steps))
+        deadline = time.monotonic() + 60
+
+        def tick(seconds):
+            time.sleep(0.02)
+            left = plan.read_text()  # empty for a moment while a macro process rewrites it
+            if left and finished(gui.run, json.loads(left)):
+                raise Done
+            assert time.monotonic() < deadline, "the app never got there"
+
+        monkeypatch.setattr(app, "eel", SimpleNamespace(sleep=tick, loadTasks=lambda: None))
+        try:
+            with pytest.raises(Done):
+                app.runApp(fakeMacro)
+        finally:
+            gui.run.value = 0  # ends a macro process that is still playing
+        titles = [title or text for title, text in (call[0][:2] for call in logger.webhook.call_args_list)]
+        return titles, appManager.closeApp.call_count
+
+    return runUntil
+
+
+@pytest.mark.parametrize("step", ["join error", "join error seen by the app first"])
+def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step):
+    titles, closed = runPlan([step, "play"], lambda run, left: run.value == 3 or not left)
+    assert titles == ["Macro Started", "Macro Stopped"]
+    assert closed == 0
+
+
+def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
+    titles, closed = runPlan(["crash while stopping", "play"], lambda run, left: not left)
+    assert titles == ["Macro Started", "Macro Crashed"]
+    assert closed == 0
+
+
+def test_starting_again_after_a_self_stop_still_rejoins_on_a_disconnect(runPlan):
+    def finished(run, left):
+        if run.value == 3 and len(left) == 2:
+            run.value = 1  # the user presses Start
+        return not left
+
+    titles, closed = runPlan(["join error", "disconnect", "play"], finished)
+    assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
+    assert closed == 1
