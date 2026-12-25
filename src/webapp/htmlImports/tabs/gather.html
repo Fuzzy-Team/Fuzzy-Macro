@@ -28,6 +28,20 @@
         settingCheckbox("invert_lr", "Invert Left/Right", "Invert left and right of the pattern. Instead of going left, it will go right and vice versa", triggerFunction),
         settingCheckbox("invert_fb", "Invert Forward/Back", "Invert forwards and backwards of the pattern. Instead of going forwards, it will go backwards and vice versa", triggerFunction),
       ]);
+      buildStandardContainer(parentElement, "Compare Patterns", "Times each trip from leaving the hive until the honey is made, and shows the honey per minute of every pattern used in this field", [
+        settingDropdown("pattern_compare", "Comparison Mode", "Record trips keeps using the pattern above. Pick the best tries every pattern you choose 3 times, then mostly uses the one that makes the most honey", [
+          { value: "off", label: "Off" },
+          { value: "record", label: "Record trips" },
+          { value: "auto", label: "Pick the best" },
+        ], triggerFunction),
+        {
+          id: "pattern_candidates",
+          title: "Patterns to Try",
+          desc: "The pattern above is always one of them. Each one uses the size, width and camera it last had in this field",
+          type: { name: "dropdown", data: [], triggerFunction, multiple: true },
+        },
+      ]);
+      parentElement.lastElementChild.insertAdjacentHTML("beforeend", `<div id="pattern-results" class="pattern-results poppins-regular"></div>`);
       buildStandardContainer(
         parentElement,
         "Camera",

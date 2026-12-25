@@ -11,6 +11,7 @@ from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.reports import pattern_trips
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
 import modules.macro.pattern_environment as patternEnvironment
@@ -279,7 +280,37 @@ class GatherMixin:
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
+    def gatherForComparison(self, field, settings):
+        """Gather for a gather-list entry that compares patterns. A trip counts when it started and ended at the hive
+        with the bag emptied, and the pattern ran until the gather's own limits ended it."""
+        field = field.replace('_', ' ')
+        if settings["pattern_compare"] == "auto":
+            showAll = self.setdat.get("show_disabled_patterns", False)
+            try:
+                settings = pattern_trips.choose(field, settings, self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
+            except Exception as error:
+                print(f"Could not choose a pattern to compare: {error}")
+            self.logger.webhook("", f"Pattern for {field.title()}: {settings['shape']}", "light blue")
+        atHive = self.location == "spawn" and self.getBackpack() <= 5
+        honeyBefore = self.getSettledHoney(agreedOnly=True) if atHive else 0
+        started = time.time()
+        pausedBefore = paused_seconds()
+        self.finishedPattern = None
+        result = self.gather(field, {**settings, "pattern_compare": "off"})
+        if honeyBefore and self.finishedPattern == settings["shape"] and self.lastConvertTime > started and self.location == "spawn" and not is_stopped():
+            seconds = time.time() - started - (paused_seconds() - pausedBefore)
+            honey = self.getSettledHoney(agreedOnly=True) - honeyBefore
+            if honey > 0 and seconds > 0:
+                try:
+                    pattern_trips.record(field, settings, honey, seconds)
+                except Exception as error:
+                    print(f"Could not save the pattern comparison: {error}")
+        return result
+
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
+        if (settingsOverride.get("pattern_compare", "off") != "off" and self.setdat.get("macro_mode", "normal") != "alt"
+                and not (questObjective or stopWhen or badgeName or settingsOverride.get("infinite_gather") or settingsOverride.get("plant_sprout"))):
+            return self.gatherForComparison(field, settingsOverride)
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False
@@ -1109,6 +1140,7 @@ class GatherMixin:
             return
         else:
             stopGather()
+            self.finishedPattern = patternRunner.active_pattern
 
         def walkToHive(convertAtHive=True, returnToSprinkler=True):
             if is_stopped():

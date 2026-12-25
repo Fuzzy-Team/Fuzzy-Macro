@@ -30,6 +30,8 @@ const gatherFieldProperties = [
   "goo",
   "goo_interval",
   "pine_dupe_detection",
+  "pattern_compare",
+  "pattern_candidates",
 ];
 let activeGatherFieldData = {};
 let activeGatherPattern = "";
@@ -63,6 +65,9 @@ function rememberGatherPatternPreset(fieldData, pattern) {
   const presets = getGatherPatternPresets(fieldData);
   presets[pattern] = { ...fieldData, shape: pattern };
   delete presets[pattern].pattern_presets;
+  //comparing patterns is a choice for the whole gather, so switching patterns doesn't change it
+  delete presets[pattern].pattern_compare;
+  delete presets[pattern].pattern_candidates;
   fieldData.pattern_presets = presets;
   return fieldData;
 }
@@ -472,6 +477,11 @@ function showGatherPatternOptions(currentShape) {
       ...pattern,
       label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
     }));
+  const candidates = document.getElementById("pattern_candidates");
+  const chosen = getDropdownValue(candidates);
+  setDropdownData("pattern_candidates", gatherPatterns.filter((pattern) =>
+    supportsField(pattern) && (!isHidden(pattern) || chosen.includes(pattern.value.toLowerCase()))));
+  setDropdownValue(candidates, chosen);
 }
 
 function getSelectedGatherField() {
@@ -513,7 +523,43 @@ function updateGatherPatternUI() {
     description.style.display = isHiveHubGather ? "block" : "none";
   }
   updateInfiniteGatherUI();
+  document.getElementById("pattern_candidates").closest("form").style.display =
+    getInputValue("pattern_compare") === "auto" ? "flex" : "none";
+  showPatternResults();
 }
+
+async function showPatternResults() {
+  const box = document.getElementById("pattern-results");
+  if (!box) return;
+  const field = getSelectedGatherField();
+  const rows = (await eel.getPatternResults(field)()) || [];
+  //another field was selected while this one loaded
+  if (field !== getSelectedGatherField()) return;
+  if (!rows.length) {
+    box.innerHTML = getInputValue("pattern_compare") === "off" ? "" : `
+      <p>No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey.</p>`;
+    return;
+  }
+  const labels = new Map(gatherPatterns.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
+  box.innerHTML = `
+    <div class="bond-calc-table-wrap">
+      <table class="bond-calc-table">
+        <thead><tr><th>Pattern</th><th>Size</th><th>Width</th><th>Honey per minute</th><th>Trip length</th><th>Trips</th></tr></thead>
+        <tbody>${rows.map((row) => `
+          <tr>
+            <td>${escapeHtml(labels.get(row.pattern) || row.pattern)}</td>
+            <td>${escapeHtml(row.size.toUpperCase())}</td>
+            <td>${escapeHtml(row.width)}</td>
+            <td>${formatCompactHoney(row.honey_per_minute)}</td>
+            <td>${row.minutes} min</td>
+            <td>${row.trips}</td>
+          </tr>`).join("")}</tbody>
+      </table>
+    </div>
+    <button id="clear-pattern-results" class="import-export-button">Clear Results</button>`;
+}
+
+$("#tabs-placeholder").on("click", "#gather-tab", showPatternResults);
 
 //show this gather-list entry's saved settings
 async function loadGatherEntryInputs() {
@@ -921,6 +967,17 @@ $("#gather-placeholder")
       console.error("Error importing field settings:", error);
       alert("An error occurred while importing field settings. Please check your JSON format.");
     }
+  })
+  .on("click", "#clear-pattern-results", async (event) => {
+    event.preventDefault();
+    const field = getSelectedGatherField();
+    if (!confirm(`Clear every pattern result for ${field}?`)) return;
+    try {
+      await eel.clearPatternResults(field)();
+    } catch (error) {
+      alert(`The results were not cleared: ${error?.errorText || error}`);
+    }
+    showPatternResults();
   })
   .on("click", "#configure-fuzzy-ai-tokens-button", (event) => {
     event.preventDefault();

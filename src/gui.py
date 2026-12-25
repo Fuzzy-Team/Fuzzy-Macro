@@ -30,6 +30,7 @@ from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
@@ -835,6 +836,21 @@ def getPatterns():
         # folder may not exist yet
         pass
     return sorted(patterns, key=lambda pattern: pattern["name"].lower())
+
+
+@eel.expose
+def getPatternResults(field):
+    """Honey per minute of every pattern compared in the field, best first."""
+    try:
+        return pattern_trips.results(field)
+    except Exception as error:
+        print(f"Could not load the pattern comparison: {error}")
+        return []
+
+
+@eel.expose
+def clearPatternResults(field):
+    pattern_trips.clear(field)
 
 
 @eel.expose

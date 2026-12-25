@@ -774,8 +774,10 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('repetitions', 1),
         ('camera_tilt', 0),
         ('camera_zoom', 0),
+        ('pattern_compare', 'off'),
+        ('pattern_candidates', []),
     ):
-        field.setdefault(key, value)
+        field.setdefault(key, list(value) if isinstance(value, list) else value)
     return field
 
 

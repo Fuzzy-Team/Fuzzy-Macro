@@ -457,7 +457,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     defaults = DEFAULT_AI_PATTERN_PRESETS.get(pattern)
     if not defaults:
         return {}
-    base = _fieldSettingsWithoutPatternPresets(settings) if isinstance(settings, dict) else {}
+    base = _patternPresetSettings(settings) if isinstance(settings, dict) else {}
     return {**base, **defaults}
 
 def _ensureDefaultAIPatternPresets(settings):
@@ -542,10 +542,18 @@ def _fieldSettingsWithoutPatternPresets(settings):
         if key != FIELD_PATTERN_PRESETS_KEY
     }
 
+def _patternPresetSettings(settings):
+    """What a preset keeps. Comparing patterns is a choice for the whole gather, so switching patterns doesn't change it."""
+    return {
+        key: value
+        for key, value in _fieldSettingsWithoutPatternPresets(settings).items()
+        if key not in ("pattern_compare", "pattern_candidates")
+    }
+
 def _saveFieldPatternPreset(presets, pattern, settings):
     if not pattern:
         return
-    preset = _fieldSettingsWithoutPatternPresets(settings)
+    preset = _patternPresetSettings(settings)
     preset["shape"] = pattern
     presets[pattern] = preset
 
