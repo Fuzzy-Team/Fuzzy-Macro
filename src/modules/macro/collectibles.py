@@ -14,6 +14,7 @@ from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVE
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.macro.game_data import (
+    BEESMAS_COLLECTS,
     blenderItems,
     fieldBoosterData,
     fieldTripFields,
@@ -641,6 +642,15 @@ class CollectiblesMixin:
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
+        # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
+        # A cooldown has no E key either, and is read off its timer below.
+        if objective in BEESMAS_COLLECTS and "(" not in reached and not self.isBesideEImage("ebutton"):
+            self.logger.webhook("", f"{displayName} is not unlocked", "orange", "screen")
+            if not is_stopped():
+                self.saveTiming(objective)
+                self.collectBackedOff = objective
+            updateHourlyTime()
+            return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
             kind = objective.split("_")[0]
