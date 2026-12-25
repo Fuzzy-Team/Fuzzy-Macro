@@ -24,6 +24,7 @@ def _bare_tunnel(stream_module):
     tunnel = stream_module.cloudflaredStream.__new__(stream_module.cloudflaredStream)
     tunnel.cloudflaredPath = "cloudflared"
     tunnel.streaming = True
+    tunnel.target_fps = 30
     tunnel.cfToken = "launch-token"
     tunnel.cfProc = None
     tunnel.publicURL = None
@@ -109,6 +110,23 @@ def test_stream_quality_changes_slowly_and_stays_in_range(monkeypatch, stream_mo
         tunnel._adjust_quality()
         assert 0.5 <= tunnel.resolution <= 0.75
     assert tunnel.resolution == 0.75
+
+
+def test_fast_capture_stops_with_the_last_capture_thread(monkeypatch, stream_module):
+    """A new viewer's thread can start before the previous one has ended."""
+    from modules.screen import screen_stream, virtual_display
+    calls = []
+    monkeypatch.setattr(stream_module.sys, "platform", "darwin")
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(screen_stream, "start", lambda: calls.append("start"))
+    monkeypatch.setattr(screen_stream, "stop", lambda: calls.append("stop"))
+    tunnel = _bare_tunnel(stream_module)
+    tunnel._startFastCapture()
+    tunnel._startFastCapture()
+    tunnel._stopFastCapture()
+    assert calls == ["start", "start"]
+    tunnel._stopFastCapture()
+    assert calls == ["start", "start", "stop"]
 
 
 def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_module):

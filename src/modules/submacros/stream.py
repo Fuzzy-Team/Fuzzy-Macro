@@ -76,7 +76,7 @@ class cloudflaredStream:
         # Guards the tunnel lifecycle (streaming, cfToken, cfProc, publicURL) so a
         # stop() cannot interleave with a launch or with URL publication.
         self._cfLock = threading.Lock()
-        self.target_fps = 60
+        self.target_fps = 30
         self.last_frame_time = 0
         self.frame_count = 0
         self.restart_count = 0
@@ -373,14 +373,14 @@ class cloudflaredStream:
                 return
             self.last_quality_change = now
 
-            if self.current_fps < 30:
+            if self.current_fps < self.target_fps * 0.5:
                 if self.jpeg_quality > 40:
                     self.jpeg_quality -= 5
 
                 elif self.resolution > 0.5:
                     self.resolution = max(0.5, self.resolution - 0.1)
 
-            elif self.current_fps > 55:
+            elif self.current_fps > self.target_fps * 0.9:
                 if self.resolution < self.max_resolution:
                     self.resolution = min(self.max_resolution, self.resolution + 0.1)
                 elif self.jpeg_quality < 80:
@@ -438,7 +438,34 @@ class cloudflaredStream:
                 return False, None
         return ret, buffer
 
+    _fastCaptureLock = threading.Lock()
+    _fastCaptureUsers = 0
+
+    def _startFastCapture(self):
+        """Open the ScreenCaptureKit stream on macOS, where compositing the windows for every frame costs far
+        more. Windows keeps mss because the fast capture there leaves out the mouse pointer."""
+        from modules.screen import screen_stream, virtual_display
+        with self._fastCaptureLock:
+            self._fastCaptureUsers += 1
+            if sys.platform == "darwin" and not virtual_display.active():
+                screen_stream.start()
+
+    def _stopFastCapture(self):
+        """Close it with the last capture thread, so nothing is streamed while nobody watches."""
+        from modules.screen import screen_stream
+        with self._fastCaptureLock:
+            self._fastCaptureUsers -= 1
+            if sys.platform == "darwin" and not self._fastCaptureUsers:
+                screen_stream.stop()
+
     def _capture_screen(self, videoKey=None):
+        self._startFastCapture()
+        try:
+            self._captureFrames(videoKey)
+        finally:
+            self._stopFastCapture()
+
+    def _captureFrames(self, videoKey=None):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
         from modules.screen import screen_stream, virtual_display
@@ -469,8 +496,11 @@ class cloudflaredStream:
                         monitor = {"left": x, "top": y, "width": width, "height": height}
                     screen = None
                     if not virtual_display.active():
-                        screen = screen_stream.grab_without_notifications(
-                            monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+                        area = (monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+                        if sys.platform == "darwin":
+                            screen = screen_stream.grab(*area)
+                        if screen is None:
+                            screen = screen_stream.grab_without_notifications(*area)
                     if screen is None:
                         screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
 
