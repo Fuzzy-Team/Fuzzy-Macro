@@ -137,9 +137,17 @@ def test_misread_popup_and_corner_message_are_one_attack():
     assert macro._viciousAttackTarget is None
 
 
+def test_the_same_attack_with_numbers_read_before_a_short_name():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement("vicious bee is attacking bob in the spider field!", 5)
+    macro._viciousAttackTarget = None
+    macro.detectViciousAnnouncement("vicious bee is attacking20 23bob in the spider field!", 6)
+    assert macro._viciousAttackTarget is None
+
+
 @pytest.mark.parametrize("second, isNew", (
     ("vicious bee is attacking howsiang2212 in the spider field!", False),
-    ("vicious bee is attacking howsiang2 2023 20in the spider field!", False),
     ("vicious bee is attacking builderman in the spider field!", True),
     ("vicious bee is attacking howsiang2212 in the rose field!", True),
 ))
