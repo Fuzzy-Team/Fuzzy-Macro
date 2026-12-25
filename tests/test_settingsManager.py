@@ -164,6 +164,7 @@ def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
     {"fields": {"sunflower": {"note": "\"'\\\\u006dax_convert_time=9'\""}}},
     {"settings": {"fields_settings": [{"note": "'\\u006dax_convert_time=9'"}]}},
     {"fields": ["not", "an", "object"]},
+    {"settings": {"fields_settings": "[{'note': \"'\\\\u006dax_convert_time=9'\"}]"}},
 ])
 def test_imported_field_settings_can_still_be_saved(profiles, sections):
     message, loaded = import_profile(**sections)
@@ -171,3 +172,8 @@ def test_imported_field_settings_can_still_be_saved(profiles, sections):
     store = settingsManager._getMacroProfileStore()
     store.save_gather_entry("shared", 0, loaded["settings"]["fields"][0], {})
     store.save_field("shared", "sunflower", loaded["fields"]["sunflower"])
+
+
+def test_import_keeps_superscript_digits(profiles):
+    message, loaded = import_profile(settings={"note": "²"}, fields={"sunflower": {"note": "².1"}})
+    assert loaded["settings"]["note"] == "²" and "Left out" not in message

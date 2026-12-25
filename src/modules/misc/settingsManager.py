@@ -919,9 +919,9 @@ def _parseSettingValue(value):
     try:
         return ast.literal_eval(value)
     except Exception:
-        if value.isdigit():
+        if value.isdecimal():  # isdigit() also accepts "²", which int() can't read
             return int(value)
-        if value.replace(".", "", 1).isdigit():
+        if value.replace(".", "", 1).isdecimal():
             return float(value)
         return value
 
@@ -1485,7 +1485,8 @@ def _hidesSettingSplit(value):
         if "max_convert_time=" in str(value):
             return True
         decoded = _coerceNestedValues(value)
-        if str(decoded) == str(value):
+        # text that decodes to a list or object prints the same but still has to be looked into
+        if type(decoded) is type(value) and str(decoded) == str(value):
             return False
         value = decoded
     return True
