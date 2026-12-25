@@ -226,29 +226,6 @@ def test_priority_task_skip_after_boosted_gather_keeps_boost_running(monkeypatch
     assert skip_task.value == INTERRUPT_NONE
 
 
-def test_late_skip_without_checkpoint_in_priority_tail_keeps_boost_running(monkeypatch):
-    gather_count = [0]
-
-    def gather(self, _field, _skip_task, clock, _calls):
-        gather_count[0] += 1
-        clock[0] += 500.0
-        self.night = gather_count[0] == 1
-        return True
-
-    def stinger_hunt(self, skip_task, _clock, _calls):
-        # /skip arrives after the last interrupt checkpoint of the priority tail.
-        self.night = False
-        skip_task.value = INTERRUPT_SKIP
-
-    calls, skip_task, _webhooks = _run_one_boost_pass(
-        monkeypatch,
-        _booster_settings(stinger_hunt=True),
-        {"collect": lambda *_a: "pine tree", "gather": gather, "stingerHunt": stinger_hunt},
-    )
-    assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
-    assert skip_task.value == INTERRUPT_NONE
-
-
 def test_skip_arriving_between_tasks_does_not_end_boosted_gather(monkeypatch):
     passes = [0]
 

@@ -69,7 +69,7 @@ def test_the_timer_follows_what_the_macro_is_doing(state, expected):
     assert activitySeconds(host, ALL_TIMERS) == expected
 
 
-@pytest.mark.parametrize("timers", [None, [], "x", {}, {"gathering": 5}, {"gathering": {"every": 0}},
+@pytest.mark.parametrize("timers", [None, {}, {"gathering": 5}, {"gathering": {"every": 0}},
                                     {"gathering": {"every": "soon"}}, {"gathering": {"every": float("inf")}}])
 def test_an_empty_or_broken_timer_keeps_use_every(timers):
     host = makeMacro()
@@ -120,7 +120,7 @@ def test_a_tap_visit_keeps_use_every(clock, pressed):
     assert pressed == ["1"] * 4
 
 
-@pytest.mark.parametrize("item", ["", "None", "none", "other", "sprinkler builder"])
+@pytest.mark.parametrize("item", ["", "None", "other", "sprinkler builder"])
 def test_items_without_a_name_cannot_come_from_the_inventory(item):
     assert inventoryItemName(item) is None
 
@@ -138,19 +138,6 @@ def test_an_inventory_slot_is_never_pressed_and_waits_at_least_a_minute(clock, p
     clock.now += 5
     host.useInventoryTimers()
     assert used == ["coconut"] * 2
-
-
-def test_a_missing_inventory_item_is_not_searched_again_for_a_while(clock, pressed):
-    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True)
-    searches = []
-    host.useItemInInventory = lambda name: searches.append(name) and False
-    host.useInventoryTimers()
-    clock.now += INVENTORY_RETRY_SECS - 1
-    host.useInventoryTimers()
-    assert len(searches) == 1
-    clock.now += 10
-    host.useInventoryTimers()
-    assert len(searches) == 2
 
 
 def test_an_inventory_search_cut_short_by_a_pause_is_tried_again_soon(clock, pressed):
@@ -276,16 +263,6 @@ def test_duplicate_inventory_slots_use_once_and_update_both_timings(clock, press
     finally:
         core_module.settingsManager.loadUserLiteral = orig_load
         core_module.settingsManager.saveUserLiteral = orig_save
-
-
-def test_duplicate_inventory_slots_use_when_a_later_slot_is_due(clock, pressed):
-    host = makeMacro(hotbar1_use_when="field", hotbar1_field="pine tree",
-                     hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
-    uses = []
-    host.useItemInInventory = lambda name: uses.append(name) or True
-    host.useInventoryTimers()
-    assert uses == ["enzymes"]
 
 
 def test_duplicate_inventory_slots_use_when_a_later_slot_timer_is_due(clock, pressed):

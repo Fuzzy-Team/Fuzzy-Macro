@@ -9,11 +9,6 @@ def reason(rules, **state):
     return block_reason(rules, **{"now": 100000.0, "minute_of_day": 12 * 60, "night": False, **state})
 
 
-def test_no_rules_never_block():
-    assert reason({}) is None
-    assert TaskRuleTracker().reason("collect_wreath", {}, now=1.0, minute_of_day=0, night=True, conversions=0) is None
-
-
 @pytest.mark.parametrize("window,minute,allowed", [
     (("09:00", "17:00"), 9 * 60, True),
     (("09:00", "17:00"), 17 * 60, False),

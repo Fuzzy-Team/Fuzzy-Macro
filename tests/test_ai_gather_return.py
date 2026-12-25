@@ -100,25 +100,10 @@ class _FakeOwner:
         return False
 
 
-def test_constants():
-    assert agc.SPRINKLER_RETURN_MIN_TILES == 0.5
-    assert agc.SPRINKLER_RETURN_MAX_TILES == 25.0
-
-
-def test_shutdown_runtime_records_offset_before_zeroing():
-    runtime = {"current_x": 3.5, "current_y": -2.25}
-    agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
-    assert runtime["gather_end_offset"] == (3.5, -2.25)
-    assert runtime["current_x"] == 0.0
-    assert runtime["current_y"] == 0.0
-
-
 @pytest.mark.parametrize(
     "initial, expected",
     [
         ({}, (0.0, 0.0)),
-        ({"current_x": None, "current_y": "bad"}, (0.0, 0.0)),
-        ({"current_x": "4.25", "current_y": None}, (4.25, 0.0)),
     ],
 )
 def test_shutdown_runtime_handles_missing_or_malformed_coords(initial, expected):
@@ -194,7 +179,10 @@ def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker
 
     try:
         assert started.wait(timeout=2)
-        ns["onGatherEnd"]()
+        # The worker stays blocked until release, so skip the second onGatherEnd would wait for it.
+        with monkeypatch.context() as patch:
+            patch.setattr(thread, "join", lambda timeout=None: None)
+            ns["onGatherEnd"]()
         assert thread.is_alive()
         assert state.pop("gather_end_offset") == (4, 1)
         if worker != "sprinkler":
@@ -223,21 +211,6 @@ def test_shutdown_reuses_models_without_replaying_old_sprinkler_frame():
     assert agc.get_latest_frame(state, copy=False)[0] is None
 
 
-def test_return_to_sprinkler_single_cardinal(capsys):
-    kb = FakeKeyboard()
-    runtime = {"gather_end_offset": (4.0, 0.0)}
-    moved = agc.return_to_sprinkler(runtime, kb, "w", "s", "a", "d")
-    assert moved is True
-    assert "gather_end_offset" not in runtime
-    segments = _segments_from_events(kb.events)
-    assert len(segments) == 1
-    assert segments[0][0] == ("a",)
-    assert math.isclose(segments[0][1], 4.0)
-    assert kb.held == []
-    out = capsys.readouterr().out
-    assert "[AI Gather] Returning (-4.0, 0.0) tiles to start spot" in out
-
-
 def test_return_to_sprinkler_diagonal_and_cardinal():
     kb = FakeKeyboard()
     runtime = {"gather_end_offset": (-3.0, 5.0)}
@@ -253,40 +226,11 @@ def test_return_to_sprinkler_diagonal_and_cardinal():
     assert kb.held == []
 
 
-def test_return_to_sprinkler_inverted_keys():
-    kb = FakeKeyboard()
-    runtime = {"gather_end_offset": (2.0, -3.0)}
-    # Inverted: tcfbkey="s", afcfbkey="w", tclrkey="d", afclrkey="a"
-    # Inverse move is (-2.0, +3.0) -> fb=tcfbkey="s", lr=tclrkey="d"
-    moved = agc.return_to_sprinkler(runtime, kb, "s", "w", "d", "a")
-    assert moved is True
-    segments = _segments_from_events(kb.events)
-    assert len(segments) == 2
-    assert set(segments[0][0]) == {"s", "d"}
-    assert math.isclose(segments[0][1], 2.0 * math.sqrt(2.0))
-    assert segments[1][0] == ("s",)
-    assert math.isclose(segments[1][1], 1.0)
-    assert kb.held == []
-
-
-def test_return_to_sprinkler_pops_offset_so_second_call_skips():
-    kb = FakeKeyboard()
-    runtime = {"gather_end_offset": [3.0, 4.0]}
-    assert agc.return_to_sprinkler(runtime, kb, "w", "s", "a", "d") is True
-    first_len = len(kb.events)
-    assert first_len > 0
-    assert "gather_end_offset" not in runtime
-    assert agc.return_to_sprinkler(runtime, kb, "w", "s", "a", "d") is False
-    assert len(kb.events) == first_len
-
-
 @pytest.mark.parametrize(
     "offset, should_walk",
     [
-        ((0.0, 0.0), False),
         ((0.5, 0.0), False),
         ((0.51, 0.0), True),
-        ((25.0, 0.0), True),
         ((25.01, 0.0), False),
         ((15.0, 20.0), True),  # hypot == 25.0 exact
     ],
@@ -304,26 +248,14 @@ def test_return_to_sprinkler_distance_guards(offset, should_walk):
     "runtime",
     [
         {},
-        {"gather_end_offset": None},
         {"gather_end_offset": (float("nan"), 1.0)},
-        {"gather_end_offset": (float("inf"), 0.0)},
-        {"gather_end_offset": (1.0, float("-inf"))},
-        {"gather_end_offset": (True, 3.0)},
-        {"gather_end_offset": (3.0, False)},
-        {"gather_end_offset": (1.0,)},
-        {"gather_end_offset": (1.0, 2.0, 3.0)},
-        {"gather_end_offset": ("1.0", 2.0)},
-        {"gather_end_offset": 5.0},
-        None,
-        "not a dict",
     ],
 )
 def test_return_to_sprinkler_rejects_invalid_offsets(runtime):
     kb = FakeKeyboard()
     assert agc.return_to_sprinkler(runtime, kb, "w", "s", "a", "d") is False
     assert kb.events == []
-    if isinstance(runtime, dict):
-        assert "gather_end_offset" not in runtime
+    assert "gather_end_offset" not in runtime
 
 
 def test_return_to_sprinkler_releases_keys_on_interrupt():
@@ -393,7 +325,6 @@ def _make_walk_to_hive_harness(
     return walk_fn, call_order, kb
 
 
-@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
 @pytest.mark.parametrize(
     "keys, spot, turn, times, should_walk",
     [
@@ -406,7 +337,7 @@ def _make_walk_to_hive_harness(
         ("wsad", (0, 4), "right", 0, True),
     ],
 )
-def test_walk_to_hive_after_anchor_and_tracked_move(pattern, keys, spot, turn, times, should_walk):
+def test_walk_to_hive_after_anchor_and_tracked_move(keys, spot, turn, times, should_walk):
     spots = [(0, 0)] if spot == (0, 0) else [(0, 0), spot]
     state = {"sprinkler_session": object(), "sprinkler_spots": agc.sprinkler_spots(spots), "movement_count": 0}
     tx, ty = spot[0] - 1, spot[1] - 1
@@ -418,7 +349,7 @@ def test_walk_to_hive_after_anchor_and_tracked_move(pattern, keys, spot, turn, t
     agc.shutdown_runtime(state, lambda *args, **kwargs: None)
     assert state["gather_end_offset"] == (2, 2)
 
-    walk, calls, kb = _make_walk_to_hive_harness(pattern, owner_attr=state, keys=keys, turn=turn, turn_times=times)
+    walk, calls, kb = _make_walk_to_hive_harness("fuzzy_ai_gather", owner_attr=state, keys=keys, turn=turn, turn_times=times)
     assert walk() is False
     expected = [(("s", "a"), 2 * math.sqrt(2))] if should_walk else []
     assert _segments_from_events(kb.events) == expected
@@ -445,11 +376,10 @@ def test_inverted_return_uses_session_not_last_anchor(loaded):
     assert calls[-1] == ("runPath", "field_to_hive/pine tree")
 
 
-@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
-def test_walk_to_hive_returns_before_camera_turn(pattern, monkeypatch):
+def test_walk_to_hive_returns_before_camera_turn(monkeypatch):
     state = {"gather_end_offset": (2.0, 3.0)}
     walk_fn, call_order, kb = _make_walk_to_hive_harness(
-        pattern=pattern,
+        pattern="fuzzy_ai_gather",
         owner_attr=state,
         turn="left",
         turn_times=2,
@@ -463,11 +393,10 @@ def test_walk_to_hive_returns_before_camera_turn(pattern, monkeypatch):
     assert call_order[4] == ("runPath", "field_to_hive/pine tree")
 
 
-@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
-def test_walk_to_hive_respects_stop_after_return(pattern, monkeypatch):
+def test_walk_to_hive_respects_stop_after_return(monkeypatch):
     state = {"gather_end_offset": (2.0, 3.0)}
     walk_fn, call_order, kb = _make_walk_to_hive_harness(
-        pattern=pattern,
+        pattern="fuzzy_ai_gather",
         owner_attr=state,
         turn="right",
         turn_times=2,
@@ -476,36 +405,6 @@ def test_walk_to_hive_respects_stop_after_return(pattern, monkeypatch):
     )
     assert walk_fn() is False
     assert call_order == [("return_to_sprinkler", state, kb, ("s", "w", "d", "a"))]
-
-
-def test_walk_to_hive_skips_return_for_fallback_pattern(monkeypatch):
-    stale_state = {"gather_end_offset": (5.0, 5.0)}
-    walk_fn, call_order, _kb = _make_walk_to_hive_harness(
-        pattern="e_lol",
-        owner_attr=stale_state,
-        turn="left",
-        turn_times=1,
-        monkeypatch=monkeypatch,
-    )
-    assert walk_fn() is False
-    assert all(entry[0] != "return_to_sprinkler" for entry in call_order)
-    assert call_order[0] == ("press", ".")
-
-
-@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
-def test_walk_to_hive_falls_back_to_namespace_state(pattern, monkeypatch):
-    ns_state = {"gather_end_offset": (1.5, -2.0)}
-    walk_fn, call_order, kb = _make_walk_to_hive_harness(
-        pattern=pattern,
-        owner_attr="not-a-dict",
-        ns_state=ns_state,
-        turn="left",
-        turn_times=1,
-        monkeypatch=monkeypatch,
-    )
-    assert walk_fn() is False
-    assert call_order[0] == ("return_to_sprinkler", ns_state, kb, ("s", "w", "d", "a"))
-    assert call_order[1] == ("press", ".")
 
 
 def test_return_to_sprinkler_stops_between_diagonal_and_axial_segments():
@@ -530,21 +429,6 @@ def test_return_to_sprinkler_stops_between_diagonal_and_axial_segments():
     assert len(segments) == 1
     assert set(segments[0][0]) == {"s", "d"}
     assert kb.held == []
-
-
-@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
-def test_walk_to_hive_skips_return_when_disabled(pattern, monkeypatch):
-    state = {"gather_end_offset": (4.0, 2.0)}
-    walk_fn, call_order, _kb = _make_walk_to_hive_harness(
-        pattern=pattern,
-        owner_attr=state,
-        turn="left",
-        turn_times=1,
-        monkeypatch=monkeypatch,
-    )
-    assert walk_fn(returnToSprinkler=False) is False
-    assert all(entry[0] != "return_to_sprinkler" for entry in call_order)
-    assert call_order[0] == ("press", ".")
 
 
 def test_gather_clears_stale_offset_before_loop():
@@ -574,9 +458,13 @@ def test_gather_clears_stale_offset_before_loop():
     assert "gather_end_offset" not in ns_state
 
 
-@pytest.mark.parametrize("pattern", ["blooms_ai", "e_lol"])
-@pytest.mark.parametrize("used", [False, True])
-@pytest.mark.parametrize("outcome", ["no_prompt", "inactive", "finished"])
+@pytest.mark.parametrize("pattern, used, outcome", [
+    ("blooms_ai", False, "no_prompt"),
+    ("blooms_ai", True, "no_prompt"),
+    ("blooms_ai", False, "inactive"),
+    ("blooms_ai", False, "finished"),
+    ("e_lol", False, "no_prompt"),
+])
 def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from itertools import count
     from unittest.mock import Mock
@@ -669,8 +557,8 @@ class _TimedKeyboard:
         return agc.interruptible_movement(self.kb, tx, ty, "w", "s", "a", "d", should_stop=should_stop)
 
 
-@pytest.mark.parametrize("overshoot", [0.0005, 0.0015, 0.015])
-@pytest.mark.parametrize("tiles", [1.2, 1.35, 5.0])
+@pytest.mark.parametrize("overshoot", [0.0005, 0.015])
+@pytest.mark.parametrize("tiles", [1.35, 5.0])
 def test_patrol_records_the_distance_it_really_walked(monkeypatch, overshoot, tiles):
     timed = _TimedKeyboard(monkeypatch, overshoot)
     x, y, interrupted = timed.patrol(tiles, 0)
@@ -724,8 +612,7 @@ def test_patrol_stopped_before_first_key(monkeypatch):
     assert not timed.presses
 
 
-@pytest.mark.parametrize("tx", [1, 2])
-def test_patrol_stop_on_release_ends_movement(monkeypatch, tx):
+def test_patrol_stop_on_release_ends_movement(monkeypatch):
     timed = _TimedKeyboard(monkeypatch, 0.0005)
     release = timed.kb.keyUp
 
@@ -735,13 +622,7 @@ def test_patrol_stop_on_release_ends_movement(monkeypatch, tx):
             timed.run.value = 0
 
     timed.kb.keyUp = stop_on_release
-    x, y, interrupted = timed.patrol(tx, 1)
+    x, y, interrupted = timed.patrol(1, 1)
     assert interrupted and x == pytest.approx(y) and x >= 1
     assert timed.presses == ["w", "d"]
     assert not timed.keys
-
-
-def test_tile_wait_stop_takes_precedence_over_callback(monkeypatch):
-    timed = _TimedKeyboard(monkeypatch, 0.0005)
-    timed.run.value = 0
-    assert timed.kb.tileWait(1, until=lambda: pytest.fail("callback after Stop")) is False

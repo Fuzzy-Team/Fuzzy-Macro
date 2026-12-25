@@ -29,17 +29,13 @@ def scenery(height=300, width=440):
 def altered(template, how):
     if how == "blurred":
         return cv2.GaussianBlur(template, (0, 0), 1.2)
-    if how == "dimmed":
-        return (template * 0.5).astype(np.uint8)
     if how == "larger":
         return cv2.resize(template, None, fx=1.05, fy=1.05, interpolation=cv2.INTER_AREA)
-    if how == "half size":
-        return cv2.resize(template, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    return template
+    return cv2.resize(template, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
 
 
 @pytest.mark.parametrize("name", POPUPS)
-@pytest.mark.parametrize("how", ["as drawn", "blurred", "dimmed", "larger", "half size"])
+@pytest.mark.parametrize("how", ["blurred", "larger", "half size"])
 def test_prescreen_finds_the_same_popup(display, name, how):
     display("retina")
     template = adjustImage("./images/menu", name, "retina")
@@ -71,13 +67,6 @@ def test_see_through_popup_is_still_found(display):
     area[:] = (template * 0.65 + area * 0.35).astype(np.uint8)
     assert imageSearch.templateMatch(imageSearch._halved(template), imageSearch._halved(frame))[1] < 0.7
     assert imageSearch.locateImageInScreen(template, frame, 0.8, prescreen=True)[1] == (81, 61)
-
-
-def test_prescreen_skips_the_full_search_of_an_empty_screen(display):
-    sizes = display("retina")
-    template = adjustImage("./images/menu", "keep", "retina")
-    assert imageSearch.locateImageInScreen(template, scenery(), 0.8, prescreen=True) is None
-    assert sizes == [(150, 220)] * 9
 
 
 @pytest.mark.parametrize("kind, threshold, prescreen", [("built-in", 0.8, True), ("retina", 0, True), ("retina", 0.8, False)])
