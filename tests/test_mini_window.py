@@ -1,5 +1,6 @@
 """The mini window: where its position is saved, and on a real Windows window its size and Always on Top."""
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def test_a_newer_position_is_not_overwritten_by_the_old_one(folders):
     for path, text in ((saved, "new"), (old, "old")):
         path.parent.mkdir(parents=True)
         path.write_text(text)
+    os.utime(old, (1, 1))
     mini_window._position_file()
     assert saved.read_text() == "new" and not old.exists()
 
@@ -78,13 +80,23 @@ def test_the_saved_position_survives_running_from_the_project_folder(folders, mo
     assert saved.read_text() == "kept"
 
 
+def test_a_later_position_in_the_old_folder_wins(folders):
+    saved, old = folders
+    for path, text in ((saved, "earlier"), (old, "later")):
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    os.utime(saved, (1, 1))
+    mini_window._position_file()
+    assert saved.read_text() == "later" and not old.exists()
+
+
 @windowsOnly
 def test_the_window_grows_until_the_page_shows_all_its_content(window):
     from ctypes import wintypes
 
     user32 = ctypes.WinDLL("user32")
     hwnd = mini_window._find_windows(mini_window.MINI_TITLE)[0]
-    scale = user32.GetDpiForWindow(wintypes.HWND(hwnd)) / 96
+    scale = (user32.GetDpiForWindow(wintypes.HWND(hwnd)) if hasattr(user32, "GetDpiForWindow") else 96) / 96
 
     def height():
         rect = wintypes.RECT()
@@ -93,6 +105,8 @@ def test_the_window_grows_until_the_page_shows_all_its_content(window):
 
     before = height()
     mini_window.fit_height(300, 260)  # the page sees 40 px less than it needs
+    assert height() == before + round(40 * scale)
+    mini_window.fit_height(300, 260)  # reported again before the page saw the resize
     assert height() == before + round(40 * scale)
     mini_window.fit_height(300, 300)
     assert height() == before + round(40 * scale)

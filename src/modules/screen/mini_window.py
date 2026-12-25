@@ -25,6 +25,7 @@ WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and
 _mac_helper = None
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
+_last_fit = (None, 0.0)  # the last measurements acted on, and when
 
 def _position_file():
     """Where the mini window's position is saved on Windows. 1.5.0 saved it relative to src/, the folder
@@ -33,7 +34,7 @@ def _position_file():
     old = os.path.join(settingsManager.getProjectRoot(), "src", "src", "data", "user", "mini_window.json")
     if os.path.exists(old):
         try:
-            if not os.path.exists(path):
+            if not os.path.exists(path) or os.path.getmtime(old) > os.path.getmtime(path):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 os.replace(old, path)
             else:
@@ -239,11 +240,16 @@ def set_on_top(on_top):
 def fit_height(height, viewport=None):
     """Make the mini window as tall as its page content. height is the content's and viewport is how much
     the window shows now, both in CSS pixels."""
-    global _height
+    global _height, _last_fit
     _height = max(120, min(900, int(height)))
     if sys.platform == "darwin":
         _send_mac_helper(f"height {_height}")
     elif sys.platform == "win32":
+        # The page can report the same thing twice before it sees the resize, which would grow the window twice
+        measured, now = (_height, viewport), time.monotonic()
+        if viewport is not None and measured == _last_fit[0] and now - _last_fit[1] < 0.5:
+            return
+        _last_fit = (measured, now)
         for hwnd in _find_windows(MINI_TITLE):
             if _user32.IsIconic(hwnd):
                 continue  # a minimized window has no page height to go by
