@@ -246,6 +246,8 @@ setInterval(() => {
 
 let planterDrops = []
 let planterDropOrder = []
+//false while another profile's ranking may still be on screen
+let planterDropsReady = false
 
 function renderPlanterDropRanking(){
     const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
@@ -270,18 +272,20 @@ async function savePlanterDropOrder(){
 }
 
 function addPlanterDrop(id){
-    if (!id) return
+    if (!id || !planterDropsReady) return
     planterDropOrder.push(id)
     savePlanterDropOrder()
 }
 
 function movePlanterDrop(index, step){
+    if (!planterDropsReady) return
     const [id] = planterDropOrder.splice(index, 1)
     planterDropOrder.splice(index + step, 0, id)
     savePlanterDropOrder()
 }
 
 function removePlanterDrop(index){
+    if (!planterDropsReady) return
     planterDropOrder.splice(index, 1)
     savePlanterDropOrder()
 }
@@ -292,6 +296,7 @@ async function loadPlanterDropRanking(settings, version){
     planterDrops = drops
     planterDropOrder = Array.isArray(settings.planter_drop_order) ? [...settings.planter_drop_order] : []
     renderPlanterDropRanking()
+    planterDropsReady = true
 }
 
 function loadInputsWithDuplicateSelects(settings){
@@ -324,6 +329,7 @@ function getPlanterRestrictionInputsByPlanter(){
 let planterLoadVersion = 0
 async function loadPlanters({ saveDefaults = true } = {}){
     const version = ++planterLoadVersion
+    planterDropsReady = false
     const cycleElement = document.getElementById("manual-planters-cycles")
     const cycleParts = [`
             <h2>Planter Cycles</h2>

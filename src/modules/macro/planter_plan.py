@@ -85,23 +85,38 @@ def nextClockTime(times, after):
     return min((when for when in candidates if when >= after), default=None)
 
 
-def _loadSchedule():
+def _loadSchedule(forWrite=False):
     try:
         data = settingsManager.loadUserJson(SCHEDULE_FILE)
+    except OSError:
+        # not read is not empty: a writer has to know, or it saves over the other slots
+        if forWrite:
+            raise
+        return {}
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def scheduledHarvest(setdat, slot):
+def scheduledHarvest(setdat, slot, placedAt=None):
     '''
     Planter clock time to harvest what is being placed in this slot now, or None to leave it to the
-    harvest settings. Call once per placement: it remembers the slot's rhythm.
+    harvest settings. Call once per placement: it remembers the slot's rhythm. placedAt is the wall time
+    of the placement, if it wasn't just now.
     '''
     kind = setdat.get(f"planter_slot{slot+1}_schedule", "default")
     held = heldSeconds()
-    now = time.time()
-    schedule = _loadSchedule()
+    now = time.time() if placedAt is None else placedAt
+
+    try:
+        schedule, readable = _loadSchedule(forWrite=True), True
+    except OSError:
+        schedule, readable = {}, False
+
+    def save():
+        if readable:
+            settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
+
     setKey = _setKey(setdat, slot)
     forgotten = schedule.pop(setKey, None)
     if kind == "clock":
@@ -110,10 +125,10 @@ def scheduledHarvest(setdat, slot):
         if when is not None:
             # the time of day this planter is for, so holding can't move it (see keepSetTimes)
             schedule[setKey] = when
-            settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
+            save()
             return when - held
     if forgotten is not None:
-        settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
+        save()
     if kind != "timer":
         return None
     interval = _number(setdat.get(f"planter_slot{slot+1}_hours"), 0) * 60 * 60
@@ -127,9 +142,10 @@ def scheduledHarvest(setdat, slot):
         previous = _number(schedule.get(str(slot)), 0)
         if previous > 0:
             steps = math.ceil((placed + MIN_GROW_SECONDS - previous) / interval)
-            due = previous + max(0, steps) * interval
+            # negative after an early harvest and a shorter interval: take the earlier tick
+            due = previous + steps * interval
     schedule[str(slot)] = due
-    settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
+    save()
     return due
 
 

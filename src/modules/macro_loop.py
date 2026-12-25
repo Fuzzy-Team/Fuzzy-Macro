@@ -1197,11 +1197,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         '''Read the five nectars off the buff bar and keep them for the forecast, or None'''
         try:
             values = planterPlan.readNectar(macro.buffDetector)
-            planterPlan.saveNectarReading(values)
-            return values
         except Exception as error:
             print(f"Could not read nectar: {error}")
             return None
+        try:
+            planterPlan.saveNectarReading(values)
+        except Exception as error:
+            print(f"Could not save the nectar reading: {error}")
+        return values
 
     def refreshNectarReading():
         '''Read again once the planters change or the saved reading is ten minutes old'''
@@ -1226,7 +1229,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         nectar = planterPlan.FIELD_NECTAR.get(field)
         values = readNectar()
         if values is None or nectar is None:
-            return True
+            # act on a failed read, but a threshold of 0 never places
+            return not (placing and planterPlan.nectarThreshold(macro.setdat) <= 0)
         percent = values[nectar]
         if placing:
             try:
@@ -2765,7 +2769,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 now=placedAt,
                                 alignedHarvestTime=placementPlan.get("aligned_harvest_time")
                             )
-                            scheduled = planterPlan.scheduledHarvest(macro.setdat, slot)
+                            scheduled = planterPlan.scheduledHarvest(
+                                macro.setdat, slot, getattr(macro, "lastTaskCompletedAt", None))
                             if scheduled is not None:
                                 growSeconds = max(0, scheduled - placedAt)
                                 placementPlan.update(

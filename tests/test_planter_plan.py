@@ -270,3 +270,32 @@ def test_nectar_read_looks_again_for_a_missed_icon(monkeypatch):
 
     monkeypatch.setattr(buffs, "time", SimpleNamespace(sleep=lambda seconds: None))
     assert planter_plan.readNectar(Detector()) == levels
+
+
+def test_a_shorter_interval_applies_after_an_early_harvest(clock):
+    setdat = {"planter_slot1_schedule": "timer", "planter_slot1_hours": 4, "planter_schedule_restart": False}
+    first = planter_plan.scheduledHarvest(setdat, 0)
+    clock.now += HOUR
+    # collected early, and the interval unchanged keeps the same harvest
+    assert planter_plan.scheduledHarvest(setdat, 0) == first
+    assert planter_plan.scheduledHarvest({**setdat, "planter_slot1_hours": 1}, 0) == clock.now + HOUR
+
+
+def test_a_set_time_is_chosen_from_when_the_planter_was_placed(clock):
+    setdat = {"planter_slot1_schedule": "clock", "planter_slot1_times": "9:15, 12:00"}
+    # placed early enough for 9:15 to count, though the schedule is read later
+    early = planter_plan.scheduledHarvest(setdat, 0, clock.now - HOUR)
+    assert early == clock.now + 0.25 * HOUR
+
+
+def test_a_schedule_that_cannot_be_read_is_not_saved_over(clock, monkeypatch):
+    saved = []
+
+    def unreadable(_name):
+        raise OSError("busy")
+
+    monkeypatch.setattr(planter_plan.settingsManager, "loadUserJson", unreadable)
+    monkeypatch.setattr(planter_plan.settingsManager, "saveUserJson", lambda *args: saved.append(args))
+    setdat = {"planter_slot1_schedule": "timer", "planter_slot1_hours": 1}
+    assert planter_plan.scheduledHarvest(setdat, 0) == clock.now + HOUR
+    assert not saved
