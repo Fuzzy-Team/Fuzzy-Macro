@@ -51,17 +51,6 @@ jobs:
         with:
           enable-cache: false
       - run: uv pip install --system --compile-bytecode -r tests/requirements.txt
-      - shell: bash
-        run: |
-          t() { s=$(date +%s%N); "$@" > /dev/null 2>&1 || true; echo "TIMED $(( ($(date +%s%N)-s)/1000000 ))ms $*"; }
-          t python -c "pass"
-          t python -c "import numpy"
-          t python -c "import cv2"
-          t python -c "import hypothesis, pytest"
-          t python -c "import requests, psutil"
-          t python -m pytest --collect-only -q tests/test_task_rules.py
-          python -X importtime -m pytest -q --durations=12 $(python -c "import check; print(*check.PORTABLE_TESTS)") 2> imports.txt
-          sort -t'|' -k2 -n imports.txt | tail -25
       - run: python check.py test
 
   release-build:
