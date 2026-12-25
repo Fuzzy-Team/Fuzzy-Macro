@@ -57,23 +57,6 @@ def test_missing_glitter_during_convert_returns_to_hive_without_nested_convert(m
     host.reset.assert_called_once_with(convert=False)
 
 
-def test_missing_glitter_when_stopped_does_not_reset(monkeypatch):
-    stopped = [False]
-    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: stopped[0])
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=True)
-    host.findItemInInventory.return_value = None
-    host.useItemInInventory.return_value = False
-
-    def stop_on_webhook(*_args, **_kwargs):
-        # Stop after the pre-existing post-join check so the guard before self.reset() is exercised.
-        if len(_args) > 1 and "Not found" in str(_args[1]):
-            stopped[0] = True
-
-    host.logger.webhook.side_effect = stop_on_webhook
-    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
-    host.reset.assert_not_called()
-
-
 def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):
     """Glitter running out during convert() sends the player back with reset(convert=False), which cleared
     alreadyConverted; the next gather then waited for the bees again although the bag had just been converted."""

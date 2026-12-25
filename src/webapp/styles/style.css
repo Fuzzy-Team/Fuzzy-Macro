@@ -2354,8 +2354,7 @@ select:focus {
   transform: scale(0.98);
 }
 
-/* Profile Management Styles (Task Priorities shares the layout) */
-.page > #priorities.sub-tab-panel,
+/* Profile Management Styles */
 .page > #profiles.sub-tab-panel {
   background: none;
   border: none;
@@ -2883,7 +2882,7 @@ select:focus {
   cursor: pointer;
 }
 
-/* AI token priority popups: same rows as Task Priorities */
+/* AI token priority popups */
 .token-dialog {
   display: flex;
   flex-direction: column;
@@ -3410,128 +3409,6 @@ select:focus {
     text-transform: uppercase;
     color: var(--text-dim);
   }
-}
-
-/* Task Priorities rows */
-#priorities .drag-list {
-  background: none;
-  border: 0;
-  border-radius: 0;
-  margin-top: 0;
-  overflow: visible;
-}
-
-#priorities .drag-list-container {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-#priorities .drag-item {
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0.5rem 0.85rem;
-  border-radius: 8px;
-  cursor: grab;
-  transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-#priorities .drag-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-#priorities .drag-item.disabled {
-  background: transparent;
-}
-
-#priorities .drag-item.dragging {
-  border-style: dashed;
-  border-color: var(--primary);
-}
-
-#priorities .drag-item::before {
-  content: attr(data-rank);
-  min-width: 1.6rem;
-  color: var(--text-dim);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-/* the handle sits before the number */
-#priorities .drag-handle {
-  order: -1;
-  margin-right: 0;
-}
-
-#priorities .category-badge {
-  --hue: 150, 150, 160;
-  min-width: 4.75rem;
-  margin: 0;
-  padding: 0.15rem 0.42rem;
-  border: 1px solid rgba(var(--hue), 0.5);
-  border-radius: 4px;
-  background: rgba(var(--hue), 0.16);
-  color: var(--text-main);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.1;
-  text-align: center;
-  box-sizing: border-box;
-}
-
-#priorities .drag-item[data-category="planters"] .category-badge { --hue: 155, 89, 182; }
-#priorities .drag-item[data-category="gather"] .category-badge { --hue: 88, 101, 242; }
-#priorities .drag-item[data-category="collect"] .category-badge { --hue: 87, 242, 135; }
-#priorities .drag-item[data-category="kill"] .category-badge { --hue: 237, 66, 69; }
-#priorities .drag-item[data-category="quest"] .category-badge { --hue: 0, 188, 212; }
-#priorities .drag-item[data-category="badge"] .category-badge { --hue: 240, 178, 50; }
-#priorities .drag-item[data-category="special"] .category-badge { --hue: 235, 69, 158; }
-#priorities .drag-item[data-category="boost"] .category-badge { --hue: 163, 230, 53; }
-
-#priorities .drag-text {
-  flex: 1 1 6rem;
-  min-width: 0;
-  font-size: 0.92rem;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-#priorities .drag-actions {
-  gap: 0.35rem;
-}
-
-#priorities .drag-action-btn {
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
-}
-
-#priorities .drag-action-btn:hover {
-  background: var(--textbox-bg);
-  border-color: var(--text-dim);
-  color: var(--text-main);
-}
-
-#priorities .drag-action-btn:active {
-  scale: 0.97;
-  transform: none;
-}
-
-#priorities .drag-action-btn:focus-visible,
-#reset-task-priorities-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 
 /* Icons on task and token rows */

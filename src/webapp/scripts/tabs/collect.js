@@ -191,7 +191,6 @@ function refreshSproutAITokenRows() {
 }
 
 // the element a dragged row should go in front of, or null to go last
-// (kept separate from config.js's getDragAfterElement, which the priority list calls with two args)
 function getDragAfterRowElement(container, y, rowSelector) {
     const rows = Array.from(container.querySelectorAll(rowSelector))
     return rows.reduce((closest, row) => {

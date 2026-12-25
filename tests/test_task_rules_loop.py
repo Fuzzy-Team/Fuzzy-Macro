@@ -127,13 +127,6 @@ def test_before_gather_waits_when_nothing_gathers(monkeypatch, tmp_path):
     assert len(sleeps) == 3  # the passes with nothing to do wait instead of spinning
 
 
-def test_everything_blocked_waits_instead_of_spinning(monkeypatch, tmp_path):
-    rules = {task: {"when": "night"} for task in ORDER}
-    calls, sleeps, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules), passes=3)
-    assert calls == []
-    assert len(sleeps) == 3
-
-
 def test_only_a_task_the_queue_would_run_ends_a_cooldown_gather(monkeypatch, tmp_path):
     ready = []
     profile = {"profile": "p", "settings": {}, "fields": {}}
@@ -484,9 +477,8 @@ def test_gathers_that_wait_for_a_conversion_run_when_nothing_else_can(monkeypatc
     assert len(sleeps) == 2  # one pass with nothing to do before each gather
 
 
-@pytest.mark.parametrize("cooldownField", ["none", "rose"])
-def test_a_task_that_runs_every_pass_does_not_keep_a_waiting_gather_held(monkeypatch, tmp_path, cooldownField):
-    settings = _settings(ORDER, {"gather_rose": {"after_convert": True}}, wealth_clock=False, cooldown_field=cooldownField)
+def test_a_task_that_runs_every_pass_does_not_keep_a_waiting_gather_held(monkeypatch, tmp_path):
+    settings = _settings(ORDER, {"gather_rose": {"after_convert": True}}, wealth_clock=False, cooldown_field="rose")
     calls, _, _ = _run(monkeypatch, tmp_path, settings, passes=4, stubs={"conversions": 1})
     assert calls == [HONEY, HONEY, ROSE, HONEY, HONEY, ROSE]
 

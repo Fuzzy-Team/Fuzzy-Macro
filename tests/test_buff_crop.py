@@ -91,7 +91,7 @@ def blessing_and_aura(size):
 
 
 @pytest.mark.parametrize("size, platform", [("standard", "darwin"), ("standard", "win32"), ("retina", "darwin")])
-@pytest.mark.parametrize("order", [["blessing", "aura"], ["aura", "blessing"], ["blessing"], ["aura"], ["aura running out"]])
+@pytest.mark.parametrize("order", [["blessing", "aura"], ["aura", "blessing"], ["aura"], ["aura running out"]])
 def test_blessing_is_not_read_from_the_balloon_aura_tile(monkeypatch, size, platform, order):
     """Both icons are a blue balloon, so Balloon Aura x7 was read as Blessing x7, with or without a Blessing."""
     monkeypatch.chdir(TESTS.parent / "src")

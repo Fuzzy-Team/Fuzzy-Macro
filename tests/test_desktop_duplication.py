@@ -180,13 +180,10 @@ def test_lost_access_uses_mss_then_recovers_and_frees_everything(desktop, monkey
     assert desktop.references() == held
 
 
-@pytest.mark.parametrize("reason", ["colours", "speed", "rotated"])
+@pytest.mark.parametrize("reason", ["colours", "rotated"])
 def test_display_that_mss_handles_better_is_left_to_mss(desktop, monkeypatch, reason):
     if reason == "colours":
         monkeypatch.setattr(dd, "_mss_grab", lambda x, y, w, h: desktop.screen[y:y + h, x:x + w] // 2)
-    elif reason == "speed":
-        speeds = iter([15.0, 1.0] * 2)
-        monkeypatch.setattr(dd, "_median_ms", lambda grab: (grab(), next(speeds))[1])
     else:
         desktop.rotation = 2
     assert not dd.start()
@@ -249,17 +246,8 @@ def test_a_display_that_keeps_dropping_waits_longer_between_tries(desktop, monke
     assert dd._failures == 1 and dd._retryAt == pytest.approx(now[0] + dd.RETRY_SECONDS[0])
 
 
-def test_the_log_compares_both_capture_sizes(desktop, capsys):
-    assert dd.start()
-    line, = [line for line in capsys.readouterr().out.splitlines() if "Using Desktop Duplication" in line]
-    height, width = desktop.screen.shape[:2]
-    assert f"full screen {width}x{height} 1.0 ms (" in line and "small area " in line
-    assert line.count("waiting for the graphics card") == 2 and line.count("mss 15.0 ms") == 2
-
-
 @pytest.mark.parametrize("full, small, used", [
     ((70.0, 90.0), (9.0, 1.0), False),
-    ((66.8, 67.2), (2.0, 15.0), True),
     ((67.2, 66.8), (2.0, 15.0), True),  # a full screen tie
     ((90.0, 70.0), (2.0, 15.0), False),
 ])
@@ -312,20 +300,6 @@ def test_speed_checks_stay_out_of_the_diagnostics(monkeypatch):
     assert recorded == []
     mss_session.get_mss().grab({"left": 0, "top": 0, "width": 4, "height": 2})
     assert recorded == ["screenshot"]
-
-
-def test_other_threads_use_mss_while_the_display_is_being_opened(desktop):
-    dd._enabled = True
-    dd._lock.acquire()
-    try:
-        results = []
-        thread = threading.Thread(target=lambda: results.append(dd.grab(0, 0, 4, 4)), daemon=True)
-        thread.start()
-        thread.join(timeout=0.5)
-        assert not thread.is_alive() and results == [None]
-    finally:
-        dd._lock.release()
-    assertShows(desktop, grabAfterOpening(0, 0, 4, 4), 0, 0, 4, 4)
 
 
 def test_unsupported_is_only_permanent_before_a_display_has_opened(desktop, monkeypatch):

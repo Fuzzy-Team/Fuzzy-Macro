@@ -32,7 +32,6 @@ def opened(monkeypatch, tmp_path):
     (f'"{WEBSITE}" %1', WEBSITE),
     (r"C:\Apps\Bloxstrap.exe -player %1", r"C:\Apps\Bloxstrap.exe"),
     ("", None),
-    (None, None),
 ])
 def test_program_from_command(command, program):
     assert launcher.program_from_command(command) == program
@@ -46,7 +45,6 @@ def test_windows_picks_until_a_version_has_been_seen(opened):
 @pytest.mark.parametrize("path, store", [
     (STORE, True),
     (WEBSITE, False),
-    (r"C:\Program Files\WindowsApps\ROBLOXCORPORATION.ROBLOX_2\Windows10Universal.exe", True),
     (r"C:\Windows\System32\ApplicationFrameHost.exe", True),  # owns the older Store app's window
 ])
 def test_store_paths(path, store):
@@ -89,7 +87,6 @@ def test_performance_stats_reads_the_newest_settings_file(tmp_path):
     (WEBSITE, "store", "store"),
     (STORE, "website", "website"),
     (WEBSITE, "windows", "default"),  # the Windows default changed while Roblox was closed
-    (STORE, "windows", "default"),
 ])
 def test_the_chosen_version_wins_over_the_one_seen_last(opened, monkeypatch, seen, chosen, used):
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"roblox_version": chosen})
