@@ -7,6 +7,8 @@ from modules.misc.imageManipulation import adjustImage
 from modules.screen import imageSearch
 
 POPUPS = {"close": 0.7, "mmopen": 0.8, "blenderclose": 0.8, "dialog": 0.8, "keep": 0.8, "no": 0.8, "stickerbookclose": 0.8}
+# searched over and over while there is usually no popup
+WAITING = {"disconnect": 0.7, "keep": 0.8}
 
 
 @pytest.fixture
@@ -38,7 +40,7 @@ def altered(template, how):
     return template
 
 
-@pytest.mark.parametrize("name", POPUPS)
+@pytest.mark.parametrize("name", {**POPUPS, **WAITING})
 @pytest.mark.parametrize("how", ["as drawn", "blurred", "dimmed", "larger", "half size"])
 def test_prescreen_finds_the_same_popup(display, name, how):
     display("retina")
@@ -47,12 +49,13 @@ def test_prescreen_finds_the_same_popup(display, name, how):
     for y, x in ((60, 80), (61, 81)):
         frame = scenery()
         frame[y:y + drawn.shape[0], x:x + drawn.shape[1]] = drawn
-        plain = imageSearch.locateImageInScreen(template, frame, POPUPS[name], return_scale=True)
+        threshold = {**POPUPS, **WAITING}[name]
+        plain = imageSearch.locateImageInScreen(template, frame, threshold, return_scale=True)
         assert plain, "the full search has to find it for this to mean anything"
-        assert imageSearch.locateImageInScreen(template, frame, POPUPS[name], return_scale=True, prescreen=True) == plain
+        assert imageSearch.locateImageInScreen(template, frame, threshold, return_scale=True, prescreen=True) == plain
 
 
-@pytest.mark.parametrize("name", POPUPS)
+@pytest.mark.parametrize("name", {**POPUPS, **WAITING})
 def test_half_size_score_stays_high_at_every_pixel_position(name):
     """Thin text halved on an odd pixel can look too different from its template, and the popup would be missed."""
     template = adjustImage("./images/menu", name, "retina")
@@ -140,3 +143,13 @@ def test_reset_prescreens_every_popup_but_not_the_health_bar(monkeypatch):
     with pytest.raises(Stop):
         Macro().reset()
     assert searches == {**dict.fromkeys(POPUPS, True), "emptyhealth_new": False}
+
+
+def test_keep_old_check_prescreens(monkeypatch):
+    searches = []
+    monkeypatch.setattr(macroScreen, "locateImageOnScreen", lambda *args, **options: searches.append(options))
+    macro = macroScreen.ScreenMixin()
+    macro.robloxWindow = type("Window", (), {"mx": 0, "my": 0, "mw": 1440, "mh": 900})()
+    macro.adjustImage = lambda path, name: name
+    assert macro.keepOldCheck() is None
+    assert searches == [{"prescreen": True}]
