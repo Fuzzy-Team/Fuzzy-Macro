@@ -1736,6 +1736,17 @@ def checkForUpdates():
         return None
 
 @eel.expose
+def getBeesmasOnline():
+    """True or False from the online Beesmas check, or None when it couldn't be read"""
+    from modules.macro.events import readBeesmasFile
+    try:
+        # on a worker for the same reason as checkForUpdates
+        return gevent.get_hub().threadpool.apply(readBeesmasFile) == "true"
+    except Exception as e:
+        print(f"Could not check whether Beesmas is on: {e}")
+        return None
+
+@eel.expose
 def disableAutoUpdateCheck():
     """Disable automatic update checking by saving preference to generalsettings"""
     try:
@@ -1915,9 +1926,9 @@ def getMiniStatus():
 
 
 @eel.expose
-def fitMiniWindow(height):
-    """The mini page reports its content height so its window fits it."""
-    mini_window.fit_height(height)
+def fitMiniWindow(height, viewport=None):
+    """The mini page reports its content height and what its window shows, so the window fits it."""
+    mini_window.fit_height(height, viewport)
 
 
 @eel.expose
