@@ -12,11 +12,13 @@ PYTHON = sys.executable
 # Find ShellCheck beside this Python even when its environment is not activated.
 os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
+    "tests/test_blas_threads.py",
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
     "tests/test_diagnostics.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
+    "tests/test_mini_window.py",
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_ort_backend.py",
