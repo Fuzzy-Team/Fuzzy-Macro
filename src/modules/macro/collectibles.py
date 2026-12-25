@@ -291,7 +291,9 @@ class CollectiblesMixin:
             # Leave enough time for an inventory search before the 15-minute boost expires.
             time.sleep(14 * 60 + 30)
             # This runs beside the macro, and the inventory can fail to open while it is travelling,
-            # so try a few times in the 30s the boost has left.
+            # so try a few times in the 30s the boost has left. A search takes several seconds, so none
+            # starts in the last 10: Glitter used after the boost has ended extends nothing.
+            lastStart = time.time() + 20
             for attempt in range(3):
                 with self._fieldBoosterGlitterLock:
                     if generation != self._fieldBoosterGlitterGeneration:
@@ -304,7 +306,7 @@ class CollectiblesMixin:
                 except RuntimeError as error:
                     if is_stopped():
                         return
-                    if attempt == 2:
+                    if attempt == 2 or time.time() + 7 > lastStart:
                         self.logger.webhook("", f"Could not extend field booster: {error}", "red")
                         return
                     time.sleep(7)
