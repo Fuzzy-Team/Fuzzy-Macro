@@ -1215,7 +1215,7 @@ def runApp(macroTarget):
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
-                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
+                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7, prescreen=True)
                 except virtual_display.DisplayError:
                     # Roblox has no window on the virtual display yet (starting or rejoining).
                     # A failing display is stopped by the display check above.
