@@ -1255,7 +1255,7 @@ class CollectiblesMixin:
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
 
-        if "ticket" in self.setdat["sticker_stack_item"] and not yesPopup: #if no popup appears, ran out of tickets
+        if "ticket" in self.setdat["sticker_stack_item"] and not stickerUsed and not yesPopup: #if no popup appears, ran out of tickets
             if is_stopped():
                 return False
             self.logger.webhook("", "No Tickets left, Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
