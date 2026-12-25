@@ -93,6 +93,7 @@ def test_allowing_items_presses_yes_only_on_a_hand_in(monkeypatch, lines, clicke
     monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h:
                         np.dstack([button, button[:, :, 0]]) if h == 265 else np.zeros((h, w, 4), np.uint8))
     macro.talkingToQuestGiver = True
+    macro._noButton = lambda: (500, 300)
     assert macro.acceptHandIn() is clicked
     assert bool(clicks) is clicked
 
@@ -106,3 +107,17 @@ def test_the_toggle_decides_what_a_hand_in_answers(monkeypatch, allowed):
     result = macro.getNewQuest("mother bear", True)
     assert (result == quests.HAND_IN_DECLINED) is not allowed
     assert ("yes" in events) is allowed and ("no" in events) is not allowed
+
+
+def test_dialogue_without_a_box_is_never_answered_yes(monkeypatch):
+    macro, clicks = yesBox(monkeypatch, ["Come back when the quest is complete."])
+    macro._noButton = lambda: None
+    assert not macro.acceptHandIn()
+    assert not clicks
+
+
+def test_one_missed_read_does_not_block_yes(monkeypatch):
+    macro, clicks = yesBox(monkeypatch, [])
+    reads = [[], [[None, ("Use 1 Silver Egg?", 1)]]]
+    monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: reads.pop(0))
+    assert not macro._isQuestHandInBox()

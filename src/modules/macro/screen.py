@@ -256,15 +256,21 @@ class ScreenMixin:
     def _readYesBox(self):
         """The text of a Yes/No box in lower case, or "" when it can't be read."""
         # Tall enough for the question above the buttons, and narrow enough to leave out the quest log beside it
-        try:
-            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 200,
-                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 400, 385)
-            image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
-            return " ".join(line[1][0] for line in ocr.ocrRead(image)).lower().strip()
-        except InterruptRequested:
-            raise
-        except Exception:
-            return ""
+        # One missed read must not look like a missing box, which can switch a collectible off
+        for _ in range(3):
+            try:
+                shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 200,
+                                       self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 400, 385)
+                image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
+                text = " ".join(line[1][0] for line in ocr.ocrRead(image)).lower().strip()
+            except InterruptRequested:
+                raise
+            except Exception:
+                text = ""
+            if text:
+                return text
+            time.sleep(0.3)
+        return ""
 
     def _isQuestHandInBox(self):
         """Whether Yes would hand the player's stickers or items to a quest giver. True when it can't be told."""
@@ -276,21 +282,31 @@ class ScreenMixin:
 
     def acceptHandIn(self):
         """Press Yes on the box asking to take items for a quest. False when the box does not read as that."""
+        # A giver's ordinary dialogue says "quest" too, and only a Yes/No box has a No
+        if not self._noButton():
+            return False
         text = self._readYesBox()
         if "quest" not in text and "complete" not in text:
             return False
         return self._clickYesByColor(clickOnce=True, handIn=True)
 
-    def clickNo(self):
-        """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""
+    def _noButton(self):
+        """Screen position of the red No of a Yes/No box, or None when no box is showing."""
         noImg = self.adjustImage("./images/menu", "no")
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
         res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8, prescreen=True)
         if not res:
-            return False
+            return None
         x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
-        mouse.moveTo(x+x2, y+y2)
+        return x+x2, y+y2
+
+    def clickNo(self):
+        """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""
+        position = self._noButton()
+        if not position:
+            return False
+        mouse.moveTo(*position)
         time.sleep(0.08)
         mouse.moveBy(1,1)
         time.sleep(0.1)
