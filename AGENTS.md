@@ -21,7 +21,7 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 ## Verification
 
 - Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
-- Get the Python for these checks from `PY="$(python3.9 tests/check_env.py)"` and run them with `"$PY" check.py`. The first run builds an environment under `~/.cache/fuzzy-macro-checks`; every checkout then reuses it. Keep it after testing and never install anything else into it.
+- Get the Python for these checks from `PY="$(python3.9 tests/check_env.py)"` and run them with `"$PY" check.py`. The first run builds an environment under `~/.cache/fuzzy-macro-checks`; every checkout then reuses it. Keep it after testing and never install anything else into it. In your final message, tell the user it is left over, where it is, and that they can delete it.
 - On macOS, also run the full suite locally with Python 3.9: `"$PY" check.py test --full`.
 - If a check needs other packages, use a temporary virtual environment and trash it afterwards, even on failure. Uninstall only tools or runtimes you installed for these checks. Leave existing installations intact.
 - Report which platforms you tested and what remains unverified. Ask before running the live macro or controlling the keyboard or mouse.

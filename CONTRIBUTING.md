@@ -42,7 +42,7 @@ PY="$(python3.9 tests/check_env.py)"
 "$PY" check.py
 ```
 
-To rebuild it, for example to pick up newer package releases, delete that folder.
+The folder stays on your computer after the checks finish. You can delete it at any time, and the next run rebuilds it with the newest package releases.
 
 ## Full macOS suite
 
