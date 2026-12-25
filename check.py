@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 PORTABLE_TESTS = [
+    "tests/test_blas_threads.py",
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
     "tests/test_diagnostics.py",

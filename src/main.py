@@ -1,6 +1,12 @@
 import os
 import subprocess
 import sys
+
+# numpy's OpenBLAS starts a thread per core that busy-waits after loading, in every process. The macro
+# does no large linear algebra, so one thread is enough. Set before anything imports numpy; spawned
+# children inherit it, and a value the user has set wins.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 from modules.misc import messageBox
 
 # Windows scales coordinates on high DPI displays unless the process opts out. This file's top level
