@@ -1871,13 +1871,14 @@ class QuestMixin:
 
     def declineHandIn(self, questGiver):
         """Answer No when a quest asks to take stickers or items. Those are the player's to hand in."""
-        if not self.clickYes(detectOnly=True):
+        # Any No is safe to press while talking to a giver, so look for nothing else
+        if not self.clickNo():
             return False
         self.logger.webhook(f"{questGiver.title()}: hand-in needs you",
                             "The quest asks to take your stickers or items. Answered No; hand it in yourself. "
                             "Skipping this quest giver for this run.",
-                            "orange", "screen", ping_category="ping_quests", route_category="quests")
-        return self.clickNo()
+                            "orange", ping_category="ping_quests", route_category="quests")
+        return True
 
     def getNewQuest(self, questGiver, submitQuest):
         # False: never reached the giver. None: reached, but no quest came out of it.
@@ -1885,6 +1886,9 @@ class QuestMixin:
             return False
         if is_stopped():
             return False
+        if self.declineHandIn(questGiver):
+            self.reset()
+            return HAND_IN_DECLINED
         self.clickdialog()
         # When submitting, the first dialog click hands in the completed quest.
         # If Stop lands before it finishes, the submission may not have

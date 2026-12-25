@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 from difflib import SequenceMatcher
+from PIL import Image
 import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time
@@ -231,6 +232,9 @@ class ScreenMixin:
         if detect or detectOnly: threshold = 0.75
         raw_screen = mssScreenshotNP(x, y, 580, 265)
         bgr_screen = cv2.cvtColor(raw_screen, cv2.COLOR_BGRA2BGR) if (raw_screen is not None and raw_screen.ndim == 3 and raw_screen.shape[2] == 4) else raw_screen
+        # Every click path, including timers running beside a quest visit, goes through this check
+        if not detectOnly and bgr_screen is not None and self._isQuestHandInBox(bgr_screen):
+            return False
         res = locateImageInScreen(yesImg, bgr_screen, threshold) if bgr_screen is not None else None
         # Template match can land on the No button under some Retina/scale mismatches.
         # Yes is always left of center in this search region — reject right-side hits.
@@ -245,6 +249,11 @@ class ScreenMixin:
         if detectOnly: return True
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))
+
+    def _isQuestHandInBox(self, screen):
+        """Whether this Yes/No box would hand the player's stickers or items to a quest giver."""
+        text = "".join(line[1][0] for line in ocr.ocrRead(Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGR2RGB))))
+        return "thequest" in "".join(text.lower().split())
 
     def clickNo(self):
         """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""

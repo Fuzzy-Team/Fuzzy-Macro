@@ -277,6 +277,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # Givers whose priority task left a non-empty quest cache entry that the next wipe keeps.
     freshQuestReads = set()
     emptyHandIns = {}
+    # Quest givers left alone until the macro is restarted. Settings reload every pass, so they can't hold this.
+    skippedQuestGivers = set()
     warnedBeeLocked = set()
     questScanScreens = None
     questScanOcrCache = {}
@@ -390,6 +392,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def questGivers():
         """quest_giver_order without the givers whose rules hold them back."""
         return [giver for giver in quest_giver_order(macro.setdat)
+                if giver not in skippedQuestGivers
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
     emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
@@ -790,6 +793,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.setdat[key] = False
         if persist:
             settingsManager.saveProfileSetting(key, False)
+        else:
+            skippedQuestGivers.add(questGiver)
         macro.logger.webhook(f"{questGiver.title()}: no more quests",
                              "Switched this quest giver off." if persist else "Skipping this quest giver for this run.",
                              "light blue", ping_category="ping_quests", route_category="quests")
@@ -837,7 +842,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return [], []
             if objectives == HAND_IN_DECLINED:
                 # The quest stays complete, so going back would only bring the same question.
-                macro.setdat[f"{questGiver.replace(' ', '_')}_quest"] = False
+                skippedQuestGivers.add(questGiver)
                 questCache.pop(questGiver, None)
                 return [], []
             if submitting:
@@ -1787,7 +1792,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
-                if giver not in quest_giver_order(macro.setdat) or not canClaimTimedBearQuest(giver):
+                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canClaimTimedBearQuest(giver):
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))
