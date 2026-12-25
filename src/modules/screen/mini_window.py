@@ -28,7 +28,11 @@ if sys.platform == "win32":
     import ctypes
     import ctypes.wintypes
 
-    _user32 = ctypes.windll.user32
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    # Without these, ctypes passes -1 as 32 bits and 64-bit Windows rejects HWND_TOPMOST as an invalid window.
+    _user32.SetWindowPos.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, ctypes.wintypes.UINT]
+    _user32.SetWindowPos.restype = ctypes.wintypes.BOOL
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
     _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
@@ -55,8 +59,9 @@ if sys.platform == "win32":
         return found
 
     def _set_topmost(hwnd, on_top):
-        _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
-                             _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE)
+        if not _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
+                                    _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE):
+            print(f"Could not change the mini window's Always on Top: {ctypes.WinError(ctypes.get_last_error())}")
 
     def _set_content_size(hwnd, width, height):
         """Size the window so its page area is width x height CSS pixels (None keeps the width)."""
