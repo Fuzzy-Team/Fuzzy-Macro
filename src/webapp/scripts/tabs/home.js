@@ -852,7 +852,7 @@ async function renderTasksOnce(setdat) {
                 <div class="field-row">
                     <span>${toTitleCase(field)}</span>
                 </div>
-                <span data-harvest-time="${Number(harvestTime)}" class="time ${timeRemaining == "Ready!" ? "ready" : ""
+                <span data-harvest-time="${Number(harvestTime)}" data-slot="${index}" class="time ${timeRemaining == "Ready!" ? "ready" : ""
       }">${timeRemaining}</span>
                 <button class="purple-button reset-planter-btn" data-index="${index}" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;">Reset</button>
             </div> 
@@ -866,6 +866,7 @@ async function renderTasksOnce(setdat) {
       planterTimerContainer.querySelector(".planter-timers");
     let planterTimersOut = "";
     planterHeldSeconds = await eel.getPlanterHeldSeconds()();
+    const due = await eel.getPlanterDueTimes()();
 
     if (setdat["planters_mode"] == 1) {
       planterData = await eel.getManualPlanterData()();
@@ -874,7 +875,7 @@ async function renderTasksOnce(setdat) {
           planterTimersOut += getPlanterHTML(
             planterData.planters[i],
             planterData.fields[i],
-            planterData.harvestTimes[i],
+            due[i] ?? planterData.harvestTimes[i],
             i
           );
         }
@@ -887,7 +888,7 @@ async function renderTasksOnce(setdat) {
           planterTimersOut += getPlanterHTML(
             planter.planter,
             planter.field,
-            planter.harvest_time,
+            due[i] ?? planter.harvest_time,
             i
           );
         }
@@ -945,7 +946,9 @@ async function refreshPlanterCountdowns() {
   const timers = panel.querySelectorAll(".time[data-harvest-time]");
   if (!timers.length) return;
   planterHeldSeconds = await eel.getPlanterHeldSeconds()();
+  const due = await eel.getPlanterDueTimes()();
   for (const timer of timers) {
+    if (due[timer.dataset.slot] > 0) timer.dataset.harvestTime = due[timer.dataset.slot];
     const text = secondsToMinsAndHours(planterSecondsLeft(Number(timer.dataset.harvestTime)));
     if (timer.textContent === text) continue;
     timer.textContent = text;

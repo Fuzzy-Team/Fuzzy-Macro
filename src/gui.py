@@ -1039,6 +1039,14 @@ def getPlanterHeldSeconds():
     return planterClock.heldSeconds()
 
 @eel.expose
+def getPlanterDueTimes():
+    """Planter clock harvest time of each slot, as the macro will use it"""
+    try:
+        return planterPlan.savedDueTimes(settingsManager.loadSettings())
+    except Exception:
+        return []
+
+@eel.expose
 def getPlanterForecast():
     reading = planterPlan.loadNectarReading()
     if reading is None:

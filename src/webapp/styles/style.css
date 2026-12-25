@@ -2069,7 +2069,15 @@ select:focus {
   border-radius: 8px;
 }
 
+/* narrow windows scroll the tables instead of pushing them off the page */
+.planter-table-scroll,
+#planter-forecast {
+  width: 100%;
+  overflow-x: auto;
+}
+
 .planter-plan-table {
+  min-width: 36rem;
   width: 100%;
   table-layout: fixed;
   border-spacing: 0.5rem 0.75rem;

@@ -302,17 +302,13 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             break
         if p not in takenPlanters and f not in takenFields:
             take(p, f)
-    # each pair is listed once, at the best rank of the drops it gives
-    rows = others + chainStarts
+    tiers = [[row[:3] for row in rows] for rows in (others, chainStarts)]
     if ranking:
-        rows = sorted(rows, key=lambda row: rankOf[row[3]])
-    unique = {}
-    for row in rows:
-        unique.setdefault(row[:2], row)
-    if ranking:
+        # each pair is listed once, at the best rank of the drops it gives
+        unique = {}
+        for row in sorted(others + chainStarts, key=lambda row: rankOf[row[3]]):
+            unique.setdefault(row[:2], row)
         tiers = [[row[:3] for row in unique.values() if rankOf[row[3]] == rank] for rank in range(len(ranking))]
-    else:
-        tiers = [[row[:3] for row in unique.values() if (row in chainStarts) == chain] for chain in (False, True)]
     for tier in tiers:
         if len(picks) == numberToPlant:
             break

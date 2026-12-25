@@ -10,6 +10,7 @@ from modules.misc import settingsManager
 from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
+from modules.macro.planter_plan import dueTimes
 from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
@@ -51,7 +52,9 @@ def loadReportPlanterData(setdat):
                 return ""
             planterData = ast.literal_eval(planterData)
             held = heldSeconds()
-            planterData["harvestTimes"] = [t + held for t in planterData.get("harvestTimes", [])]
+            saved = planterData.get("harvestTimes", [])
+            due = dueTimes(setdat, [(name, t, False) for name, t in zip(planterData.get("planters", []), saved)])
+            planterData["harvestTimes"] = [t + held for t in due]
             return planterData
         if plantersMode == 2:
             planters = settingsManager.loadUserJson("auto_planters.json")["planters"]
@@ -60,7 +63,8 @@ def loadReportPlanterData(setdat):
             held = heldSeconds()
             return {
                 "planters": [p["planter"] for p in planters],
-                "harvestTimes": [p["harvest_time"] + held for p in planters],
+                "harvestTimes": [t + held for t in dueTimes(
+                    setdat, [(p["planter"], p["harvest_time"], p.get("bonus")) for p in planters])],
                 "fields": [p["field"] for p in planters],
             }
     except Exception as e:

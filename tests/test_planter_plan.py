@@ -134,6 +134,33 @@ def test_a_set_time_stays_put_when_time_is_held(clock, mode):
     assert saved()[0] == 1234.0
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("8:00 PM", [(20, 0)]),
+    ("8:30pm, 9 am", [(9, 0), (20, 30)]),
+    ("12:00 AM, 12pm", [(0, 0), (12, 0)]),
+    ("8 p.m.", [(20, 0)]),
+    ("20.30.", [(20, 30)]),
+    ("8pm-10pm", [(20, 0), (22, 0)]),
+    ("13pm, 0am, 8, 1.5, 8 amber", []),
+])
+def test_times_of_day_with_am_and_pm(text, expected):
+    assert planter_plan.clockTimes(text) == expected
+
+
+def test_the_nectar_threshold_stays_a_percentage():
+    assert planter_plan.nectarThreshold({"planter_rule_nectar": 500}) == 100
+    assert planter_plan.nectarThreshold({"planter_rule_nectar": -5}) == 0
+
+
+def test_a_bonus_planter_has_no_set_time(clock):
+    setdat = {"planters_mode": 2, "planter_slot1_schedule": "clock", "planter_slot1_times": "12:00"}
+    noon = planter_plan.scheduledHarvest(setdat, 0)
+    clock.held = HOUR
+    assert planter_plan.dueTimes(setdat, [("candy", noon, False)]) == [noon - HOUR]
+    assert planter_plan.dueTimes(setdat, [("candy", 1234.0, True)]) == [1234.0]
+    assert planter_plan.dueTimes(setdat, [("", 0, False)]) == [0]
+
+
 def test_forecast_drains_and_adds_nectar(clock):
     reading = {"time": clock.now - 24 * HOUR / 10, "values": dict.fromkeys(planter_plan.nectarNames, 50.0)}
     field, nectar = next(iter(planter_plan.FIELD_NECTAR.items()))

@@ -1210,8 +1210,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             planters = planterPlan.placedPlanters(macro.setdat)
             reading = planterPlan.loadNectarReading()
             if planters != plantersAtLastReading or not reading or time.time() - reading["time"] >= 600:
-                plantersAtLastReading = planters
-                readNectar()
+                # a failed read is tried again after the next pass
+                if readNectar() is not None:
+                    plantersAtLastReading = planters
         except Exception as error:
             print(f"Could not update the nectar forecast: {error}")
 
@@ -2371,7 +2372,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "placed_time": placementPlan["placed_time"],
                             "grow_duration": placementPlan["grow_duration"],
                             "natural_grow_duration": placementPlan["natural_grow_duration"],
-                            "bonus": bonus
+                            "bonus": bonus,
+                            "scheduled": bool(placementPlan.get("scheduled"))
                         }
                         planterReady = time.strftime("%H:%M:%S", time.gmtime(placementPlan["grow_duration"]))
                         macro.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
@@ -2425,7 +2427,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 (slot, planter)
                                 for slot, planter in enumerate(planterData)
                                 if planter["planter"] and planter.get("nectar") == nectarName and not (planter.get("bonus") and bonusLoot.enabled(macro.setdat))
-                                and not planterPlan.isScheduled(macro.setdat, slot)
+                                and not planter.get("scheduled")
                             ]
                             if not matchingPlanters:
                                 continue
@@ -2763,6 +2765,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 growSeconds = max(0, scheduled - placedAt)
                                 placementPlan.update(
                                     harvest_time=scheduled,
+                                    scheduled=True,
                                     grow_duration=growSeconds,
                                     nectar_est_percent=estimateNectarGain(
                                         candidate["planter_obj"], min(growSeconds, placementPlan["natural_grow_duration"])),

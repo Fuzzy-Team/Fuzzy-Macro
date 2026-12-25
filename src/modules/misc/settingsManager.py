@@ -49,6 +49,8 @@ def emptyAutoPlanterSlot():
         "grow_duration": 0,
         "natural_grow_duration": 0,
         "bonus": False,
+        # placed for a schedule, so auto early harvest leaves it alone
+        "scheduled": False,
     }
 
 # File to store current profile persistence (defined after getProjectRoot)

@@ -1,0 +1,85 @@
+'''Runs the real auto planter pass over simulated hours, with a fake game'''
+import datetime
+import time as real_time
+from types import SimpleNamespace
+
+import pytest
+
+import modules.macro_loop as macro_loop
+from modules.macro import planter_bonus_loot, planter_plan
+from modules.misc import planter_clock, settingsManager
+from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
+
+HOUR = 3600
+STEP = 10 * 60
+
+
+def _clock(now):
+    '''The time module, but the time is the simulated one'''
+    fake = SimpleNamespace(**{name: getattr(real_time, name) for name in dir(real_time) if not name.startswith("_")})
+    fake.time = lambda: now[0]
+    fake.sleep = lambda _seconds: None
+    return fake
+
+
+@pytest.mark.parametrize("schedule", ["default", "clock"])
+def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path, schedule):
+    now = [real_time.mktime((2026, 6, 10, 9, 0, 0, 0, 0, -1))]
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 2,
+        "auto_max_planters": 1, "auto_planter_candy": True, "auto_planter_paper": True,
+        "auto_field_stump": True, "auto_field_sunflower": True, "auto_field_dandelion": True,
+        "auto_priority_0_nectar": "motivating", "auto_priority_0_min": 90,
+        "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
+        "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
+        "planter_bonus_loot": False,
+    }
+    placed, harvested = [], []
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            now[0] += STEP
+        # once the normal planter is in, a bonus drop comes off cooldown
+        if placed:
+            game.macro.setdat["planter_bonus_loot"] = True
+        if passes[0] > 12 * HOUR / STEP:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    import modules.macro as macro_module
+    fake = macro_module.macro
+    game = SimpleNamespace(macro=None)
+
+    def start(self):
+        game.macro = self
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
+            getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
+
+    for name, method in {
+        "start": start,
+        "placePlanter": lambda self, planter, field, *_args: placed.append((now[0], planter, field)) or True,
+        "collectPlanter": lambda self, planter, field: harvested.append((now[0], planter, field)) or True,
+        "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(fake, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    for module in (macro_loop, planter_clock, planter_plan, planter_bonus_loot):
+        monkeypatch.setattr(module, "time", _clock(now))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+
+    state = planter_bonus_loot.loadState()
+    summary = [(datetime.datetime.fromtimestamp(when).strftime("%H:%M"), planter, field) for when, planter, field in placed]
+    assert len(placed) <= 4, summary
+    assert len(harvested) >= 2
+    assert any(key.startswith("candy_glue") for key in state), (summary, state)
