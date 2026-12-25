@@ -1401,6 +1401,9 @@ class QuestMixin:
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
         cropMask = cv2.inRange(screen, lower, upper)
+        # A Beesmas title bar is green, so left in place it would read as a finished row
+        cropMask |= cv2.inRange(screen, np.clip(BEESMAS_TITLE_BGR - 5, 0, 255).astype(np.uint8),
+                                np.clip(BEESMAS_TITLE_BGR + 5, 0, 255).astype(np.uint8))
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
         endIndex = 0
