@@ -328,7 +328,9 @@ class EventDetectionMixin:
         """The buff bar band at the top of the window. backgroundOnce clears it each tick so the scans share one capture."""
         if self.buffBandScreen is None:
             w = self.robloxWindow
-            self.buffBandScreen = captureRegionBGR(w.mx, w.my, w.mw, BUFF_BAND_HEIGHT)
+            band = captureRegionBGR(w.mx, w.my, w.mw, BUFF_BAND_HEIGHT)
+            scale = band.shape[0] // BUFF_BAND_HEIGHT
+            self.buffBandScreen = self.buffDetector.cropToBuffBar(band, int((w.yOffset + 33) * scale), scale)
         return self.buffBandScreen
 
     def scanGummyballBuff(self):

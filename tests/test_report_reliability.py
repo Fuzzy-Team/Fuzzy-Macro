@@ -197,6 +197,21 @@ def test_scenery_without_tiles_has_no_buff_bar():
     assert detector().getFillTileStacks(screen, "festive_blessing") == "0"
 
 
+def test_icon_searches_keep_every_tile_and_skip_the_scenery():
+    strip = bar("buff-bar-puppy-retina")
+    band = np.full((200, 2880, 3), (45, 181, 23), np.uint8)
+    band[108:198, :strip.shape[1]] = strip
+    cropped = detector().cropToBuffBar(band, 108, 2)
+    assert 15 * 76 <= cropped.shape[1] < 1400
+    assert np.array_equal(cropped, band[:, :cropped.shape[1]])
+
+
+@pytest.mark.parametrize("stripTop", [108, 150, -4], ids=["no tiles", "strip below the band", "strip above the band"])
+def test_icon_searches_cover_the_whole_band_when_the_bar_is_not_found(stripTop):
+    band = np.full((200, 2880, 3), (45, 181, 23), np.uint8)
+    assert detector().cropToBuffBar(band, stripTop, 2).shape == band.shape
+
+
 def test_a_nectar_missed_once_is_looked_for_again(monkeypatch):
     monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
     reader = detector()

@@ -323,6 +323,8 @@ class ReportMixin:
                 # A tile with no number is one stack.
                 if monitoredFieldBoosts:
                     band = buffBand if buffBand is not None else captureRegionBGR(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, BUFF_BAND_HEIGHT)
+                    bandScale = band.shape[0] // BUFF_BAND_HEIGHT
+                    band = self.buffDetector.cropToBuffBar(band, int(buffTopLogical * bandScale), bandScale)
                     for key in monitoredFieldBoosts:
                         tile = locateMaskedImage(fieldBoostIcon(key), band, [s*self.multi for s in FIELD_BOOST_ICON_SCALES], FIELD_BOOST_ICON_MAX_DIFF)
                         if tile:

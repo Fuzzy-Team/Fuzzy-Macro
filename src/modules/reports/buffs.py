@@ -426,6 +426,16 @@ class BuffDetector():
                 end += width // 4 + int(np.flatnonzero(isSide)[-1]) + 1
         return end
 
+    def cropToBuffBar(self, band, stripTop, scale):
+        """The band without the scenery right of the buff tiles, so icon searches cover less. stripTop is the row
+        where the 45-point buff strip starts. Two spare tiles are kept in case the last ones were missed, and the
+        whole band is returned when no tile is recognised."""
+        strip = band[max(0, stripTop):stripTop + 45 * scale]
+        if stripTop < 0 or strip.shape[0] != 45 * scale:
+            return band
+        width = self.buffBarWidth(strip)
+        return band[:, :width + 2 * BUFF_TILE_WIDTH * scale] if width else band
+
     def findFillTile(self, screen, key):
         """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
         scale = self._stripScale(screen)
