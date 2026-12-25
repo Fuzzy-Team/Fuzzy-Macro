@@ -176,6 +176,22 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
+def robloxInFrontMac():
+    """Whether Roblox owns the front window. None when it is closed or the windows can't be read.
+    isAppFocusedMac can't follow changes in the macro process: NSWorkspace only updates on a run loop."""
+    import Quartz
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+    for window in windows or []:
+        bounds = window.get("kCGWindowBounds", {})
+        if window.get("kCGWindowLayer") != 0 or not window.get("kCGWindowAlpha", 1) or min(bounds.get("Width", 0), bounds.get("Height", 0)) < 50:
+            continue
+        if window.get("kCGWindowOwnerName") == "Roblox":
+            return True
+        #a fullscreen Roblox on another Space isn't in this list, so ask for its process
+        return False if isAppOpenMac("RobloxPlayer") else None
+    return None
+
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
     if cancelled():
@@ -405,6 +421,14 @@ def isAppFocusedWin(app="Roblox"):
         return False
     return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
+def robloxInFrontWin():
+    """Whether Roblox is the foreground window. None when it is closed or Windows is between windows."""
+    if not user32.GetForegroundWindow():
+        return None
+    if isAppFocusedWin():
+        return True
+    return False if hasRobloxWindow() else None
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:
@@ -473,6 +497,7 @@ if IS_WINDOWS:
     openApp = openAppWin
     isAppOpen = isAppOpenWin
     isAppFocused = isAppFocusedWin
+    robloxInFront = robloxInFrontWin
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
     getWindowSize = getWindowSizeWin
@@ -482,3 +507,4 @@ else:
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac
+    robloxInFront = robloxInFrontMac
