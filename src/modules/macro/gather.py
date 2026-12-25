@@ -836,11 +836,8 @@ class GatherMixin:
                 try:
                     pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
                 except Exception:
-                    # interrupts usually land inside a pattern's sleep, and e_lol failing ends the
-                    # gather too; either way stop the gather's threads and reports before leaving
+                    # The handler around the whole gather stops the rest of it.
                     self.keyboard.releaseMovement()
-                    mouse.mouseUp()
-                    stopGather()
                     raise
 
                 # A Stump star that showed up during the pattern is tapped here, before any check can end the gather for it
