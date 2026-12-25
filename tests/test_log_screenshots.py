@@ -81,6 +81,31 @@ def test_the_caller_does_not_wait_for_the_encode_and_messages_stay_in_order(monk
         os.remove(path)
 
 
+def test_both_mode_keeps_order_between_the_webhook_and_the_bot(monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(release))
+    sent = []
+
+    class BotQueue(Queue):
+        def put(self, data, *args, **kwargs):
+            sent.append(data)
+
+    settings = {"discord_delivery_mode": "both", "discord_bot_token": "token", "route_default": WEBHOOK,
+                "route_quests": "123"}
+    logger = logModule.log(Queue(), True, WEBHOOK, True, robloxWindow=Window(), discordMessageQueue=BotQueue(),
+                           routeSettings=logModule.build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = sent.append
+
+    logger.webhook("first", "", "red", "screen")
+    logger.webhook("second", "", "red", route_category="quests")
+    assert not sent
+    release.set()
+    finish()
+
+    assert [(data["title"], "url" in data) for data in sent] == [("first", True), ("second", False)]
+    os.remove(sent[0]["_temporaryImage"])
+
+
 def test_a_screenshot_that_cannot_be_saved_still_sends_its_message(monkeypatch, tmp_path):
     monkeypatch.setattr(logModule.tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(error=OSError("disk full")))
