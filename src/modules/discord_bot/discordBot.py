@@ -1329,6 +1329,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("auto_field_boost", "Auto Field Boost"),
     ]
 
+    # categories that are a list of on/off switches
+    TOGGLE_CATEGORIES = {
+        "quests": QUEST_SETTINGS,
+        "collectibles": COLLECTIBLE_SETTINGS,
+        "beesmas": BEESMAS_SETTINGS,
+        "mobs": MOB_SETTINGS,
+        "utility": UTILITY_TASK_SETTINGS,
+    }
+
     FIELD_SECTION_OPTIONS = [
         ("basic", "Basic"),
         ("pattern", "Pattern"),
@@ -1473,21 +1482,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception:
             return False
 
+    def _is_category_item_on(category_key: str, key: str, settings: Dict) -> bool:
+        # utility lists task ids, the other categories list setting keys
+        if category_key == "utility":
+            return _is_task_toggle_enabled(key, settings)
+        return bool(settings.get(key, False))
+
     def _build_status_embed(category_key: str, settings: Dict, status_message: Optional[str] = None) -> discord.Embed:
         title = f"Settings: {SETTINGS_CATEGORIES.get(category_key, 'Settings')}"
         embed = discord.Embed(title=title, color=0x00ff00)
-
-        def _add_enabled_disabled(enabled_items: List[str], disabled_items: List[str]):
-            embed.add_field(
-                name="Enabled",
-                value="\n".join([f"• {item}" for item in enabled_items]) if enabled_items else "None",
-                inline=False,
-            )
-            embed.add_field(
-                name="Disabled",
-                value="\n".join([f"• {item}" for item in disabled_items]) if disabled_items else "None",
-                inline=False,
-            )
 
         if category_key == "fields":
             embed.add_field(name="Gather Slots", value="Use the Gather slot panel", inline=False)
@@ -1498,55 +1501,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             mode_name = dict(MACRO_MODE_OPTIONS).get(current_mode, current_mode)
             embed.add_field(name="Current", value=mode_name, inline=False)
 
-        elif category_key == "quests":
+        elif category_key in TOGGLE_CATEGORIES:
             enabled = []
             disabled = []
-            for key, label in QUEST_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "collectibles":
-            enabled = []
-            disabled = []
-            for key, label in COLLECTIBLE_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "beesmas":
-            enabled = []
-            disabled = []
-            for key, label in BEESMAS_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "mobs":
-            enabled = []
-            disabled = []
-            for key, label in MOB_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "utility":
-            enabled = []
-            disabled = []
-            for task_id, label in UTILITY_TASK_SETTINGS:
-                if _is_task_toggle_enabled(task_id, settings):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
+            for key, label in TOGGLE_CATEGORIES[category_key]:
+                (enabled if _is_category_item_on(category_key, key, settings) else disabled).append(f"• {label}")
+            embed.add_field(name="Enabled", value="\n".join(enabled) or "None", inline=False)
+            embed.add_field(name="Disabled", value="\n".join(disabled) or "None", inline=False)
 
         elif category_key == "hive_slot":
             if settings.get("always_rejoin", True):
@@ -1581,40 +1542,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             inline=False,
         )
 
-        quests_enabled = sum(1 for key, _ in QUEST_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Quests",
-            value=f"Enabled: {quests_enabled}/{len(QUEST_SETTINGS)}",
-            inline=False,
-        )
-
-        collectibles_enabled = sum(1 for key, _ in COLLECTIBLE_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Collectibles",
-            value=f"Enabled: {collectibles_enabled}/{len(COLLECTIBLE_SETTINGS)}",
-            inline=False,
-        )
-
-        beesmas_enabled = sum(1 for key, _ in BEESMAS_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Beesmas",
-            value=f"Enabled: {beesmas_enabled}/{len(BEESMAS_SETTINGS)}",
-            inline=False,
-        )
-
-        mobs_enabled = sum(1 for key, _ in MOB_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Mobs",
-            value=f"Enabled: {mobs_enabled}/{len(MOB_SETTINGS)}",
-            inline=False,
-        )
-
-        utility_enabled = sum(1 for task_id, _ in UTILITY_TASK_SETTINGS if _is_task_toggle_enabled(task_id, settings))
-        embed.add_field(
-            name="Utility",
-            value=f"Enabled: {utility_enabled}/{len(UTILITY_TASK_SETTINGS)}",
-            inline=False,
-        )
+        for category_key, items in TOGGLE_CATEGORIES.items():
+            enabled_count = sum(_is_category_item_on(category_key, key, settings) for key, _ in items)
+            embed.add_field(
+                name=SETTINGS_CATEGORIES[category_key],
+                value=f"Enabled: {enabled_count}/{len(items)}",
+                inline=False,
+            )
 
         embed.add_field(
             name="Hive Slot",
@@ -1774,7 +1708,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             slot_index=slot_index,
             section_key=section_key,
             requester_id=interaction.user.id,
-            status_message=status_message,
             dropdown_key=dropdown_key,
         )
         embed = _build_fields_slot_embed(slot_index, section_key, settings, status_message=status_message)
@@ -1820,7 +1753,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await _update_fields_message(interaction, slot_index=0, section_key="basic", status_message=status_message)
             return
         settings = get_cached_settings()
-        view = SettingsCategoryView(category_key, requester_id=interaction.user.id, status_message=status_message)
+        view = SettingsCategoryView(category_key, requester_id=interaction.user.id)
         embed = _build_status_embed(category_key, settings, status_message=status_message)
         await interaction.response.edit_message(embed=embed, view=view)
 
@@ -2010,8 +1943,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             slot_index = int(self.values[0])
-            section_key = self.view.section_key if hasattr(self.view, "section_key") else "basic"
-            dropdown_key = self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None
+            section_key = self.view.section_key
+            dropdown_key = self.view.dropdown_key
             await _update_fields_message(interaction, slot_index=slot_index, section_key=section_key, dropdown_key=dropdown_key)
 
     class FieldsSectionSelect(discord.ui.Select):
@@ -2029,7 +1962,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             section_key = self.values[0]
-            slot_index = self.view.slot_index if hasattr(self.view, "slot_index") else 0
+            slot_index = self.view.slot_index
             dropdown_key = "shape" if section_key == "pattern" else None
             await _update_fields_message(interaction, slot_index=slot_index, section_key=section_key, dropdown_key=dropdown_key)
 
@@ -2059,7 +1992,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     current=self.current_field,
                     allow_extend=not self.slot_exists,
                 )
-            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key)
 
     class FieldReturnSelect(discord.ui.Select):
         def __init__(self, current_return: str):
@@ -2072,7 +2005,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             success, message = _save_slot_field_setting(self.view.slot_index, "return", self.values[0])
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update return method."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update return method."), dropdown_key=self.view.dropdown_key)
 
     class FieldStartLocationSelect(discord.ui.Select):
         def __init__(self, current_location: str):
@@ -2085,7 +2018,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             success, message = _save_slot_field_setting(self.view.slot_index, "start_location", self.values[0])
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start location."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start location."), dropdown_key=self.view.dropdown_key)
 
     class FieldDistanceSelect(discord.ui.Select):
         def __init__(self, current_distance):
@@ -2098,7 +2031,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             success, message = _save_slot_field_setting(self.view.slot_index, "distance", int(self.values[0]))
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start distance."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start distance."), dropdown_key=self.view.dropdown_key)
 
     class RefreshFieldsButton(discord.ui.Button):
         def __init__(self, slot_index: int, section_key: str):
@@ -2229,15 +2162,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
-            success, _ = _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value))
-            if not success:
-                failures.append("invert_lr")
-            success, _ = _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value))
-            if not success:
-                failures.append("invert_fb")
-
-            status_message = "Updated pattern flags." if not failures else "Some pattern flags failed to update."
+            results = [
+                _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value)),
+                _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value)),
+            ]
+            status_message = "Updated pattern flags." if all(success for success, _ in results) else "Some pattern flags failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2271,22 +2200,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
             # The GUI stores mins as a float; keep fractional values instead of truncating them.
             mins_setting = int(mins_value) if mins_value.is_integer() else mins_value
-            success, _ = _save_slot_field_setting(self.slot_index, "mins", mins_setting)
-            if not success:
-                failures.append("mins")
-
-            success, _ = _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value))
-            if not success:
-                failures.append("backpack")
-
-            success, _ = _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value))
-            if not success:
-                failures.append("use_whirlwig_fallback")
-
-            status_message = "Updated gather-until settings." if not failures else "Some gather-until settings failed to update."
+            results = [
+                _save_slot_field_setting(self.slot_index, "mins", mins_setting),
+                _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value)),
+                _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value)),
+            ]
+            status_message = "Updated gather-until settings." if all(success for success, _ in results) else "Some gather-until settings failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2317,14 +2238,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
-            success, _ = _save_slot_field_setting(self.slot_index, "goo", bool(goo_value))
-            if not success:
-                failures.append("goo")
-            success, _ = _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value))
-            if not success:
-                failures.append("goo_interval")
-            status_message = "Updated goo settings." if not failures else "Some goo settings failed to update."
+            results = [
+                _save_slot_field_setting(self.slot_index, "goo", bool(goo_value)),
+                _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value)),
+            ]
+            status_message = "Updated goo settings." if all(success for success, _ in results) else "Some goo settings failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2431,11 +2349,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
             )
 
-    class EditPatternFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
+    class EditFormButton(discord.ui.Button):
+        def __init__(self, label: str, modal_class, slot_index: int, section_key: str):
+            self.modal_class = modal_class
             self.slot_index = slot_index
             self.section_key = section_key
-            super().__init__(label="Edit Pattern Form", style=discord.ButtonStyle.primary)
+            super().__init__(label=label, style=discord.ButtonStyle.primary)
 
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
@@ -2443,49 +2362,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             field_name = fields[self.slot_index]
             field_data = _load_slot_field_data(self.slot_index, field_name)
             await interaction.response.send_modal(
-                PatternFlagsModal(
-                    self.slot_index,
-                    self.section_key,
-                    field_data,
-                    source_channel_id=interaction.channel_id,
-                    source_message_id=(interaction.message.id if interaction.message else None),
-                )
-            )
-
-    class EditUntilFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
-            self.slot_index = slot_index
-            self.section_key = section_key
-            super().__init__(label="Edit Until Form", style=discord.ButtonStyle.primary)
-
-        async def callback(self, interaction: discord.Interaction):
-            settings = get_cached_settings()
-            fields, _ = _get_field_slots(settings)
-            field_name = fields[self.slot_index]
-            field_data = _load_slot_field_data(self.slot_index, field_name)
-            await interaction.response.send_modal(
-                UntilFieldModal(
-                    self.slot_index,
-                    self.section_key,
-                    field_data,
-                    source_channel_id=interaction.channel_id,
-                    source_message_id=(interaction.message.id if interaction.message else None),
-                )
-            )
-
-    class EditGooFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
-            self.slot_index = slot_index
-            self.section_key = section_key
-            super().__init__(label="Edit Goo Form", style=discord.ButtonStyle.primary)
-
-        async def callback(self, interaction: discord.Interaction):
-            settings = get_cached_settings()
-            fields, _ = _get_field_slots(settings)
-            field_name = fields[self.slot_index]
-            field_data = _load_slot_field_data(self.slot_index, field_name)
-            await interaction.response.send_modal(
-                GooFieldModal(
+                self.modal_class(
                     self.slot_index,
                     self.section_key,
                     field_data,
@@ -2495,11 +2372,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class FieldsPanelView(SettingsBaseView):
-        def __init__(self, slot_index: int, section_key: str, requester_id: Optional[int], status_message: Optional[str] = None, dropdown_key: Optional[str] = None):
+        def __init__(self, slot_index: int, section_key: str, requester_id: Optional[int], dropdown_key: Optional[str] = None):
             super().__init__(requester_id=requester_id)
             self.slot_index = slot_index
             self.section_key = section_key
-            self.status_message = status_message
             self.dropdown_key = dropdown_key
 
             settings = get_cached_settings()
@@ -2517,12 +2393,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 current_pattern_key = dropdown_key or "shape"
                 self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
                 self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
-                self.add_item(EditPatternFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Pattern Form", PatternFlagsModal, slot_index, section_key))
             elif section_key == "until":
                 self.add_item(FieldReturnSelect(current_return=str(field_data.get("return", "walk"))))
-                self.add_item(EditUntilFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Until Form", UntilFieldModal, slot_index, section_key))
             elif section_key == "goo":
-                self.add_item(EditGooFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Goo Form", GooFieldModal, slot_index, section_key))
             elif section_key == "start":
                 self.add_item(FieldStartLocationSelect(current_location=str(field_data.get("start_location", "center"))))
                 self.add_item(FieldDistanceSelect(current_distance=field_data.get("distance", 1)))
@@ -2570,8 +2446,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             changes = {key: key in selected for key, _ in self.setting_items if bool(settings.get(key, False)) != (key in selected)}
             ok = await _save_toggles(changes)
             status_message = "Updated settings." if ok else "Failed to update settings."
-            category_key = self.view.category_key if hasattr(self.view, "category_key") else "settings"
-            await _update_category_message(interaction, category_key, status_message=status_message)
+            await _update_category_message(interaction, self.view.category_key, status_message=status_message)
 
     class UtilityToggleSelect(discord.ui.Select):
         def __init__(self, settings: Dict):
@@ -2600,38 +2475,22 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             status_message = "Updated utility settings." if ok else "Failed to update utility settings."
             await _update_category_message(interaction, "utility", status_message=status_message)
 
-    class HiveSlotSelect(discord.ui.Select):
-        def __init__(self, settings: Dict):
-            current = settings.get("preferred_hive_slot", 1)
+    class HiveSelect(discord.ui.Select):
+        def __init__(self, settings: Dict, setting_key: str, placeholder: str, failure_message: str):
+            self.setting_key = setting_key
+            self.failure_message = failure_message
+            current = settings.get(setting_key, 1)
             options = []
             for slot in range(1, 7):
                 options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
-            super().__init__(placeholder="Select preferred hive slot", min_values=1, max_values=1, options=options)
+            super().__init__(placeholder=placeholder, min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
             slot = int(self.values[0])
-            # hive_number is the slot the macro has claimed; this picks the one it should claim
-            success, message = update_setting("preferred_hive_slot", slot)
+            success, message = update_setting(self.setting_key, slot)
             if success and updateGUI is not None:
                 updateGUI.value = 1
-            status_message = message if success else "Failed to update hive slot."
-            await _update_category_message(interaction, "hive_slot", status_message=status_message)
-
-    class HiveNumberSelect(discord.ui.Select):
-        def __init__(self, settings: Dict):
-            current = settings.get("hive_number", 1)
-            options = []
-            for slot in range(1, 7):
-                options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
-            super().__init__(placeholder="Select the hive slot you own", min_values=1, max_values=1, options=options)
-
-        async def callback(self, interaction: discord.Interaction):
-            slot = int(self.values[0])
-            # With Always Rejoin off the macro never claims a hive, so this is the slot it walks from
-            success, message = update_setting("hive_number", slot)
-            if success and updateGUI is not None:
-                updateGUI.value = 1
-            status_message = message if success else "Failed to update the hive slot."
+            status_message = message if success else self.failure_message
             await _update_category_message(interaction, "hive_slot", status_message=status_message)
 
     class SettingsHomeView(SettingsBaseView):
@@ -2640,10 +2499,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(CategorySelect())
 
     class SettingsCategoryView(SettingsBaseView):
-        def __init__(self, category_key: str, requester_id: Optional[int], status_message: Optional[str] = None):
+        def __init__(self, category_key: str, requester_id: Optional[int]):
             super().__init__(requester_id=requester_id)
             self.category_key = category_key
-            self.status_message = status_message
             settings = get_cached_settings()
 
             if category_key == "fields":
@@ -2663,9 +2521,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             elif category_key == "hive_slot":
                 # With Always Rejoin off the macro never claims a hive at startup, so set the owned slot instead of a preferred one
                 if settings.get("always_rejoin", True):
-                    self.add_item(HiveSlotSelect(settings))
+                    # hive_number is the slot the macro has claimed; this picks the one it should claim
+                    self.add_item(HiveSelect(settings, "preferred_hive_slot", "Select preferred hive slot", "Failed to update hive slot."))
                 else:
-                    self.add_item(HiveNumberSelect(settings))
+                    # this is the slot the macro walks from
+                    self.add_item(HiveSelect(settings, "hive_number", "Select the hive slot you own", "Failed to update the hive slot."))
 
             self.add_item(RefreshButton(category_key))
             self.add_item(BackButton())
