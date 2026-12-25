@@ -89,9 +89,10 @@ class ReportMixin:
             pass
         return 0
 
-    def getSettledHoney(self):
+    def getSettledHoney(self, agreedOnly=False):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
-        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early."""
+        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early.
+        With agreedOnly it is 0 when no two reads agreed."""
         last = 0
         failed = False
         for _ in range(4):
@@ -99,10 +100,10 @@ class ReportMixin:
             if honey and abs(honey - last) <= honey * 0.005:
                 return honey
             if is_stopped() or (failed and not honey):
-                return honey or last
+                return 0 if agreedOnly else honey or last
             failed = not honey
             last = honey or last
-        return last
+        return 0 if agreedOnly else last
 
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display

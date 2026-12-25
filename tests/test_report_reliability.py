@@ -121,6 +121,10 @@ def test_honey_needs_two_matching_reads():
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 222194051427
     reads = iter([0, 0])
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 0
+    for values, usual in (([5, 0, 0], 5), ([5, 50, 500, 5000], 5000)):  # no two reads agree
+        for agreedOnly, honey in ((False, usual), (True, 0)):
+            reads = iter(values)
+            assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads)), agreedOnly) == honey
 
 
 @pytest.mark.parametrize("texts, honey", [

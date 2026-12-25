@@ -1,4 +1,5 @@
 import sys
+import traceback
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
@@ -93,12 +94,18 @@ class HiveMixin:
         """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
         self.location = "spawn"
         if self.startHoneyUnchecked:
-            # Pressing E adds honey, so this has to come first
-            self.startHoneyUnchecked = False
-            self.hourlyReport.checkStartHoney(self.getSettledHoney())
+            try:
+                self.hourlyReport.checkStartHoney(self.getSettledHoney(agreedOnly=True))
+                self.startHoneyUnchecked = False
+            except InterruptRequested:
+                raise
+            except Exception:
+                print(f"Could not check the starting honey: {traceback.format_exc()}")
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
+        # Pressing E adds honey, so a check that failed can't be repeated after it
+        self.startHoneyUnchecked = False
         #start convert
         #check that the game has started converting
         for _ in range(3):  #must always be an odd number
