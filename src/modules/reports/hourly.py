@@ -84,17 +84,12 @@ def enabledFieldPatterns(setdat):
 
 
 def saveReportCanvas(canvas, path):
-    w, h = canvas.size
     # Flatten to RGB so Discord/webhooks never composite leftover alpha.
     rgb = canvas.convert("RGB")
     try:
-        resized = rgb.resize((int(w*1.2), int(h*1.2)))
+        rgb.save(path)
     finally:
         rgb.close()
-    try:
-        resized.save(path)
-    finally:
-        resized.close()
 
 
 class HourlyReport():
