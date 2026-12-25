@@ -307,9 +307,6 @@ function saveHomeTaskMove(taskId) {
     const order = moveTaskInOrder(saved, taskId, homeIds);
     if (order.join() === saved.join()) return;
     if (!(await saveSettingValue("profile", "task_priority_order", order))) return;
-    // The Task Priority list saves the rows it shows, so it must match.
-    const priorityList = document.getElementById("task_priority_order");
-    if (priorityList) loadDragListOrder(priorityList, order, settings);
   });
 }
 
@@ -346,7 +343,6 @@ function disableHomeTask(taskId, entry) {
       loadInputs({ [id]: value });
       if (id === "planters_mode" && document.getElementById(id)) changePlanterMode(false);
     }
-    refreshPriorityHighlights({ ...settings, [id]: value });
   });
 }
 
