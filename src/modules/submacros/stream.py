@@ -223,8 +223,8 @@ class cloudflaredStream:
                                 .then(response => response.json())
                                 .then(data => {
                                     fpsCounter.textContent = data.fps.toFixed(1);
-                                    fpsCounter.style.color = data.fps > 30 ? '#4CAF50' : 
-                                                            (data.fps > 15 ? '#FFC107' : '#F44336');
+                                    fpsCounter.style.color = data.fps > 20 ? '#4CAF50' : 
+                                                            (data.fps > 10 ? '#FFC107' : '#F44336');
                                 })
                                 .catch(err => console.log('Error fetching FPS data'));
                         }, 1000);
