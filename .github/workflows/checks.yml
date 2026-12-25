@@ -39,6 +39,12 @@ jobs:
   windows:
     name: Windows portable tests
     runs-on: windows-latest
+    strategy:
+      matrix:
+        compile: ["0", "1"]
+        n: [1, 2, 3]
+    env:
+      UV_COMPILE_BYTECODE: ${{ matrix.compile }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
