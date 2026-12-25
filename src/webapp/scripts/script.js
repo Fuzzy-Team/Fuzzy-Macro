@@ -563,6 +563,42 @@ function generateSettingObject(properties) {
 
 //load fields based on the obj data
 eel.expose(loadInputs);
+// Whether Beesmas is on, shown in the heading of the Beesmas sections in Config and Collect
+const BEESMAS_STATUS = `<span class="beesmas-status">Checking if Beesmas is on...</span>`;
+let beesmasOnline; // undefined until the first check answers, null when the last one failed
+
+function showBeesmasStatus() {
+  if (beesmasOnline === undefined) return;
+  const forced = document.getElementById("beesmas_override")?.checked;
+  let text;
+  if (beesmasOnline) text = "Beesmas is on. You don't need Force Beesmas On.";
+  else if (forced) text = beesmasOnline === null ? "Beesmas is forced on" : "Beesmas is off, but you forced it on";
+  else if (beesmasOnline === null) text = "Couldn't check if Beesmas is on. The macro will still try its collect tasks.";
+  else text = "Beesmas is off. The macro skips its collect tasks.";
+  document.querySelectorAll(".beesmas-status").forEach((ele) => {
+    ele.textContent = text;
+    ele.dataset.on = Boolean(beesmasOnline || forced);
+  });
+}
+
+async function checkBeesmasOnline() {
+  try {
+    beesmasOnline = await eel.getBeesmasOnline()();
+  } catch (error) {
+    beesmasOnline = null;
+  }
+  showBeesmasStatus();
+  // every 30 minutes like the macro, sooner after a failed check
+  setTimeout(checkBeesmasOnline, beesmasOnline === null ? 60000 : 30 * 60000);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.eel) checkBeesmasOnline();
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id === "beesmas_override") showBeesmasStatus();
+});
+
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
     if (ele.type == "checkbox") {
@@ -643,6 +679,7 @@ function loadInputs(obj, save = "") {
     }
   });
   syncMemoryMatchBoardRewardTiles();
+  showBeesmasStatus();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }

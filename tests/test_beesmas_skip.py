@@ -76,6 +76,18 @@ def test_a_failed_recheck_keeps_the_last_answer(monkeypatch, reply):
     assert macro.beesmasSkips("feast")
 
 
+@pytest.mark.parametrize("reply, shown", [
+    ({"return_value": MagicMock(text="true\n")}, True),
+    ({"return_value": MagicMock(text="false\n")}, False),
+    ({"return_value": MagicMock(text="<html>")}, None),
+    ({"side_effect": OSError("offline")}, None),
+])
+def test_the_window_shows_what_the_online_check_says(monkeypatch, reply, shown):
+    import gui
+    monkeypatch.setattr(events.requests, "get", MagicMock(**reply))
+    assert gui.getBeesmasOnline() is shown
+
+
 def test_cooldowns_leave_out_skipped_tasks(monkeypatch):
     settings = {"feast": True, "wealth_clock": True}
     check(monkeypatch, "false")

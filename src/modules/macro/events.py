@@ -96,6 +96,17 @@ TAP_GATHER_WINDOW = 15 * 60
 PINE_TAP_INTERVAL = 14.98 * 60
 
 
+def readBeesmasFile():
+    """"true" or "false" from the file on GitHub. Raises when it can't be read."""
+    response = requests.get(BEESMAS_URL, timeout=5,
+                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+    response.raise_for_status()
+    answer = response.text.strip().lower()
+    if answer not in ("true", "false"):
+        raise ValueError("the answer was not true or false")
+    return answer
+
+
 # a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
 # GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
 BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
@@ -111,12 +122,7 @@ class EventDetectionMixin:
         if self.beesmas:
             return
         try:
-            response = requests.get(BEESMAS_URL, timeout=5,
-                                    headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
-            response.raise_for_status()
-            answer = response.text.strip().lower()
-            if answer not in ("true", "false"):
-                raise ValueError("the answer was not true or false")
+            answer = readBeesmasFile()
             self.beesmas = answer == "true"
             self.beesmasKnownOff = answer == "false"
         except Exception as error:
