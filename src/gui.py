@@ -1210,21 +1210,6 @@ def resetFieldToDefault(field_name, entry_index=None):
         return False
 
 @eel.expose
-def resetTaskPrioritiesToDefault():
-    """Reset task_priority_order to the default list from default settings"""
-    try:
-        defaults = settingsManager.getDefaultProfileSettings()
-        default_order = defaults.get("task_priority_order", []) or []
-        if not isinstance(default_order, list) or not default_order:
-            print("Warning: Default task_priority_order not found or empty")
-            return False
-        settingsManager.saveProfileSetting("task_priority_order", default_order)
-        return True
-    except Exception as e:
-        print(f"Error resetting task priorities to default: {e}")
-        return False
-
-@eel.expose
 def exportFieldSettings(field_name, entry_index=None):
     """Export field settings (or one gather-list entry's) as JSON string"""
     try:
