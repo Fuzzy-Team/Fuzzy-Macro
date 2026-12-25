@@ -234,68 +234,31 @@ def test_duplicate_inventory_slots_search_once_and_share_the_retry_wait(clock, p
 
 
 def test_duplicate_inventory_slots_use_once_and_update_both_timings(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        assert timings[1] == timings[2] == clock.now
-        clock.now += 60
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
+                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
+    uses = []
+    host.useItemInInventory = lambda name: uses.append(name) or True
+    host.useInventoryTimers()
+    assert uses == ["enzymes"]
+    timings = core.settingsManager.loadUserLiteral("hotbar_timings.txt")
+    assert timings[1] == timings[2] == clock.now
+    clock.now += 60
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_use_when_a_later_slot_timer_is_due(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar1_use_every_value=600,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
-                         hotbar2_use_every_value=60)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        clock.now += 120
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
+                     hotbar1_use_every_value=600,
+                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
+                     hotbar2_use_every_value=60)
+    uses = []
+    host.useItemInInventory = lambda name: uses.append(name) or True
+    host.useInventoryTimers()
+    assert uses == ["enzymes"]
+    clock.now += 120
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_respect_the_sprout_bean_limit(clock, pressed):
