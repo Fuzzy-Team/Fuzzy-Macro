@@ -7,6 +7,7 @@ import pytest
 import modules.screen.ocr as ocr
 from modules.macro.events import EventDetectionMixin
 from modules.macro.screen import ScreenMixin
+from modules.macro.sprouts import SproutMixin
 from modules.macro.vicious import ViciousMixin
 
 ATTACK = "Vicious Bee is attacking"
@@ -109,6 +110,31 @@ def test_vicious_announcement(text, field):
     assert macro._viciousAttackTarget == (field, 5)
 
 
+def test_misread_popup_and_corner_message_are_one_attack():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    corner = "vicious bee is attacking player1 in the spider field!"
+    macro.detectViciousAnnouncement("vicious bee is attackingplayer1 in the splder fieldl" + corner, 5)
+    assert macro._viciousAttackTarget == ("spider", 5)
+    macro._viciousAttackTarget = None
+    macro.detectViciousAnnouncement(corner, 6)
+    assert macro._viciousAttackTarget is None
+
+
+@pytest.mark.parametrize("second, isNew", (
+    ("vicious bee is attacking howsiang2212 in the spider field!", False),
+    ("vicious bee is attacking builderman in the spider field!", True),
+    ("vicious bee is attacking howsiang2212 in the rose field!", True),
+))
+def test_the_same_attack_with_the_player_misread(second, isNew):
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement("vicious bee is attackinghowsiang221z in the spider fieldl", 5)
+    macro._viciousAttackTarget = None
+    macro.detectViciousAnnouncement(second, 6)
+    assert (macro._viciousAttackTarget is not None) == isNew
+
+
 def test_popup_and_corner_message_are_one_attack():
     """The corner message can stay after the popup closes, and it must not send the macro back to the same bee."""
     macro = ViciousMixin()
@@ -127,6 +153,10 @@ def test_popup_and_corner_message_are_one_attack():
     ("player1 found windy bee in the pumpkin patch!", "Pumpkin"),
     ("player1 found windy bee20in the spider 3field!", "Spider"),
     ("player1 found windy bee in the pine tree forest!", "Pine Tree"),
+    # the popup is misread and the corner message below it is not
+    ("player1 found windy beein the kountain top fieldi82player1 found windy bee in the mountain top field?", "Mountain Top"),
+    ("player1 found windy beein the mountain top fie1dplayer1 found windy bee in the mountain top field!", "Mountain Top"),
+    ("player1 found windy beein the mountain top field!player1 found windy bee in the mountain top field!", "Mountain Top"),
 ))
 def test_windy_announcement(text, field):
     alerts = []
@@ -158,3 +188,30 @@ def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch):
     Macro().readBlueText()
     Macro().scanBlueTextAnnouncements()
     assert areas == [(1440, 720, 480, 360)] * 2 + [(1440, 486, 480, 594)]
+
+
+def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
+    """The sprout check reuses a read for 0.35 s. A player's name in a popup must not look like a finished sprout."""
+    clock = [100.0]
+    corner = [""]
+    monkeypatch.setattr("modules.macro.screen.time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+    monkeypatch.setattr("modules.macro.sprouts.time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+    monkeypatch.setattr(ocr, "readBlueText", lambda popups=False: ("Vicious Bee is attackingSprout123 in the Rose Field!" if popups else "") + corner[0])
+
+    class Macro(ScreenMixin, SproutMixin):
+        serverGeneration = 0
+
+    macro = Macro()
+    assert "sprout123" in macro.readBlueText(includePopups=True)
+    clock[0] += 0.05
+    assert macro.blueSproutMessageInfo() is None
+    # A popup read doesn't replace the corner read either, before or after that one expires.
+    corner[0] = "+5 Honey (from Sprout)"
+    clock[0] += 0.4
+    assert macro.blueSproutMessageInfo()["text"] == "+5 honey (from sprout)"
+    corner[0] = ""
+    macro.readBlueText(includePopups=True)
+    clock[0] += 0.05
+    assert macro.blueSproutMessageInfo()["text"] == "+5 honey (from sprout)"
+    clock[0] += 0.4
+    assert macro.blueSproutMessageInfo() is None

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 import json
 import os
 import modules.controls.mouse as mouse
@@ -152,15 +153,19 @@ class ViciousMixin:
         import re
         # The popup can wrap between any two words and the lines are joined with no space. The Windows reader
         # also often takes the final "!" for a letter, so nothing is required after "field". Numbers floating in
-        # the field can land between the lines.
-        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*[^:]+?[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
-        # The popup and the corner message differ only in spacing and stray numbers and must count as the same attack.
-        announcement = re.sub(r"[\s\d]+", "", match.group(0)) if match else None
-        if announcement is not None and announcement != getattr(self, "_viciousLastAttack", None):
-            field = "mountain top" if match.group(1).startswith("mountain") else match.group(1)
+        # the field can land between the lines. A match never runs from a misread popup into the corner message.
+        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee)[^:])+?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        if match is None:
+            self._viciousLastAttack = None
+            return
+        player = re.sub(r"[\s\d]+", "", match.group(1))
+        field = "mountain top" if match.group(2).startswith("mountain") else match.group(2)
+        # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
+        last = getattr(self, "_viciousLastAttack", None)
+        if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
             if self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields):
                 self._viciousAttackTarget = (field, now)
-        self._viciousLastAttack = announcement
+        self._viciousLastAttack = (player, field)
 
     def viciousFightAnnouncedField(self):
         target = getattr(self, "_viciousAttackTarget", None)
