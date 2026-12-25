@@ -13,6 +13,16 @@ def test_grouped_feed_quantity_is_read_whole(n):
     assert parse(f"Feed {n} Blueberries")["quantity"] == n
 
 
+@given(st.text())
+@example("")
+@example(",")
+def test_parse_never_crashes_and_returns_positive_quantity(text):
+    """Any OCR text gives a structured objective with a sane quantity."""
+    result = parse(text)
+    assert {"action", "target", "quantity"} <= set(result)
+    assert result["quantity"] >= 0
+
+
 @given(st.integers(1, 10**6), st.sampled_from(["sunflower", "mushroom", "clover", "pine tree", "rose"]))
 @example(5, "sunflower")
 def test_get_pollen_from_field_is_a_gather_not_an_obtain(n, field):

@@ -99,6 +99,13 @@ def test_a_harvest_found_on_the_second_look_is_counted(monkeypatch):
     assert statistics.payload()["session"]["totals"]["planter_harvests"] == 1
 
 
+def test_the_report_page_gets_a_bug_run_color():
+    """_themeColors leaves out a color whose key it can't find, without an error."""
+    from modules.reports.interactive import _themeColors
+
+    assert _themeColors({}).get("bug", "").startswith("#")
+
+
 B = 10 ** 9
 FULL = 228_451_234_567_890
 
