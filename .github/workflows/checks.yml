@@ -40,10 +40,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - run: python -m pip install -r tests/requirements.txt
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      # pip spends about 20 seconds here, mostly unpacking OpenCV and NumPy onto the slow C: drive
+      - name: Install test packages
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}\uv-cache
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install -r tests/requirements.txt
+          "$PWD\.venv\Scripts" >> $env:GITHUB_PATH
       - run: python check.py test
 
   release-build:
