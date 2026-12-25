@@ -1,0 +1,90 @@
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from modules.macro import inventory
+
+# The box a live run got when it meant to use Glitter: the click landed on the row below.
+USE_GLUE_BOX = Path(__file__).with_name("use-glue-box.png")
+
+
+@pytest.fixture
+def host(monkeypatch):
+    """Clicks into an inventory that answers with the boxes a test queues up."""
+    state = SimpleNamespace(boxes=[], answers=[], searches=0)
+    monkeypatch.setattr(inventory.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(inventory, "mouse", SimpleNamespace(
+        moveTo=lambda *a, **k: None, moveBy=lambda *a, **k: None, click=lambda: None))
+    monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: state.boxes.pop(0))
+    monkeypatch.setattr(inventory.ocr, "ocrRead",
+                        lambda image: [([], (image, 1))])
+
+    class Host(inventory.InventoryMixin):
+        robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1112, multi=1)
+        logger = SimpleNamespace(webhook=lambda *a, **k: None)
+
+        def inventoryInteraction(self):
+            return nullcontext()
+
+        def checkPauseAndWait(self, stop_event=None):
+            return False
+
+        def _findItemInInventory(self, itemName, stop_event=None):
+            state.searches += 1
+            return (40, 300)
+
+        def toggleInventory(self, mode):
+            pass
+
+        def clickYes(self, *args, **kwargs):
+            state.answers.append("yes")
+
+        def clickNo(self):
+            state.answers.append("no")
+
+    host = Host()
+    host.state = state
+    return host
+
+
+def test_reads_the_item_from_a_real_box(monkeypatch, host):
+    real = Image.open(USE_GLUE_BOX).convert("RGB")
+    monkeypatch.undo()
+    monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: real)
+    assert host._otherItemInBox("glitter") == "glue"
+    assert host._otherItemInBox("glue") is None
+
+
+def test_never_accepts_a_box_for_another_item(host):
+    host.state.boxes = ["Use Glue?", "Use Glue?"]
+    assert host.useItemInInventory("glitter") is False
+    assert host.state.answers == ["no", "no"]
+
+
+def test_searches_again_after_the_wrong_box(host):
+    host.state.boxes = ["Use Glue?", "Use Glitter?"]
+    assert host.useItemInInventory("glitter") is True
+    assert host.state.answers == ["no", "yes"]
+    assert host.state.searches == 2
+
+
+@pytest.mark.parametrize("item, box", [
+    ("field dice", "Use Field Dice?"),
+    ("coconut", "Use a Coconut?"),
+    ("gumdrops", "Use Gumdrop?"),
+    ("whirligig", ""),
+    ("whirligig", "Snowman House"),
+])
+def test_accepts_its_own_box_and_boxes_it_cannot_read(host, item, box):
+    host.state.boxes = [box]
+    assert host.useItemInInventory(item) is True
+    assert host.state.answers == ["yes"]
+
+
+def test_red_extract_does_not_pass_as_blue(host):
+    host.state.boxes = ["Use Red Extract?"] * 2
+    assert host.useItemInInventory("blue extract") is False
+    assert host.state.answers == ["no", "no"]
