@@ -273,12 +273,10 @@ class EventDetectionMixin:
             time.sleep(0.025)
 
         win = self.robloxWindow
-        # Search the central 400 client pixels for ground bitmaps.
-        width = min(400, win.mw)
-        screen = mssScreenshotNP(win.mx + win.mw // 2 - width // 2,
-                                 win.my, width, win.mh)
+        # Search the whole width. A balloon over the hive can cover all of the floor in the middle.
+        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-        bgr = cv2.resize(bgr, (width, win.mh), interpolation=cv2.INTER_AREA)
+        bgr = cv2.resize(bgr, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
         isNight = vicious_ground_is_night(bgr)
 
         if not isNight:
