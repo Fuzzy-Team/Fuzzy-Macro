@@ -533,13 +533,16 @@ class EventDetectionMixin:
         )
 
     def detectWindyBeeAnnouncement(self, text, now):
-        # The popup wraps onto two lines and the lines are joined with no space ("windy beein the").
-        match = re.search(r"\bfound\s*windy\s*bee\s*in\s*the\s*(.+?)\s*field\b", text)
+        # The popup can wrap between any two words and the lines are joined with no space ("windy beein the").
+        # The Windows reader also often takes the final "!" for a letter, so nothing is required after "field".
+        # Numbers floating in the field can land between the lines.
+        match = re.search(r"found\s*windy\s*bee[\s\d]*in[\s\d]*the[\s\d]*(.+?)[\s\d]*(?:field|patch|forest)", text)
         if not match:
             return
 
-        field = match.group(1).strip()
-        if field not in startLocationDimensions:
+        name = "".join(match.group(1).split())
+        field = next((known for known in startLocationDimensions if known.replace(" ", "") == name), None)
+        if field is None:
             return
         if now - self.windyBeeLastAnnounced.get(field, 0) < 10 * 60:
             return

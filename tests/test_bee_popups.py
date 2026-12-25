@@ -16,11 +16,13 @@ def line(text, left, top, width=400, height=30):
     return [[[left, top], [left + width, top], [left + width, top + height], [left, top + height]], (text, 1.0)]
 
 
-def fight(monkeypatch, lines, field="spider"):
-    monkeypatch.setattr(ocr, "ocrRead", lambda image: lines)
+def fight(monkeypatch, lines, field="spider", popup=()):
+    """Counts with these lines in chat and, for popup, in the strip at the right edge that is read first."""
+    reads = [list(popup), lines] if popup else [lines]
+    monkeypatch.setattr(ocr, "ocrRead", lambda image: reads.pop(0))
     macro = ViciousMixin()
     macro.viciousField = field
-    return macro._viciousAnnouncementCounts(np.zeros((1080, 1920, 3), np.uint8))
+    return macro._viciousAnnouncementCounts(np.zeros((1080, 1920, 3), np.uint8), includePopup=bool(popup))
 
 
 @pytest.mark.parametrize("lines, attacks", [
@@ -36,6 +38,12 @@ def fight(monkeypatch, lines, field="spider"):
     # other text between the two lines by height, but beside them
     ([line(ATTACK, 1500, 1100), line("1:25", 900, 1110, 80), line("Player1 in the Spider Field!", 1480, 1135, 440)], 1),
     ([line(ATTACK, 1500, 1100), line("Player2: hi", 100, 1120), line("Player1 in the Spider Field!", 1480, 1135, 440)], 1),
+    # a long name pushes the field onto a third line
+    ([line(ATTACK, 1500, 1100), line("Player1 in the", 1480, 1135, 440), line("Spider Field!", 1500, 1170)], 1),
+    ([line(ATTACK, 1500, 1100), line("Player1 in the Rose", 1480, 1135, 440), line("Field!", 1500, 1170)], 0),
+    ([line(ATTACK + " fieldfan", 1500, 1100), line("in the Spider Field!", 1480, 1135, 440)], 1),
+    # the Windows reader drops spaces and takes "!" for a letter
+    ([line(ATTACK, 1500, 1100), line("Player1 inthe SpiderFieldl", 1480, 1135, 440)], 1),
     # text far below is not the rest of the line
     ([line(ATTACK, 1500, 1100), line("Player1 in the Spider Field!", 1480, 1300, 440)], 0),
     ([[[""], ["", 0]]], 0),
@@ -44,34 +52,89 @@ def test_fight_check_counts_attacks(monkeypatch, lines, attacks):
     assert fight(monkeypatch, lines)["vicsummon"] == attacks
 
 
+def test_fight_check_matches_a_field_name_wrapped_in_the_middle(monkeypatch):
+    lines = [line(ATTACK, 1500, 1100), line("Player1 in the Mountain", 1480, 1135, 440), line("Top Field!", 1500, 1170)]
+    assert fight(monkeypatch, lines, "mountain top")["vicsummon"] == 1
+
+
+def test_fight_check_counts_the_popup(monkeypatch):
+    popup = [line(ATTACK + " Player1", 40, 60), line("in the Spider Field!", 60, 95)]
+    assert fight(monkeypatch, [], popup=popup)["vicsummon"] == 1
+    assert fight(monkeypatch, [], "rose", popup=popup)["vicsummon"] == 0
+
+
+def test_only_the_attack_check_reads_the_popup_strip(monkeypatch):
+    """The strip has to cover the popup, from 48% to 67% of the height, and chat is still read from the top half."""
+    sizes = []
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[int(1080 * 0.48):int(1080 * 0.67), 1690:] = 255
+    monkeypatch.setattr(ocr, "ocrRead", lambda image: sizes.append((image.size, int((np.asarray(image)[..., 0] > 200).sum()))) or [])
+    macro = ViciousMixin()
+    macro._viciousAnnouncementBaseline = {}
+    macro.viciousNotification("vicsummon", frame)
+    (strip, popupPixels), (chat, _) = sizes
+    assert chat == (1920, 1080) and strip[0] == 960
+    assert popupPixels == pytest.approx((int(1080 * 0.67) - int(1080 * 0.48)) * 230 * 4, rel=0.02)
+    sizes.clear()
+    macro.viciousNotification("vicdead", frame)
+    assert [size for size, _ in sizes] == [(1920, 1080)]
+
+
+def test_fight_check_counts_a_defeat_after_a_bracketed_icon(monkeypatch):
+    assert fight(monkeypatch, [line("[A] Vicious Bee has been defeated!", 100, 100)])["vicdead"] == 1
+
+
 @pytest.mark.parametrize("prefix", ("", "TA ", "[A] "))
 def test_fight_check_counts_defeats_and_stingers(monkeypatch, prefix):
     counts = fight(monkeypatch, [line(prefix + "Vicious Bee has been defeated!", 100, 100), line("+12 Stingers (from Vicious Bee)", 100, 140)])
     assert (counts["vicdead"], counts["stingers"]) == (1, 12)
 
 
-@pytest.mark.parametrize("text", (
-    "vicious bee is attacking player1 in the spider field!",
-    "vicious bee is attackingplayer1 in the spider field!",
+@pytest.mark.parametrize("text, field", (
+    ("vicious bee is attacking player1 in the spider field!", "spider"),
+    ("vicious bee is attackingplayer1 in the spider field!", "spider"),
+    ("vicious bee is attacking player1in the spider field!", "spider"),
+    ("vicious bee is attackingplayer1 in thespider field!", "spider"),
+    ("vicious bee is attackingplayer1 in the spider fieldl", "spider"),
+    ("vicious bee is attackingplayer1 in the mountaintop field!", "mountain top"),
+    ("vicious bee is attackingplayer1 in the mountain topfield!", "mountain top"),
+    ("1:25vicious bee is attackingplayer1 in the rose fieldi+5 honey", "rose"),
+    # numbers floating in the field are read between the lines
+    ("vicious bee is attacking player1 20in the mountain 3top field!", "mountain top"),
 ))
-def test_vicious_announcement(text):
+def test_vicious_announcement(text, field):
     macro = ViciousMixin()
     macro.viciousSearchesAllFields = lambda: True
     macro.detectViciousAnnouncement(text, 5)
-    assert macro._viciousAttackTarget == ("spider", 5)
+    assert macro._viciousAttackTarget == (field, 5)
 
 
-@pytest.mark.parametrize("text", (
-    "player1 found windy bee in the mountain top field!",
-    "player1 found windy beein the mountain top field!",
+def test_popup_and_corner_message_are_one_attack():
+    """The corner message can stay after the popup closes, and it must not send the macro back to the same bee."""
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement("vicious bee is attackingplayer1 in the spider field!", 5)
+    macro._viciousAttackTarget = None
+    macro.detectViciousAnnouncement("vicious bee is attacking player1 20in the spider field!", 6)
+    assert macro._viciousAttackTarget is None
+
+
+@pytest.mark.parametrize("text, field", (
+    ("player1 found windy bee in the mountain top field!", "Mountain Top"),
+    ("player1 found windy beein the mountain top field!", "Mountain Top"),
+    ("player1found windy bee in the mountaintop fieldl", "Mountain Top"),
+    ("player1 found windy bee inthe blue flowerfieldi", "Blue Flower"),
+    ("player1 found windy bee in the pumpkin patch!", "Pumpkin"),
+    ("player1 found windy bee20in the spider 3field!", "Spider"),
+    ("player1 found windy bee in the pine tree forest!", "Pine Tree"),
 ))
-def test_windy_announcement(text):
+def test_windy_announcement(text, field):
     alerts = []
     macro = EventDetectionMixin()
     macro.windyBeeLastAnnounced = {}
     macro.logger = SimpleNamespace(webhook=lambda title, message, *args, **kwargs: alerts.append(message))
     macro.detectWindyBeeAnnouncement(text, 10_000)
-    assert alerts == ["Spawn detected in Mountain Top Field"]
+    assert alerts == [f"Spawn detected in {field} Field"]
 
 
 def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch):
