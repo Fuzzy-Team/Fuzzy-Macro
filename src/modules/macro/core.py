@@ -700,6 +700,7 @@ class macro(
                 mouse.mouseUp()
                 self.logger.webhook("Virtual Display Error", str(error), "red")
                 if self.run is not None:
+                    logModule.finishMessages()
                     self.run.value = 0
                 return
             except Exception:
@@ -829,6 +830,7 @@ class macro(
                     # A failed rejoin must stop the macro instead of entering the task
                     # loop with run.value still set, which keeps the loop running.
                     if not is_stopped() and self.run is not None:
+                        logModule.finishMessages()
                         self.run.value = 0
                     return False
             else:

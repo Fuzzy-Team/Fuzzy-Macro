@@ -870,6 +870,9 @@ class MobMixin:
             mouse.click()
 
         def replace():
+            time.sleep(0.5) # as in keepOld: let the popup settle before clicking it
+            if is_stopped():
+                return
             replaceImg = self.adjustImage("./images/menu", "replace")
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
             y = self.robloxWindow.my
