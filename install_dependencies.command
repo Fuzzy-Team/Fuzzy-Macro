@@ -385,9 +385,12 @@ EOF
 cf_arch=amd64
 [ "$chip" = "arm64" ] && cf_arch=arm64
 cf_release=latest/download
-# Go 1.20 was the last Go release supporting macOS 10.12.
-if ! version_at_least "$os_ver" "10.13.0"; then
+# Older Macs can't run the latest cloudflared. 2025.2.1 is built with Go 1.22, which needs macOS
+# 10.15, and 2023.8.2 with Go 1.20, the last to support macOS 10.13 and 10.14.
+if ! version_at_least "$os_ver" "10.15.0"; then
     cf_release=download/2023.8.2
+elif ! version_at_least "$os_ver" "13.0.0"; then
+    cf_release=download/2025.2.1
 fi
 cf_tmp=$(mktemp -d) || exit 1
 if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||

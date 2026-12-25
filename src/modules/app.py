@@ -953,6 +953,8 @@ def runApp(macroTarget):
             autoStopStartTime = time.time()
             autoStopHours = parseAutoStopHours(setdat)
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
+            # the last run's pop-up pause must not outlast it
+            disconnectPopupIgnoredUntil = 0
             # a Stop pressed while the warnings above were open is handled on the next tick
             if run.value == 1:
                 run.value = 2

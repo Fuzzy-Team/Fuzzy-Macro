@@ -1002,6 +1002,20 @@ select:focus {
   margin: -0.35rem 0 0.65rem;
 }
 
+.beesmas-status::before {
+  background: var(--text-dim);
+  border-radius: 50%;
+  content: "";
+  display: inline-block;
+  height: 0.6rem;
+  margin-right: 0.5rem;
+  width: 0.6rem;
+}
+
+.beesmas-status[data-on="true"]::before {
+  background: rgb(119, 198, 110);
+}
+
 .model-downloads {
   background: var(--surface);
   border: 1px solid var(--border);
