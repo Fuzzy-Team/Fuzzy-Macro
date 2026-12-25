@@ -708,8 +708,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
                 and macro.setdat["stinger_hunt"]
-                and ((getattr(macro, "_viciousAttackTarget", None)
-                      and time.time() - macro._viciousAttackTarget[1] <= 180)
+                # Read once: the background reader can clear it at any moment.
+                and (time.time() - (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1] <= 180
                      or (macro.night and macro.confirmNight()))
             ):
                 macro.closeQuestMenu()

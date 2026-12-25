@@ -158,7 +158,7 @@ class ViciousMixin:
         # another message means the popup's field was misread, and the field further on belongs to that message.
         # Only whole phrases count as another message, because a player can be called WindyBee123.
         match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
-        calls = re.findall(r"vicious\s*bee\s*(is\s*attacking|has\s*been\s*defeated)", text.lower())
+        calls = re.findall(r"vicious[\s\d]*bee[\s\d]*(is[\s\d]*attacking|has[\s\d]*been[\s\d]*defeated)", text.lower())
         defeats = sum(call.endswith("defeated") for call in calls)
         # Only a defeat that was not there last time ends a fight: the popup reads above the corner messages,
         # so a new attack can sit above the defeat of the bee before it.
