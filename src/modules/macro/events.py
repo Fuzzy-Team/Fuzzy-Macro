@@ -273,11 +273,13 @@ class EventDetectionMixin:
             time.sleep(0.025)
 
         win = self.robloxWindow
-        # Search the whole width. A balloon over the hive can cover all of the floor in the middle.
         screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
         bgr = cv2.resize(bgr, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
-        isNight = vicious_ground_is_night(bgr)
+        # A balloon over the hive can cover all of the floor in the central 400 client pixels, so
+        # search the whole width too. The middle goes first: something at the sides can't veto it.
+        left = max(0, win.mw // 2 - 200)
+        isNight = vicious_ground_is_night(bgr[:, left:left + 400]) or vicious_ground_is_night(bgr)
 
         if not isNight:
             isNight = self._skyLooksNight()
