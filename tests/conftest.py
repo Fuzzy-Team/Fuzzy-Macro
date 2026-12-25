@@ -1,3 +1,4 @@
+from importlib.util import find_spec
 import os
 import sys
 
@@ -7,6 +8,17 @@ import pytest
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 sys.path.insert(0, SRC)
 os.chdir(SRC)
+
+# macOS reports a 0-wide screen while the display sleeps, which stops screen modules from importing.
+# The portable tests run without these packages and never read the screen.
+if find_spec("mss") and find_spec("pyautogui"):
+    from modules.screen import screenData
+    SCREEN = {
+        "display_type": "retina", "screen_width": 2880, "screen_height": 1800,
+        "reference_width": 2880, "reference_height": 1800, "x_scale": 1, "y_scale": 1,
+        "x_multiplier": 1, "y_multiplier": 1, "x_length_multiplier": 1, "y_length_multiplier": 1,
+    }
+    screenData.getScreenData = lambda: dict(SCREEN)
 
 
 @pytest.fixture(autouse=True)
