@@ -74,27 +74,6 @@ for cert_path in "$VENV_PATH"/lib/python3.*/site-packages/certifi/cacert.pem; do
     fi
 done
 
-# get system information
-chip=$(arch)
-os_ver=$(sw_vers -productVersion)
-
-version_at_least() {
-    # sw_vers reports ".0" releases without the patch number (10.15), which sort -V
-    # ranks below 10.15.0, so pad both versions to major.minor.patch first.
-    local have="$1" need="$2"
-    case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
-    case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
-    [ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
-}
-
-if [ "$chip" = "i386" ]; then
-	if version_at_least "$os_ver" "10.15.0"; then
-		printf "Correct python ver: 3.8\n"
-	else
-		printf "Correct python ver: 3.7\n"
-	fi
-fi
-
 cd "$(dirname "$0")" || exit 1
 
 runPython() {

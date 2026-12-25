@@ -31,13 +31,11 @@ settings/profiles
 .backup_pending
 backup_macro.zip
 backups/
-smoke_hourly_report.py
 .vscode/
 *.pt
 src/data/legacy_user_backups
 docs/
 tools/
-generate_theme_reports.py
 
 # user patterns; seeded from settings/defaults/patterns at startup
 settings/patterns/
