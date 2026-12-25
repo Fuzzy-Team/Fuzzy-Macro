@@ -64,6 +64,13 @@ class ReportMixin:
         # the bar starts about 270 points left of centre and the Pollen bar begins to the right of centre;
         # a 14-digit number is ~145 points wide in the new font, so a narrow crop cuts off the leading digits
         cap = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-275), self.robloxWindow.my+self.robloxWindow.yOffset+5, 245, 36)
+        # the same picture at another size usually reads right
+        return self._readHoneyNumber(cap) or self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+
+    @staticmethod
+    def _readHoneyNumber(cap):
+        """The honey number in the picture, or 0 when it can't be read or a comma group is short of digits.
+        macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
         ocrres = ocr.ocrFunc(cap)
         honeyText = ""
         try:
@@ -73,17 +80,19 @@ class ReportMixin:
             for i in result:
                 if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
                     break
-                elif i.isdigit():
+                elif i.isdigit() or (i == "," and honeyText):
                     honeyText += i
-            if honeyText:
-                return int(honeyText)
+            # some text readers miss commas, so a group can also hold six or more digits
+            if honeyText and all(group and len(group) % 3 == 0 for group in honeyText.split(",")[1:]):
+                return int(honeyText.replace(",", ""))
         except Exception:
             pass
         return 0
 
-    def getSettledHoney(self):
+    def getSettledHoney(self, agreedOnly=False):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
-        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early."""
+        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early.
+        With agreedOnly it is 0 when no two reads agreed."""
         last = 0
         failed = False
         for _ in range(4):
@@ -91,10 +100,10 @@ class ReportMixin:
             if honey and abs(honey - last) <= honey * 0.005:
                 return honey
             if is_stopped() or (failed and not honey):
-                return honey or last
+                return 0 if agreedOnly else honey or last
             failed = not honey
             last = honey or last
-        return last
+        return 0 if agreedOnly else last
 
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display

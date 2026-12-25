@@ -121,6 +121,32 @@ def test_honey_needs_two_matching_reads():
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 222194051427
     reads = iter([0, 0])
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 0
+    for values, usual in (([5, 0, 0], 5), ([5, 50, 500, 5000], 5000)):  # no two reads agree
+        for agreedOnly, honey in ((False, usual), (True, 0)):
+            reads = iter(values)
+            assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads)), agreedOnly) == honey
+
+
+@pytest.mark.parametrize("texts, honey", [
+    (["ney 5,038,974,954,126"], 5038974954126),
+    (["ney 5,038,974,954,126 (+691,035/sec)"], 5038974954126),
+    (["ney 5,038,974,954,12îšŚš", "ney 5,038,974,954,126"], 5038974954126),  # the last digit read as letters
+    (["ney 548,684, 793,094", "ney 548,684,793,094"], 548684793094),
+    (["ney 5,038,974,954,126îŚę"], 5038974954126),  # letters after a whole number
+    (["ney 5,038,974,954,12îš", "ney 5,038,974,954, 12îŚ"], 0),
+    (["ney 5,038974954126"], 5038974954126), (["ney 5038974954126"], 5038974954126),  # commas missed
+    (["ney 12"], 12), ([""], 0),
+])
+def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey):
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    texts = {36: texts[0], 72: texts[-1]}
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height], 1)]])
+    host = reports.ReportMixin()
+    host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    assert host.getHoney() == honey
 
 
 def test_honey_is_read_once_when_the_macro_is_stopping(monkeypatch):
