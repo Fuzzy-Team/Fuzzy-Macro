@@ -508,16 +508,17 @@ class InventoryMixin:
         under the click opens the box of the row beside the one that was found."""
         win = self.robloxWindow
         time.sleep(0.4)
-        title = mssScreenshot(win.mx+win.mw//2-220, win.my+win.mh//2-120, 440, 125)
-        # Only a line that opens with "Use" is the box's title; the world behind can hold any text.
-        lines = (_normalizeItemOCRText(line[1][0]) for line in ocr.ocrRead(title))
-        named = next((box.group(1) for box in (re.match(r"use([a-z-]+)\??$", line) for line in lines) if box), None)
-        if named is None:
+        title = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
+        # Joined, because OCR can split the title into "Use" and the name
+        text = _normalizeItemOCRText(''.join(line[1][0] for line in ocr.ocrRead(title)))
+        box = re.search(r"use([a-z-]+)\??$", text)
+        if not box:
             return None
-        wanted = _normalizeItemOCRText(itemName)
-        if wanted in named or self.getStringSimilarity(wanted, named) >= 0.8:
+        named = box.group(1)
+        if self.getStringSimilarity(_normalizeItemOCRText(itemName), named) >= 0.8:
             return None
-        return named
+        # The words alone could be anything in the world behind, so there has to be a box too
+        return named if self.clickYes(detectOnly=True) else None
 
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
@@ -548,6 +549,8 @@ class InventoryMixin:
                 if self.checkPauseAndWait():
                     return False
                 other = self._otherItemInBox(itemName) if itemName else None
+                if self.checkPauseAndWait():
+                    return False
                 if other is None:
                     self.clickYes()
                     if self.checkPauseAndWait():
@@ -555,8 +558,9 @@ class InventoryMixin:
                     if closeInventoryAfter:
                         self.toggleInventory("close")
                     return True
-                self.logger.webhook("", f"The box asked to use {other}, not {itemName}. Answered No", "orange", "screen")
-                self.clickNo()
+                self.logger.webhook("", f"The box asked to use {other}, not {itemName}", "orange", "screen")
+                if not self.clickNo():
+                    break  # the box is still up, so clicking again could answer it
 
             if closeInventoryAfter:
                 self.toggleInventory("close")

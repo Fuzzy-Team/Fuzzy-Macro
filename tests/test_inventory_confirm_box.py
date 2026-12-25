@@ -14,7 +14,7 @@ USE_GLUE_BOX = Path(__file__).with_name("use-glue-box.png")
 @pytest.fixture
 def host(monkeypatch):
     """Clicks into an inventory that answers with the boxes a test queues up."""
-    state = SimpleNamespace(boxes=[], answers=[], searches=0)
+    state = SimpleNamespace(boxes=[], answers=[], searches=0, box=True, noWorks=True)
     monkeypatch.setattr(inventory.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(inventory, "mouse", SimpleNamespace(
         moveTo=lambda *a, **k: None, moveBy=lambda *a, **k: None, click=lambda: None))
@@ -39,11 +39,14 @@ def host(monkeypatch):
         def toggleInventory(self, mode):
             pass
 
-        def clickYes(self, *args, **kwargs):
+        def clickYes(self, detectOnly=False):
+            if detectOnly:
+                return state.box
             state.answers.append("yes")
 
         def clickNo(self):
             state.answers.append("no")
+            return state.noWorks
 
     host = Host()
     host.state = state
@@ -53,6 +56,7 @@ def host(monkeypatch):
 def test_reads_the_item_from_a_real_box(monkeypatch, host):
     real = Image.open(USE_GLUE_BOX).convert("RGB")
     monkeypatch.undo()
+    monkeypatch.setattr(inventory.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: real)
     assert host._otherItemInBox("glitter") == "glue"
     assert host._otherItemInBox("glue") is None
@@ -77,6 +81,7 @@ def test_searches_again_after_the_wrong_box(host):
     ("gumdrops", "Use Gumdrop?"),
     ("whirligig", ""),
     ("whirligig", "Snowman House"),
+    ("gumdrops", "Use Gumdrops?"),
 ])
 def test_accepts_its_own_box_and_boxes_it_cannot_read(host, item, box):
     host.state.boxes = [box]
@@ -88,3 +93,18 @@ def test_red_extract_does_not_pass_as_blue(host):
     host.state.boxes = ["Use Red Extract?"] * 2
     assert host.useItemInInventory("blue extract") is False
     assert host.state.answers == ["no", "no"]
+
+
+def test_stops_when_no_cannot_be_clicked(host):
+    host.state.boxes = ["Use Glue?"]
+    host.state.noWorks = False
+    assert host.useItemInInventory("glitter") is False
+    assert host.state.answers == ["no"]
+    assert host.state.searches == 1
+
+
+def test_words_with_no_box_on_screen_do_not_use_the_item_twice(host):
+    host.state.boxes = ["Useful"]
+    host.state.box = False
+    assert host.useItemInInventory("glitter") is True
+    assert host.state.searches == 1
