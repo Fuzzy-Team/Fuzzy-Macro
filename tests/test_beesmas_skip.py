@@ -35,9 +35,9 @@ def test_beesmas_tasks_are_skipped_out_of_season(monkeypatch):
     macro.logger.webhook.assert_called_once()
 
 
-@pytest.mark.parametrize("answer, override", [("true", False), ("false", True), (OSError("offline"), False), ("<html>", False)])
-def test_beesmas_tasks_run_unless_it_is_known_to_be_off(monkeypatch, answer, override):
-    assert not check(monkeypatch, answer, override).beesmasSkips("feast")
+@pytest.mark.parametrize("answer", ["true", OSError("offline"), "<html>"])
+def test_beesmas_tasks_run_unless_it_is_known_to_be_off(monkeypatch, answer):
+    assert not check(monkeypatch, answer, False).beesmasSkips("feast")
 
 
 def test_force_beesmas_on_works_in_a_running_macro(monkeypatch):

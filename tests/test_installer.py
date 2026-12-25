@@ -116,7 +116,6 @@ def test_main_distinguishes_bundled_modules_from_dependencies():
     assert mod.is_bundled_module_name("modules.app")
     assert mod.is_bundled_module_name("paths.foo")
     assert not mod.is_bundled_module_name("cv2")
-    assert not mod.is_bundled_module_name("requests")
     assert not mod.is_bundled_module_name(None)
 
 

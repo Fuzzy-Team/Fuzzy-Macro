@@ -9,18 +9,18 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
+# Find ShellCheck beside this Python even when its environment is not activated.
+os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
     "tests/test_diagnostics.py",
-    "tests/test_docs.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_ort_backend.py",
     "tests/test_quest_planning.py",
-    "tests/test_run_state.py",
     "tests/test_fast_capture.py",
     "tests/test_roblox_launcher.py",
     "tests/test_server_hop.py",

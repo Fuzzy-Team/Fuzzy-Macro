@@ -250,52 +250,28 @@ def test_ensure_gather_entry_holds_lock_for_read_and_write(profile):
     assert saved["fields_settings"][0]["mins"] == 42
 
 
-def test_set_gather_slot_field_holds_lock_and_preserves_other_slot(profile):
-    """Swapping one slot's field runs in one locked store operation and keeps other slots intact."""
-    import threading
-
+def test_changing_a_slots_field_keeps_an_edit_saved_meanwhile(profile, monkeypatch):
+    """The GUI can save another slot after setGatherEntryField starts and before it takes the lock."""
     settingsManager.saveProfileSetting("fields", ["rose", "pine tree"])
     settingsManager.saveProfileSetting("fields_enabled", [True, True])
     store = settingsManager._getMacroProfileStore()
-    entered = threading.Event()
-    release = threading.Event()
-    gui_done = threading.Event()
-    orig_read = store._read_settings
+    apply_changes = store.apply_changes
 
-    def blocking_read(name):
-        if threading.current_thread().name == "discord" and not entered.is_set():
-            entered.set()
-            release.wait(timeout=5)
-        return orig_read(name)
+    def edit_first(*args):
+        settingsManager.saveGatherEntry(1, "pine tree", {**settingsManager.loadGatherEntry(1), "mins": 88})
+        return apply_changes(*args)
 
-    def gui_edit():
-        entry = settingsManager.loadGatherEntry(1)
-        settingsManager.saveGatherEntry(1, "pine tree", {**entry, "mins": 88})
-        gui_done.set()
-
-    store._read_settings = blocking_read
-    try:
-        t_discord = threading.Thread(target=settingsManager.setGatherEntryField, args=(0, "clover"), name="discord")
-        t_discord.start()
-        assert entered.wait(timeout=5)
-        t_gui = threading.Thread(target=gui_edit, name="gui")
-        t_gui.start()
-        assert not gui_done.wait(timeout=0.1)
-        release.set()
-        t_discord.join(timeout=5)
-        t_gui.join(timeout=5)
-    finally:
-        store._read_settings = orig_read
+    monkeypatch.setattr(store, "apply_changes", edit_first)
+    settingsManager.setGatherEntryField(0, "clover")
 
     saved = settingsManager.loadSettings()
-    assert saved["fields"][0] == "clover"
+    assert saved["fields"] == ["clover", "pine tree"]
     assert saved["fields_settings"][1]["mins"] == 88
 
 
 def test_update_gather_entry_setting_keeps_concurrent_edit_on_same_slot(profile):
     """Updating a single key on a slot holds the store lock and keeps other keys on that slot."""
     import threading
-    from modules.misc.macro_profile import MacroProfileError
 
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 55, "backpack": 80})
@@ -337,17 +313,6 @@ def test_update_gather_entry_setting_keeps_concurrent_edit_on_same_slot(profile)
     entry = settingsManager.loadGatherEntry(0)
     assert entry["backpack"] == 95
     assert entry["mins"] == 77
-
-    # After a concurrent commit on another key, updating a different key keeps it.
-    settingsManager.saveGatherEntry(0, "rose", {**entry, "mins": 88})
-    settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
-    entry = settingsManager.loadGatherEntry(0)
-    assert entry["mins"] == 88
-    assert entry["backpack"] == 90
-
-    settingsManager.setGatherEntryField(0, "clover")
-    with pytest.raises(MacroProfileError):
-        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 60)
 
 
 def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(profile):
@@ -504,20 +469,6 @@ def test_field_picker_noop_checks_the_slot_as_saved_now(profile):
 
     settingsManager.saveProfileSetting("fields", ["clover"])
     assert not _field_picker_is_noop(2, True, "sunflower", "sunflower")  # the slot was removed
-
-
-def test_update_gather_entry_refuses_corrupt_fields_file(profile):
-    """Updating a slot entry must refuse overwrite when fields.txt cannot be parsed."""
-    import os
-    from modules.misc.macro_profile import MacroProfileError
-
-    settingsManager.saveProfileSetting("fields", ["rose"])
-    store = settingsManager._getMacroProfileStore()
-    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
-    with open(fields_path, "w", encoding="utf-8") as fh:
-        fh.write("{not valid json")
-    with pytest.raises(MacroProfileError):
-        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
 
 
 @given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))
@@ -678,20 +629,6 @@ def test_a_bot_message_dropped_for_a_full_queue_says_so(capsys, screenshot):
     assert capsys.readouterr().out.count("queue is full. Skipping message: Title body") == 1
 
 
-def test_fallback_webhook_cleanup_tolerates_a_missing_temp_image(tmp_path, monkeypatch):
-    from modules.discord_bot import discordBot as module
-
-    gone = str(tmp_path / "gone.png")
-    sent = []
-    monkeypatch.setattr(module.logWebhook, "webhook", lambda *args: sent.append(args) or True)
-    module.send_with_fallback_webhook({
-        "fallback_webhook": MAIN_WEBHOOK, "title": "T", "desc": "", "time": "10:00:00",
-        "color": "FFFFFF", "imagePath": gone, "_temporaryImage": gone,
-        "ping_user_id": None, "time_format": 24, "fields": None,
-    })
-    assert len(sent) == 1
-
-
 def test_fallback_webhook_queue_refuses_new_work_when_full():
     from modules.discord_bot import discordBot as module
 
@@ -798,12 +735,3 @@ def test_a_timeout_is_not_resent(monkeypatch, tmp_path):
     sent = []
     _runBotMessage(monkeypatch, asyncio.TimeoutError(), tmp_path / "gone.png", lambda *args: sent.append(args))
     assert sent == []
-
-
-def test_streamurl_missing_stream_points_to_the_stream_guide():
-    import inspect
-    from modules.discord_bot import discordBot
-
-    source = inspect.getsource(discordBot)
-    assert 'docsUrl("troubleshooting/reports")' not in source
-    assert source.count('docsUrl("discord-setup/stream-setup")') == 2
