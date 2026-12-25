@@ -129,8 +129,9 @@ def _parse_setting(value, default):
             invalid = True
     if isinstance(parsed, dict) and set(parsed) == {"source", "value"}:
         parsed = parsed["value"]  # an old GUI bug saved some dropdowns wrapped like this
+        value = str(parsed)
     if isinstance(default, str) and not isinstance(parsed, str):
-        parsed = "" if parsed is None else str(parsed)
+        parsed = "" if parsed is None else value  # as written: 20.30 is not 20.3
     return parsed, invalid
 
 

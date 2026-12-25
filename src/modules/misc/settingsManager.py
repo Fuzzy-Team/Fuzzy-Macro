@@ -901,7 +901,7 @@ def _readSettingsFileUncached(path, defaults=None):
         if resolved_defaults is not None:
             default_val = resolved_defaults.get(k)
             if isinstance(default_val, str) and not isinstance(parsed, str):
-                parsed = "" if parsed is None else str(parsed)
+                parsed = "" if parsed is None else v  # as written: 20.30 is not 20.3
         out[k] = parsed
     return out
 

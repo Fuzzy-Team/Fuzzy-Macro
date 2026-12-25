@@ -25,7 +25,6 @@ def clock(tmp_path, monkeypatch):
 def test_nothing_set_leaves_planters_alone(clock):
     for slot in range(3):
         assert planter_plan.rule(DEFAULT_PROFILE_SETTINGS, slot) == "always"
-        assert not planter_plan.isScheduled(DEFAULT_PROFILE_SETTINGS, slot)
         assert planter_plan.scheduledHarvest(DEFAULT_PROFILE_SETTINGS, slot) is None
     assert planter_bonus_loot.dropRanking(DEFAULT_PROFILE_SETTINGS) == []
 
@@ -45,6 +44,21 @@ def test_older_profile_gets_the_new_defaults(tmp_path):
     assert loaded["planter_slot1_rule"] == "always"
     assert loaded["planter_slot3_schedule"] == "default"
     assert loaded["planter_drop_order"] == []
+
+
+@pytest.mark.parametrize("text", ["20.30", "8.30, 20.30", "8, 20", "8.30"])
+def test_set_times_are_saved_as_typed(tmp_path, text):
+    store = MacroProfileStore(
+        str(tmp_path), settingsManager.getDefaultProfileSettings(),
+        settingsManager.getDefaultGeneralSettings(), settingsManager.loadDefaultFields(),
+        field_normalizer=settingsManager.normalizeFieldSettings)
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "settings.txt").write_text("planters_mode=1\n")
+    store.initialize("p")
+    store.apply_change("p", "profile", "planter_slot1_times", text)
+    assert store.load_settings("p")["settings"]["planter_slot1_times"] == text
+    path = str(tmp_path / "p" / "settings.txt")
+    assert settingsManager.readSettingsFile(path, settingsManager.getDefaultProfileSettings())["planter_slot1_times"] == text
 
 
 def test_times_of_day(clock):
@@ -145,6 +159,7 @@ def test_a_set_time_stays_put_when_time_is_held(clock, mode):
     ("8:00pm10:00pm", [(20, 0), (22, 0)]),
     ("1:00pm2:00pm", [(13, 0), (14, 0)]),
     ("8:00 - 20:00 and 9 P.M.", [(8, 0), (20, 0), (21, 0)]),
+    ("9:00 p m, 10 p. m.", [(21, 0), (22, 0)]),
 ])
 def test_times_of_day_with_am_and_pm(text, expected):
     assert planter_plan.clockTimes(text) == expected

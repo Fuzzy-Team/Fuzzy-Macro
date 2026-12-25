@@ -1,5 +1,6 @@
 '''Runs the real auto planter pass over simulated hours, with a fake game'''
 import datetime
+import json
 import time as real_time
 from types import SimpleNamespace
 
@@ -125,3 +126,103 @@ def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, t
         pass  # on_pass raised it to end the loop after one pass
 
     assert 1 in placed
+
+
+def test_a_slot_schedule_leaves_the_other_auto_slots_alone(monkeypatch, tmp_path):
+    now = [real_time.mktime((2026, 6, 10, 9, 0, 0, 0, 0, -1))]
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 2,
+        "auto_max_planters": 3, "auto_planter_candy": True, "auto_planter_paper": True, "auto_planter_plastic": True,
+        "auto_field_stump": True, "auto_field_sunflower": True, "auto_field_dandelion": True,
+        "auto_priority_0_nectar": "motivating", "auto_priority_0_min": 90,
+        "auto_priority_1_nectar": "satisfying", "auto_priority_1_min": 90,
+        "auto_priority_2_nectar": "comforting", "auto_priority_2_min": 90,
+        "auto_planters_collect_auto": False, "auto_planters_collect_full": False,
+        "auto_planters_collect_every": 1,
+        "planter_slot1_schedule": "timer", "planter_slot1_hours": 0.5,
+    }
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
+            getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
+
+    for name, method in {
+        "start": start, "placePlanter": lambda self, *_args: True,
+        "directPath": lambda self, *_args: False,
+        "collectPlanter": lambda self, *_args: True, "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(macro_module.macro, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    for module in (macro_loop, planter_clock, planter_plan, planter_bonus_loot):
+        monkeypatch.setattr(module, "time", _clock(now))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+    reads = []
+    load = planter_clock._load
+    monkeypatch.setattr(planter_clock, "_load", lambda: reads.append(1) or load())
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # on_pass raised it to end the loop after one pass
+
+    saved = json.loads((tmp_path / "auto_planters.json").read_text())["planters"]
+    assert [planter["harvest_time"] - now[0] for planter in saved] == [HOUR / 2, HOUR, HOUR]
+    assert [planter["scheduled"] for planter in saved] == [True, False, False]
+    # not once for every option the plan compares
+    assert len(reads) < 50
+
+
+def test_a_failed_nectar_reading_is_tried_again(monkeypatch, tmp_path):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 1,
+    }
+    passes, reads = [0], []
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 2:
+            raise _StopAfterPasses()
+
+    def getNectars():
+        reads.append(1)
+        if len(reads) == 1:
+            raise OSError("no buff bar")
+        return [50.0] * 5
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), getNectars=getNectars)
+
+    for name, method in {
+        "start": start, "placePlanterInCycle": lambda self, *_args: None,
+        "collectPlanter": lambda self, *_args: True, "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(macro_module.macro, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # on_pass raised it to end the loop after two passes
+
+    assert len(reads) == 2
+    assert planter_plan.loadNectarReading()

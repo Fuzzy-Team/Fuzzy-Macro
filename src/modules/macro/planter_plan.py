@@ -46,7 +46,7 @@ def readTimes(text):
     (times, unread) from "8:00, 8:30pm, 9 PM": the (hour, minute) pairs, and the parts that aren't a
     time. Each part has to be a whole time, so none is read with its AM or PM dropped.
     '''
-    tidy = re.sub(r"([ap])\.\s?m\.?", r"\1m", str(text or "").lower())
+    tidy = re.sub(r"(?<![a-z])([ap])(?:\.\s?|\s)m(?![a-z])\.?", r"\1m", str(text or "").lower())
     tidy = re.sub(r"(\d)\s+([ap]m)(?![a-z])", r"\1\2", tidy)
     tidy = re.sub(r"([ap]m)(?=\d)", r"\1 ", tidy)  # "8pm10pm"
     tidy = re.sub(r"(?<=[\dm])\s*-\s*", " ", tidy)  # "8pm - 10pm", but not "-1:00"
@@ -200,13 +200,6 @@ def keepSetTimes(setdat):
             settingsManager.saveUserJson("auto_planters.json", data)
     except Exception as error:
         print(f"Could not keep planters on their set times: {error}")
-
-
-def isScheduled(setdat, slot):
-    kind = setdat.get(f"planter_slot{slot+1}_schedule", "default")
-    if kind == "clock":
-        return bool(clockTimes(setdat.get(f"planter_slot{slot+1}_times", "")))
-    return kind == "timer" and _number(setdat.get(f"planter_slot{slot+1}_hours"), 0) > 0
 
 
 def nectarAfter(percent, seconds):

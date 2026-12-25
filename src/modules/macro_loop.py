@@ -2301,7 +2301,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 planterHarvestTime = now + finalGrowTime
                                 for activePlanter in planterData:
                                     harvestTime = activePlanter["harvest_time"]
-                                    if harvestTime > now and planterHarvestTime > harvestTime:
+                                    # a slot's own schedule doesn't move the other slots
+                                    if not activePlanter.get("scheduled") and harvestTime > now and planterHarvestTime > harvestTime:
                                         planterHarvestTime = harvestTime
                                         alignedTime = harvestTime
                             finalGrowTime = max(0, planterHarvestTime - now)
@@ -2616,7 +2617,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if projectedPercent >= max(priorityInfo["min"] + 20, 110):
                             return None
 
-                        placementPlan = calculatePlacementPlan(candidate["field"], candidate["planter_obj"], nectar, projectedPercent)
+                        placementPlan = calculatePlacementPlan(candidate["field"], candidate["planter_obj"], nectar, projectedPercent, now=planningNow)
                         if placementPlan["nectar_est_percent"] <= 0:
                             return None
 
@@ -2715,6 +2716,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         }
                         occupiedFields = {planter["field"] for planter in planterData if planter["field"]}
                         occupiedPlanters = {planter["planter"] for planter in planterData if planter["planter"]}
+                        planningNow = planterTime()
                         _, plannedPlacements = findBestPlacements(
                             min(len(openSlots), maxAllowedPlanters - plantersPlaced),
                             occupiedFields,
