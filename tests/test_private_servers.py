@@ -1,3 +1,8 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 import requests
 
@@ -156,3 +161,39 @@ def test_remote_fields_are_bounded_and_wrong_types_are_ignored():
     assert servers[0]["bees"] == 0
     assert servers[0]["level"] == 1_000_000
     assert servers[0]["field"] == "Any"
+
+
+def test_old_gifted_flags_and_missing_sprinklers_are_read():
+    server = parseServers({"servers": [row(requirements={
+        "minimum_sprinkler": "N/A", "gifted_bees": {"fuzzy": 2},
+        "required_bees": [{"name": "Tadpole Bee", "count": 8, "gifted": True}]})]})[0]
+    assert server["sprinkler"] == ""
+    assert server["requiredBees"][0] == "8x Tadpole Bee (1 gifted)"
+    assert server["beeRules"] == [{"name": "Tadpole Bee", "count": 8, "gifted": 1, "banned": False}]
+    assert server["giftedRules"] == {"buoyant": 0, "tadpole": 0, "fuzzy": 2}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_game_profile_is_checked_against_a_server():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    start = source.index("const FINDER_SPRINKLERS")
+    logic = source[start:source.index("function finderMatches", start)]
+    script = logic + """
+const server = {hiveColor: "Blue", level: 16, bees: 45, sprinkler: "Supreme Saturator", ssa: true, passive: "Pop Star",
+  beeRules: [{name: "Tadpole Bee", count: 8, gifted: 1, banned: false}, {name: "Windy Bee", count: 0, gifted: 0, banned: true}],
+  giftedRules: {buoyant: 0, tadpole: 0, fuzzy: 1}};
+const bee = (count, gifted) => ({count, gifted});
+const full = {color: "Blue", level: 16, bees: 45, sprinkler: 5, ssa: "yes", passives: ["Pop Star"],
+  beeCounts: {buoyant: bee(null, null), tadpole: bee(8, 1), fuzzy: bee(1, 1), windy: bee(0, null)}};
+const empty = {color: "", level: null, bees: null, sprinkler: null, ssa: "", passives: [],
+  beeCounts: {buoyant: bee(null, null), tadpole: bee(null, null), fuzzy: bee(null, null), windy: bee(null, null)}};
+const short = {...full, level: 15, sprinkler: 4, ssa: "no", passives: []};
+console.log(JSON.stringify([full, empty, short].map((profile) =>
+  [finderProfileIsSet(profile), finderCheck(server, profile), finderVerdict(finderCheck(server, profile)).text])));
+"""
+    full, empty, short = json.loads(subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert full == [True, {"missing": [], "unknown": []}, "You qualify"]
+    assert empty[0] is False and empty[1]["missing"] == []
+    assert short[1]["missing"] == ["level 16", "Supreme Saturator", "Supreme Star Amulet", "Pop Star"]
+    assert short[2] == "Needs level 16 +3"

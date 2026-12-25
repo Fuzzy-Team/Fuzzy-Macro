@@ -483,29 +483,101 @@
       <h2>Server Finder</h2>
       <p>Private servers that players share on Fuzzy Servers. Open one to read its rules, then use it for rejoining or join it now.</p>
 
+      <details class="server-finder-more server-finder-profile">
+        <summary>Game profile</summary>
+        <p class="server-finder-hint">Each server is checked against these. Leave anything blank to skip it.</p>
+        <div class="server-finder-filters">
+          <label>Hive colour
+            <select id="server_finder_hive_color" class="textbox" onchange="saveServerFinderFilter(this)">
+              <option value="any">Not set</option>
+              <option value="Blue">Blue</option>
+              <option value="Red">Red</option>
+              <option value="White">White</option>
+              <option value="Mixed">Mixed</option>
+            </select>
+          </label>
+          <label>Hive level
+            <input type="number" id="server_finder_level" class="textbox" min="0" max="30" placeholder="?" onchange="saveServerFinderFilter(this)" />
+          </label>
+          <label>Bees
+            <input type="number" id="server_finder_bees" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderFilter(this)" />
+          </label>
+          <label>Sprinkler
+            <select id="server-finder-sprinkler" class="textbox" onchange="saveServerFinderGear()">
+              <option value="">Not set</option>
+              <option value="1">Basic Sprinkler</option>
+              <option value="2">Silver Soakers</option>
+              <option value="3">Golden Gushers</option>
+              <option value="4">Diamond Drenchers</option>
+              <option value="5">The Supreme Saturator</option>
+            </select>
+          </label>
+          <label>Supreme Star Amulet
+            <select id="server-finder-ssa" class="textbox" onchange="saveServerFinderGear()">
+              <option value="">Not set</option>
+              <option value="yes">I have one</option>
+              <option value="no">I don't</option>
+            </select>
+          </label>
+          <label>Passive
+            <select id="server-finder-passive-1" class="textbox" onchange="saveServerFinderGear()">
+              <option value="">None</option>
+              <option value="Pop Star">Pop Star</option>
+              <option value="Gummy Star">Gummy Star</option>
+              <option value="Scorching Star">Scorching Star</option>
+              <option value="Guiding Star">Guiding Star</option>
+              <option value="Star Shower">Star Shower</option>
+              <option value="Star Saw">Star Saw</option>
+            </select>
+          </label>
+          <label>Second passive
+            <select id="server-finder-passive-2" class="textbox" onchange="saveServerFinderGear()">
+              <option value="">None</option>
+              <option value="Pop Star">Pop Star</option>
+              <option value="Gummy Star">Gummy Star</option>
+              <option value="Scorching Star">Scorching Star</option>
+              <option value="Guiding Star">Guiding Star</option>
+              <option value="Star Shower">Star Shower</option>
+              <option value="Star Saw">Star Saw</option>
+            </select>
+          </label>
+        </div>
+        <div class="server-finder-filters server-finder-bees">
+          <label>Buoyant Bees
+            <input type="number" id="server-finder-buoyant" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>of them gifted
+            <input type="number" id="server-finder-buoyant-gifted" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>Tadpole Bees
+            <input type="number" id="server-finder-tadpole" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>of them gifted
+            <input type="number" id="server-finder-tadpole-gifted" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>Fuzzy Bees
+            <input type="number" id="server-finder-fuzzy" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>of them gifted
+            <input type="number" id="server-finder-fuzzy-gifted" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+          <label>Windy Bees
+            <input type="number" id="server-finder-windy" class="textbox" min="0" max="50" placeholder="?" onchange="saveServerFinderGear()" />
+          </label>
+        </div>
+      </details>
+
       <div class="server-finder-filters">
-        <label>Hive colour
-          <select id="server_finder_hive_color" class="textbox" onchange="saveServerFinderFilter(this)">
-            <option value="any">Any</option>
-            <option value="Blue">Blue</option>
-            <option value="Red">Red</option>
-            <option value="White">White</option>
-            <option value="Mixed">Mixed</option>
-          </select>
-        </label>
         <label>Field
           <select id="server-finder-field" class="textbox" onchange="renderServerFinder()">
             <option value="">Any</option>
           </select>
         </label>
-        <label>My bees
-          <input type="number" id="server_finder_bees" class="textbox" min="0" max="50" onchange="saveServerFinderFilter(this)" />
-        </label>
-        <label>My level
-          <input type="number" id="server_finder_level" class="textbox" min="0" max="30" onchange="saveServerFinderFilter(this)" />
+        <label class="server-finder-check">
+          <input type="checkbox" id="server-finder-qualify" onchange="renderServerFinder()" />
+          Hide servers I don't qualify for
         </label>
       </div>
-      <p class="server-finder-hint">Enter your bees and level to hide servers that ask for more. 0 shows everything.</p>
       <details class="server-finder-more">
         <summary>More filters</summary>
         <div class="server-finder-filters">

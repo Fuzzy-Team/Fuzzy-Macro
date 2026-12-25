@@ -81,6 +81,19 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _gifted(row):
+    value = row.get("gifted")
+    return 1 if value is True else _count(value)
+
+
+def _requiredBees(requirements):
+    """The bee requirements as data, for comparing with the game profile."""
+    rows = requirements.get("required_bees")
+    return [{"name": _text(row.get("name")), "count": _count(row.get("count")), "gifted": _gifted(row),
+             "banned": bool(row.get("notAllowed"))}
+            for row in (map(_dict, rows[:30] if isinstance(rows, list) else [])) if _text(row.get("name"))]
+
+
 def _bees(requirements):
     """The bee requirements as short phrases, such as "17x Buoyant Bee"."""
     phrases = []
@@ -93,8 +106,8 @@ def _bees(requirements):
             phrases.append(f"No {name}")
             continue
         phrase = f"{_count(row.get('count'))}x {name}" if _count(row.get("count")) else name
-        if _count(row.get("gifted")):
-            phrase += f" ({row['gifted']} gifted)"
+        if _gifted(row):
+            phrase += f" ({_gifted(row)} gifted)"
         phrases.append(phrase)
     gifted = _dict(requirements.get("gifted_bees"))
     for kind in ("fuzzy", "tadpole", "buoyant"):
@@ -136,10 +149,13 @@ def parseServers(payload):
             "hives": hives if type(hives) is int and 0 <= hives <= 6 else None,
             "bees": _count(requirements.get("minimum_bees")),
             "level": _count(requirements.get("minimum_level")),
-            "sprinkler": "" if sprinkler == "None" else sprinkler,
+            "sprinkler": "" if sprinkler in ("None", "N/A") else sprinkler,
             "ssa": requirements.get("ssa_required") is True,
             "passive": "" if passive == "None" else passive,
             "requiredBees": _bees(requirements),
+            "beeRules": _requiredBees(requirements),
+            "giftedRules": {kind: _count(_dict(requirements.get("gifted_bees")).get(kind))
+                            for kind in ("buoyant", "tadpole", "fuzzy")},
             "allowedTasks": _texts(tasks.get("allowed")),
             "requiredTasks": _texts(tasks.get("required")),
             "has": _texts(row.get("server_has")),
