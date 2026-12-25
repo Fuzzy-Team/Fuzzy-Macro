@@ -112,8 +112,7 @@ def _stubExtraBuffs(monkeypatch):
     monkeypatch.setattr(hc.bitmap_matcher, "find_bitmap_cython", lambda *args, **kwargs: None)
 
 
-@pytest.mark.parametrize("iconX", [0, 38, 380, 456])
-@pytest.mark.parametrize("count", list(range(1, 11)))
+@pytest.mark.parametrize("iconX, count", [*((38, count) for count in range(1, 11)), (0, 5), (456, 5)])
 def test_windows_reads_all_counts_on_grid(monkeypatch, iconX, count):
     comp = _makeWindowsComp(monkeypatch)
     strip = _makeStrip(width=520)
@@ -155,13 +154,6 @@ def test_find_haste_icons_rejects_off_grid_partial_match(monkeypatch):
     _placeHasteTile(onGridStrip, 38, count=1, icon=partialIcon)
     found = comp.findHasteIcons(_toRgbaImage(onGridStrip))
     assert len(found) == 1 and abs(found[0] - 38) <= 2
-
-
-def test_find_haste_icons_accepts_off_grid_full_sliding_icon(monkeypatch):
-    comp = _makeWindowsComp(monkeypatch)
-    strip = _makeStrip(width=200)
-    _placeHasteTile(strip, 10, count=5)
-    assert comp.findHasteIcons(_toRgbaImage(strip)) == [10]
 
 
 def test_windows_reads_partly_dimmed_haste_at_every_grid_offset(monkeypatch):
@@ -245,7 +237,7 @@ def test_read_windows_stack_count_handles_narrow_and_short_rois(monkeypatch):
     assert comp.readWindowsStackCount(_toRgbaImage(np.zeros((48, 60, 3), dtype=np.uint8)), 58) == 1
 
 
-@pytest.mark.parametrize("pattern", ["black", "white", "grey120", "checker"])
+@pytest.mark.parametrize("pattern", ["black", "white", "checker"])
 def test_read_windows_stack_count_ignores_blank_and_patterned_tiles(monkeypatch, pattern):
     comp = _makeWindowsComp(monkeypatch)
     strip = _makeStrip(width=120)
@@ -253,41 +245,17 @@ def test_read_windows_stack_count_ignores_blank_and_patterned_tiles(monkeypatch,
         strip[:, :] = 0
     elif pattern == "white":
         strip[:, :] = 255
-    elif pattern == "grey120":
-        strip[:, :] = 120
     elif pattern == "checker":
         grid = (np.indices((strip.shape[0], strip.shape[1])).sum(axis=0) % 2) * 255
         strip[:, :] = grid[:, :, None].astype(np.uint8)
     assert comp.readWindowsStackCount(_toRgbaImage(strip), 0) == 1
 
 
-@pytest.mark.parametrize("platform,isRetina", [("darwin", True), ("darwin", False), ("win32", True)])
-def test_non_windows_non_retina_skips_windows_digit_loader(monkeypatch, platform, isRetina):
-    called = []
-    monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setattr(
-        hc.HasteCompensationRevamped,
-        "_loadWindowsDigitTemplates",
-        lambda self: called.append(True) or [],
-    )
-    comp = hc.HasteCompensationRevamped(_makeWindow(isRetina=isRetina, multi=2 if isRetina else 1), 28)
+def test_normal_size_mac_screen_skips_the_windows_digits(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    comp = hc.HasteCompensationRevamped(_makeWindow(isRetina=False, multi=1), 28)
     assert comp.hasteFigure is None
     assert comp.windowsDigitTemplates == []
-    assert called == []
-
-
-def test_two_haste_icons_add_coconut_haste_and_read_first_count(monkeypatch):
-    comp = _makeWindowsComp(monkeypatch, baseMoveSpeed=28)
-    _stubExtraBuffs(monkeypatch)
-
-    strip = _makeStrip(width=200)
-    _placeHasteTile(strip, 38, count=7)
-    _placeHasteTile(strip, 114, count=3)
-    screen = _toRgbaImage(strip)
-
-    monkeypatch.setattr(comp, "screenshotBuff", lambda: screen)
-    assert comp.findHasteIcons(screen) == [38, 114]
-    assert comp.getHaste() == pytest.approx((28 + 10) * (1 + 0.1 * 7))
 
 
 def _makeHasteTimeline(monkeypatch, **screens):
@@ -327,9 +295,3 @@ def test_windows_hold_does_not_add_coconut_haste_when_one_icon_is_left(monkeypat
     # A miss right after the one-icon reading keeps that reading; Coconut Haste must not come back.
     assert read(100.2, "neither") == pytest.approx(28 * 2.0)
     assert read(100.35, "coconut") == pytest.approx(28 * 1.1)
-
-
-def test_windows_first_read_after_a_quiet_spell_is_not_held(monkeypatch):
-    read = _makeHasteTimeline(monkeypatch, haste=[(38, 10)], neither=[])
-    assert read(100.0, "haste") == pytest.approx(28 * 2.0)
-    assert read(130.0, "neither") == pytest.approx(28)

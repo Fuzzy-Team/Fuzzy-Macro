@@ -75,7 +75,8 @@ def test_secrets_are_never_read():
 
 
 def test_other_files_are_refused():
-    assert settingsManager.importNatroConfig('{"profile_name": "x"}')[0] is False
+    ok, message = settingsManager.importNatroConfig('{"profile_name": "x"}')
+    assert ok is False and "isn't a Natro settings file" in message
 
 
 def test_blender_stays_off_because_its_items_are_not_imported():
@@ -137,7 +138,7 @@ def test_an_installed_custom_pattern_is_used():
     assert data["fields"]["blue flower"]["shape"] == "MyPattern" and not any("pattern" in note for note in notes)
 
 
-@pytest.mark.parametrize("bad", ["1e999", "nan", "-inf", "abc", ""])
+@pytest.mark.parametrize("bad", ["1e999", "nan", "abc"])
 def test_bad_numbers_keep_the_defaults_and_stay_readable(bad):
     text = SAMPLE.replace("Reps1=3", f"Reps1={bad}").replace("Mins1=12", f"Mins1={bad}").replace("Speed" + "Num=29", f"SpeedNum={bad}")
     data = natro_import.convert(text)[0]

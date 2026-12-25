@@ -743,6 +743,8 @@ class BuffDetector():
         ownScreen = screen is None
         if ownScreen:
             screen = self.screenshotBuffArea()
+        # The buffs share the retry screenshots, so several that read 1 wait together instead of in turn.
+        screens = [screen]
 
         for buff,v in buffs:
             templatePosition, transform, stackable = v
@@ -763,8 +765,10 @@ class BuffDetector():
             colourMatch = buff in COLOUR_MATCHED_BUFFS and self.robloxWindow.display_type == "built-in"
 
             for attempt in range(3):
-                if ownScreen and attempt > 0:
-                    screen = self.screenshotBuffArea()
+                if attempt == len(screens):
+                    time.sleep(1)
+                    screens.append(self.screenshotBuffArea())
+                screen = screens[attempt]
                 if buff == "blessing" and colourMatch and sys.platform == "win32":
                     iconX = self.findBlessingIconWindows(screen)
                     res = None if iconX is None else (1.0, (iconX, 0))
@@ -810,8 +814,6 @@ class BuffDetector():
                     finalBuffValues.append(1)
                     if not ownScreen:
                         break
-                    if attempt < 2:
-                        time.sleep(1)
                     continue
 
                 # The screen is BGRA, so this OCR input has red and blue swapped. Its colour masks were
@@ -827,8 +829,6 @@ class BuffDetector():
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
                     break
-                if attempt < 2:
-                    time.sleep(1)
             
             maxFinalBuffValue = "0"
             for val in finalBuffValues:

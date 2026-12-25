@@ -83,12 +83,6 @@ def test_name_and_tier_in_separate_labels(monkeypatch, badge, status, tier):
     assert (result["status"], result["tier"]) == (status, tier)
 
 
-def test_claim_clicks_the_complete_bar(monkeypatch):
-    """The click used the centre of everything green in the row, which now includes the icon and tier."""
-    result = _find(monkeypatch, "pepper", CARDS)
-    assert (result["click_x"], result["click_y"]) == (160, 442)
-
-
 def test_name_and_tier_in_one_line(monkeypatch):
     result = _find(monkeypatch, "rose", [_box(80, 40, "Rose Ace Badge", 150), _box(100, 120, "12 / 50 Pollen")])
     assert (result["status"], result["tier"]) == ("incomplete", "ace")

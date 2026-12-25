@@ -75,10 +75,10 @@ class FinalReport:
             for kept in range(digits, levelDigits))
 
     @staticmethod
-    def _isSpentHoney(numericValues, index, level, deltaCap):
-        """Whether the drop from level at index is honey that was spent. A misread jumps back up within a few readings."""
-        value = numericValues[index]
-        following = [read for read in numericValues[index:] if read > 0]
+    def _isSpentHoney(following, level, deltaCap):
+        """Whether the drop from level to following[0] is honey that was spent. A misread jumps back up within a few
+        readings. following holds the successful readings from the drop on."""
+        value = following[0]
         if FinalReport._isShortRead(value, level):
             run = following[:SHORT_SPENT_HONEY_READS]
             if FinalReport._lostLastDigits(value, level) or len(run) < SHORT_SPENT_HONEY_READS or max(run) > (level + value) / 2:
@@ -187,16 +187,20 @@ class FinalReport:
         stabilized = [numericValues[0]]
         spent = 0
         shortDrops = []  # (honey that undoes the drop, amount) for drops to fewer digits, which can still be misreads
-        for i, value in enumerate(numericValues[1:], start=1):
+        # Look ahead by slicing these: searching the rest of the session at every reading grows with its square
+        positiveReads = [value for value in numericValues if value > 0]
+        nextIndex = 1 if numericValues[0] > 0 else 0  # where the reading after the current one is in positiveReads
+        for value in numericValues[1:]:
             prev = stabilized[-1]
 
             if value <= 0:
                 stabilized.append(prev)
                 continue
+            nextIndex += 1
 
             # Honey that lost digits for many readings looked spent until a reading put it all back. The next readings
             # must not drop back, or it is a misread. The newest one has none, so it has to carry on from the series.
-            nextReads = [read for read in numericValues[i + 1:] if read > 0][:2]
+            nextReads = positiveReads[nextIndex:nextIndex + 2]
             while shortDrops:
                 lowest, amount = shortDrops[-1]
                 if value < lowest or value + spent - prev < amount * 0.9 or any(read < value - amount / 2 for read in nextReads):
@@ -207,7 +211,8 @@ class FinalReport:
             value += spent
             if value < prev:
                 held = prev - spent
-                if FinalReport._isSpentHoney(numericValues, i, held, deltaCap):
+                following = positiveReads[nextIndex - 1:nextIndex - 1 + SHORT_SPENT_HONEY_READS]
+                if FinalReport._isSpentHoney(following, held, deltaCap):
                     # Losing first digits always takes more than half of the number, give or take what the series missed
                     if value - spent < held * 0.6 and len(str(int(value - spent))) < len(str(int(held))):
                         # A purchase during a long misread leaves less than before it once the digits are back
@@ -219,7 +224,7 @@ class FinalReport:
 
             delta = value - prev
             if deltaCap is not None and delta > deltaCap:
-                nextValues = [read + spent for read in numericValues[i + 1:] if read > 0][:2]
+                nextValues = [read + spent for read in nextReads]
 
                 # Ignore OCR spikes that collapse back to the normal range within two readings.
                 if any(nextValue < value - deltaCap for nextValue in nextValues):

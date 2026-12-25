@@ -84,17 +84,12 @@ def enabledFieldPatterns(setdat):
 
 
 def saveReportCanvas(canvas, path):
-    w, h = canvas.size
     # Flatten to RGB so Discord/webhooks never composite leftover alpha.
     rgb = canvas.convert("RGB")
     try:
-        resized = rgb.resize((int(w*1.2), int(h*1.2)))
+        rgb.save(path)
     finally:
         rgb.close()
-    try:
-        resized.save(path)
-    finally:
-        resized.close()
 
 
 class HourlyReport():
@@ -530,6 +525,15 @@ class HourlyReport():
             if time.time() - self._lastSave >= 30:
                 self.saveHourlyReportData()
     
+    def checkStartHoney(self, honey):
+        """Compare the start with a second read taken before any pollen is converted. If that is the same number with
+        more digits in front or at the end, the start lost them, so it is corrected. Small and round starts are left
+        alone, because real honey could add up to the same thing. A start that couldn't be read becomes this read."""
+        start = self.hourlyReportStats["start_honey"]
+        if honey > start and (not start or start >= 10 ** 9 and start % 1000 and (
+                str(honey).endswith(str(start)) or str(honey).startswith(str(start)))):
+            self.setSessionStats(honey, self.hourlyReportStats["start_time"])
+
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey
         self.hourlyReportStats["start_time"] = start_time

@@ -985,9 +985,7 @@ def generate_item_report(snapshot, setdat=None, report_type="hourly", output_pat
 
     drawer = ItemReportDrawer(time_format=time_format, theme=theme)
     canvas = drawer.draw(snapshot, report_type=report_type)
-    w, h = canvas.size
-    canvas = canvas.convert("RGB").resize((int(w * 1.2), int(h * 1.2)))
-    canvas.save(output_path)
+    canvas.convert("RGB").save(output_path)
 
     fields = []
     items = ItemMonitor.sorted_items(collected)[:len(ITEM_META)]

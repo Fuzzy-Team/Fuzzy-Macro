@@ -1,24 +1,26 @@
 """Check Fuzzy Macro without starting the app."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import find_spec
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
+# Find ShellCheck beside this Python even when its environment is not activated.
+os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
     "tests/test_diagnostics.py",
-    "tests/test_docs.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_ort_backend.py",
     "tests/test_quest_planning.py",
-    "tests/test_run_state.py",
     "tests/test_fast_capture.py",
     "tests/test_roblox_launcher.py",
     "tests/test_server_hop.py",
@@ -50,6 +52,15 @@ def write_output(stream, data):
             return
         data = data.decode("utf-8", errors="replace")
     stream.write(data)
+
+
+def parallel_options():
+    """Split the full suite over two to four processes, fewer when the machine is already busy."""
+    if find_spec("xdist") is None:
+        return []
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0  # not on Windows
+    spare = (os.cpu_count() or 1) - int(load)
+    return ["-n", str(max(2, min(4, spare))), "--dist", "worksteal"]
 
 
 def lint():
@@ -89,4 +100,8 @@ if __name__ == "__main__":
     if args.group in ("all", "lint"):
         lint()
     if args.group in ("all", "test"):
-        run(PYTHON, "-m", "pytest", "-q", *(["tests"] if args.full else PORTABLE_TESTS))
+        if args.full:
+            # tests/conftest.py changes directory, so the test processes need an absolute path.
+            run(PYTHON, "-m", "pytest", "-q", *parallel_options(), str(ROOT / "tests"))
+        else:
+            run(PYTHON, "-m", "pytest", "-q", *PORTABLE_TESTS)

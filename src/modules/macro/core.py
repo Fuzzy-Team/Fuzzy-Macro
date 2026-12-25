@@ -846,11 +846,13 @@ class macro(
         
         if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
             self.hourlyReport.setSessionStats(self.getSettledHoney(), time.time())
+            self.startHoneyUnchecked = True
 
         if is_stopped():
             return False
         if not vicHop:
             self.reset(convert=True)
+            self.startHoneyUnchecked = False
             if is_stopped():
                 return False
         self.saveTiming("rejoin_every")

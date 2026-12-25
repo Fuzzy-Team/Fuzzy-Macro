@@ -1,4 +1,5 @@
 """Reports keep counting through spent honey, large conversions and misreads, and only read buffs from the buff bar."""
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -121,6 +122,32 @@ def test_honey_needs_two_matching_reads():
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 222194051427
     reads = iter([0, 0])
     assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads))) == 0
+    for values, usual in (([5, 0, 0], 5), ([5, 50, 500, 5000], 5000)):  # no two reads agree
+        for agreedOnly, honey in ((False, usual), (True, 0)):
+            reads = iter(values)
+            assert ReportMixin.getSettledHoney(SimpleNamespace(getHoney=lambda: next(reads)), agreedOnly) == honey
+
+
+@pytest.mark.parametrize("texts, honey", [
+    (["ney 5,038,974,954,126"], 5038974954126),
+    (["ney 5,038,974,954,126 (+691,035/sec)"], 5038974954126),
+    (["ney 5,038,974,954,12îšŚš", "ney 5,038,974,954,126"], 5038974954126),  # the last digit read as letters
+    (["ney 548,684, 793,094", "ney 548,684,793,094"], 548684793094),
+    (["ney 5,038,974,954,126îŚę"], 5038974954126),  # letters after a whole number
+    (["ney 5,038,974,954,12îš", "ney 5,038,974,954, 12îŚ"], 0),
+    (["ney 5,038974954126"], 5038974954126), (["ney 5038974954126"], 5038974954126),  # commas missed
+    (["ney 12"], 12), ([""], 0),
+])
+def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey):
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    texts = {36: texts[0], 72: texts[-1]}
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height], 1)]])
+    host = reports.ReportMixin()
+    host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    assert host.getHoney() == honey
 
 
 def test_honey_is_read_once_when_the_macro_is_stopping(monkeypatch):
@@ -179,3 +206,52 @@ def test_a_nectar_missed_once_is_looked_for_again(monkeypatch):
     reads["satisfying"] = iter([0, 25, 90])
     reader.getNectar = lambda nectar, screen: next(reads[nectar])
     assert reader.getNectars() == [40, 40, 40, 40, 25]
+
+
+BEFORE = STEADY[:10]
+UNREADABLE = [0] * 100
+
+
+def read_between_gaps(first, count):
+    """count rising readings from first, each after a long stretch where honey could not be read."""
+    return [value for index in range(count) for value in UNREADABLE + [first + index * B // 1000]]
+
+
+@pytest.mark.parametrize("drop, reads_needed", [(50 * B, 5), (200 * B, 15)], ids=["spent", "spent to fewer digits"])
+def test_spending_is_confirmed_by_readings_after_unreadable_stretches(drop, reads_needed):
+    for reads, expected in ((reads_needed - 1, 0), (reads_needed, drop)):
+        series = BEFORE + read_between_gaps(BEFORE[-1] - drop, reads)
+        assert FinalReport._normalizeHoney(series, baseline=START)[1] == expected
+
+
+def test_a_spike_is_checked_against_the_reading_after_an_unreadable_stretch():
+    series = BEFORE + [BEFORE[-1] + 500 * B] + UNREADABLE + [BEFORE[-1] + B]
+    assert max(FinalReport._normalizeHoney(series, baseline=START)[0]) == BEFORE[-1] + B
+
+
+def lines_run(function, *args):
+    """Lines executed, counting every pass of a loop or comprehension. Unlike time, this is the same on any computer."""
+    count = 0
+
+    def trace(frame, event, arg):
+        nonlocal count
+        count += event == "line"
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        function(*args)
+    finally:
+        sys.settrace(previous)
+    return count
+
+
+@pytest.mark.parametrize("read_every", [1, 10], ids=["every reading", "mostly unreadable"])
+def test_repairing_honey_takes_time_in_proportion_to_the_session(read_every):
+    def work(minutes):
+        series = [START + minute * B if minute % read_every == 0 else 0 for minute in range(minutes)]
+        return lines_run(FinalReport._normalizeHoney, series, START)
+
+    # four times the session is about four times the work, not sixteen
+    assert work(4000) < work(1000) * 6
