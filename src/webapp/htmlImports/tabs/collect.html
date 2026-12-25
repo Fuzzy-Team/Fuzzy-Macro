@@ -438,7 +438,7 @@
       buildStandardContainer(
         parentCollectBadges,
         "Field Badges",
-        "Gather in a field until its badge tier is complete, then claim it. Enabled badges run from Config → Task Priority. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
+        "Gather in a field until its badge tier is complete, then claim it. Enabled badges run in their order on the Home page Tasks list. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
         fieldBadgeOptions.map(([id, name]) => settingCheckbox(id, `${name} Badge`, `Gather in ${name} for this badge`))
       );
 
