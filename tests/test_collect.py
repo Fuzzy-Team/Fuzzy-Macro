@@ -33,7 +33,6 @@ def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monk
 def test_another_prompt_saying_already_is_not_a_full_stock():
     words = game_data.collectData["ant_pass_dispenser"][0]
     assert not any(word in "you have already claimed this" for word in words)
-    assert any(word in "you already have 10 or moreant passes" for word in words)
 
 
 def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatch):

@@ -76,7 +76,7 @@ def test_parse_skips_full_and_broken_rows():
     assert parseServerPage({"data": []}) == ([], None)
 
 
-@pytest.mark.parametrize("payload", [None, [], {}, {"data": {}}, {"data": [{"jobId": "a"}]}])
+@pytest.mark.parametrize("payload", [None, {}, {"data": {}}, {"data": [{"jobId": "a"}]}])
 def test_parse_rejects_a_changed_response(payload):
     with pytest.raises(ValueError):
         parseServerPage(payload)

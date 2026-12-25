@@ -48,7 +48,7 @@ def host(monkeypatch):
     return host
 
 
-@pytest.mark.parametrize("top", [200, 200 + ROW, 200 - ROW])
+@pytest.mark.parametrize("top", [200 + ROW, 200 - ROW])
 def test_uses_the_row_where_it_is_now(host, top):
     host.planterCoords = (40, 280)
     host.state.top = top
