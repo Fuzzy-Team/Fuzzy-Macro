@@ -44,8 +44,11 @@ def webhookLogger():
     return logger, sent
 
 
+BOT_SETTINGS = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123"}
+
+
 def botLogger(botQueue):
-    settings = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123"}
+    settings = BOT_SETTINGS
     return logModule.log(Queue(), False, "", True, robloxWindow=Window(), discordMessageQueue=botQueue,
                          enableDiscordBot=True, routeSettings=logModule.build_route_settings(settings))
 
@@ -177,12 +180,34 @@ def _stop_on_join_error(botQueue, run):
     macro._applyJoinError({"code": "267", "reason": "a kick", "action": "abort"}, False, "", set())
 
 
-def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped():
+def _stop_on_display_error(botQueue, run):
+    from modules import macro_loop
+    from modules.controls import keyboard
+    from modules.screen.virtual_display import DisplayError
+
+    def loseDisplay(*args):
+        botLogger(botQueue).webhook("earlier", "", "red", "screen")
+        raise DisplayError("gone")
+
+    keyboard.keyboard = macro_loop.mouse = MagicMock()  # no real input
+    macro_loop.statistics.flush = lambda: None
+    # a slow load gives the app time to log first if the macro stops too early
+    macro_loop.settingsManager.loadMacroProfile = lambda: time.sleep(0.3) or {"settings": BOT_SETTINGS}
+    macro_loop._run_macro = loseDisplay
+    logModule.mssScreenshot = lambda *a, **k: SlowImage(delay=1)
+    macro_loop.macro(None, Queue(), None, run, None, discordMessageQueue=botQueue)
+
+
+@pytest.mark.parametrize("stop, reasons", [
+    (_stop_on_join_error, ["Join error 267"]),
+    (_stop_on_display_error, ["earlier", "Virtual Display Error"]),
+])
+def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped(stop, reasons):
     """The app logs "Macro Stopped" from its own process as soon as it sees run.value, without waiting for this one."""
     context = multiprocessing.get_context("spawn")
     with context.Manager() as manager:
         botQueue, run = manager.Queue(), context.Value("i", 2)
-        process = context.Process(target=_stop_on_join_error, args=(botQueue, run))
+        process = context.Process(target=stop, args=(botQueue, run))
         process.start()
         deadline = time.time() + 60
         while run.value != 0:
@@ -190,9 +215,54 @@ def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped():
             time.sleep(0.01)
         botLogger(botQueue).webhook("Macro Stopped", "", "red")
         process.join(30)
-        first, second = botQueue.get_nowait(), botQueue.get_nowait()
-        assert (first["title"], second["title"]) == ("Join error 267", "Macro Stopped")
-        os.remove(first["_temporaryImage"])
+        sent = [botQueue.get_nowait() for _ in range(botQueue.qsize())]
+        assert [data["title"] for data in sent] == reasons + ["Macro Stopped"]
+        os.remove(sent[0]["_temporaryImage"])
+
+
+@pytest.fixture
+def lostDisplay(monkeypatch):
+    """macro_loop with a lost display, its fake input, and a run value that is still on."""
+    from modules import macro_loop
+    from modules.controls import keyboard
+    from modules.screen.virtual_display import DisplayError
+    controls = MagicMock()
+    monkeypatch.setattr(keyboard, "keyboard", controls.keyboard)
+    monkeypatch.setattr(macro_loop, "mouse", controls.mouse)
+    monkeypatch.setattr(macro_loop.statistics, "flush", lambda: None)
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: {"settings": BOT_SETTINGS})
+    monkeypatch.setattr(macro_loop, "_run_macro", MagicMock(side_effect=DisplayError("gone")))
+    return macro_loop, controls, MagicMock(value=2)
+
+
+def test_a_lost_display_releases_input_while_a_screenshot_is_still_being_saved(monkeypatch, lostDisplay):
+    macro_loop, controls, run = lostDisplay
+    release, released = threading.Event(), threading.Event()
+    controls.mouse.mouseUp.side_effect = released.set
+    monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(release))
+    botQueue = Queue()
+    botLogger(botQueue).webhook("earlier", "", "red", "screen")
+    thread = threading.Thread(target=macro_loop.macro, args=(None, Queue(), None, run, None),
+                              kwargs={"discordMessageQueue": botQueue})
+    thread.start()
+    try:
+        assert released.wait(3)
+        controls.keyboard.releaseMovement.assert_called_once()
+        assert botQueue.empty() and run.value == 2  # still saving, so not stopped yet
+    finally:
+        release.set()
+        thread.join(10)
+    assert run.value == 0
+    assert [data["title"] for data in botQueue.queue] == ["earlier", "Virtual Display Error"]
+    os.remove(botQueue.queue[0]["_temporaryImage"])
+
+
+def test_a_lost_display_stops_the_macro_even_if_the_error_cannot_be_logged(monkeypatch, lostDisplay):
+    macro_loop, _, run = lostDisplay
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", MagicMock(side_effect=OSError("unreadable")))
+    with pytest.raises(OSError):
+        macro_loop.macro(None, Queue(), None, run, None)
+    assert run.value == 0
 
 
 class Run:

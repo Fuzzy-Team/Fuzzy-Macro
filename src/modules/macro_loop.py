@@ -207,24 +207,26 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
-        logModule.finishScreenshots()
-        run.value = 0
-        # A tripped PyAutoGUI fail-safe must not hide the display error below.
-        for release in (keyboard.releaseMovement, mouse.mouseUp):
-            try:
-                release()
-            except Exception as releaseError:
-                print(f"Could not release input after the display error: {releaseError}")
-        settings = settingsManager.loadMacroProfile()["settings"]
-        logger = logModule.log(
-            logQueue, logModule.delivery_uses_webhook(settings),
-            logModule.get_default_delivery_route(settings), False,
-            enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
-            discordMessageQueue=discordMessageQueue,
-            routeSettings=logModule.build_route_settings(settings),
-            webhookTimeFormat=settings.get("webhook_time_format", 24),
-        )
-        logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+        try:
+            # A tripped PyAutoGUI fail-safe must not hide the display error below.
+            for release in (keyboard.releaseMovement, mouse.mouseUp):
+                try:
+                    release()
+                except Exception as releaseError:
+                    print(f"Could not release input after the display error: {releaseError}")
+            settings = settingsManager.loadMacroProfile()["settings"]
+            logger = logModule.log(
+                logQueue, logModule.delivery_uses_webhook(settings),
+                logModule.get_default_delivery_route(settings), False,
+                enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                discordMessageQueue=discordMessageQueue,
+                routeSettings=logModule.build_route_settings(settings),
+                webhookTimeFormat=settings.get("webhook_time_format", 24),
+            )
+            logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+            logModule.finishScreenshots()
+        finally:
+            run.value = 0
     finally:
         statistics.flush()
 
