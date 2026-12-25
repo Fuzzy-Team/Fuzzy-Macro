@@ -741,11 +741,17 @@ def _runBotMessage(monkeypatch, error, image, send):
         loops.extend(cell.cell_contents for cell in self.on_ready.__closure__
                      if getattr(cell.cell_contents, "__name__", "") == "process_discord_messages")
 
+    class Idle(BaseException):
+        """The message loop never returns, so it ends here when it goes back to sleep with nothing queued."""
+
+    async def sleep(delay):
+        if queue.empty():
+            raise Idle
+
     async def drain():
-        try:
-            await asyncio.wait_for(loops[0](), 1.8)
-        except asyncio.TimeoutError:
-            pass  # The message loop never returns, so the timeout is how it ends
+        monkeypatch.setattr(asyncio, "sleep", sleep)
+        with pytest.raises(Idle):
+            await loops[0]()
 
     loops, queue = [], Queue()
     queue.put({"channel_id": "123", "title": "Hourly Report", "desc": "", "time": "10:00:00", "color": "FFFFFF",
