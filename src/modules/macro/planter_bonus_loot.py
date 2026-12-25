@@ -53,6 +53,21 @@ REPEATS = [
     ('heat-treated', ['pineapple', 'pineapple', 'pineapple'], 'heat_treated_enzymes', 31),
     ('hydroponic', ['sunflower', 'sunflower', 'sunflower'], 'hydroponic_oil', 31),
 ]
+# The drops a player can rank, each with the cooldown keys that give it
+DROPS = {
+    "caustic_wax": ("Caustic Wax", [row[2] for row in WAXES if "caustic" in row[2]]),
+    "swirled_wax": ("Swirled Wax", [row[2] for row in WAXES if "swirl" in row[2]]),
+    "loaded_dice": ("Loaded Dice", ["tacky_loaded", "heat_treated_loaded", "hydroponic_loaded"]),
+    "super_smoothie": ("Super Smoothie", ["planter_of_plenty_super"]),
+    "neonberry": ("Neonberries", ["pesticide_neons"]),
+    "bitterberry": ("Bitterberries", ["pesticide_bitters1"]),
+    "glue": ("Glue", ["candy_glue"]),
+    "oil": ("Oil", ["hydroponic_oil"]),
+    "enzymes": ("Enzymes", ["heat_treated_enzymes"]),
+    "red_extract": ("Red Extract", ["heat_treated_red_extract"]),
+    "blue_extract": ("Blue Extract", ["hydroponic_blue_extract"]),
+    "stingers": ("Stingers", ["red_clay_stingers"]),
+}
 # (planter, field): (nectar multiplier, full grow hours) for every pair above
 GROWTH = {
     ('blue_clay', 'clover'): (1.085, 5.53),
@@ -120,6 +135,14 @@ def dropPlanters():
 
 def enabled(setdat):
     return bool(setdat.get("planter_monthly_waxes") or setdat.get("planter_bonus_loot"))
+
+
+def dropRanking(setdat):
+    '''The drops the player wants, most wanted first. Empty means all of them, ordered by nectar need.'''
+    ranking = setdat.get("planter_drop_order")
+    if not isinstance(ranking, list):
+        return []
+    return list(dict.fromkeys(drop for drop in ranking if drop in DROPS))
 
 
 def growHours(planter, field, degradationHours=0):
@@ -219,7 +242,13 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
     def free(p, f, key):
         return usable(p, f) and p not in lockedPlanters and offCooldown(state, key, now)
 
-    chains = SEQUENCES + REPEATS if setdat.get("planter_bonus_loot") else []
+    ranking = dropRanking(setdat)
+    rankOf = {key: rank for rank, drop in enumerate(ranking) for key in DROPS[drop][1]}
+
+    def wanted(key):
+        return not ranking or key in rankOf
+
+    chains = [row for row in SEQUENCES + REPEATS if wanted(row[2])] if setdat.get("planter_bonus_loot") else []
     candidates = []
     for p, fields, name, _ in chains:
         count = counter(state, name)
@@ -230,23 +259,30 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             if usable(p, f):
                 candidates.append((p, f))
 
+    # (planter, field, fields left to harvest, cooldown key); some pairs give two drops
     others = []
+
+    def add(p, f, key):
+        others.append((p, f, [f], key))
+
     if setdat.get("planter_monthly_waxes"):
-        others += [(p, f, [f]) for p, f, key, _ in WAXES if free(p, f, key)]
+        for p, f, key, _ in WAXES:
+            if wanted(key) and free(p, f, key):
+                add(p, f, key)
     if setdat.get("planter_bonus_loot"):
         # Daily drops can be planted early enough to finish growing when the 24h cooldown ends.
         # Use base grow time (without degradation): degradation decays 1:1 with real time, so planting
         # early on top of degradation saves no time and can spiral into permanent replanting.
         for p, f, key, days in SINGLES:
-            if not usable(p, f) or p in lockedPlanters:
+            if not wanted(key) or not usable(p, f) or p in lockedPlanters:
                 continue
             leadSeconds = growHours(p, f) * 3600 if days == 1 else 0
             if offCooldown(state, key, now + leadSeconds):
-                others.append((p, f, [f]))
-    chainStarts = [
-        (p, fields[0], fields) for p, fields, name, _ in chains
-        if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime")
-    ]
+                add(p, f, key)
+    chainStarts = []
+    for p, fields, name, _ in chains:
+        if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime"):
+            chainStarts.append((p, fields[0], fields, name))
 
     takenPlanters, takenFields = set(), set()
     remainingNectarHours = dict(nectarHours)
@@ -266,7 +302,14 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             break
         if p not in takenPlanters and f not in takenFields:
             take(p, f)
-    for tier in (others, chainStarts):
+    tiers = [[row[:3] for row in rows] for rows in (others, chainStarts)]
+    if ranking:
+        # each pair is listed once, at the best rank of the drops it gives
+        unique = {}
+        for row in sorted(others + chainStarts, key=lambda row: rankOf[row[3]]):
+            unique.setdefault(row[:2], row)
+        tiers = [[row[:3] for row in unique.values() if rankOf[row[3]] == rank] for rank in range(len(ranking))]
+    for tier in tiers:
         if len(picks) == numberToPlant:
             break
         tier = [row for row in tier if row[0] not in takenPlanters and row[1] not in takenFields]

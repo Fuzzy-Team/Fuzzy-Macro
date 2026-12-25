@@ -10,6 +10,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.misc.planter_clock as planterClock
+import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
@@ -1013,6 +1014,41 @@ def getAutoPlanterData():
 @eel.expose
 def getPlanterHeldSeconds():
     return planterClock.heldSeconds()
+
+@eel.expose
+def readPlanterTimes(text):
+    """How a slot's set times are read, to show under the box"""
+    times, unread = planterPlan.readTimes(text)
+    return {"times": [f"{hour}:{minute:02d}" for hour, minute in times], "unread": unread}
+
+@eel.expose
+def getPlanterDueTimes():
+    """Planter clock harvest time of each slot, as the macro will use it"""
+    try:
+        return planterPlan.savedDueTimes(settingsManager.loadSettings())
+    except Exception:
+        return []
+
+@eel.expose
+def getPlanterForecast():
+    reading = planterPlan.loadNectarReading()
+    if reading is None:
+        return None
+    try:
+        held = planterClock.heldSeconds()
+        now = time.time()
+        planters = [(name, field, due + held - now, gain)
+                    for name, field, due, gain in planterPlan.placedPlanters(settingsManager.loadSettings())]
+    except Exception as error:
+        print(f"Could not forecast nectar: {error}")
+        planters = []
+        now = time.time()
+    current, steps = planterPlan.forecast(reading, planters, now)
+    return {"readAgo": now - reading["time"], "now": current, "steps": steps}
+
+@eel.expose
+def getPlanterDrops():
+    return [{"id": drop, "name": name} for drop, (name, _) in planterBonusLoot.DROPS.items()]
 
 @eel.expose
 def getPlanterDropPlanters():

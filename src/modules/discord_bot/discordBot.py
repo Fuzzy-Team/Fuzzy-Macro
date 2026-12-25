@@ -30,6 +30,7 @@ from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
 from modules.misc.planter_clock import planterTime
+from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
@@ -514,25 +515,29 @@ def _get_active_planter_timers(settings: Dict) -> Tuple[int, List[Dict]]:
         planters = manual_data.get("planters", [])
         fields = manual_data.get("fields", [])
         harvest_times = manual_data.get("harvestTimes", [])
+        due = dueTimes(settings, [(planter, harvest_times[index] if index < len(harvest_times) else 0, False)
+                                  for index, planter in enumerate(planters)])
 
         for index, planter in enumerate(planters):
             if not planter:
                 continue
-            harvest_time = harvest_times[index] if index < len(harvest_times) else 0
             timers.append({
                 "planter": planter,
                 "field": fields[index] if index < len(fields) else "",
-                "remaining": harvest_time - current_time,
+                "remaining": due[index] - current_time,
             })
     elif mode == 2:
         auto_data = _load_auto_planter_data()
-        for planter_slot in auto_data.get("planters", []):
-            if not isinstance(planter_slot, dict) or not planter_slot.get("planter"):
+        slots = [slot if isinstance(slot, dict) else {} for slot in auto_data.get("planters", [])]
+        due = dueTimes(settings, [(slot.get("planter"), slot.get("harvest_time", 0), slot.get("bonus"))
+                                  for slot in slots])
+        for index, planter_slot in enumerate(slots):
+            if not planter_slot.get("planter"):
                 continue
             timers.append({
                 "planter": planter_slot.get("planter", ""),
                 "field": planter_slot.get("field", ""),
-                "remaining": planter_slot.get("harvest_time", 0) - current_time,
+                "remaining": due[index] - current_time,
             })
 
     return mode, timers

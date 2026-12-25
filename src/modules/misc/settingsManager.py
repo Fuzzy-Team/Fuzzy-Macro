@@ -49,6 +49,8 @@ def emptyAutoPlanterSlot():
         "grow_duration": 0,
         "natural_grow_duration": 0,
         "bonus": False,
+        # placed for a schedule, so auto early harvest leaves it alone
+        "scheduled": False,
     }
 
 # File to store current profile persistence (defined after getProjectRoot)
@@ -258,6 +260,8 @@ def ensureUserFile(filename):
         "auto_planters.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_AUTO_PLANTERS)),
         "planter_bonus_loot.json": lambda: _writeJsonFile(path, {}),
         "planter_clock.json": lambda: _writeJsonFile(path, {}),
+        "planter_schedule.json": lambda: _writeJsonFile(path, {}),
+        "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
         "beesmas_off.txt": lambda: _writeTextFile(path, ""),
         "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
@@ -897,7 +901,7 @@ def _readSettingsFileUncached(path, defaults=None):
         if resolved_defaults is not None:
             default_val = resolved_defaults.get(k)
             if isinstance(default_val, str) and not isinstance(parsed, str):
-                parsed = "" if parsed is None else str(parsed)
+                parsed = "" if parsed is None else v  # as written: 20.30 is not 20.3
         out[k] = parsed
     return out
 
@@ -1225,7 +1229,9 @@ def _isPlanterSettingKey(key):
         return True
 
     return (
-        key.startswith("auto_field_")
+        key.startswith("planter_slot")
+        or key in ("planter_rule_nectar", "planter_schedule_restart", "planter_drop_order")
+        or key.startswith("auto_field_")
         or key.startswith("auto_planter_")
         or key.startswith("planter_hotbar_")
     )
@@ -1297,8 +1303,10 @@ def importPlanterSettings(json_settings):
         if not isinstance(settings, dict):
             raise ValueError("Invalid JSON format: expected object")
 
+        # text stays as written: coercing would turn the set time "20.30" into 20.3
+        defaults = getDefaultProfileSettings()
         planter_settings = {
-            key: _coerceNestedValues(value)
+            key: value if isinstance(value, str) and isinstance(defaults.get(key), str) else _coerceNestedValues(value)
             for key, value in settings.items()
             if _isPlanterSettingKey(key)
         }
