@@ -355,6 +355,12 @@ class _Outbox:
     def busy(self):
         return bool(self._jobs)
 
+    def wait(self, timeout):
+        """Block until every message has been handed on, or the timeout passes."""
+        deadline = timeModule.monotonic() + timeout
+        while self.busy() and timeModule.monotonic() < deadline:
+            timeModule.sleep(0.01)
+
     def send(self, put, data, image=None):
         if image is not None and sum(job[2] is not None for job in list(self._jobs)) >= self.MAX_PENDING_IMAGES:
             _attach_image(data, image)
@@ -388,6 +394,12 @@ class _Outbox:
 
 # one per process, so messages from different loggers stay in order too
 _outbox = _Outbox()
+
+
+def finishScreenshots(timeout=5):
+    """Wait until logged messages are queued, not sent. Call it before the macro stops itself: the app then
+    logs "Macro Stopped" from its own process and may terminate this one."""
+    _outbox.wait(timeout)
 
 
 class webhookQueue:
@@ -582,6 +594,11 @@ class log:
         return None
 
     def _put_bot(self, data):
+        # messages that waited behind a screenshot may have filled the queue since the first check
+        if not self._bot_queue_ready():
+            self._warn_bot_unavailable(data["title"], data["desc"])
+            self._cleanup_temp_image(data.get("_temporaryImage"))
+            return
         try:
             self.discordMessageQueue.put(data)
         except Exception as e:

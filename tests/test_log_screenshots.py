@@ -5,6 +5,7 @@ import threading
 import time
 from pathlib import Path
 from queue import Queue
+from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
@@ -165,6 +166,113 @@ def test_a_process_that_exits_finishes_its_screenshots_first():
         first, second = botQueue.get_nowait(), botQueue.get_nowait()
         assert (first["title"], second["title"]) == ("first", "second")
         os.remove(first["_temporaryImage"])
+
+
+def _stop_on_join_error(botQueue, run):
+    from modules.macro import rejoin
+    rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    logModule.mssScreenshot = lambda *a, **k: SlowImage(delay=1)
+    macro = rejoin.RejoinMixin()
+    macro.logger, macro.run = botLogger(botQueue), run
+    macro._applyJoinError({"code": "267", "reason": "a kick", "action": "abort"}, False, "", set())
+
+
+def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped():
+    """The app logs "Macro Stopped" from its own process as soon as it sees run.value, without waiting for this one."""
+    context = multiprocessing.get_context("spawn")
+    with context.Manager() as manager:
+        botQueue, run = manager.Queue(), context.Value("i", 2)
+        process = context.Process(target=_stop_on_join_error, args=(botQueue, run))
+        process.start()
+        deadline = time.time() + 60
+        while run.value != 0:
+            assert process.is_alive() and time.time() < deadline
+            time.sleep(0.01)
+        botLogger(botQueue).webhook("Macro Stopped", "", "red")
+        process.join(30)
+        first, second = botQueue.get_nowait(), botQueue.get_nowait()
+        assert (first["title"], second["title"]) == ("Join error 267", "Macro Stopped")
+        os.remove(first["_temporaryImage"])
+
+
+class Run:
+    """Records whether a message was still waiting when the macro stopped itself."""
+    waiting = None
+
+    def __setattr__(self, name, value):
+        type(self).waiting = logModule._outbox.busy()
+
+
+@pytest.mark.parametrize("stop", ["vic hop model", "startup rejoin", "background display", "loop display"])
+def test_automatic_stops_wait_for_messages_to_be_queued(monkeypatch, stop):
+    from modules import macro_loop
+    from modules.macro import core, vicious
+    from modules.screen.virtual_display import DisplayError
+
+    monkeypatch.setattr(Run, "waiting", None)
+    monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(delay=0.3))
+    monkeypatch.setattr(core, "mouse", MagicMock())
+    monkeypatch.setattr(core, "is_stopped", lambda: False)
+    logger, sent = webhookLogger()
+    logger.webhook("earlier", "", "red", "screen")
+    macro = MagicMock(logger=logger, run=Run(), questVicHopped=False)
+    macro.setdat = {"always_rejoin": True}
+    macro.checkPauseAndWait.return_value = False
+
+    if stop == "vic hop model":
+        macro._loadViciousModel.side_effect = RuntimeError("missing")
+        vicious.ViciousMixin.viciousHop(macro)
+    elif stop == "startup rejoin":
+        macro.rejoin.return_value = False
+        assert core.macro.start(macro) is False
+    elif stop == "background display":
+        macro.backgroundOnce.side_effect = DisplayError("gone")
+        core.macro.background(macro)
+    else:
+        from modules.controls import keyboard
+        monkeypatch.setattr(keyboard, "keyboard", MagicMock())
+        monkeypatch.setattr(macro_loop, "mouse", MagicMock())
+        monkeypatch.setattr(macro_loop.statistics, "flush", lambda: None)
+        monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: {"settings": {}})
+        monkeypatch.setattr(macro_loop, "_run_macro", MagicMock(side_effect=DisplayError("gone")))
+        macro_loop.macro(None, Queue(), None, Run(), None)
+
+    assert Run.waiting is False
+    assert sent[0]["title"] == "earlier"
+    for data in sent:
+        if data.get("_temporaryImage"):
+            os.remove(data["_temporaryImage"])
+
+
+def test_waiting_before_a_stop_gives_up_at_the_timeout(monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(release))
+    logger, sent = webhookLogger()
+    logger.webhook("title", "", "red", "screen")
+    logModule.finishScreenshots(0.05)
+    assert not sent
+    release.set()
+    finish()
+    os.remove(sent[0]["_temporaryImage"])
+
+
+@pytest.mark.parametrize("backlog, expected", [(499, ["first"]), (500, [])])
+def test_messages_behind_a_screenshot_do_not_overfill_the_bot_queue(monkeypatch, tmp_path, backlog, expected):
+    monkeypatch.setattr(logModule.tempfile, "tempdir", str(tmp_path))
+    release = threading.Event()
+    monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(release))
+    botQueue = Queue()
+    logger = botLogger(botQueue)
+    logger.webhook("first", "", "red", "screen")
+    logger.webhook("second", "", "red")
+    for _ in range(backlog):
+        botQueue.put(None)  # filled while the screenshot was being saved
+    release.set()
+    finish()
+
+    assert botQueue.qsize() == 500
+    assert [data["title"] for data in botQueue.queue if data] == expected
+    assert len(list(tmp_path.iterdir())) == len(expected)  # a skipped message leaves no picture behind
 
 
 def test_the_captured_image_does_not_share_the_capture_buffer():

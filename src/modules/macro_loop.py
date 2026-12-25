@@ -205,9 +205,10 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     try:
         _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
     except DisplayError as error:
-        run.value = 0
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
+        logModule.finishScreenshots()
+        run.value = 0
         # A tripped PyAutoGUI fail-safe must not hide the display error below.
         for release in (keyboard.releaseMovement, mouse.mouseUp):
             try:

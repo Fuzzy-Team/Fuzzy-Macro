@@ -3,6 +3,7 @@ import json
 import os
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.logging.log import finishScreenshots
 from modules.macro.game_data import MAIN_GAME_PLACE_ID
 from modules.macro.vicious_sense import SenseFight
 from modules.server_list import HopHistory, ServerList, ServerListError
@@ -585,6 +586,7 @@ class ViciousMixin:
                 for objective in self.pendingQuestObjectives("vicious"):
                     self.questItemShort[objective["id"]] = time.time()
             elif self.run is not None:
+                finishScreenshots()
                 self.run.value = 0
             return
         self._viciousAttackTarget = None
