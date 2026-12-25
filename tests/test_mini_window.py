@@ -1,11 +1,8 @@
 """The mini window's Always on Top, against a real window. Windows only: macOS uses its own helper."""
 import ctypes
 import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from modules.screen import mini_window
 
