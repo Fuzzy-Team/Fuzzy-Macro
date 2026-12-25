@@ -17,6 +17,8 @@ jobs:
   compile:
     name: Compile (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    # setup-python has no 3.9 build for current Ubuntu runners; the official image still does
+    container: python:${{ matrix.python }}-slim
     strategy:
       fail-fast: false
       matrix:
@@ -24,13 +26,8 @@ jobs:
         python: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      # setup-python has no 3.9 build for current Ubuntu runners, but uv does. The Python Docker
-      # images have it too, but registries turn shared runners away when they are busy.
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: false
       # path and settings files run through exec, so a syntax error there only shows up mid-run
-      - run: uv run --no-project --python ${{ matrix.python }} check.py compile
+      - run: python check.py compile
 
   lint:
     name: Lint
@@ -51,11 +48,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # uv installs these several times faster than pip on Windows
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: false
-      - run: uv pip install --system --compile-bytecode -r tests/requirements.txt
+      - run: python -m pip install -r tests/requirements.txt
       - run: python check.py test
 
   release-build:

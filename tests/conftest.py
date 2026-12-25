@@ -13,12 +13,15 @@ os.chdir(SRC)
 # The portable tests run without these packages and never read the screen.
 if find_spec("mss") and find_spec("pyautogui"):
     from modules.screen import screenData
-    SCREEN = {
-        "display_type": "retina", "screen_width": 2880, "screen_height": 1800,
-        "reference_width": 2880, "reference_height": 1800, "x_scale": 1, "y_scale": 1,
-        "x_multiplier": 1, "y_multiplier": 1, "x_length_multiplier": 1, "y_length_multiplier": 1,
-    }
-    screenData.getScreenData = lambda: dict(SCREEN)
+    try:
+        screenData.getScreenData()
+    except ZeroDivisionError:
+        SCREEN = {
+            "display_type": "retina", "screen_width": 2880, "screen_height": 1800,
+            "reference_width": 2880, "reference_height": 1800, "x_scale": 1, "y_scale": 1,
+            "x_multiplier": 1, "y_multiplier": 1, "x_length_multiplier": 1, "y_length_multiplier": 1,
+        }
+        screenData.getScreenData = lambda: dict(SCREEN)
 
 
 @pytest.fixture(autouse=True)
