@@ -1264,6 +1264,8 @@ class GatherMixin:
         if honeyWreathPending:
             if walkToHive(convertAtHive=False):
                 self.logger.webhook("", "Claiming Honey Wreath before converting", "dark brown", "screen")
+                # Already at the hive. Without this the trip resets first, which empties the backpack.
+                self.location = "spawn"
                 self.collect("wreath")
                 getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
                 self.reset(convert=True)
