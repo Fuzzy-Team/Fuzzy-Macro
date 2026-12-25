@@ -30,7 +30,7 @@ def _position_file():
     """Where the mini window's position is saved on Windows. 1.5.0 saved it relative to src/, the folder
     the macro runs from, so a position left there is moved across."""
     path = settingsManager.getUserDataPath("mini_window.json")
-    old = os.path.join("src", "data", "user", "mini_window.json")
+    old = os.path.join(settingsManager.getProjectRoot(), "src", "src", "data", "user", "mini_window.json")
     if os.path.exists(old):
         try:
             if not os.path.exists(path):
@@ -53,6 +53,9 @@ if sys.platform == "win32":
     _user32.SetWindowPos.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.wintypes.UINT]
     _user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+    if hasattr(_user32, "GetDpiForWindow"):  # Windows 10 1607 and later
+        _user32.GetDpiForWindow.argtypes = [ctypes.wintypes.HWND]
+        _user32.GetDpiForWindow.restype = ctypes.wintypes.UINT
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
     _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
@@ -242,6 +245,8 @@ def fit_height(height, viewport=None):
         _send_mac_helper(f"height {_height}")
     elif sys.platform == "win32":
         for hwnd in _find_windows(MINI_TITLE):
+            if _user32.IsIconic(hwnd):
+                continue  # a minimized window has no page height to go by
             # A Chromium app window draws its title bar inside what Windows counts as the client
             # area, so go by what the page can see rather than by the window's own measurements.
             if viewport is None:

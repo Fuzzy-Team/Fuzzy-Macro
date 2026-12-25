@@ -47,7 +47,7 @@ def folders(monkeypatch, tmp_path):
     (tmp_path / "src").mkdir()
     monkeypatch.chdir(tmp_path / "src")
     saved = tmp_path / "src/data/user/mini_window.json"
-    monkeypatch.setattr(mini_window.settingsManager, "getUserDataPath", lambda name: str(saved))
+    monkeypatch.setattr(mini_window.settingsManager, "getProjectRoot", lambda: str(tmp_path))
     return saved, tmp_path / "src/src/data/user/mini_window.json"
 
 
@@ -67,6 +67,15 @@ def test_a_newer_position_is_not_overwritten_by_the_old_one(folders):
         path.write_text(text)
     mini_window._position_file()
     assert saved.read_text() == "new" and not old.exists()
+
+
+def test_the_saved_position_survives_running_from_the_project_folder(folders, monkeypatch):
+    saved, _ = folders
+    saved.parent.mkdir(parents=True)
+    saved.write_text("kept")
+    monkeypatch.chdir(saved.parents[3])
+    mini_window._position_file()
+    assert saved.read_text() == "kept"
 
 
 @windowsOnly
