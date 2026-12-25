@@ -50,7 +50,7 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
             raise _StopAfterPasses()
 
     run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
-    import modules.macro as macro_module
+    from modules import macro as macro_module
     fake = macro_module.macro
     game = SimpleNamespace(macro=None)
 
@@ -76,7 +76,7 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
     try:
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
     except _StopAfterPasses:
-        pass
+        pass  # on_pass raised it to end the loop after 12 simulated hours
 
     state = planter_bonus_loot.loadState()
     summary = [(datetime.datetime.fromtimestamp(when).strftime("%H:%M"), planter, field) for when, planter, field in placed]
