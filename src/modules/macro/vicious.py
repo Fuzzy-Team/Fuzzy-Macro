@@ -158,6 +158,11 @@ class ViciousMixin:
         # another message means the popup's field was misread, and the field further on belongs to that message.
         # Only whole phrases count as another message, because a player can be called WindyBee123.
         match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        # A defeat printed under the last attack means that bee is already dead.
+        calls = re.findall(r"vicious\s*bee\s*(is\s*attacking|has\s*been\s*defeated)", text.lower())
+        defeated = bool(calls) and calls[-1].endswith("defeated")
+        if defeated:
+            self._viciousAttackTarget = None
         if match is None:
             self._viciousLastAttack = None
             return
@@ -166,7 +171,7 @@ class ViciousMixin:
         # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
         last = getattr(self, "_viciousLastAttack", None)
         if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
-            if self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields):
+            if not defeated and (self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields)):
                 self._viciousAttackTarget = (field, now)
         self._viciousLastAttack = (player, field)
 

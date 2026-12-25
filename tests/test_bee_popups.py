@@ -271,3 +271,25 @@ def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
     assert macro.blueSproutMessageInfo()["text"] == "+5 honey (from sprout)"
     clock[0] += 0.4
     assert macro.blueSproutMessageInfo() is None
+
+
+def test_a_defeated_bee_is_not_travelled_to():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    # Both strings are the popup area as read in a live game, 32 seconds apart.
+    macro.detectViciousAnnouncement("65:09:38:17es₴a vicious bee is attacking luckyduckling56 in the pepper patch! a", 5)
+    assert macro._viciousAttackTarget == ("pepper", 5)
+    macro.detectViciousAnnouncement("65:09:37:46the hive balloon granted balloon blessing x21!• vicious bee has been defeated!", 37)
+    assert macro._viciousAttackTarget is None
+
+
+def test_only_a_defeat_after_the_attack_cancels_it():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    attack = "vicious bee is attacking bob in the rose field!"
+    macro.detectViciousAnnouncement("vicious bee has been defeated!" + attack, 5)
+    assert macro._viciousAttackTarget == ("rose", 5)
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement(attack + "vicious bee has been defeated!", 5)
+    assert getattr(macro, "_viciousAttackTarget", None) is None
