@@ -679,6 +679,14 @@ gather_coconut
 
 ==panda bear==
 
+-panda bear's snowbear
+kill_5_spider
+vicious_5
+manual_collect 5 gingerbread bears
+manual_collect 100 snowflake tokens
+manual_earn 1 battle badge
+manual_obtain 6 blueberries
+
 -lesson on ladybugs
 kill_1_ladybug
 
@@ -804,6 +812,15 @@ kill_1_tunnelbear
 challenge_ant
 
 ==science bear==
+
+-science bear's beesmas lights
+manual_collect 400,000 pollen with the pulsar
+manual_collect 150,000 pollen with the electro-magnet
+manual_level up the sunflower beams 10 times
+manual_give a bee a mutation 5 times
+manual_discover a hive combo
+manual_chase 77 fireflies
+manual_obtain 1 traffic light sticker
 
 -preliminary research
 manual_discover 5 bee types
@@ -1174,6 +1191,15 @@ feed_250_strawberry
 feed_250_blueberry
 
 ==onett==
+
+-onett's yard art on the lid
+gather_mountain top
+manual_collect 250 stacks of inspire
+manual_catch 250 lobs
+manual_activate 25 anomalies
+manual_activate a hive combo in the retro swarm challenge
+manual_earn the hive combo hotshot badge
+manual_obtain a star sticker
 
 -star journey 1
 pollen_white
