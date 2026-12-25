@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -84,3 +85,16 @@ def test_an_older_windows_launcher_stops_in_the_new_file():
     assert max(1989, 1998, 2211) <= guard
     # Later versions are safe because the last line holds everything this copy still has to do.
     assert re.fullmatch(rb'"%PYTHON_EXE%" main\.py & \(if errorlevel 1 pause\) & exit /b\r\n', text[start:])
+
+
+def test_the_backup_stores_ai_models_without_compressing_them(tmp_path):
+    installed, backup = tmp_path / "installed", tmp_path / "backup.zip"
+    models = {"src/data/models/bee.onnx", "src/data/models/token.mlmodelc/weights/weight.bin"}
+    write(installed, {name: "a" * 1000 for name in models | {"src/main.py"}})
+
+    update._create_backup(str(installed), str(backup), [], [])
+
+    with zipfile.ZipFile(backup) as archive:
+        stored = {item.filename for item in archive.infolist() if item.compress_type == zipfile.ZIP_STORED}
+        assert {name.replace(os.sep, "/") for name in stored} == models
+        assert all(archive.read(item) == b"a" * 1000 for item in archive.infolist())

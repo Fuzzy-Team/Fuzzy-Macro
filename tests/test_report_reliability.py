@@ -271,3 +271,11 @@ def test_the_buff_bar_continues_past_two_shrunken_tiles():
     screen = shrink(bar("buff-bar-beesmas-retina"), 10, 11)
     assert detector().buffBarWidth(screen) == 16 * 76
     assert detector().findFillTile(screen, "festive_blessing")[0] // 76 == 13
+
+
+def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    interactive.archiveSession(SimpleNamespace(), {})
+    assert capsys.readouterr().out == ""
+    assert not (tmp_path / "report_history").exists()
