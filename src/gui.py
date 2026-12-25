@@ -9,6 +9,7 @@ import webbrowser
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 import modules.macro.planter_bonus_loot as planterBonusLoot
+import modules.misc.planter_clock as planterClock
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
@@ -1008,6 +1009,10 @@ def getAutoPlanterData():
         return normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
     except Exception:
         return defaultAutoPlanterData()
+
+@eel.expose
+def getPlanterHeldSeconds():
+    return planterClock.heldSeconds()
 
 @eel.expose
 def getPlanterDropPlanters():

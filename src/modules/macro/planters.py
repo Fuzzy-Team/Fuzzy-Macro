@@ -9,6 +9,7 @@ from modules.controls.keyboard import keyboard
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterFullGrowSeconds
 from modules.misc.docs import guide
+from modules.misc.planter_clock import planterTime
 from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
@@ -646,7 +647,7 @@ class PlanterMixin:
         planterReady = time.strftime("%H:%M:%S", time.gmtime(planterGrowthTime))
         self.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
 
-        planterCompleteTime = time.time() + planterGrowthTime
+        planterCompleteTime = planterTime() + planterGrowthTime
 
         if not is_stopped() and not (nextField and self.directPath(nextField)):
             self.reset()

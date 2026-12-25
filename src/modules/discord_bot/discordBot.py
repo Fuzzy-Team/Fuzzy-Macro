@@ -29,6 +29,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
+from modules.misc.planter_clock import planterTime
 from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
@@ -506,7 +507,7 @@ def _get_active_planter_targets(settings: Dict) -> List[Dict]:
 def _get_active_planter_timers(settings: Dict) -> Tuple[int, List[Dict]]:
     mode = int(settings.get("planters_mode", 0) or 0)
     timers = []
-    current_time = time.time()
+    current_time = planterTime()
 
     if mode == 1:
         manual_data = _load_manual_planter_data()

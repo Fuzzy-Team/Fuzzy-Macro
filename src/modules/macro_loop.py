@@ -5,6 +5,7 @@ from collections import Counter
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.macro.planter_bonus_loot as bonusLoot
+from modules.misc.planter_clock import planterTime, start as startPlanterClock
 from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
 from modules.gather_session import gather_entries
 from modules.task_rules import TaskRuleTracker, effective_rules
@@ -236,6 +237,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     take_interrupt(skipTask)
+    startPlanterClock(run)
 
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
@@ -1257,7 +1259,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             planters = emptyManualPlanterData()
                         if any(
                             planter
-                            and time.time() > harvest
+                            and planterTime() > harvest
                             and taskFailures.get(("collectPlanter", (planter, field)), 0) < MAX_TASK_FAILURES
                             for planter, field, harvest in zip(
                                 planters["planters"], planters["fields"], planters["harvestTimes"]
@@ -1275,7 +1277,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if any(
                             isinstance(planter, dict)
                             and planter.get("planter")
-                            and time.time() > planter.get("harvest_time", 0)
+                            and planterTime() > planter.get("harvest_time", 0)
                             and taskFailures.get(
                                 ("collectPlanter", (planter.get("planter"), planter.get("field"))), 0
                             ) < MAX_TASK_FAILURES
@@ -1957,7 +1959,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             planterData = saveManualPlanterData(planterData)
                         for i in range(3):
                             cycle = planterData["cycles"][i]
-                            if planterData["planters"][i] and time.time() > planterData["harvestTimes"][i]:
+                            if planterData["planters"][i] and planterTime() > planterData["harvestTimes"][i]:
                                 if runTask(macro.collectPlanter, args=(planterData["planters"][i], planterData["fields"][i]), capFailures=True, resetAfter=False):
                                     planterData["harvestTimes"][i] = 0
                                     planterData["planters"][i] = ""
@@ -2190,7 +2192,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                     def calculatePlacementPlan(fieldName, planterObj, nectar, projectedNectarPercent, now=None, alignedHarvestTime=None):
                         if now is None:
-                            now = time.time()
+                            now = planterTime()
                         projectedNectarPercent = max(0.0, projectedNectarPercent)
                         alignedTime = None
                         minPercent = max(getPriorityInfo(nectar)["min"], projectedNectarPercent)
@@ -2329,8 +2331,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         naturalGrowDuration = planter.get("natural_grow_duration", 0)
                         placedTime = planter.get("placed_time", 0)
                         if naturalGrowDuration > 0 and placedTime > 0:
-                            return max(0.0, min(1.0, (time.time() - placedTime) / naturalGrowDuration))
-                        if planter["harvest_time"] <= time.time():
+                            return max(0.0, min(1.0, (planterTime() - placedTime) / naturalGrowDuration))
+                        if planter["harvest_time"] <= planterTime():
                             return 1.0
                         return 0.0
 
@@ -2389,7 +2391,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             targetProjected = max(getPriorityInfo(nectarName)["min"] + 5, 100)
 
                             for slot, planter, progress in matchingPlanters:
-                                timeRemaining = max(0, planter["harvest_time"] - time.time())
+                                timeRemaining = max(0, planter["harvest_time"] - planterTime())
                                 if currentNectarPercent < 99 and progress < requiredProgress and timeRemaining > 45 * 60:
                                     continue
                                 planterSlotsToHarvest.append(slot)
@@ -2398,7 +2400,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                     break
 
                     for slot, planter in enumerate(planterData):
-                        if planter["planter"] and time.time() > planter["harvest_time"]:
+                        if planter["planter"] and planterTime() > planter["harvest_time"]:
                             planterSlotsToHarvest.append(slot)
 
                     planterSlotsToHarvest = sorted(set(planterSlotsToHarvest))
@@ -2475,11 +2477,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
                                 growSeconds = growHours * 3600
                                 earliestHarvest = bonusLoot.earliestHarvestTime(planterName, field, now, growSeconds) if macro.setdat.get("planter_bonus_loot") else 0
-                                harvestTime = max(now + growSeconds, earliestHarvest)
+                                # the drop cooldown runs in real time, the timer on the planter clock
+                                placedAt = planterTime(now)
+                                harvestTime = placedAt + max(growSeconds, earliestHarvest - now)
                                 savePlacedPlanter(slot, field, {"name": rankedName}, fieldToNectar[field], {
-                                    "grow_duration": harvestTime - now,
+                                    "grow_duration": harvestTime - placedAt,
                                     "harvest_time": harvestTime,
-                                    "placed_time": now,
+                                    "placed_time": placedAt,
                                     "nectar_est_percent": min(100.0, round(growth * multiplier / 0.24, 1)),
                                     "natural_grow_duration": growSeconds
                                 }, bonus=True)
@@ -2668,7 +2672,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             # their full duration from here, while collect-every keeps its
                             # absolute batch harvest time and only shortens this planter's
                             # remaining grow time and nectar estimate.
-                            placedAt = getattr(macro, "lastTaskCompletedAt", None) or time.time()
+                            placedAt = planterTime(getattr(macro, "lastTaskCompletedAt", None))
                             placementPlan = calculatePlacementPlan(
                                 candidate["field"],
                                 candidate["planter_obj"],
