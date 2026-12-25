@@ -277,7 +277,8 @@ def ocrMac_(img):
     # are normal when no text is on screen, so test it again on an empty read, at most once per 5
     # seconds after a probe that returns. A probe that raises does not stamp lastVisionCheck.
     if not result and visionLevel == "accurate" and time.monotonic() - lastVisionCheck > 5:
-        works = bool(readVision(visionTestImage())) if visionProcess else probeVision()
+        # readVision's shorter limit, unlike the probe's, leaves time to recover before the lock wait ends.
+        works = bool(readVision(visionTestImage())) if hang_watchdog_started() else probeVision()
         lastVisionCheck = time.monotonic()
         if not works:
             visionLevel = "fast"
@@ -336,7 +337,7 @@ def lockedOcrMac(img):
     process only where the hang watchdog was started; where it was not, the read waits for the
     lock with no timeout."""
     _refuseAbandonedProbe()
-    # This wait is longer than VISION_PROBE_TIMEOUT, the longest a probe's join can last.
+    # Longer than a probe's join can last, and than VISION_READ_TIMEOUT plus VisionProcess.TOTAL_TIMEOUT.
     lockWait = VISION_PROBE_TIMEOUT + 30
     if not ocrLock.acquire(timeout=lockWait):
         hang_exit(f"Text reading froze: another read held the lock for {lockWait} seconds")

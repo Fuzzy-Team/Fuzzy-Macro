@@ -8,6 +8,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import time
 
 SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -33,6 +34,8 @@ def run_with_limit(func, seconds):
 class VisionProcess:
     # Vision can take most of a minute to load its text model.
     READ_TIMEOUT = 60
+    # Both tries together. ocr.py's lock wait has to outlast this plus the read that hung first.
+    TOTAL_TIMEOUT = 90
 
     def __init__(self):
         self.process = None
@@ -43,18 +46,23 @@ class VisionProcess:
             cwd=SRC, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )
 
-    def _exchange(self, request):
-        pickle.dump(request, self.process.stdin)
-        self.process.stdin.flush()
-        return pickle.load(self.process.stdout)
+    @staticmethod
+    def _exchange(process, request):
+        # Takes the process, because a try that timed out can still be running once self.process is the next one.
+        pickle.dump(request, process.stdin)
+        process.stdin.flush()
+        return pickle.load(process.stdout)
 
     def read(self, img, options):
         """Return what ocrmac read. Raises TimeoutError if a new process can't read it either."""
+        deadline = time.monotonic() + self.TOTAL_TIMEOUT
         for _ in range(2):
             if self.process is None:
                 self._start()
+            process = self.process
+            limit = min(self.READ_TIMEOUT, deadline - time.monotonic())
             try:
-                finished, result = run_with_limit(lambda: self._exchange((img, options)), self.READ_TIMEOUT)
+                finished, result = run_with_limit(lambda process=process: self._exchange(process, (img, options)), limit)
             except (OSError, EOFError, pickle.UnpicklingError):
                 finished = False
             if finished:
@@ -77,13 +85,15 @@ def serve():
     os.dup2(2, 1)
     # The macro ends this process, not a Ctrl+C in its terminal.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # Ends this process if Vision hangs, while loading or reading, after the macro that would have killed it is gone.
+    signal.alarm(VisionProcess.READ_TIMEOUT + 10)
     from ocrmac import ocrmac
+    signal.alarm(0)
     while True:
         try:
             img, options = pickle.load(sys.stdin.buffer)
         except EOFError:
             return
-        # Ends this process if Vision hangs after the macro that would have killed it is gone.
         signal.alarm(VisionProcess.READ_TIMEOUT + 10)
         try:
             result = [(str(text), float(confidence), tuple(box))
