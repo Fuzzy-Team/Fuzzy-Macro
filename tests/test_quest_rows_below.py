@@ -80,3 +80,18 @@ def test_a_title_cut_off_by_the_bottom_edge_is_shown_whole(monkeypatch, macro):
     # the first 20 pixels of the title bar and its text, exactly as in the log
     assert np.array_equal(picture[:20], LOG_BGR[TITLE:TITLE + 20])
     assert picture.shape[0] < 170
+
+
+def test_rows_are_not_told_by_place_across_a_missed_row(monkeypatch, macro):
+    # The middle row is missed and the next quest's first row is not, so three rows are still counted.
+    offsets = (0, 44, 98, 152)
+    log = np.vstack([LOG, LOG[300:320]])
+    log[208:256] = log[205]
+    log[300:] = log[205]
+    log[308:352] = LOG[208:252]
+    monkeypatch.setitem(globals(), "LOG", log)
+    monkeypatch.setitem(globals(), "LOG_BGR", cv2.cvtColor(log, cv2.COLOR_RGBA2BGR))
+    monkeypatch.setitem(globals(), "ROWS", {160: ["Unreadable", "49/50"], 260: ["Unreadable", "Complete!"],
+                                            310: ["Unreadable", "Complete!"]})
+    monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets))
+    assert macro.findQuest("polar bear", questScreens=[screenAt(offset) for offset in offsets]) is None

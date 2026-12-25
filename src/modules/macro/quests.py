@@ -1410,7 +1410,8 @@ class QuestMixin:
         screen = screen[:findLogEnd(screen), :]
         if endIndex:
             screen = screen[endIndex:, :]
-        titleCutOff = screen.shape[0] <= 3
+        # A title bar that runs right to the bottom of the screen has no end to find.
+        titleCutOff = screen.shape[0] <= 3*self.robloxWindow.multi or (startIndex is not None and not endIndex)
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
         if sectionEnd:
             screen = screen[:sectionEnd, :]
@@ -1425,7 +1426,7 @@ class QuestMixin:
         # from the next screen.
         cutOffTop = None
         lastPanel = detectObjectivePanels(screen, 1)[-1:]
-        if lastPanel and not bottomIsQuestEnd and lastPanel[0]["y"] + lastPanel[0]["bbox"][3] >= screen.shape[0] - 3:
+        if lastPanel and not bottomIsQuestEnd and lastPanel[0]["y"] + lastPanel[0]["bbox"][3] >= screen.shape[0] - 3*self.robloxWindow.multi:
             cutOffTop = lastPanel[0]["y"]
         observedStatuses = ["unknown"] * len(objectives)
         observedRemaining = [None] * len(objectives)
@@ -1524,6 +1525,14 @@ class QuestMixin:
                 return
             if any(card["row"] not in (None, place) for place, card in enumerate(cardRows)):
                 return
+            # Only rows right under each other count by place: a gap is a missed row or the next
+            # quest's title, and an overlap is one row read twice.
+            multi = self.robloxWindow.multi
+            if cardRows[0]["position"] > 60*multi:
+                return
+            for above, card in zip(cardRows, cardRows[1:]):
+                if not -5*multi <= card["position"] - above["position"] - above["height"] <= 25*multi:
+                    return
             for place, card in enumerate(cardRows):
                 if card["row"] is None and observedStatuses[place] == "unknown":
                     observedStatuses[place] = card["status"]
@@ -1549,20 +1558,22 @@ class QuestMixin:
                     firstRow = detectObjectivePanels(titleBar, 1)[:1]
                     wholeTitle = titleBar[:firstRow[0]["y"]] if firstRow else None
                 below = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)
+                # Under the log is the game world, which can look like rows or like the card's end.
+                logTop = max(rowsTop, 0)
+                below = below[:logTop + (findLogEnd(below[logTop:]) or 0), :]
                 # Above the rows are the quests before this one, and below them the next quest.
                 end = findQuestSectionEnd(below, rowsTop + int(60*self.robloxWindow.multi) if rowsTop > 0 else 0)
                 if end is not None:
                     cardEndSeen = True
-                logTop = max(rowsTop, 0)
-                logEnd = findLogEnd(below[logTop:])
-                below = below[:logTop + logEnd, :] if logEnd else below
                 addedRow = False
                 for panel in detectObjectivePanels(below):
                     x, y, w, h = panel["bbox"]
                     # Rows cut off by the screen's edge are read whole on a neighbouring screen.
                     cutOff = y == 0 or (y + h >= below.shape[0] if end is None else y >= end)
-                    if cutOff or y < rowsTop - 2:
+                    if cutOff or y < rowsTop - 2*self.robloxWindow.multi:
                         continue
+                    if not cardRows and y - rowsTop > 60*self.robloxWindow.multi:
+                        break  # the first row sits right under the title, so this is another quest
                     if cardRows and y - rowsTop > cardRows[-1]["position"] + 2.5*cardRows[-1]["height"]:
                         # Rows sit right under each other; past a gap this wide is another quest.
                         break
@@ -1594,7 +1605,7 @@ class QuestMixin:
                 # the divider was not read; without this the scan scrolls every following
                 # quest in the list looking for rows that belong to this one.
                 # A title at the bottom of the screen takes a few notches to show its first row.
-                screensWithoutNewRows = 0 if addedRow or not cardRows else screensWithoutNewRows + 1
+                screensWithoutNewRows = 0 if addedRow or (not cardRows and rowsTop > 0) else screensWithoutNewRows + 1
                 if screensWithoutNewRows >= 2:
                     return
 
