@@ -1,6 +1,7 @@
 """Check Fuzzy Macro without starting the app."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
@@ -55,6 +56,15 @@ def write_output(stream, data):
     stream.write(data)
 
 
+def parallel_options():
+    """Split the full suite over two to four processes, fewer when the machine is already busy."""
+    if find_spec("xdist") is None:
+        return []
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0  # not on Windows
+    spare = (os.cpu_count() or 1) - int(load)
+    return ["-n", str(max(2, min(4, spare))), "--dist", "worksteal"]
+
+
 def lint():
     # Paths and patterns rely on names injected at runtime.
     run(PYTHON, "-m", "ruff", "check", "--select", "F,E9,FA102",
@@ -92,4 +102,8 @@ if __name__ == "__main__":
     if args.group in ("all", "lint"):
         lint()
     if args.group in ("all", "test"):
-        run(PYTHON, "-m", "pytest", "-q", *(["tests"] if args.full else PORTABLE_TESTS))
+        if args.full:
+            # tests/conftest.py changes directory, so the test processes need an absolute path.
+            run(PYTHON, "-m", "pytest", "-q", *parallel_options(), str(ROOT / "tests"))
+        else:
+            run(PYTHON, "-m", "pytest", "-q", *PORTABLE_TESTS)

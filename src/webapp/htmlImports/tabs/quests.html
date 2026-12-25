@@ -9,7 +9,7 @@
       const questReturnOptions = ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"];
 
       buildStandardContainer(questsSettingsParent, "Quest Scheduling", "Decide which quest objective the macro works on next", [
-        settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Task Priorities, then the next one.<br>Optimize Quest Completion gathers in the field that helps the most quests first.", ["Quest Giver Priority", "Optimize Quest Completion"], saveProfileTriggerFunction, 16),
+        settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Home page Tasks list, then the next one.<br>Optimize Quest Completion gathers in the field that helps the most quests first.", ["Quest Giver Priority", "Optimize Quest Completion"], saveProfileTriggerFunction, 16),
         {
           id: "cooldown_field", title: "Cooldown Field",
           desc: "Gather here while waiting, using the field's Gather settings",
