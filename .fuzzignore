@@ -10,6 +10,9 @@ check.py
 # Tests
 tests/
 
+# Developer tools
+tools/
+
 # Contributor docs
 AGENTS.md
 ARCHITECTURE.md

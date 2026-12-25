@@ -12,6 +12,7 @@ PYTHON = sys.executable
 # Find ShellCheck beside this Python even when its environment is not activated.
 os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
+    "tests/test_ai_gather_sim.py",
     "tests/test_blas_threads.py",
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
@@ -68,7 +69,7 @@ def parallel_options():
 def lint():
     # Paths and patterns rely on names injected at runtime.
     run(PYTHON, "-m", "ruff", "check", "--select", "F,E9,FA102",
-        "--target-version", "py39", "src", ".github/scripts", "check.py")
+        "--target-version", "py39", "src", ".github/scripts", "tools", "check.py")
     run(PYTHON, ".github/scripts/check_eel_bridge.py")
     scripts = sorted((ROOT / "src/webapp").rglob("*.js"))
     if scripts:

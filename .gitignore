@@ -36,7 +36,8 @@ smoke_hourly_report.py
 *.pt
 src/data/legacy_user_backups
 docs/
-tools/
+tools/*
+!tools/ai_gather_sim.py
 generate_theme_reports.py
 
 # user patterns; seeded from settings/defaults/patterns at startup
