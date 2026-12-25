@@ -255,3 +255,11 @@ def test_repairing_honey_takes_time_in_proportion_to_the_session(read_every):
 
     # four times the session is about four times the work, not sixteen
     assert work(4000) < work(1000) * 6
+
+
+def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    interactive.archiveSession(SimpleNamespace(), {})
+    assert capsys.readouterr().out == ""
+    assert not (tmp_path / "report_history").exists()
