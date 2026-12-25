@@ -48,3 +48,15 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
     assert macro.collectBackedOff == "coconut_dispenser"
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time
+
+
+def test_a_missed_wreath_is_not_tried_again(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"wreath": 30 * 60}
+    macro.isBesideE.return_value = False
+    collectibles.CollectiblesMixin.collect(macro, "wreath")
+    assert macro.runPath.call_count == 1
+    macro.reset.assert_not_called()  # the caller resets
+    macro.saveTiming.assert_called_once_with("wreath")
+    assert macro.collectBackedOff == "wreath"
