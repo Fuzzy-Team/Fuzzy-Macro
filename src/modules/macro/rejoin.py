@@ -826,6 +826,8 @@ class RejoinMixin:
             self.logger.webhook("", f"Claimed hive {newHiveNumber}", "bright green", "screen", ping_category="ping_critical_errors")
             self.setdat["hive_number"] = newHiveNumber
             settingsManager.saveGeneralSetting("hive_number", newHiveNumber)
+            # The status stays "rejoining" until the convert or reset below, but the player has arrived
+            self.set_task_status("rejoining", activity="rejoining", state="At the hive", details="Joined the server")
             if is_stopped():
                 return self._finish_rejoin(False)
             for _ in range(8):
