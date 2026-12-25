@@ -143,6 +143,10 @@ def matchQuestTitle(giver, text):
     return fuzzywuzzy.process.extractOne(text, titles.keys())[0]
 
 
+# getNewQuest result: the giver asked to take stickers or items, and the macro said No
+HAND_IN_DECLINED = "hand in declined"
+
+
 class QuestMixin:
     def recordQuestObjectives(self, giver, title, actions, statuses, remaining=None):
         if not hasattr(self, "questObservations"):
@@ -1865,6 +1869,16 @@ class QuestMixin:
                 if abs(screenshotDialog() - baseline) > change_threshold:
                     break
 
+    def declineHandIn(self, questGiver):
+        """Answer No when a quest asks to take stickers or items. Those are the player's to hand in."""
+        if not self.clickYes(detectOnly=True):
+            return False
+        self.logger.webhook(f"{questGiver.title()}: hand-in needs you",
+                            "The quest asks to take your stickers or items. Answered No; hand it in yourself. "
+                            "Skipping this quest giver for this run.",
+                            "orange", "screen", ping_category="ping_quests", route_category="quests")
+        return self.clickNo()
+
     def getNewQuest(self, questGiver, submitQuest):
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
@@ -1881,12 +1895,18 @@ class QuestMixin:
         if True:
             sleep(1)
             if is_stopped(): return
+            if self.declineHandIn(questGiver):
+                self.reset()
+                return HAND_IN_DECLINED
             self.keyboard.press("e")
             sleep(0.2)
             if is_stopped(): return
             self.keyboard.press("e")
             self.clickdialog()
         if is_stopped(): return
+        if self.declineHandIn(questGiver):
+            self.reset()
+            return HAND_IN_DECLINED
         self.reset()
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
