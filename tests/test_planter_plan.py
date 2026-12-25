@@ -89,6 +89,51 @@ def test_timer_after_a_late_harvest(clock, restart, expected):
     assert planter_plan.scheduledHarvest(setdat, 1) == start + expected * HOUR
 
 
+@pytest.mark.parametrize("mode", [1, 2])
+def test_a_set_time_stays_put_when_time_is_held(clock, mode):
+    setdat = {"planters_mode": mode, "planter_slot1_schedule": "clock", "planter_slot1_times": "12:00",
+              "planter_slot2_schedule": "timer", "planter_slot2_hours": 3}
+    noon = clock.now + 3 * HOUR
+    due = [planter_plan.scheduledHarvest(setdat, 0), planter_plan.scheduledHarvest(setdat, 1), 0]
+
+    def save():
+        if mode == 1:
+            settingsManager.saveUserLiteral("manualplanters.txt", {
+                "planters": ["candy", "paper", ""], "fields": ["sunflower", "dandelion", ""],
+                "harvestTimes": list(due), "nectarEst": [1, 1, 0]})
+        else:
+            settingsManager.saveUserJson("auto_planters.json", {"planters": [
+                {"planter": name, "field": "sunflower", "harvest_time": when}
+                for name, when in zip(["candy", "paper", ""], due)]})
+
+    def saved():
+        if mode == 1:
+            return settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"]
+        return [slot["harvest_time"] for slot in settingsManager.loadUserJson("auto_planters.json")["planters"]]
+
+    save()
+    clock.now += 8 * HOUR
+    clock.held = 8 * HOUR
+    # the forecast is right before the file is put back
+    assert [row[2] for row in planter_plan.placedPlanters(setdat)] == [noon - 8 * HOUR, due[1]]
+    for _ in range(2):
+        planter_plan.keepSetTimes(setdat)
+        # noon has passed, so it is due now; the timer slot stays held
+        assert saved() == [noon - 8 * HOUR, due[1], 0]
+        assert saved()[0] < clock.now - clock.held
+    save()  # a copy from before the stop, saved over it
+    planter_plan.keepSetTimes(setdat)
+    assert saved()[0] == noon - 8 * HOUR
+
+    # collected, then placed on another schedule: the old time of day is forgotten
+    setdat["planter_slot1_schedule"] = "default"
+    assert planter_plan.scheduledHarvest(setdat, 0) is None
+    due[0] = 1234.0
+    save()
+    planter_plan.keepSetTimes(setdat)
+    assert saved()[0] == 1234.0
+
+
 def test_forecast_drains_and_adds_nectar(clock):
     reading = {"time": clock.now - 24 * HOUR / 10, "values": dict.fromkeys(planter_plan.nectarNames, 50.0)}
     field, nectar = next(iter(planter_plan.FIELD_NECTAR.items()))

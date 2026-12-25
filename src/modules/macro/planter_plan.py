@@ -79,10 +79,19 @@ def scheduledHarvest(setdat, slot):
     kind = setdat.get(f"planter_slot{slot+1}_schedule", "default")
     held = heldSeconds()
     now = time.time()
+    schedule = _loadSchedule()
+    setKey = _setKey(setdat, slot)
+    forgotten = schedule.pop(setKey, None)
     if kind == "clock":
         times = clockTimes(setdat.get(f"planter_slot{slot+1}_times", ""))
         when = nextClockTime(times, now + MIN_GROW_SECONDS) if times else None
-        return None if when is None else when - held
+        if when is not None:
+            # the time of day this planter is for, so holding can't move it (see keepSetTimes)
+            schedule[setKey] = when
+            settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
+            return when - held
+    if forgotten is not None:
+        settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
     if kind != "timer":
         return None
     interval = _number(setdat.get(f"planter_slot{slot+1}_hours"), 0) * 60 * 60
@@ -91,7 +100,6 @@ def scheduledHarvest(setdat, slot):
     interval = max(interval, MIN_GROW_SECONDS)
     placed = now - held
     due = placed + interval
-    schedule = _loadSchedule()
     if not setdat.get("planter_schedule_restart", True):
         # keep the rhythm of the last scheduled harvest, however late that harvest was
         previous = _number(schedule.get(str(slot)), 0)
@@ -101,6 +109,56 @@ def scheduledHarvest(setdat, slot):
     schedule[str(slot)] = due
     settingsManager.saveUserJson(SCHEDULE_FILE, schedule)
     return due
+
+
+def _setKey(setdat, slot):
+    return f"set{int(_number(setdat.get('planters_mode'), 0))}_{slot}"
+
+
+def _setTime(schedule, setdat, slot, held):
+    '''Planter clock harvest time of a planter placed for a time of day, or None'''
+    wall = _number(schedule.get(_setKey(setdat, slot)), 0)
+    return wall - held if wall > 0 else None
+
+
+def keepSetTimes(setdat):
+    '''
+    Holding timers moves the planter clock, which would drag a set time of day along with it. Put the
+    saved harvest times of those planters back. It works from the time of day saved at placement, so
+    running it again, or after an older copy was saved over the file, gives the same result.
+    '''
+    mode = int(_number(setdat.get("planters_mode"), 0))
+    schedule = _loadSchedule()
+    if not any(key.startswith(f"set{mode}_") for key in schedule):
+        return
+    held = heldSeconds()
+
+    def moved(slot, planter, due):
+        # 0 means collected or cleared
+        when = _setTime(schedule, setdat, slot, held) if planter and _number(due, 0) > 0 else None
+        return when if when is not None and abs(when - _number(due, 0)) >= 1 else None
+
+    try:
+        if mode == 1:
+            data = settingsManager.loadUserLiteral("manualplanters.txt")
+            changes = {i: moved(i, name, data["harvestTimes"][i]) for i, name in enumerate(data["planters"][:3])}
+            for i, when in changes.items():
+                if when is not None:
+                    data["harvestTimes"][i] = when
+            if any(when is not None for when in changes.values()):
+                settingsManager.saveUserLiteral("manualplanters.txt", data)
+        elif mode == 2:
+            data = settingsManager.loadUserJson("auto_planters.json")
+            changed = False
+            for i, slot in enumerate(data["planters"][:3]):
+                when = moved(i, slot.get("planter"), slot.get("harvest_time"))
+                if when is not None:
+                    slot["harvest_time"] = when
+                    changed = True
+            if changed:
+                settingsManager.saveUserJson("auto_planters.json", data)
+    except Exception as error:
+        print(f"Could not keep planters on their set times: {error}")
 
 
 def isScheduled(setdat, slot):
@@ -157,6 +215,12 @@ def placedPlanters(setdat):
     '''(name, field, planter clock harvest time, expected nectar percent) for each planted slot'''
     mode = int(setdat.get("planters_mode", 0) or 0)
     rows = []
+    schedule, held = _loadSchedule(), heldSeconds()
+
+    def dueAt(slot, saved):
+        # right for a set time even before the saved value is put back after a stop
+        when = _setTime(schedule, setdat, slot, held) if _number(saved, 0) > 0 else None
+        return _number(saved, 0) if when is None else when
     if mode == 1:
         data = settingsManager.loadUserLiteral("manualplanters.txt")
         if not isinstance(data, dict):
@@ -165,7 +229,7 @@ def placedPlanters(setdat):
         for i, name in enumerate(data.get("planters", [])[:3]):
             if not name:
                 continue
-            field, due = data["fields"][i], _number(data["harvestTimes"][i], 0)
+            field, due = data["fields"][i], dueAt(i, data["harvestTimes"][i])
             gain = _number(gains[i] if i < len(gains) else 0, 0)
             if gain <= 0:
                 # placed before estimates were saved: assume the usual grow time
@@ -175,8 +239,8 @@ def placedPlanters(setdat):
                 gain = planterNectarPercent(name, field, seconds)
             rows.append((name, field, due, gain))
     elif mode == 2:
-        for slot in settingsManager.loadUserJson("auto_planters.json").get("planters", [])[:3]:
+        for i, slot in enumerate(settingsManager.loadUserJson("auto_planters.json").get("planters", [])[:3]):
             if slot.get("planter"):
-                rows.append((slot["planter"], slot.get("field", ""), _number(slot.get("harvest_time"), 0),
+                rows.append((slot["planter"], slot.get("field", ""), dueAt(i, slot.get("harvest_time")),
                              _number(slot.get("nectar_est_percent"), 0)))
     return rows

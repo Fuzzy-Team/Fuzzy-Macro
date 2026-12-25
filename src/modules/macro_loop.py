@@ -1299,6 +1299,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif planters and task == "planters" and mode == "normal" and macro.setdat.get("planters_mode", 0):
                     # Only skip the capped planter; other due planters may still cut the gather short
+                    planterPlan.keepSetTimes(macro.setdat)
                     if macro.setdat["planters_mode"] == 1:
                         try:
                             manual = normalizeManualPlanterData(settingsManager.loadUserLiteral("manualplanters.txt"))
@@ -1968,6 +1969,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskId == "planters":
                 if not macro.setdat["planters_mode"]:
                     return False
+                planterPlan.keepSetTimes(macro.setdat)
                 
                 # Manual planters
                 if macro.setdat["planters_mode"] == 1:
