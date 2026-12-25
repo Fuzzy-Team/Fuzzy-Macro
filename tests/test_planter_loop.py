@@ -266,6 +266,47 @@ def test_a_waiting_nectar_slot_does_not_read_the_buff_bar_every_pass(monkeypatch
     assert len(reads) <= 2
 
 
+def test_a_protect_nectar_slot_reads_again_after_its_harvest(monkeypatch, tmp_path):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 1,
+        "cycle1_2_planter": "paper", "cycle1_2_field": "dandelion", "planter_slot2_rule": "nectar",
+    }
+    (tmp_path / "manualplanters.txt").write_text(str({
+        "cycles": [1, 1, 1], "planters": ["", "paper", ""], "fields": ["", "dandelion", ""],
+        "harvestTimes": [0, 1, 0], "gatherFields": ["", "", ""], "nectarEst": [0, 0, 0]}))
+    harvested, placed, passes = [], [], [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), getNectars=lambda: [90.0 if harvested else 10.0] * 5)
+
+    for name, method in {
+        "start": start, "placePlanterInCycle": lambda self, slot, *_args: placed.append(slot),
+        "collectPlanter": lambda self, *_args: harvested.append(1) or True, "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(macro_module.macro, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # on_pass raised it to end the loop after one pass
+
+    assert harvested and 1 not in placed, placed
+
+
 def test_a_failed_nectar_reading_is_tried_again(monkeypatch, tmp_path):
     settings = {
         **settingsManager.getDefaultProfileSettings(),

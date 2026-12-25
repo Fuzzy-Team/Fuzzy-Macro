@@ -309,3 +309,15 @@ def test_importing_planter_settings_keeps_set_times_as_typed(monkeypatch):
         "planter_slot1_times": "20.30", "planter_slot2_times": "8.30, 20.30", "planter_slot1_hours": "4",
     }))
     assert saved == {"planter_slot1_times": "20.30", "planter_slot2_times": "8.30, 20.30", "planter_slot1_hours": 4}
+
+
+def test_a_wait_over_a_day_is_not_wrapped():
+    assert planter_plan.formatDuration(87300) == "24:15:00"
+    assert planter_plan.formatDuration(86400) == "24:00:00"
+
+
+def test_a_half_hour_rhythm_is_not_skipped_by_replanting(clock):
+    setdat = {"planter_slot1_schedule": "timer", "planter_slot1_hours": 0.5, "planter_schedule_restart": False}
+    first = planter_plan.scheduledHarvest(setdat, 0)
+    clock.now = first + 30
+    assert planter_plan.scheduledHarvest(setdat, 0) == first + 1800

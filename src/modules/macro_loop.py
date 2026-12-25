@@ -504,7 +504,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
     def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False, countsAsRun = True):
-        nonlocal taskCompleted
+        nonlocal taskCompleted, lastNectarRead
+        # a harvest changes nectar, so the reading from before it is no use
+        if func is not None and func == getattr(macro, "collectPlanter", None):
+            lastNectarRead = None
         funcStarted = False
         funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
@@ -2392,7 +2395,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "bonus": bonus,
                             "scheduled": bool(placementPlan.get("scheduled"))
                         }
-                        planterReady = time.strftime("%H:%M:%S", time.gmtime(placementPlan["grow_duration"]))
+                        planterReady = planterPlan.formatDuration(placementPlan["grow_duration"])
                         macro.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
                         nectarLastFields[nectar] = field
                         saveAutoPlanterData()

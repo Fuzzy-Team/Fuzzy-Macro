@@ -19,6 +19,8 @@ SCHEDULE_FILE = "planter_schedule.json"
 NECTAR_FILE = "nectar_reading.json"
 # A scheduled harvest sooner than this moves to the next one, so a planter isn't pulled straight back out
 MIN_GROW_SECONDS = 30 * 60
+# how far under the minimum a kept rhythm may go, for the time harvesting and replanting take
+REPLANT_GRACE_SECONDS = 5 * 60
 # A full nectar (100%) lasts 24 hours
 NECTAR_SECONDS_PER_PERCENT = 24 * 60 * 60 / 100
 
@@ -46,7 +48,7 @@ def readTimes(text):
     (times, unread) from "8:00, 8:30pm, 9 PM": the (hour, minute) pairs, and the parts that aren't a
     time. Each part has to be a whole time, so none is read with its AM or PM dropped.
     '''
-    tidy = re.sub(r"(?<![a-z])([ap])(?:\.\s?|\s)m(?![a-z])\.?", r"\1m", str(text or "").lower())
+    tidy = re.sub(r"(?<![a-z])([ap])(?:\.\s*|\s+)m(?![a-z])\.?", r"\1m", str(text or "").lower())
     tidy = re.sub(r"(\d)\s+([ap]m)(?![a-z])", r"\1\2", tidy)
     tidy = re.sub(r"([ap]m)(?=\d)", r"\1 ", tidy)  # "8pm10pm"
     tidy = re.sub(r"(?<=[\dm])\s*-\s*", " ", tidy)  # "8pm - 10pm", but not "-1:00"
@@ -71,6 +73,13 @@ def readTimes(text):
 
 def clockTimes(text):
     return readTimes(text)[0]
+
+
+def formatDuration(seconds):
+    '''H:MM:SS that keeps counting past a day'''
+    minutes, secs = divmod(int(max(0, seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
 def nextClockTime(times, after):
@@ -141,7 +150,8 @@ def scheduledHarvest(setdat, slot, placedAt=None):
         # keep the rhythm of the last scheduled harvest, however late that harvest was
         previous = _number(schedule.get(str(slot)), 0)
         if previous > 0:
-            steps = math.ceil((placed + MIN_GROW_SECONDS - previous) / interval)
+            # a little grace, or replanting just after a half hour tick would skip the next one
+            steps = math.ceil((placed + MIN_GROW_SECONDS - REPLANT_GRACE_SECONDS - previous) / interval)
             # negative after an early harvest and a shorter interval: take the earlier tick
             due = previous + steps * interval
     schedule[str(slot)] = due
