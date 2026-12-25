@@ -148,7 +148,32 @@ def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
     return resized
 
 
-def locateImageOnScreen(target, x, y, w, h, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995):
+# Half-size templates smaller than this on either side carry too little detail to rule a match out.
+_PRESCREEN_MIN_SIDE = 8
+# How far below the threshold a half-size match has to score before the full-size one is skipped.
+_PRESCREEN_MARGIN = 0.25
+
+
+def _halved(img):
+    """Half size, smoothed first: thin text halved on an odd pixel otherwise looks different from the same text on an even one."""
+    h, w = img.shape[0] // 2, img.shape[1] // 2
+    return cv2.resize(cv2.GaussianBlur(img, (0, 0), 1)[:h * 2, :w * 2], (w, h), interpolation=cv2.INTER_AREA)
+
+
+def _halfSizeRulesOut(template, halfScreen, threshold):
+    """True when a half-size match scores too low for the full-size match to reach the threshold.
+    It costs a small part of the full-size match, and never decides that something was found."""
+    if min(template.shape[:2]) // 2 - 2 < _PRESCREEN_MIN_SIDE:
+        return False
+    try:
+        # the outermost pixels are smoothed with whatever is behind the template, so they are left out
+        _, score, _, _ = templateMatch(_halved(template)[1:-1, 1:-1], halfScreen)
+    except (TemplateTooLargeError, cv2.error):
+        return False
+    return score < threshold - _PRESCREEN_MARGIN
+
+
+def locateImageOnScreen(target, x, y, w, h, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995, prescreen=False):
     """
     Scale-aware locateImageOnScreen replacement.
 
@@ -160,9 +185,11 @@ def locateImageOnScreen(target, x, y, w, h, threshold=0, scales=None, return_sca
     - `scales`: optional iterable of scale factors to try (e.g. [1.0, 2.0, 0.95, 1.05]).
       If None, the function builds a small list including the display "multi".
     - Returns (max_val, max_loc) or (max_val, max_loc, scale) if return_scale True.
+    - `prescreen`: for a large area that usually holds no match. On a retina display each
+      full-size match is skipped when a quick half-size one shows there is nothing close to it.
     - Returns None when no match reaches `threshold`.
     """
-    return locateImageInScreen(target, captureRegionBGR(x, y, w, h), threshold, scales, return_scale, resize_interp, early_exit_thresh)
+    return locateImageInScreen(target, captureRegionBGR(x, y, w, h), threshold, scales, return_scale, resize_interp, early_exit_thresh, prescreen)
 
 
 def findPixel(window, x1, y1, x2, y2, color=0x000000, variation=0):
@@ -224,7 +251,7 @@ def captureRegionBGR(x, y, w, h):
     return cv2.cvtColor(mssScreenshotNP(x, y, w, h), cv2.COLOR_BGRA2BGR)
 
 
-def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995):
+def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995, prescreen=False):
     """locateImageOnScreen on an already captured BGR screen, so several templates can share one screenshot."""
     screen = _to_uint8(screen)
     if screen is None:
@@ -268,6 +295,9 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
                 candidates.add(round(c*n, 3))
         scales = sorted(candidates, reverse=True)
 
+    # only a retina capture has detail to spare at half size
+    half_screen = _halved(screen) if prescreen and threshold > 0 and display_type == "retina" and min(screen.shape[:2]) > 1 else None
+
     best_val = -1.0
     best_loc = None
     best_scale = None
@@ -281,7 +311,10 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             tt, ss = _ensure_channel_compat(_to_uint8(img_target), screen)
             if tt is None or ss is None:
                 raise Exception("Invalid images for direct match")
-            _, val, _, loc = templateMatch(tt, ss)
+            if half_screen is not None and _halfSizeRulesOut(tt, half_screen, threshold):
+                val = -1.0
+            else:
+                _, val, _, loc = templateMatch(tt, ss)
             direct_matched = True
             if val > best_val:
                 best_val, best_loc, best_scale = val, loc, 1.0
@@ -321,6 +354,8 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             continue
         tt, ss = _ensure_channel_compat(resized, screen)
         if tt is None or ss is None:
+            continue
+        if half_screen is not None and _halfSizeRulesOut(tt, half_screen, threshold):
             continue
 
         try:

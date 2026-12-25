@@ -418,14 +418,14 @@ class HiveMixin:
             st = time.time()
             closeImg = self.adjustImage("./images/menu", "close") #sticker printer
             print(f"adjusted sticker printer image: {time.time()-st}")
-            if locateImageOnScreen(closeImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(100), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.7):
+            if locateImageOnScreen(closeImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(100), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.7, prescreen=True):
                 if is_stopped():
                     return _finish_reset(False)
                 self.keyboard.press("e")
             print(f"check sticker printer popup: {time.time()-st}")
             
             mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
-            if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8):
+            if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8, prescreen=True):
                 if is_stopped():
                     return _finish_reset(False)
                 # latestMM can be another board's type; close the popup instead of
@@ -435,7 +435,7 @@ class HiveMixin:
             print(f"checked memory match popup: {time.time()-st}")
 
             blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
-            if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8):
+            if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8, prescreen=True):
                 self.closeBlenderGUI()
             print(f"checked blender popup: {time.time()-st}")
             
@@ -448,7 +448,7 @@ class HiveMixin:
             x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
             y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
             h = max(1, int(self.robloxWindow.mh*0.45))
-            res = locateImageOnScreen(keepOldImg, x, y, 650, h, 0.8)
+            res = locateImageOnScreen(keepOldImg, x, y, 650, h, 0.8, prescreen=True)
             keepOld = None
             if res:
                 ix, iy = [j//self.robloxWindow.multi for j in res[1]]
@@ -466,7 +466,7 @@ class HiveMixin:
             x = self.robloxWindow.mx+250
             y = self.robloxWindow.my+110
             # the close button reaches 90 pixels below the top of this area (the Sticker Book opened from the inventory sits lower)
-            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100, 0.8)
+            res = locateImageOnScreen(stickerBookImg, x, y, 100, 100, 0.8, prescreen=True)
             if res:
                 if is_stopped():
                     return _finish_reset(False)
