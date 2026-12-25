@@ -366,7 +366,10 @@ def archiveSession(report, setdat=None):
     """Keep the session in the report data as a past session; call before it is reset."""
     try:
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
-        savedAt = os.path.getmtime(settingsManager.getUserDataPath("hourly_report_stats.pkl"))
+        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+        if not os.path.exists(path):
+            return  # nothing has been recorded yet, as on a new install
+        savedAt = os.path.getmtime(path)
         session = _session(report, setdat, savedAt, _selectionFor(setdat))
         if session["duration"] < MIN_SESSION_SECONDS or len(session["honey"]["total"]) < 5:
             return
