@@ -469,7 +469,7 @@ class SenseFight:
         sides = [[v * h for v in side] for side in ((SIDES_B, SIDES_A) if self.yaw in (2, 6) else (SIDES_A, SIDES_B))]
         widths, heights = sides
         colours = list(SPRINKLER_COLOURS)
-        beesmas = bool(macro.beesmas)
+        beesmas = macro.beesmasOn()
         if not beesmas:
             for lst in (colours, widths, heights):
                 del lst[4], lst[2]
