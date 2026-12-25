@@ -35,6 +35,8 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
             time.sleep(0.3)
             status.value = "popup"
             time.sleep(1.5)
+            if steps[0] == "crash while stopping":
+                os._exit(1)
 
         logModule.logWebhook.webhook = slowSend
         rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
@@ -91,6 +93,7 @@ def runPlan(monkeypatch, tmp_path):
     for name in ("ensureRuntimeData", "initializeMacroProfile", "saveSettingFile", "setAppRunState"):
         monkeypatch.setattr(settingsManager, name, lambda *a, **k: None)
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(tmp_path))
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0})
     for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
@@ -142,6 +145,12 @@ def runPlan(monkeypatch, tmp_path):
 def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step):
     titles, closed = runPlan([step, "play"], lambda run, left: run.value == 3 or not left)
     assert titles == ["Macro Started", "Macro Stopped"]
+    assert closed == 0
+
+
+def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
+    titles, closed = runPlan(["crash while stopping", "play"], lambda run, left: not left)
+    assert titles == ["Macro Started", "Macro Crashed"]
     assert closed == 0
 
 

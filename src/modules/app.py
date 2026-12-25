@@ -320,6 +320,10 @@ def runApp(macroTarget):
         releaseInputsSafely()
     
     def startMacroProcess():
+        nonlocal disconnectDetected
+        # both belong to the previous process
+        disconnectDetected = False
+        stoppingPid.value = 0
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
@@ -1060,7 +1064,7 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        # a macro that is already stopping itself is left to finish; the next start clears disconnectDetected
+        # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():
                 killProcess(macroProc)
