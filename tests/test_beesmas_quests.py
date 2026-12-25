@@ -55,3 +55,12 @@ def test_a_beesmas_card_is_part_of_the_quest_log():
     screen[:80] = quests.BEESMAS_TITLE_BGR
     screen[80:250] = quests.BEESMAS_BODY_BGR
     assert quests.findLogEnd(screen) == 250
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_log_carries_on_past_the_gap_between_cards(scale):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    log[:100 * scale] = (247, 240, 229)
+    log[110 * scale:200 * scale] = (247, 240, 229)
+    log[260 * scale:] = (247, 240, 229)  # something in the game world, well below the log
+    assert quests.findLogEnd(log) == 200 * scale

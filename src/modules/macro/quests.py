@@ -53,10 +53,12 @@ def findLogEnd(scanScreen):
     hasLog = np.mean(isLog, axis=1) > 0.005
     if not hasLog.any():
         return None
+    # Cards are about 10 see-through pixels apart, twice that on Retina (the log is 300 points wide)
+    cardGap = 14 * pixels.shape[1] / 300
     gap = 0
     for row in range(int(np.argmax(hasLog)), height):
         gap = 0 if hasLog[row] else gap + 1
-        if gap > 3:
+        if gap > cardGap:
             return row - gap + 1
     return height
 
