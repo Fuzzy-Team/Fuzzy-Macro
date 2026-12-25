@@ -155,7 +155,8 @@ class ViciousMixin:
         # also often takes the final "!" for a letter, so nothing is required after "field". Numbers floating in
         # the field can land between the lines. Player names have up to 20 letters, so a longer gap or the start of
         # another message means the popup's field was misread, and the field further on belongs to that message.
-        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!(?:vicious|windy)\s*bee|sprout\s*(?:has|appeared)|planted\s*an?\s)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        # Only whole phrases count as another message, because a player can be called WindyBee123.
+        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
         if match is None:
             self._viciousLastAttack = None
             return

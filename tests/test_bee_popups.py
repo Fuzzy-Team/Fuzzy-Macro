@@ -167,6 +167,9 @@ def test_the_same_attack_with_the_player_misread(second, isNew):
     "a supreme sprout has appeared in the spider field!",
     "a sprout appeared in the spider field!",
     "bob planted a rare sprout in the rose field!",
+    "bobfoundwindybeein therosefield!",
+    "asprouthas appeared inthe spider field!",
+    "bobplantedarare sproutin the rose field!",
     "+5 honey (from werewolf)bob found something in the rose field!",
 ))
 def test_misread_popup_does_not_take_another_message_field(popup, corner):
@@ -176,12 +179,16 @@ def test_misread_popup_does_not_take_another_message_field(popup, corner):
     assert getattr(macro, "_viciousAttackTarget", None) is None
 
 
-@pytest.mark.parametrize("player", ("sprout123", "abcdefghij_klmnopqrs", "windy", "implanted_"))
+@pytest.mark.parametrize("player", ("sprout123", "abcdefghij_klmnopqrs", "implanted_", "windybee123", "sprouthaswings", "viciousbeefan", "foundwindy", "planted_a_sprout"))
 def test_player_names_that_look_like_messages(player):
     macro = ViciousMixin()
     macro.viciousSearchesAllFields = lambda: True
     macro.detectViciousAnnouncement(f"vicious bee is attacking{player}in the spider field!", 5)
     assert macro._viciousAttackTarget == ("spider", 5)
+    # The corner message is one line with spaces, and it is still the same attack.
+    macro._viciousAttackTarget = None
+    macro.detectViciousAnnouncement(f"vicious bee is attacking {player} in the spider field!", 6)
+    assert macro._viciousAttackTarget is None
 
 
 def test_popup_and_corner_message_are_one_attack():
