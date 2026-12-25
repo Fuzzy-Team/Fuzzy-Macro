@@ -644,7 +644,13 @@ class CollectiblesMixin:
         self.collectBackedOff = None
         # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
         # A cooldown has no E key either, and is read off its timer below.
-        if objective in BEESMAS_COLLECTS and "(" not in reached and not self.isBesideEImage("ebutton"):
+        # The Gummy Beacon's messages are told apart below.
+        def showsEKey():
+            if self.isBesideEImage("ebutton"):
+                return True
+            time.sleep(0.5)  # one missed look must not cost a whole cooldown
+            return bool(self.isBesideEImage("ebutton"))
+        if objective in BEESMAS_COLLECTS and objective != "gummy_beacon" and "(" not in reached and not showsEKey():
             self.logger.webhook("", f"{displayName} is not unlocked", "orange", "screen")
             if not is_stopped():
                 self.saveTiming(objective)

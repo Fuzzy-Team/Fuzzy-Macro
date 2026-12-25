@@ -78,3 +78,25 @@ def test_a_locked_beesmas_item_is_not_reported_as_collected(monkeypatch):
     said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
     assert "not unlocked" in said and "Collected" not in said
     macro.saveTiming.assert_called_once_with("feast")
+
+
+def test_one_missed_look_at_the_e_key_is_not_a_locked_item(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    macro = MagicMock()
+    macro.collectCooldowns = {"feast": 90 * 60}
+    macro.isBesideE.return_value = "dig in to the beesmas feast"
+    macro.isBesideEImage.side_effect = [None] + [(1, 1)] * 20
+    collectibles.CollectiblesMixin.collect(macro, "feast")
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert "not unlocked" not in said
+
+
+def test_the_gummy_beacon_keeps_its_own_messages(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"gummy_beacon": 8 * 60 * 60}
+    macro.isBesideE.return_value = "gummy siege in progress"
+    macro.isBesideEImage.return_value = None
+    collectibles.CollectiblesMixin.collect(macro, "gummy_beacon")
+    assert "already active" in macro.logger.webhook.call_args.args[1]
