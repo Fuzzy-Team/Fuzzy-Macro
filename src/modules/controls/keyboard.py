@@ -41,6 +41,8 @@ else:
 
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
+#the WalkCheck of the route being walked (modules/submacros/walk_check.py). It can end a walk by raising
+walkCheck = None
 
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
@@ -70,7 +72,9 @@ def _holdFor(duration, until=None):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
     until() is checked every 10 ms and ends the wait early when it returns True."""
     end = time.perf_counter() + duration
+    if walkCheck: walkCheck.begin(duration)
     while True:
+        if walkCheck: walkCheck.check()
         stopped, paused = check_run_state()
         if stopped:
             return
@@ -130,7 +134,9 @@ class keyboard:
         last = time.perf_counter()
         speed = self.currentSpeed()
         total = distance
+        if walkCheck: walkCheck.begin(distance)
         while distance > 0:
+            if walkCheck: walkCheck.check()
             stopped, paused = check_run_state()
             if stopped:
                 return False

@@ -155,6 +155,7 @@
         settingCheckbox("inactive_honey_reset", "Inactive Honey Reset (Beta)", "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.", saveGeneralTriggerFunction),
         settingTextbox("inactive_honey_timeout", "Inactive Honey Timeout (secs)", "With Inactive Honey Reset on, how long a gather can go without making honey before it stops", "int", 3, saveGeneralTriggerFunction),
         settingTextbox("full_bag_timeout", "Full Bag Timeout (secs)", "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it", "int", 4, saveGeneralTriggerFunction),
+        settingCheckbox("blocked_walk_check", "Blocked Walk Check (Beta)", "Reset when the character gets stuck on something while walking back to the hive or walking to a gather field. It learns each route from your first walks, so it only starts working after a few", saveGeneralTriggerFunction),
         settingTextbox("auto_stop_after", "Stop Macro After X Hours", "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.", "float", 5, saveGeneralTriggerFunction),
       ]);
 

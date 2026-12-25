@@ -92,7 +92,7 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     pause = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_pausePoint"]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
-              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(active=lambda: False))
+              walkCheck=None, keys=keys, _held=keys.held, virtual_display=SimpleNamespace(active=lambda: False))
     exec(compile(ast.Module(body=pause + methods, type_ignores=[]), str(path), "exec"), ns)
     for method in methods:
         setattr(keys, method.name, ns[method.name].__get__(keys))

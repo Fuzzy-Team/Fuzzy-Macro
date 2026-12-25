@@ -2,6 +2,7 @@ import sys
 import traceback
 import cv2
 import numpy as np
+import modules.controls.keyboard as keyboardModule
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
@@ -411,6 +412,9 @@ class HiveMixin:
 
         if is_stopped():
             return _finish_reset(False)
+        #a route can reset from inside its walk
+        if keyboardModule.walkCheck:
+            keyboardModule.walkCheck.cancel()
         self.closeQuestMenu()
         self.alreadyConverted = False
         self.keyboard.releaseMovement()
