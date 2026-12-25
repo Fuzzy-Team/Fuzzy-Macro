@@ -318,7 +318,7 @@ class EventDetectionMixin:
             return
         self.lastBlueTextScan = now
 
-        text = self.readBlueText()
+        text = self.readBlueText(includePopups=True)
         if generation != self.serverGeneration:
             return
         for detect, _ in detectors:
@@ -533,12 +533,14 @@ class EventDetectionMixin:
         )
 
     def detectWindyBeeAnnouncement(self, text, now):
-        match = re.search(r"\bfound\s+windy\s+bee\s+in\s+the\s+(.+?)\s+field\b", text)
-        if not match:
-            return
-
-        field = match.group(1).strip()
-        if field not in startLocationDimensions:
+        # The popup can wrap between any two words and the lines are joined with no space ("windy beein the").
+        # The Windows reader also often takes the final "!" for a letter, so nothing is required after "field".
+        # Numbers floating in the field can land between the lines.
+        # The popup and the corner message can both be in the text, so a misread field in one moves on to the other.
+        names = ["".join(name.split()) for name in re.findall(r"found\s*windy\s*bee[\s\d]*in[\s\d]*the[\s\d]*((?:(?!windy\s*bee).)+?)[\s\d]*(?:field|patch|forest)", text)]
+        knownFields = {known.replace(" ", ""): known for known in startLocationDimensions}
+        field = next((knownFields[name] for name in names if name in knownFields), None)
+        if field is None:
             return
         if now - self.windyBeeLastAnnounced.get(field, 0) < 10 * 60:
             return

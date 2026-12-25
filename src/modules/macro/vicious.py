@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 import json
 import os
 import modules.controls.mouse as mouse
@@ -151,13 +152,23 @@ class ViciousMixin:
     def detectViciousAnnouncement(self, text, now):
         """Remember a live attack notification, never old chat history."""
         import re
-        match = re.search(r"\bvicious bee is attacking\s+[^:]+?\s+in the\s+(pepper|mountain top|spider|cactus|rose|clover)\s+(?:field|patch)\b", text.lower())
-        announcement = match.group(0) if match else None
-        if announcement is not None and announcement != getattr(self, "_viciousLastAttack", None):
-            field = match.group(1)
+        # The popup can wrap between any two words and the lines are joined with no space. The Windows reader
+        # also often takes the final "!" for a letter, so nothing is required after "field". Numbers floating in
+        # the field can land between the lines. Player names have up to 20 letters, so a longer gap or the start of
+        # another message means the popup's field was misread, and the field further on belongs to that message.
+        # Only whole phrases count as another message, because a player can be called WindyBee123.
+        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        if match is None:
+            self._viciousLastAttack = None
+            return
+        player = re.sub(r"[\s\d]+", "", match.group(1))
+        field = "mountain top" if match.group(2).startswith("mountain") else match.group(2)
+        # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
+        last = getattr(self, "_viciousLastAttack", None)
+        if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
             if self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields):
                 self._viciousAttackTarget = (field, now)
-        self._viciousLastAttack = announcement
+        self._viciousLastAttack = (player, field)
 
     def viciousFightAnnouncedField(self):
         target = getattr(self, "_viciousAttackTarget", None)
@@ -446,8 +457,8 @@ class ViciousMixin:
         return False
 
 
-    def _viciousAnnouncementCounts(self, frame=None):
-        """Count system announcements so old chat cannot confirm a new fight."""
+    def _viciousAnnouncementCounts(self, frame=None, includePopup=False):
+        """Count system announcements so old chat cannot confirm a new fight. includePopup also counts the attack popup."""
         import cv2
         import re
         from PIL import Image
@@ -456,10 +467,11 @@ class ViciousMixin:
         if frame is None:
             win = self.robloxWindow
             half_w = win.mw // 2
-            half_h = win.mh // 2
-            region = mssScreenshotNP(win.mx + half_w, win.my, win.mw - half_w, half_h)
-            # Resizing just the quadrant preserves the full-frame grid only at integral scale.
-            size = (half_h, win.mw - half_w)
+            # The popup sits at the right edge, between 48% and 67% of the window height.
+            readH = win.mh * 7 // 10 if includePopup else win.mh // 2
+            region = mssScreenshotNP(win.mx + half_w, win.my, win.mw - half_w, readH)
+            # Resizing just this region preserves the full-frame grid only at integral scale.
+            size = (readH, win.mw - half_w)
             if region.shape[:2] in (size, (2 * size[0], 2 * size[1])):
                 region = cv2.resize(region, size[::-1], interpolation=cv2.INTER_AREA)[:, :, :3]
             else:
@@ -467,23 +479,56 @@ class ViciousMixin:
                 frame = cv2.resize(frame, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
         if frame is not None:
             height, width = frame.shape[:2]
-            region = frame[:height // 2, width // 2:, :3]
-        readable = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
+            region = frame[:height * 7 // 10 if includePopup else height // 2, width // 2:, :3]
+
+        def readLines(area):
+            readable = cv2.resize(area, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
+            # An empty read comes back as a placeholder row with no box, so skip rows without text.
+            return sorted((item for item in ocrRead(image) if item[1][0]), key=lambda item: (min(point[1] for point in item[0]), min(point[0] for point in item[0])))
+
         counts = {"vicsummon": 0, "vicdead": 0}
         defeat_lines = reward_lines = 0
         reward_amount = 0
         kill_ys = []
         rewards = []
         field = getattr(self, "viciousField", None)
-        for item in ocrRead(image):
-            text = " ".join(item[1][0].lower().split())
-            # Warning icons can OCR as L, TA, or other short prefixes.
+
+        def isNextLine(box, other):
+            """Whether other is directly below box, so a timer or chat line nearby isn't taken for the rest of a wrapped line."""
+            (left, right), (top, bottom) = [(min(values), max(values)) for values in zip(*box)]
+            (otherLeft, otherRight), (otherTop, _) = [(min(values), max(values)) for values in zip(*other)]
+            return (top + bottom) / 2 < otherTop <= 2 * bottom - top and otherLeft < right and left < otherRight
+
+        def isAttack(items, index):
+            text = " ".join(items[index][1][0].lower().split())
+            # The attack popup wraps onto a second line holding the player and field, and a long name pushes the field onto a third.
+            box = items[index][0]
+            for _ in range(2):
+                if "vicious bee is attacking" not in text or re.search(r"in\s*the\b.*(?:field|patch)", text):
+                    break
+                nextLine = next((other for other in items[index + 1:] if isNextLine(box, other[0])), None)
+                if nextLine is None:
+                    break
+                box = nextLine[0]
+                text += " " + " ".join(nextLine[1][0].lower().split())
+            # Warning icons can OCR as L, TA, or other short prefixes, after the "[" that now opens system chat lines.
             # Colons identify player chat rather than a system announcement.
-            if re.match(r"^(?!.*:).{0,3}(?:gifted\s+)?vicious bee is attacking\b", text):
-                if field is None or re.search(r"\bin the " + re.escape(field) + r"\b", text):
-                    counts["vicsummon"] += 1
-            if re.match(r"^(?!.*:).{0,3}(?:gifted\s+)?vicious bee (?:has been )?defeated\b", text):
+            if not re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee is attacking", text):
+                return False
+            return field is None or bool(re.search(r"in\s*the\s*" + r"\s*".join(map(re.escape, field.split())), text))
+
+        if includePopup:
+            # Read on its own: Apple Vision often skips the popup's small text in a larger busy area.
+            readTop = win.mh if frame is None else height
+            popup = readLines(region[readTop * 45 // 100:, region.shape[1] // 2:])
+            counts["vicsummon"] += sum(isAttack(popup, index) for index in range(len(popup)))
+            region = region[:readTop // 2]
+        items = readLines(region)
+        for index, item in enumerate(items):
+            text = " ".join(item[1][0].lower().split())
+            counts["vicsummon"] += isAttack(items, index)
+            if re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee (?:has been )?defeated\b", text):
                 defeat_lines += 1
                 kill_ys.append(min(point[1] for point in item[0]))
             if re.match(r"^\W*\+\s*\d+\s+stingers?\s*\(from vicious bee\b", text):
@@ -502,7 +547,7 @@ class ViciousMixin:
     def viciousNotification(self, name, frame=None):
         if name not in ("vicsummon", "vicdead"):
             raise ValueError("Unknown Vicious notification")
-        counts = self._viciousAnnouncementCounts(frame)
+        counts = self._viciousAnnouncementCounts(frame, includePopup=name == "vicsummon")
         count = counts[name]
         if name == "vicsummon":
             # The model has already found a bee; accept this field's attack
