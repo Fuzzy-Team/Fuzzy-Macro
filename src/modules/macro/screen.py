@@ -4,7 +4,7 @@ from difflib import SequenceMatcher
 from PIL import Image
 import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.macro.game_data import allPlanters, cyrillicToLatin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImage, locateTransparentImageOnScreen
@@ -157,7 +157,7 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None):
+    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None, handIn=False):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
         Yes is always the left green button; No is red on the right.
@@ -198,10 +198,11 @@ class ScreenMixin:
             return False
         if detectOnly:
             return True
-        return self._clickYesAt(x + (bx + bw // 2) // self.robloxWindow.multi, y + (by + bh // 2) // self.robloxWindow.multi, clickOnce)
+        return self._clickYesAt(x + (bx + bw // 2) // self.robloxWindow.multi, y + (by + bh // 2) // self.robloxWindow.multi, clickOnce, handIn=handIn)
 
-    def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2)):
-        if self._isQuestHandInBox():
+    def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2), handIn=False):
+        # handIn: the player allows it and the quest visit itself is answering its own box
+        if not handIn and self._isQuestHandInBox():
             return False
         # Standalone commands have no run to stop, so only honor stop during a macro run
         if self.run is not None and is_stopped():
@@ -213,7 +214,7 @@ class ScreenMixin:
         mouse.moveBy(*nudge)
         time.sleep(0.1)
         # A timer can click Yes while a quest visit is under way on another thread
-        if getattr(self, "talkingToQuestGiver", False):
+        if not handIn and getattr(self, "talkingToQuestGiver", False):
             return False
         if self.run is not None and is_stopped():
             return False
@@ -252,20 +253,33 @@ class ScreenMixin:
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))
 
+    def _readYesBox(self):
+        """The text of a Yes/No box in lower case, or "" when it can't be read."""
+        # Tall enough for the question above the buttons, and narrow enough to leave out the quest log beside it
+        try:
+            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 200,
+                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 400, 385)
+            image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
+            return " ".join(line[1][0] for line in ocr.ocrRead(image)).lower().strip()
+        except InterruptRequested:
+            raise
+        except Exception:
+            return ""
+
     def _isQuestHandInBox(self):
         """Whether Yes would hand the player's stickers or items to a quest giver. True when it can't be told."""
         if getattr(self, "talkingToQuestGiver", False):
             return True
-        # Tall enough for the question above the buttons
-        try:
-            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270,
-                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 580, 385)
-            image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
-            text = " ".join(line[1][0] for line in ocr.ocrRead(image)).lower()
-        except Exception:
-            return True
+        text = self._readYesBox()
         # Single words, so line order does not matter. A box that reads as nothing is not safe either.
-        return not text.strip() or "quest" in text or "complete" in text
+        return not text or "quest" in text or "complete" in text
+
+    def acceptHandIn(self):
+        """Press Yes on the box asking to take items for a quest. False when the box does not read as that."""
+        text = self._readYesBox()
+        if "quest" not in text and "complete" not in text:
+            return False
+        return self._clickYesByColor(clickOnce=True, handIn=True)
 
     def clickNo(self):
         """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""

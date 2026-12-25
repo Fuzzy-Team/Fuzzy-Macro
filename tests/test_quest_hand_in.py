@@ -24,6 +24,7 @@ def giver(monkeypatch, popupAfterDialog):
 
     macro.clickNo = clickNo
     macro.reset = lambda: events.append("reset")
+    macro.setdat = {}
     macro.findQuest = lambda questGiver: ["gather_clover"]
     return macro, events
 
@@ -78,3 +79,30 @@ def yesBox(monkeypatch, lines):
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600, multi=1)
     macro.adjustImage = lambda *args: None
     return macro, clicks
+
+
+@pytest.mark.parametrize("lines, clicked", [
+    (["Mother Bear will take these", "stickers to complete the quest.", "Continue?"], True),
+    (["Are you sure you want to use 1 Silver Egg?"], False),
+    ([""], False),
+])
+def test_allowing_items_presses_yes_only_on_a_hand_in(monkeypatch, lines, clicked):
+    macro, clicks = yesBox(monkeypatch, lines)
+    button = np.zeros((265, 580, 3), np.uint8)
+    button[150:200, 60:200] = (60, 160, 40)
+    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h:
+                        np.dstack([button, button[:, :, 0]]) if h == 265 else np.zeros((h, w, 4), np.uint8))
+    macro.talkingToQuestGiver = True
+    assert macro.acceptHandIn() is clicked
+    assert bool(clicks) is clicked
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_the_toggle_decides_what_a_hand_in_answers(monkeypatch, allowed):
+    macro, events = giver(monkeypatch, 1)
+    macro.setdat = {"quest_give_items": allowed}
+    macro.acceptHandIn = lambda: events.count("dialog") == 1 and "yes" not in events and not events.append("yes")
+    macro.clickdialog = lambda mustFindDialog=False: events.append("after yes" if mustFindDialog else "dialog")
+    result = macro.getNewQuest("mother bear", True)
+    assert (result == quests.HAND_IN_DECLINED) is not allowed
+    assert ("yes" in events) is allowed and ("no" in events) is not allowed

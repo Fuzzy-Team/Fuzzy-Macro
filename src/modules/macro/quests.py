@@ -1869,6 +1869,17 @@ class QuestMixin:
                 if abs(screenshotDialog() - baseline) > change_threshold:
                     break
 
+    def giveHandIn(self, questGiver):
+        """Press Yes on a hand-in box when the player allows quests to take items."""
+        if not self.setdat.get("quest_give_items") or not self.acceptHandIn():
+            return False
+        self.logger.webhook(f"{questGiver.title()}: items handed in",
+                            "The quest asked to take your stickers or items. Answered Yes.",
+                            "light blue", "screen", ping_category="ping_quests", route_category="quests")
+        sleep(1)
+        self.clickdialog(mustFindDialog=True)  # the giver carries on talking
+        return True
+
     def declineHandIn(self, questGiver):
         """Answer No when a quest asks to take stickers or items. Those are the player's to hand in."""
         # Any No is safe to press while talking to a giver, so look for nothing else
@@ -1893,7 +1904,7 @@ class QuestMixin:
         if is_stopped():
             return False
         self.talkingToQuestGiver = True
-        if self.declineHandIn(questGiver):
+        if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
             self.reset()
             return HAND_IN_DECLINED
         self.clickdialog()
@@ -1906,7 +1917,7 @@ class QuestMixin:
         if True:
             sleep(1)
             if is_stopped(): return
-            if self.declineHandIn(questGiver):
+            if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
                 self.reset()
                 return HAND_IN_DECLINED
             self.keyboard.press("e")
@@ -1916,7 +1927,7 @@ class QuestMixin:
             self.clickdialog()
         if is_stopped(): return
         sleep(1)  # the box can finish appearing after the last click
-        if self.declineHandIn(questGiver):
+        if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
             self.reset()
             return HAND_IN_DECLINED
         self.reset()

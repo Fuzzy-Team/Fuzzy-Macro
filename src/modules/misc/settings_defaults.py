@@ -36,6 +36,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'quest_use_cloud_vials': False,
  'quest_use_extracts': False,
  'quest_donate_wind_shrine': False,
+ 'quest_give_items': False,
  'quest_play_memory_match': False,
  'quest_hunt_vicious': False,
  'quest_blender_item': 'none',
