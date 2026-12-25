@@ -14,7 +14,7 @@ from modules.misc.docs import guide
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
 from modules.hive_acquisition import acquire_hive
-from modules.logging.log import finishScreenshots
+from modules.logging.log import finishMessages
 from modules import server_list
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
@@ -313,7 +313,7 @@ class RejoinMixin:
         keyboard.releaseMovement()
         if action == "abort":
             if self.run is not None:
-                finishScreenshots()
+                finishMessages()
                 self.run.value = 0
             return True
         if action == "cooldown":

@@ -5,6 +5,7 @@ import sys
 import time as timeModule
 import threading
 import traceback
+import weakref
 import shutil
 import tempfile
 import queue
@@ -396,14 +397,21 @@ class _Outbox:
 _outbox = _Outbox()
 
 
-def finishScreenshots(timeout=5):
-    """Wait until logged messages are queued, not sent. Call it before the macro stops itself: the app then
-    logs "Macro Stopped" from its own process and may terminate this one."""
+_webhookQueues = weakref.WeakSet()  # every logger's queue in this process
+
+
+def finishMessages(timeout=15):
+    """Wait until webhooks are sent and bot messages are with the bot, or the timeout passes. Release input
+    first, and call it before the macro stops itself: unsent webhooks are lost when this process ends."""
+    deadline = timeModule.monotonic() + timeout
     _outbox.wait(timeout)
+    for pending in list(_webhookQueues):
+        pending.wait(deadline - timeModule.monotonic())
 
 
 class webhookQueue:
     def __init__(self):
+        _webhookQueues.add(self)
         self.queue = queue.Queue()
         self._lock = threading.Lock()
         self.worker_thread = None

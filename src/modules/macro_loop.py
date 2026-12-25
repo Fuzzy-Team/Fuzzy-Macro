@@ -224,7 +224,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                 webhookTimeFormat=settings.get("webhook_time_format", 24),
             )
             logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
-            logModule.finishScreenshots()
+            logModule.finishMessages()
         finally:
             run.value = 0
     finally:

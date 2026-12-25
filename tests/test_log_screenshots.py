@@ -1,8 +1,10 @@
+import json
 import multiprocessing
 import os
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from queue import Queue
 from unittest.mock import MagicMock
@@ -220,6 +222,51 @@ def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped(stop, reaso
         os.remove(sent[0]["_temporaryImage"])
 
 
+def _stop_on_join_error_with_a_webhook(url, run):
+    from modules.macro import rejoin
+    rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    logModule.mssScreenshot = lambda *a, **k: SlowImage()
+    logModule.log._resolve_delivery = lambda *a, **k: (url, "default", "webhook")
+    macro = rejoin.RejoinMixin()
+    macro.logger, macro.run = logModule.log(Queue(), True, url, True, robloxWindow=Window()), run
+    macro._applyJoinError({"code": "267", "reason": "a kick", "action": "abort"}, False, "", set())
+
+
+def test_the_reason_for_an_automatic_stop_is_sent_before_the_process_exits():
+    """Webhooks are sent from a daemon thread, which dies with the process."""
+    context = multiprocessing.get_context("spawn")
+    run, sent = context.Value("i", 2), []
+
+    class Discord(BaseHTTPRequestHandler):
+        def do_POST(self):
+            time.sleep(0.5)  # a slow upload
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            sent.append((b"Join error 267" in body, b"PNG" in body, run.value))
+            reply = json.dumps({"id": "1", "channel_id": "1"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Discord)
+    server.handle_error = lambda *args: None  # the sender may be gone
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        process = context.Process(target=_stop_on_join_error_with_a_webhook, args=(url, run))
+        process.start()
+        process.join(60)
+        assert process.exitcode == 0 and run.value == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert sent == [(True, True, 2)]  # it arrived with its picture, before the stop
+
+
 @pytest.fixture
 def lostDisplay(monkeypatch):
     """macro_loop with a lost display, its fake input, and a run value that is still on."""
@@ -266,26 +313,29 @@ def test_a_lost_display_stops_the_macro_even_if_the_error_cannot_be_logged(monke
 
 
 class Run:
-    """Records whether a message was still waiting when the macro stopped itself."""
-    waiting = None
+    """Records which messages had been sent when the macro stopped itself."""
+    def __init__(self, sent):
+        self.__dict__.update(sent=sent, sentAtStop=None)
 
     def __setattr__(self, name, value):
-        type(self).waiting = logModule._outbox.busy()
+        self.__dict__["sentAtStop"] = list(self.sent)
 
 
 @pytest.mark.parametrize("stop", ["vic hop model", "startup rejoin", "background display", "loop display"])
-def test_automatic_stops_wait_for_messages_to_be_queued(monkeypatch, stop):
+def test_automatic_stops_wait_for_messages_to_be_sent(monkeypatch, stop):
     from modules import macro_loop
     from modules.macro import core, vicious
     from modules.screen.virtual_display import DisplayError
 
-    monkeypatch.setattr(Run, "waiting", None)
     monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(delay=0.3))
     monkeypatch.setattr(core, "mouse", MagicMock())
     monkeypatch.setattr(core, "is_stopped", lambda: False)
-    logger, sent = webhookLogger()
+    sent = []
+    monkeypatch.setattr(logModule.logWebhook, "webhook", lambda **data: time.sleep(0.2) or sent.append(data["title"]))
+    logger = logModule.log(Queue(), True, WEBHOOK, True, robloxWindow=Window())
     logger.webhook("earlier", "", "red", "screen")
-    macro = MagicMock(logger=logger, run=Run(), questVicHopped=False)
+    run = Run(sent)
+    macro = MagicMock(logger=logger, run=run, questVicHopped=False)
     macro.setdat = {"always_rejoin": True}
     macro.checkPauseAndWait.return_value = False
 
@@ -305,13 +355,26 @@ def test_automatic_stops_wait_for_messages_to_be_queued(monkeypatch, stop):
         monkeypatch.setattr(macro_loop.statistics, "flush", lambda: None)
         monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: {"settings": {}})
         monkeypatch.setattr(macro_loop, "_run_macro", MagicMock(side_effect=DisplayError("gone")))
-        macro_loop.macro(None, Queue(), None, Run(), None)
+        macro_loop.macro(None, Queue(), None, run, None)
 
-    assert Run.waiting is False
-    assert sent[0]["title"] == "earlier"
-    for data in sent:
-        if data.get("_temporaryImage"):
-            os.remove(data["_temporaryImage"])
+    reason = {"vic hop model": ["Vic Hop"], "background display": ["Virtual Display Error"]}.get(stop, [])
+    assert run.sentAtStop == ["earlier"] + reason
+
+
+def test_waiting_before_a_stop_gives_up_when_discord_does_not_answer(monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(logModule.logWebhook, "webhook", lambda **data: release.wait(10))
+    loggers = [logModule.log(Queue(), True, WEBHOOK, False, robloxWindow=Window()) for _ in range(3)]
+    for logger in loggers:
+        logger.webhook("title", "", "red")
+    start = time.monotonic()
+    logModule.finishMessages(0.3)
+    try:
+        assert 0.25 < time.monotonic() - start < 2  # one limit for all of them, not one each
+    finally:
+        release.set()
+        for logger in loggers:
+            logger.webhookQueue.wait(10)
 
 
 def test_waiting_before_a_stop_gives_up_at_the_timeout(monkeypatch):
@@ -319,7 +382,7 @@ def test_waiting_before_a_stop_gives_up_at_the_timeout(monkeypatch):
     monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(release))
     logger, sent = webhookLogger()
     logger.webhook("title", "", "red", "screen")
-    logModule.finishScreenshots(0.05)
+    logModule.finishMessages(0.05)
     assert not sent
     release.set()
     finish()
