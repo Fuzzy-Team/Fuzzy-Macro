@@ -501,6 +501,7 @@ class InventoryMixin:
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
         self.logger.webhook("", f"Could not find {itemName} in inventory", "dark brown")
+        return None
 
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
