@@ -53,48 +53,6 @@
         settingDropdown("sticker_printer_egg", "Egg", "The type of egg to donate to the printer", ["Basic", "Silver", "Gold", "Diamond", "Mythic"]),
       ]);
 
-      const memoryMatchRewards = window.memoryMatchRewards || [
-        "Magic Bean",
-        "Micro-Converter",
-        "Field Dice",
-        "Tickets",
-        "Oil",
-        "Enzymes",
-        "Glitter",
-        "Royal Jelly",
-        "Gumdrops",
-        "Jelly Beans",
-        "Sunflower Seeds",
-        "Pineapples",
-        "Moon Charms",
-        "Honeysuckles",
-        "Treats",
-        "Blueberries",
-        "Strawberries",
-        "Glue",
-        "Coconuts",
-        "Star Jelly",
-        "Cyan Decorative Border Sticker",
-        "Red Extract",
-        "Blue Extract",
-        "Tropical Drink",
-        "Cloud Vial",
-        "Stingers",
-        "Gold Egg",
-        "Sideways Spirit Bear Sticker",
-        "Diamond Egg",
-        "Star Treat",
-        "Gingerbread Bear",
-        "Soft Wax",
-        "Smooth Dice",
-        "Swirled Wax",
-        "Night Bell",
-        "Silver Egg",
-        "Super Smoothie",
-        "Mythic Egg",
-        "Festive Bean",
-      ];
-
       const memoryMatchRewardTypes = {
         "blueberries": ["normal", "mega", "extreme"],
         "enzymes": ["normal", "mega", "extreme", "winter"],
@@ -138,8 +96,7 @@
         "swirled wax": ["winter"],
       };
 
-      const memoryMatchRewardOptions = memoryMatchRewards.map((reward) => {
-        if (!reward || typeof reward !== "object") return reward;
+      const memoryMatchRewardOptions = window.memoryMatchRewards.map((reward) => {
         return {
           ...reward,
           types: memoryMatchRewardTypes[reward.value] || [],

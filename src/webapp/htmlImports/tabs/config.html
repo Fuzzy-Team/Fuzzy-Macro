@@ -440,7 +440,6 @@
       `);
       document.getElementById("diagnostics_capture").setAttribute("aria-label", "Time screen captures");
 
-      // Standalone Export Debug container
       buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version, chip info and the last performance diagnostics result.", [
         {
           id: "export_debug_button",
@@ -764,7 +763,6 @@
       </div>
 
       <div class="profile-list" id="profile-list" role="list" aria-label="Saved profiles">
-        <!-- Profile items are rendered dynamically -->
       </div>
       <div id="profile-empty-filter" class="profiles-empty" hidden>
         No profiles match your filter.
@@ -786,7 +784,6 @@
       </form>
     </div>
 
-    <!-- Duplicate Profile Modal -->
     <div id="duplicate-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="duplicate-modal-title">Duplicate Profile</h3>
@@ -808,7 +805,6 @@
       </div>
     </div>
 
-    <!-- Import Profile Modal -->
     <div id="import-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="import-modal-title">Import Profile</h3>
@@ -830,7 +826,6 @@
       </div>
     </div>
 
-    <!-- Delete Profile Confirmation Modal -->
     <div id="delete-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
         <h3 id="delete-modal-title">Delete Profile</h3>
@@ -842,5 +837,4 @@
       </div>
     </div>
   </div>
-</div>
 </div>
