@@ -50,9 +50,10 @@ def test_a_stream_that_stops_after_its_first_frame_is_reported(monkeypatch):
     pytest.importorskip("CoreMedia")
     monkeypatch.setattr(screen_stream, "_problem", None)
     output = screen_stream._output_class().alloc().init()
-    output.owner = types.SimpleNamespace(failed=False)
+    owner = types.SimpleNamespace(failed=False)
+    output.owner = lambda: owner
     output.stream_didStopWithError_(None, "the display went away")
-    assert output.owner.failed
+    assert owner.failed
     assert screen_stream.problem() == "the display went away"
 
 

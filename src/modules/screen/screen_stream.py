@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 
 from modules.screen import capture_timing
 
@@ -279,7 +280,8 @@ def _output_class():
 
         class FuzzyScreenStreamOutput(Foundation.NSObject, protocols=[objc.protocolNamed("SCStreamOutput"), objc.protocolNamed("SCStreamDelegate")]):
             def stream_didOutputSampleBuffer_ofType_(self, stream, sample, kind):
-                if kind != ScreenCaptureKit.SCStreamOutputTypeScreen:
+                owner = self.owner()
+                if owner is None or kind != ScreenCaptureKit.SCStreamOutputTypeScreen:
                     return
                 # Idle frames (nothing on screen changed) carry no image, so the last one still holds.
                 # Any other status (a blank or suspended display) means it no longer shows the screen.
@@ -288,18 +290,21 @@ def _output_class():
                     status = attachments[0].get(ScreenCaptureKit.SCStreamFrameInfoStatus)
                     if status is not None and int(status) != ScreenCaptureKit.SCFrameStatusComplete:
                         if int(status) != ScreenCaptureKit.SCFrameStatusIdle:
-                            self.owner.latest = None
+                            owner.latest = None
                         return
                 buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample)
                 if buffer is not None:
-                    self.owner.latest = buffer
-                    self.owner.firstFrame.set()
+                    owner.latest = buffer
+                    owner.firstFrame.set()
 
             def stream_didStopWithError_(self, stream, error):
                 global _problem
+                owner = self.owner()
+                if owner is None:
+                    return
                 print(f"[screen stream] Stream stopped, using mss: {error}")
                 _problem = str(error)
-                self.owner.failed = True
+                owner.failed = True
 
         _outputClass = FuzzyScreenStreamOutput
     return _outputClass
@@ -338,7 +343,9 @@ class _Stream:
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
             display, _hiddenApps, [])
         self.output = _output_class().alloc().init()
-        self.output.owner = self
+        # Weak, because Python can't collect a cycle through an Objective-C object: every closed stream
+        # would keep its last frame in memory.
+        self.output.owner = weakref.ref(self)
         self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, self.output)
         added, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
             self.output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)

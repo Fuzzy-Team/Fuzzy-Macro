@@ -1,8 +1,10 @@
+import gc
 import json
 import os
 import sys
 import threading
 import types
+import weakref
 
 import pytest
 
@@ -159,6 +161,74 @@ def test_a_new_session_captures_the_display_that_is_there_now(monkeypatch, strea
         tunnel._startFastCapture()
         assert [screen_stream.grab(x, 0, 1920, 1080) for x in (0, 1920)] == arrangement
         tunnel._stopFastCapture()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="ScreenCaptureKit is macOS only")
+def test_reconnecting_frees_the_frames_of_closed_streams(monkeypatch, stream_module):
+    """Real _Stream objects, callbacks and pixel buffers. Only the native capture is a stand-in."""
+    ScreenCaptureKit = pytest.importorskip("ScreenCaptureKit")
+    import CoreMedia
+    import Quartz
+    from modules.screen import screen_stream, virtual_display
+    outputs, streams = [], []
+    screenType = ScreenCaptureKit.SCStreamOutputTypeScreen
+
+    def pixelBuffer():
+        return Quartz.CVPixelBufferCreate(None, 64, 32, Quartz.kCVPixelFormatType_32BGRA, None, None)[1]
+
+    class NativeStream:
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def initWithFilter_configuration_delegate_(self, contentFilter, config, output):
+            self.output = output
+            outputs.append(output)
+            return self
+
+        def addStreamOutput_type_sampleHandlerQueue_error_(self, output, kind, queue, error):
+            return True, None
+
+        def startCaptureWithCompletionHandler_(self, handler):
+            self.output.stream_didOutputSampleBuffer_ofType_(None, pixelBuffer(), screenType)
+            handler(None)
+
+        def stopCaptureWithCompletionHandler_(self, handler):
+            pass
+
+    class RecordedStream(screen_stream._Stream):
+        def __init__(self, *args):
+            super().__init__(*args)
+            streams.append(weakref.ref(self))
+
+    contentFilter = types.SimpleNamespace(alloc=lambda: types.SimpleNamespace(
+        initWithDisplay_excludingApplications_exceptingWindows_=lambda *_: None))
+    monkeypatch.setattr(ScreenCaptureKit, "SCStream", NativeStream)
+    monkeypatch.setattr(ScreenCaptureKit, "SCContentFilter", contentFilter)
+    monkeypatch.setattr(CoreMedia, "CMSampleBufferGetSampleAttachmentsArray", lambda sample, create: None)
+    monkeypatch.setattr(CoreMedia, "CMSampleBufferGetImageBuffer", lambda sample: sample)
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(screen_stream, "_queryDisplays",
+                        lambda: [((0, 0, 64, 32), types.SimpleNamespace(displayID=lambda: 1))])
+    monkeypatch.setattr(screen_stream, "_pixelScale", lambda left, top: 1)
+    monkeypatch.setattr(screen_stream, "_Stream", RecordedStream)
+    monkeypatch.setattr(screen_stream, "_displays", None)
+    monkeypatch.setattr(screen_stream, "_enabled", False)
+    monkeypatch.setattr(screen_stream, "_streams", {})
+    monkeypatch.setattr(screen_stream.atexit, "register", lambda _: None)
+    monkeypatch.setattr(screen_stream.time, "sleep", lambda _: None)
+    tunnel = _bare_tunnel(stream_module)
+    for _ in range(3):
+        tunnel._startFastCapture()
+        assert screen_stream.grab(0, 0, 64, 32).shape == (32, 64, 4)
+        tunnel._stopFastCapture()
+    gc.collect()
+    assert len(streams) == 3
+    assert [stream() for stream in streams] == [None] * 3
+    # macOS can still deliver a callback after the stream is gone.
+    for output in outputs:
+        output.stream_didOutputSampleBuffer_ofType_(None, pixelBuffer(), screenType)
+        output.stream_didStopWithError_(None, "late")
 
 
 def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_module):
