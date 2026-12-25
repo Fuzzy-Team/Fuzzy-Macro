@@ -100,6 +100,11 @@ URL = "https://example.invalid/hook"
     {" webhook_link ": URL},
     {"route_default": f"  {URL}"},
     {"route_default": f"'{URL}'"},
+    {"route_default": f"\"'  {URL}'\""},
+    {"route_default": {"source": "x", "value": {"source": "x", "value": URL}}},
+    {"route_default": f"{{'source': 'x', 'value': \"'{URL}'\"}}"},
+    {"note": f"\"'1\\\\nwebhook_link={URL}'\""},
+    {"note": f"'\\u006dax_convert_time={URL}'"},
 ])
 def test_import_ignores_private_and_malformed_settings(profiles, section, entry):
     _, loaded = import_profile(**{section: {**entry, "bees": 40}})
@@ -144,3 +149,12 @@ def test_writers_refuse_entries_that_would_read_back_differently(profiles, key, 
     with pytest.raises(settingsManager.MacroProfileValidationError):
         settingsManager.saveDict(str(profiles / "other.txt"), {key: value})
     assert not store.load("shared")["settings"]["webhook_link"]
+
+
+def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
+    def fail(self, profile):
+        raise settingsManager.MacroProfileError("broken")
+    monkeypatch.setattr(settingsManager.MacroProfileStore, "initialize", fail)
+    data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
+    ok, _ = settingsManager.importProfileContent(json.dumps(data), "shared")
+    assert not ok and not list(profiles.iterdir())

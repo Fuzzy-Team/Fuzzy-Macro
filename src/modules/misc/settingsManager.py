@@ -1479,19 +1479,33 @@ def importNatroConfig(ini_content, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import the Natro settings: {str(e)}"
 
-def _checkImportedSettings(entries, defaults, skipped):
+def _importedSettingProblem(key, value):
+    """(problem, private) for an imported entry, judged in every form it can be read back as.
+
+    Each rewrite of the file can strip another layer of quoting, so one parse is not enough."""
+    default = DEFAULT_GENERAL_SETTINGS.get(key, DEFAULT_PROFILE_SETTINGS.get(key))
+    for _ in range(10):
+        problem = setting_problem(key, value)
+        if not problem and isinstance(value, str) and value.splitlines() not in ([], [value]):
+            problem = "value cannot contain line breaks"
+        if problem:
+            return problem, False
+        if isSensitiveSetting(key, value):
+            return None, True
+        parsed = _parse_setting(str(value).strip(), default)[0]
+        if str(parsed) == str(value):
+            return None, False
+        value = parsed
+    return "value is wrapped too many times", False
+
+def _checkImportedSettings(entries, skipped):
     """The entries an imported profile may set. Unusable ones are added to skipped."""
     accepted = {}
     for key, value in entries.items():
-        problem = setting_problem(key, value)
-        if not problem:
-            # judge the value as it will be read back, not as it was written
-            parsed = _parse_setting(str(value).strip(), defaults.get(key))[0]
-            if isinstance(parsed, str) and parsed.splitlines() not in ([], [parsed]):
-                problem = "value cannot contain line breaks"
+        problem, private = _importedSettingProblem(key, value)
         if problem:
             skipped.append(repr(key)[:40])
-        elif not isSensitiveSetting(key, parsed):
+        elif not private:
             accepted[key] = value
     return accepted
 
@@ -1525,12 +1539,12 @@ def _importProfileData(import_data, new_profile_name=None):
 
         # Imported files never set webhooks, tokens, or server links; defaults fill them in
         skipped = []
-        settings_data = _checkImportedSettings(import_data["settings"], DEFAULT_PROFILE_SETTINGS, skipped)
-        generalsettings_data = _checkImportedSettings(import_data["generalsettings"], DEFAULT_GENERAL_SETTINGS, skipped)
+        settings_data = _checkImportedSettings(import_data["settings"], skipped)
+        generalsettings_data = _checkImportedSettings(import_data["generalsettings"], skipped)
         # field settings are copied into settings.txt, so they must survive being written there
         fields_data = import_data["fields"]
         if isinstance(fields_data, dict):
-            bad = [name for name, value in fields_data.items() if "max_convert_time=" in str((name, value))]
+            bad = [name for name, value in fields_data.items() if "max_convert_time=" in str(_coerceNestedValues({name: value}))]
             skipped.extend(repr(name)[:40] for name in bad)
             fields_data = {name: value for name, value in fields_data.items() if name not in bad}
 
@@ -1549,7 +1563,11 @@ def _importProfileData(import_data, new_profile_name=None):
             raise
 
         # the export may come from an older version, so migrate it now like an installed profile
-        _getMacroProfileStore().initialize(new_profile_name)
+        try:
+            _getMacroProfileStore().initialize(new_profile_name)
+        except Exception:
+            shutil.rmtree(new_profile_path, ignore_errors=True)  # or the name stays taken
+            raise
 
         message = f"Profile imported successfully as '{new_profile_name}'"
         if skipped:
