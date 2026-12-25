@@ -293,3 +293,12 @@ def test_only_a_defeat_after_the_attack_cancels_it():
     macro.viciousSearchesAllFields = lambda: True
     macro.detectViciousAnnouncement(attack + "vicious bee has been defeated!", 5)
     assert getattr(macro, "_viciousAttackTarget", None) is None
+
+
+def test_a_new_attack_above_an_old_defeat_is_kept():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    defeat = "vicious bee has been defeated!"
+    macro.detectViciousAnnouncement(defeat, 5)
+    macro.detectViciousAnnouncement("vicious bee is attacking bob in the rose field!" + defeat, 9)
+    assert macro._viciousAttackTarget == ("rose", 9)
