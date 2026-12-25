@@ -21,21 +21,21 @@ ROWS = {160: ["Catch 50 Green Bloom Petals.", "49/50"],
         260: ["Defeat 4 Rhino Beetles.", "Complete!"]}
 
 
-def screenAt(offset):
-    return Image.fromarray(np.vstack([LOG[offset:offset + VIEW], FLOOR]))
+def screenAt(offset, view=VIEW):
+    return Image.fromarray(np.vstack([LOG[offset:offset + view], FLOOR]))
 
 
 def box(top):
     return [[40, top], [260, top], [260, top + 16], [40, top + 16]]
 
 
-def fakeOcr(offsets):
+def fakeOcr(offsets, view=VIEW):
     def read(image):
         pixels = np.array(image)
-        if pixels.shape[0] == VIEW + len(FLOOR):
-            offset = next(o for o in offsets if np.array_equal(pixels, np.array(screenAt(o))))
+        if pixels.shape[0] == view + len(FLOOR):
+            offset = next(o for o in offsets if np.array_equal(pixels, np.array(screenAt(o, view))))
             top = TITLE - offset
-            return [(box(top), ("Polar Bear: Petal Tabbouleh", 0.9))] if 0 <= top < VIEW - 16 else []
+            return [(box(top), ("Polar Bear: Petal Tabbouleh", 0.9))] if 0 <= top < view - 8 else []
         # a crop of one row: find where in the log it was taken from
         start = next((y for y in range(len(LOG) - len(pixels) + 1)
                       if np.array_equal(LOG_BGR[y:y + len(pixels), :pixels.shape[1]], pixels[..., :3])), None)
@@ -69,4 +69,14 @@ def test_rows_that_name_no_field_are_read_below_the_screen(monkeypatch, macro, o
         "gatherpetal_clover": "incomplete", "gatherpetal_strawberry": "complete", "kill_4_rhinobeetle": "complete"}
     # the picture is the title and each row once, with no game world under it
     picture = cv2.imread("latest-quest.png")
+    assert picture.shape[0] < 170
+
+
+def test_a_title_cut_off_by_the_bottom_edge_is_shown_whole(monkeypatch, macro):
+    offsets, view = (0, 44, 98, 152, 190), 142
+    monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets, view))
+    assert macro.findQuest("polar bear", questScreens=[screenAt(offset, view) for offset in offsets]) is not None
+    picture = cv2.imread("latest-quest.png")
+    # the first 20 pixels of the title bar and its text, exactly as in the log
+    assert np.array_equal(picture[:20], LOG_BGR[TITLE:TITLE + 20])
     assert picture.shape[0] < 170

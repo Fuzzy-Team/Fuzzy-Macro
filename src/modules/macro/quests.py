@@ -1406,12 +1406,14 @@ class QuestMixin:
                 endIndex = i
                 break
         
+        # Found with the title still on: a title at the bottom edge leaves only the game world after it.
+        screen = screen[:findLogEnd(screen), :]
         if endIndex:
             screen = screen[endIndex:, :]
+        titleCutOff = screen.shape[0] <= 3
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
         if sectionEnd:
             screen = screen[:sectionEnd, :]
-        screen = screen[:findLogEnd(screen), :]
         screen = screen[:min(screen.shape[0], maxObjectiveScanHeight), :]
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
@@ -1502,6 +1504,7 @@ class QuestMixin:
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
         unidentifiedPanels = 0
         cardEndSeen = bottomIsQuestEnd
+        wholeTitle = None  # the title from the next screen, when the bottom edge cuts it off on its own
         # Every whole row of the quest from the top down, by how far it is below the title. Some rows
         # ("Catch 50 Green Bloom Petals") name no field, so only their place tells which they are.
         cardRows = []
@@ -1531,7 +1534,7 @@ class QuestMixin:
 
         def readRowsBelow():
             """A long quest runs past the bottom of the screen: scroll on and read the rows below by their text."""
-            nonlocal cardEndSeen, unidentifiedPanels
+            nonlocal cardEndSeen, unidentifiedPanels, wholeTitle
             seen = set()
             rowsTop = questTitleYPos + endIndex  # where the quest's rows start on the title's screen
             previousScreen, titleY = titleScreenFull, questTitleYPos
@@ -1541,6 +1544,10 @@ class QuestMixin:
                 previousScreen = nextScreen
                 titleY = titleY - notch if titleY is not None and titleY > notch else None
                 rowsTop -= notch
+                if wholeTitle is None and titleY is not None and titleCutOff:
+                    titleBar = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)[titleY:]
+                    firstRow = detectObjectivePanels(titleBar, 1)[:1]
+                    wholeTitle = titleBar[:firstRow[0]["y"]] if firstRow else None
                 below = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)
                 # Above the rows are the quests before this one, and below them the next quest.
                 end = findQuestSectionEnd(below, rowsTop + int(60*self.robloxWindow.multi) if rowsTop > 0 else 0)
@@ -1651,7 +1658,7 @@ class QuestMixin:
                 drawY = y+endIndex
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
-        else:
+        elif not titleCutOff:
             screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
             img = cv2.inRange(screenGray, 0, 50)
             img = cv2.GaussianBlur(img, (5, 5), 0)
@@ -1778,7 +1785,9 @@ class QuestMixin:
         if logDetection:
             # Only the quest log of the title's screen, then each row read below it once, in order.
             screenOriginal = screenOriginal[:findLogEnd(screenOriginal) or screenOriginal.shape[0]]
-            if rowsRead and cutOffTop is not None:
+            if wholeTitle is not None:
+                screenOriginal = wholeTitle
+            elif rowsRead and cutOffTop is not None:
                 screenOriginal = screenOriginal[:endIndex + cutOffTop]
             for objectiveRow, (pixels, status) in sorted(rowsRead.items()):
                 if objectiveRow in titleScreenRows:
