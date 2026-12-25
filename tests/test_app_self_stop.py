@@ -163,3 +163,18 @@ def test_starting_again_after_a_self_stop_still_rejoins_on_a_disconnect(runPlan)
     titles, closed = runPlan(["join error", "disconnect", "play"], finished)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
     assert closed == 1
+
+
+def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
+    monkeypatch.setitem(globals(), "SPEED", 4)  # so the 2 minute pause lasts 30 real seconds
+
+    def finished(run, left):
+        if run.value == 3 and len(left) == 2:
+            run.value = 1  # the user presses Start
+        return not left
+
+    started = time.monotonic()
+    titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], finished)
+    assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
+    assert closed == 1
+    assert time.monotonic() - started < 25, "the rejoin waited for the old pause to run out"
