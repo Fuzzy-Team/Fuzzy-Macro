@@ -280,14 +280,14 @@ class GatherMixin:
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
-    def gatherForComparison(self, field, settings):
-        """Gather for a gather-list entry that compares patterns. A trip counts when it started and ended at the hive
+    def gatherForComparison(self, field, settings, tool):
+        """Gather for a gather-list entry while the Compare Patterns tool is on. A trip counts when it started and ended at the hive
         with the bag emptied, and the pattern ran until the gather's own limits ended it."""
         field = field.replace('_', ' ')
-        if settings["pattern_compare"] == "auto":
+        if tool["compare_patterns_mode"] == "auto":
             showAll = self.setdat.get("show_disabled_patterns", False)
             try:
-                settings = pattern_trips.choose(field, settings, self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
+                settings = pattern_trips.choose(field, settings, tool["compare_patterns_candidates"], self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
             except Exception as error:
                 print(f"Could not choose a pattern to compare: {error}")
             self.logger.webhook("", f"Pattern for {field.title()}: {settings['shape']}", "light blue")
@@ -296,7 +296,7 @@ class GatherMixin:
         started = time.time()
         pausedBefore = paused_seconds()
         self.finishedPattern = None
-        result = self.gather(field, {**settings, "pattern_compare": "off"})
+        result = self.gather(field, settings)
         if honeyBefore and self.finishedPattern == settings["shape"] and self.lastConvertTime > started and self.location == "spawn" and not is_stopped():
             seconds = time.time() - started - (paused_seconds() - pausedBefore)
             honey = self.getSettledHoney(agreedOnly=True) - honeyBefore
@@ -307,10 +307,11 @@ class GatherMixin:
                     print(f"Could not save the pattern comparison: {error}")
         return result
 
-    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
-        if (settingsOverride.get("pattern_compare", "off") != "off" and self.setdat.get("macro_mode", "normal") != "alt"
-                and not (questObjective or stopWhen or badgeName or settingsOverride.get("infinite_gather") or settingsOverride.get("plant_sprout"))):
-            return self.gatherForComparison(field, settingsOverride)
+    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
+        if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt" and not settingsOverride.get("infinite_gather"):
+            tool = settingsManager.loadAllSettings() #read now, so the tool can be switched while the macro runs
+            if tool.get("compare_patterns"):
+                return self.gatherForComparison(field, settingsOverride, tool)
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False

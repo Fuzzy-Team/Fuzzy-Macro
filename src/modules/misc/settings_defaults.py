@@ -501,6 +501,9 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'hive_exclude_slot': [],
  'hidden_patterns': [],
  'show_disabled_patterns': False,
+ 'compare_patterns': False,
+ 'compare_patterns_mode': 'record',
+ 'compare_patterns_candidates': [],
  'preferred_hive_slot': 1,
  'hive_claim_method': 'detect',
  'disable_tool_at_hive': False,
@@ -774,10 +777,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('repetitions', 1),
         ('camera_tilt', 0),
         ('camera_zoom', 0),
-        ('pattern_compare', 'off'),
-        ('pattern_candidates', []),
     ):
-        field.setdefault(key, list(value) if isinstance(value, list) else value)
+        field.setdefault(key, value)
     return field
 
 

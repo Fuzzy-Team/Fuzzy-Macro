@@ -27,7 +27,7 @@ OTHER_SHARE = 0.2
 #saved with a pattern's preset, but they belong to the gather, not to the pattern
 GATHER_ONLY_SETTINGS = frozenset((
     "mins", "backpack", "infinite_gather", "return", "use_whirlwig_fallback", "goo", "goo_interval",
-    "pattern_compare", "pattern_candidates", "pattern_presets",
+    "pattern_presets",
 ))
 
 
@@ -108,10 +108,10 @@ def with_pattern(settings, pattern):
     return {**settings, **{key: value for key, value in preset.items() if key not in GATHER_ONLY_SETTINGS}, "shape": pattern}
 
 
-def choose(field, settings, tries, supported=lambda pattern: True, rng=random):
-    """The settings for the next trip. tries counts this session's trips per pattern and is updated here."""
+def choose(field, settings, others, tries, supported=lambda pattern: True, rng=random):
+    """The settings for the next trip: the gather's own pattern or one of the others. tries counts this session's trips per pattern and is updated here."""
     candidates = {}
-    for pattern in [settings["shape"], *(settings.get("pattern_candidates") or [])]:
+    for pattern in [settings["shape"], *others]:
         if supported(pattern):
             option = with_pattern(settings, pattern)
             candidates.setdefault(_key(pattern, option), option)
@@ -131,8 +131,8 @@ def choose(field, settings, tries, supported=lambda pattern: True, rng=random):
         return settings
     else:
         key = max(scored, key=lambda key: rows[key]["honey_per_minute"])
-        others = [other for other in scored if other != key]
-        if others and rng.random() < OTHER_SHARE:
-            key = rng.choice(others)
+        rest = [other for other in scored if other != key]
+        if rest and rng.random() < OTHER_SHARE:
+            key = rng.choice(rest)
     tries[(field, key)] = tries.get((field, key), 0) + 1
     return candidates[key]
