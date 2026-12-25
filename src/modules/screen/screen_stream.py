@@ -86,9 +86,10 @@ def start():
 def stop():
     """Stop every stream. Runs at exit: a stream still delivering frames while Python shuts down
     calls back into a dead interpreter and crashes the process."""
-    global _enabled
+    global _enabled, _displays
     with _lock:
         _enabled = False
+        _displays = None  # displays can be rearranged before the next start()
         streams = [stream for stream in _streams.values() if stream is not None]
         _streams.clear()
     for stream in streams:
@@ -193,7 +194,8 @@ def _compositeWindows(ids, x, y, w, h):
 
 def _streamFor(x, y, w, h):
     global _problem
-    for (left, top, width, height), display in _displays:
+    displays = _displays
+    for (left, top, width, height), display in displays or ():
         if left <= x and top <= y and x + w <= left + width and y + h <= top + height:
             break
     else:
@@ -204,8 +206,10 @@ def _streamFor(x, y, w, h):
         with _lock:
             stream = _streams.get(key, False)
             if stream is False:
-                if not _enabled:
-                    return None  # stop() ran since grab() checked, and would never stop this stream
+                if not _enabled or _displays is not displays:
+                    # stop() ran since grab() checked: it would never stop this stream, or a new start()
+                    # has a newer display list.
+                    return None
                 try:
                     stream = _Stream(display, (left, top, width, height))
                 except Exception as error:

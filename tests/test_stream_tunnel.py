@@ -129,6 +129,38 @@ def test_fast_capture_stops_with_the_last_capture_thread(monkeypatch, stream_mod
     assert calls == ["start", "start", "stop"]
 
 
+def test_a_new_session_captures_the_display_that_is_there_now(monkeypatch, stream_module):
+    """Two displays can swap places while nobody watches, so the same area is then on the other one."""
+    from modules.screen import screen_stream, virtual_display
+    arrangement = []
+
+    class Stream:
+        failed = False
+
+        def __init__(self, display, bounds):
+            self.crop = lambda *area: display.displayID()
+            self.stream = types.SimpleNamespace(stopCaptureWithCompletionHandler_=lambda _: None)
+
+    def queryDisplays():
+        return [((x, 0, 1920, 1080), types.SimpleNamespace(displayID=lambda name=name: name))
+                for x, name in zip((0, 1920), arrangement)]
+
+    monkeypatch.setattr(stream_module.sys, "platform", "darwin")
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(screen_stream, "_queryDisplays", queryDisplays)
+    monkeypatch.setattr(screen_stream, "_Stream", Stream)
+    monkeypatch.setattr(screen_stream, "_displays", None)
+    monkeypatch.setattr(screen_stream, "_enabled", False)
+    monkeypatch.setattr(screen_stream, "_streams", {})
+    monkeypatch.setattr(screen_stream.atexit, "register", lambda _: None)
+    monkeypatch.setattr(screen_stream.time, "sleep", lambda _: None)
+    tunnel = _bare_tunnel(stream_module)
+    for arrangement in (["A", "B"], ["B", "A"]):
+        tunnel._startFastCapture()
+        assert [screen_stream.grab(x, 0, 1920, 1080) for x in (0, 1920)] == arrangement
+        tunnel._stopFastCapture()
+
+
 def test_stream_keeps_its_own_port_beside_another_account(monkeypatch, stream_module):
     """A second account on the same computer must not open the first account's stream or report."""
     import socket
