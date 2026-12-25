@@ -94,3 +94,32 @@ def test_cooldowns_leave_out_skipped_tasks(monkeypatch):
     assert [name for name, _ in cooldowns.get_cooldown_rows(settings)] == ["wealth_clock"]
     check(monkeypatch, "true")
     assert {name for name, _ in cooldowns.get_cooldown_rows(settings)} == {"feast", "wealth_clock"}
+
+
+class NowThread:
+    """Runs the background retry at once."""
+    def __init__(self, target, daemon=None):
+        self.start = target
+
+
+def test_a_failed_check_is_retried_without_a_restart(monkeypatch):
+    macro = check(monkeypatch, OSError("offline"))
+    monkeypatch.setattr(events.threading, "Thread", NowThread)
+    get = MagicMock(return_value=MagicMock(text="true"))
+    monkeypatch.setattr(events.requests, "get", get)
+    assert not macro.beesmasOn()  # too soon to try again
+    get.assert_not_called()
+    macro.beesmasCheckedAt -= events.BEESMAS_RETRY
+    macro.beesmasOn()
+    assert macro.beesmasOn() and macro.beesmas
+    get.assert_called_once()
+
+
+def test_force_beesmas_on_needs_no_check(monkeypatch):
+    macro = check(monkeypatch, OSError("offline"))
+    macro.setdat = {"beesmas_override": True}
+    macro.beesmasCheckedAt = 0
+    get = MagicMock()
+    monkeypatch.setattr(events.requests, "get", get)
+    assert macro.beesmasOn()
+    get.assert_not_called()
