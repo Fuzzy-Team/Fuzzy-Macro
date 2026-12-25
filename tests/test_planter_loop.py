@@ -227,6 +227,45 @@ def test_a_failed_nectar_reading_never_places_at_threshold_zero(monkeypatch, tmp
     assert (1 in placed) == places
 
 
+def test_a_waiting_nectar_slot_does_not_read_the_buff_bar_every_pass(monkeypatch, tmp_path):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 1,
+        "cycle1_2_planter": "paper", "cycle1_2_field": "dandelion", "planter_slot2_rule": "nectar",
+    }
+    reads, passes = [], [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 10:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), getNectars=lambda: reads.append(1) or [90.0] * 5)
+
+    for name, method in {
+        "start": start, "placePlanterInCycle": lambda self, *_args: None,
+        "collectPlanter": lambda self, *_args: True, "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(macro_module.macro, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # on_pass raised it to end the loop after ten passes
+
+    # one for the slot, one for the forecast after the planters pass
+    assert len(reads) <= 2
+
+
 def test_a_failed_nectar_reading_is_tried_again(monkeypatch, tmp_path):
     settings = {
         **settingsManager.getDefaultProfileSettings(),

@@ -1303,8 +1303,10 @@ def importPlanterSettings(json_settings):
         if not isinstance(settings, dict):
             raise ValueError("Invalid JSON format: expected object")
 
+        # text stays as written: coercing would turn the set time "20.30" into 20.3
+        defaults = getDefaultProfileSettings()
         planter_settings = {
-            key: _coerceNestedValues(value)
+            key: value if isinstance(value, str) and isinstance(defaults.get(key), str) else _coerceNestedValues(value)
             for key, value in settings.items()
             if _isPlanterSettingKey(key)
         }

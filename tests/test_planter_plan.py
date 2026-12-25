@@ -1,3 +1,4 @@
+import json
 import datetime
 import time
 from types import SimpleNamespace
@@ -299,3 +300,12 @@ def test_a_schedule_that_cannot_be_read_is_not_saved_over(clock, monkeypatch):
     setdat = {"planter_slot1_schedule": "timer", "planter_slot1_hours": 1}
     assert planter_plan.scheduledHarvest(setdat, 0) == clock.now + HOUR
     assert not saved
+
+
+def test_importing_planter_settings_keeps_set_times_as_typed(monkeypatch):
+    saved = {}
+    monkeypatch.setattr(settingsManager, "saveDictProfileSettings", saved.update)
+    settingsManager.importPlanterSettings(json.dumps({
+        "planter_slot1_times": "20.30", "planter_slot2_times": "8.30, 20.30", "planter_slot1_hours": "4",
+    }))
+    assert saved == {"planter_slot1_times": "20.30", "planter_slot2_times": "8.30, 20.30", "planter_slot1_hours": 4}

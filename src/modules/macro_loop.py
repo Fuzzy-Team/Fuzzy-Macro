@@ -1193,10 +1193,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     lastProfileCheck = float("-inf")
 
+    # (time, values) of the last buff bar reading that worked
+    lastNectarRead = None
+
     def readNectar():
         '''Read the five nectars off the buff bar and keep them for the forecast, or None'''
+        nonlocal lastNectarRead
         try:
             values = planterPlan.readNectar(macro.buffDetector)
+            lastNectarRead = (time.time(), values)
         except Exception as error:
             print(f"Could not read nectar: {error}")
             return None
@@ -1227,7 +1232,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if rule != "nectar":
             return True
         nectar = planterPlan.FIELD_NECTAR.get(field)
-        values = readNectar()
+        # a waiting slot is asked every pass, and nectar barely moves in a minute
+        if lastNectarRead and time.time() - lastNectarRead[0] < 60:
+            values = lastNectarRead[1]
+        else:
+            values = readNectar()
         if values is None or nectar is None:
             # act on a failed read, but a threshold of 0 never places
             return not (placing and planterPlan.nectarThreshold(macro.setdat) <= 0)

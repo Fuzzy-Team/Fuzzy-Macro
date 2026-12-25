@@ -246,6 +246,8 @@ setInterval(() => {
 
 let planterDrops = []
 let planterDropOrder = []
+//the order last known to be on disk
+let savedPlanterDropOrder = []
 //false while another profile's ranking may still be on screen
 let planterDropsReady = false
 
@@ -253,8 +255,8 @@ function renderPlanterDropRanking(){
     const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
     planterDropOrder = planterDropOrder.filter(id => names[id])
     document.getElementById("planter-drop-hint").textContent = planterDropOrder.length
-        ? "Bonus Loot only plants for the drops on this list, highest first."
-        : "Bonus Loot plants for every drop, ordered by the nectar you need. Add drops to choose and rank them."
+        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first."
+        : "Bonus Loot and Monthly Waxes plant for every drop they cover, ordered by the nectar you need. Add drops to choose and rank them."
     document.getElementById("planter-drop-ranking").innerHTML = planterDropOrder.map((id, i) => `<li>
         <span>${names[id]}</span>
         <button type="button" aria-label="Move ${names[id]} up" onclick="movePlanterDrop(${i}, -1)" ${i ? "" : "disabled"}>&#8593;</button>
@@ -268,7 +270,15 @@ function renderPlanterDropRanking(){
 
 async function savePlanterDropOrder(){
     renderPlanterDropRanking()
-    await saveSettingValue("profile", "planter_drop_order", planterDropOrder)
+    const order = [...planterDropOrder]
+    const version = planterLoadVersion
+    const saved = await saveSettingValue("profile", "planter_drop_order", order)
+    if (version !== planterLoadVersion) return
+    if (saved) savedPlanterDropOrder = order
+    else {
+        planterDropOrder = [...savedPlanterDropOrder]
+        renderPlanterDropRanking()
+    }
 }
 
 function addPlanterDrop(id){
@@ -295,6 +305,7 @@ async function loadPlanterDropRanking(settings, version){
     if (version !== planterLoadVersion) return
     planterDrops = drops
     planterDropOrder = Array.isArray(settings.planter_drop_order) ? [...settings.planter_drop_order] : []
+    savedPlanterDropOrder = [...planterDropOrder]
     renderPlanterDropRanking()
     planterDropsReady = true
 }
