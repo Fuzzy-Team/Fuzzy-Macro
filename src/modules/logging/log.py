@@ -315,8 +315,13 @@ def installCrashLog():
     threading.excepthook = onThreadException
 
 
-def runLogged(target, *args):
+_stoppingPid = None  # shared with the app, see finishMessages
+
+
+def runLogged(target, *args, stoppingPid=None):
     """Process target wrapper. multiprocessing prints a child's crash without calling sys.excepthook."""
+    global _stoppingPid
+    _stoppingPid = stoppingPid
     installCrashLog()
     if sys.platform == "win32":
         # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
@@ -402,7 +407,10 @@ _webhookQueues = weakref.WeakSet()  # every logger's queue in this process
 
 def finishMessages(timeout=15):
     """Wait until webhooks are sent and bot messages are with the bot, or the timeout passes. Release input
-    first, and call it before the macro stops itself: unsent webhooks are lost when this process ends."""
+    first, and call it only right before the macro stops itself: unsent webhooks are lost when this process
+    ends. The app is told first, so a disconnect pop-up can't restart the macro during the wait."""
+    if _stoppingPid is not None:
+        _stoppingPid.value = os.getpid()
     deadline = timeModule.monotonic() + timeout
     _outbox.wait(timeout)
     for pending in list(_webhookQueues):

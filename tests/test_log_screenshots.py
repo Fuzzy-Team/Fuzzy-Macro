@@ -368,9 +368,9 @@ def test_waiting_before_a_stop_gives_up_when_discord_does_not_answer(monkeypatch
     for logger in loggers:
         logger.webhook("title", "", "red")
     start = time.monotonic()
-    logModule.finishMessages(0.3)
+    logModule.finishMessages(1)
     try:
-        assert 0.25 < time.monotonic() - start < 2  # one limit for all of them, not one each
+        assert 0.9 < time.monotonic() - start < 2  # one limit for all of them; one each would take 3
     finally:
         release.set()
         for logger in loggers:

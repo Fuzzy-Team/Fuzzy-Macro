@@ -121,6 +121,8 @@ def runApp(macroTarget):
     #6: paused (resume with F2 or /resume)
     # Shared memory, because walks read it every 10 ms. It has no lock, so killing a process can't strand one.
     run = multiprocessing.Value('i', 3, lock=False)
+    # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
+    stoppingPid = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
@@ -318,7 +320,7 @@ def runApp(macroTarget):
         releaseInputsSafely()
     
     def startMacroProcess():
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -1058,7 +1060,8 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        elif run_value == 4 or (run_value == 2 and disconnectDetected): #disconnected
+        # a macro that is already stopping itself is left to finish; the next start clears disconnectDetected
+        elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
