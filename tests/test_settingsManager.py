@@ -158,3 +158,16 @@ def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
     ok, _ = settingsManager.importProfileContent(json.dumps(data), "shared")
     assert not ok and not list(profiles.iterdir())
+
+
+@pytest.mark.parametrize("sections", [
+    {"fields": {"sunflower": {"note": "\"'\\\\u006dax_convert_time=9'\""}}},
+    {"settings": {"fields_settings": [{"note": "'\\u006dax_convert_time=9'"}]}},
+    {"fields": ["not", "an", "object"]},
+])
+def test_imported_field_settings_can_still_be_saved(profiles, sections):
+    message, loaded = import_profile(**sections)
+    assert "Left out" in message and not loaded["errors"]
+    store = settingsManager._getMacroProfileStore()
+    store.save_gather_entry("shared", 0, loaded["settings"]["fields"][0], {})
+    store.save_field("shared", "sunflower", loaded["fields"]["sunflower"])

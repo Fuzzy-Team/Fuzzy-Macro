@@ -1479,11 +1479,24 @@ def importNatroConfig(ini_content, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import the Natro settings: {str(e)}"
 
+def _hidesSettingSplit(value):
+    """Whether max_convert_time= (where the reader starts a new line) surfaces once nested text is decoded."""
+    for _ in range(10):
+        if "max_convert_time=" in str(value):
+            return True
+        decoded = _coerceNestedValues(value)
+        if str(decoded) == str(value):
+            return False
+        value = decoded
+    return True
+
 def _importedSettingProblem(key, value):
     """(problem, private) for an imported entry, judged in every form it can be read back as.
 
     Each rewrite of the file can strip another layer of quoting, so one parse is not enough."""
     default = DEFAULT_GENERAL_SETTINGS.get(key, DEFAULT_PROFILE_SETTINGS.get(key))
+    if _hidesSettingSplit(value):
+        return "value cannot contain another setting", False
     for _ in range(10):
         problem = setting_problem(key, value)
         if not problem and isinstance(value, str) and value.splitlines() not in ([], [value]):
@@ -1543,10 +1556,12 @@ def _importProfileData(import_data, new_profile_name=None):
         generalsettings_data = _checkImportedSettings(import_data["generalsettings"], skipped)
         # field settings are copied into settings.txt, so they must survive being written there
         fields_data = import_data["fields"]
-        if isinstance(fields_data, dict):
-            bad = [name for name, value in fields_data.items() if "max_convert_time=" in str(_coerceNestedValues({name: value}))]
-            skipped.extend(repr(name)[:40] for name in bad)
-            fields_data = {name: value for name, value in fields_data.items() if name not in bad}
+        if not isinstance(fields_data, dict):
+            skipped.append("'fields'")
+            fields_data = {}
+        bad = [name for name, value in fields_data.items() if _hidesSettingSplit({name: value})]
+        skipped.extend(repr(name)[:40] for name in bad)
+        fields_data = {name: value for name, value in fields_data.items() if name not in bad}
 
         # Write into a hidden temp folder, then rename it into place so a
         # failure never leaves a partial profile behind.
