@@ -12,6 +12,7 @@ import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
+from modules.macro.planters import compactText
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
@@ -225,10 +226,7 @@ class InventoryMixin:
         for the closest match to a possibly misspelled name, or None if nothing is close."""
         if self.checkPauseAndWait():
             return None
-        def key(text):
-            return ''.join(c for c in text.lower() if c.isalnum())
-
-        query = key(query)
+        query = compactText(query)
         if not query:
             return None
         multi = self.robloxWindow.multi
@@ -236,13 +234,7 @@ class InventoryMixin:
         with self.inventoryInteraction():
             self.toggleInventory("open")
             try:
-                time.sleep(0.3)
-                if self.checkPauseAndWait():
-                    return None
-                mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
-                mouse.click()
-                self._scrollInventoryToTop()
-                if self.checkPauseAndWait():
+                if not self._clickInventoryAndScrollToTop():
                     return None
                 time.sleep(0.3)
                 if self.checkPauseAndWait():
@@ -254,7 +246,7 @@ class InventoryMixin:
                         return None
                     page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
                     for bbox, (text, _conf) in ocr.ocrRead(page):
-                        name = key(text)
+                        name = compactText(text)
                         if not name:
                             continue
                         score = 1.0 if query in name else self.getStringSimilarity(query, name)
@@ -283,6 +275,20 @@ class InventoryMixin:
             return None
         return best[1], best[2]
 
+    def _clickInventoryAndScrollToTop(self, stop_event=None, scroll_stop_event=None):
+        """With the inventory just opened, focus its list and scroll to the top. False if stopped."""
+        time.sleep(0.3)
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return False
+        mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
+        mouse.click()
+        self._scrollInventoryToTop(stop_event=scroll_stop_event)
+        return not self.checkPauseAndWait(stop_event=stop_event)
+
+    def _openInventoryAtTop(self, stop_event=None, scroll_stop_event=None):
+        self.toggleInventory("open")
+        return self._clickInventoryAndScrollToTop(stop_event, scroll_stop_event)
+
     def _findItemInInventory(self, itemName, stop_event=None):
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
@@ -294,18 +300,8 @@ class InventoryMixin:
         itemNameLower = itemName.lower()
         stripPlanter = "planter" in itemNameLower
         itemOCRName = _normalizeItemOCRText(itemNameLower, stripPlanter) #the name of the item used to check with the ocr to verify its correct
-        itemH, itemW, *_ = itemImg.shape
-        itemW //= self.robloxWindow.multi
-        itemH //= self.robloxWindow.multi
 
-        self.toggleInventory("open")
-        time.sleep(0.3)
-        if self.checkPauseAndWait(stop_event=stop_event):
-            return None
-        mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
-        mouse.click()
-        self._scrollInventoryToTop(stop_event=stop_event)
-        if self.checkPauseAndWait(stop_event=stop_event):
+        if not self._openInventoryAtTop(stop_event, scroll_stop_event=stop_event):
             return None
         #scroll down until the item is found
         bestY = None
@@ -431,10 +427,7 @@ class InventoryMixin:
 
     def _itemPositionInText(self, itemName, page):
         '''Click position of the row on this page of the inventory whose label reads as the item, or None'''
-        def key(text):
-            return ''.join(c for c in text.lower() if c.isalnum())
-
-        query = key(itemName)
+        query = compactText(itemName)
         #10+ character names still match with one misread character; shorter ones would collide
         typoThreshold = (len(query) - 1) / len(query) if len(query) >= 10 else None
         boxes = list(ocr.ocrRead(page))
@@ -448,7 +441,7 @@ class InventoryMixin:
         boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
         partial = None
         for bbox, (text, _conf) in boxes:
-            rowText = key(text)
+            rowText = compactText(text)
             title = re.sub(r"x?\d+$", "", rowText)
             # A short name only counts as the whole title ("Treat", not "Star Treat" or "Atomic Treat").
             matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
@@ -469,14 +462,7 @@ class InventoryMixin:
         in the same form as _findItemInInventory (the click lands on the item's row)."""
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
-        self.toggleInventory("open")
-        time.sleep(0.3)
-        if self.checkPauseAndWait(stop_event=stop_event):
-            return None
-        mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
-        mouse.click()
-        self._scrollInventoryToTop()
-        if self.checkPauseAndWait(stop_event=stop_event):
+        if not self._openInventoryAtTop(stop_event):
             return None
         time.sleep(0.3)
         prevHash = None
