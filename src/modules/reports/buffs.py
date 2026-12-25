@@ -1,5 +1,6 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
+import hashlib
 from collections import OrderedDict
 from threading import Lock
 import sys
@@ -11,7 +12,7 @@ from modules.misc import appManager
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 from modules.screen.ocr import ocrRead
-from modules.screen import virtual_display
+from modules.screen import ocr, virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen.screenshot import mssScreenshotNP
 
@@ -345,6 +346,9 @@ class BuffDetector():
         self._preprocessedTileCache = OrderedDict()
         self._preprocessedTileCacheMax = 128
         self._tileCacheLock = Lock()
+        # Text already read from an image, by the image's hash. The same few stack counts keep coming back.
+        self._readTexts = OrderedDict()
+        self._readTextsMax = 512
 
     def _tileCacheKey(self, kind, bgrImg, *params):
         return (kind, params, bgrImg.shape, bgrImg.dtype.str, bgrImg.tobytes())
@@ -363,16 +367,28 @@ class BuffDetector():
             if len(self._preprocessedTileCache) > self._preprocessedTileCacheMax:
                 self._preprocessedTileCache.popitem(last=False)
 
-    def _ocrReadVariant(self, pilImg, ocrCache=None):
-        if ocrCache is None:
-            return ocrRead(pilImg)
-        arr = np.asarray(pilImg)
-        key = (arr.shape, arr.dtype.str, arr.tobytes())
-        if key in ocrCache:
-            return ocrCache[key]
-        result = ocrRead(pilImg)
-        ocrCache[key] = result
-        return result
+    def _readText(self, img, blankReads=None):
+        """The text in a mask. An identical mask is not read twice, because reading is the slow part.
+
+        Apple Vision also returns no text when it fails, which must not stick to the image, so its
+        blank reads are only remembered in blankReads, which lasts for one tile."""
+        key = (img.size, img.mode, hashlib.sha1(img.tobytes()).digest())
+        if blankReads is not None and key in blankReads:
+            return ""
+        with self._tileCacheLock:
+            text = self._readTexts.get(key)
+            if text is not None:
+                self._readTexts.move_to_end(key)
+                return text
+        text = "".join(line[1][0] for line in ocrRead(img))
+        if text or ocr.ocrLib != "ocrmac":
+            with self._tileCacheLock:
+                self._readTexts[key] = text
+                if len(self._readTexts) > self._readTextsMax:
+                    self._readTexts.popitem(last=False)
+        elif blankReads is not None:
+            blankReads.add(key)
+        return text
 
     def screenshotBuffArea(self):
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
@@ -469,7 +485,7 @@ class BuffDetector():
                 return edge
         return right
 
-    def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _ocrCache=None):
+    def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _blankReads=None):
         #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
         cacheKey = self._tileCacheKey("std", bgrImg, bool(transform), bool(crop))
         mask = self._getCachedTile(cacheKey)
@@ -494,7 +510,7 @@ class BuffDetector():
             mask = mask.resize((mask.width * 3, mask.height * 3), Image.LANCZOS)
             self._putCachedTile(cacheKey, mask)
 
-        ocrText = ''.join([x[1][0] for x in self._ocrReadVariant(mask, _ocrCache)]).replace(":", ".")
+        ocrText = self._readText(mask, _blankReads).replace(":", ".")
         buffCount = ''.join([x for x in ocrText if x.isdigit() or (not intOnly and x == ".")])
 
         # Clean up the buffCount to ensure it's a valid number format
@@ -539,11 +555,11 @@ class BuffDetector():
         img = img.resize((img.width * 3, img.height * 3), Image.LANCZOS)
         if show:
             img.show()
-        ocrText = ''.join([x[1][0] for x in ocrRead(img)])
+        ocrText = self._readText(img)
         hasteVal = ''.join([x for x in ocrText if x.isdigit()])
         return hasteVal if hasteVal else '1'
 
-    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False, _ocrCache=None):
+    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False, _blankReads=None):
         cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), self.robloxWindow.multi)
         mask = self._getCachedTile(cacheKey)
         if mask is None:
@@ -585,7 +601,7 @@ class BuffDetector():
             img = Image.fromarray(np.pad(mask, padding, constant_values=255))
             if show:
                 img.show()
-            ocrText = ''.join([x[1][0] for x in self._ocrReadVariant(img, _ocrCache)]).replace(":", ".").replace(",", ".")
+            ocrText = self._readText(img, _blankReads).replace(":", ".").replace(",", ".")
             parts = [part for part in ''.join([x for x in ocrText if x.isdigit() or x == "."]).split(".") if part]
             if not parts:
                 continue
@@ -596,12 +612,12 @@ class BuffDetector():
 
     def getBuffQuantityFromImgOcrRobust(self, bgrImg, transform, buff=None):
         maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)
-        ocrCache = {}
+        blankReads = set()
         readers = (
-            lambda: self.getBuffQuantityFromImg(bgrImg, transform, _ocrCache=ocrCache),
-            lambda: self.getBuffQuantityFromImg(bgrImg, transform, crop=False, _ocrCache=ocrCache),
-            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, _ocrCache=ocrCache),
-            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False, _ocrCache=ocrCache),
+            lambda: self.getBuffQuantityFromImg(bgrImg, transform, _blankReads=blankReads),
+            lambda: self.getBuffQuantityFromImg(bgrImg, transform, crop=False, _blankReads=blankReads),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, _blankReads=blankReads),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False, _blankReads=blankReads),
         )
         best = "1"
         bestValue = 1.0
