@@ -201,6 +201,8 @@ class ScreenMixin:
         return self._clickYesAt(x + (bx + bw // 2) // self.robloxWindow.multi, y + (by + bh // 2) // self.robloxWindow.multi, clickOnce)
 
     def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2)):
+        if self._isQuestHandInBox():
+            return False
         # Standalone commands have no run to stop, so only honor stop during a macro run
         if self.run is not None and is_stopped():
             return False
@@ -210,6 +212,9 @@ class ScreenMixin:
             return False
         mouse.moveBy(*nudge)
         time.sleep(0.1)
+        # A timer can click Yes while a quest visit is under way on another thread
+        if getattr(self, "talkingToQuestGiver", False):
+            return False
         if self.run is not None and is_stopped():
             return False
         for _ in range(1 if clickOnce else 2):
@@ -232,9 +237,6 @@ class ScreenMixin:
         if detect or detectOnly: threshold = 0.75
         raw_screen = mssScreenshotNP(x, y, 580, 265)
         bgr_screen = cv2.cvtColor(raw_screen, cv2.COLOR_BGRA2BGR) if (raw_screen is not None and raw_screen.ndim == 3 and raw_screen.shape[2] == 4) else raw_screen
-        # Every click path, including timers running beside a quest visit, goes through this check
-        if not detectOnly and bgr_screen is not None and self._isQuestHandInBox(bgr_screen):
-            return False
         res = locateImageInScreen(yesImg, bgr_screen, threshold) if bgr_screen is not None else None
         # Template match can land on the No button under some Retina/scale mismatches.
         # Yes is always left of center in this search region — reject right-side hits.
@@ -250,10 +252,20 @@ class ScreenMixin:
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))
 
-    def _isQuestHandInBox(self, screen):
-        """Whether this Yes/No box would hand the player's stickers or items to a quest giver."""
-        text = "".join(line[1][0] for line in ocr.ocrRead(Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGR2RGB))))
-        return "thequest" in "".join(text.lower().split())
+    def _isQuestHandInBox(self):
+        """Whether Yes would hand the player's stickers or items to a quest giver. True when it can't be told."""
+        if getattr(self, "talkingToQuestGiver", False):
+            return True
+        # Tall enough for the question above the buttons
+        try:
+            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270,
+                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 580, 385)
+            image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
+            text = " ".join(line[1][0] for line in ocr.ocrRead(image)).lower()
+        except Exception:
+            return True
+        # Single words, so line order does not matter. A box that reads as nothing is not safe either.
+        return not text.strip() or "quest" in text or "complete" in text
 
     def clickNo(self):
         """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""

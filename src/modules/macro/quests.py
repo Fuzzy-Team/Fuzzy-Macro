@@ -1881,11 +1881,18 @@ class QuestMixin:
         return True
 
     def getNewQuest(self, questGiver, submitQuest):
+        try:
+            return self._visitQuestGiver(questGiver, submitQuest)
+        finally:
+            self.talkingToQuestGiver = False
+
+    def _visitQuestGiver(self, questGiver, submitQuest):
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
             return False
         if is_stopped():
             return False
+        self.talkingToQuestGiver = True
         if self.declineHandIn(questGiver):
             self.reset()
             return HAND_IN_DECLINED
@@ -1908,6 +1915,7 @@ class QuestMixin:
             self.keyboard.press("e")
             self.clickdialog()
         if is_stopped(): return
+        sleep(1)  # the box can finish appearing after the last click
         if self.declineHandIn(questGiver):
             self.reset()
             return HAND_IN_DECLINED

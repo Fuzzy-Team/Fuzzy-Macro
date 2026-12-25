@@ -45,20 +45,36 @@ def test_a_normal_hand_in_gets_the_next_quest(monkeypatch):
     assert "no" not in events
 
 
-@pytest.mark.parametrize("text, clicked", [
-    ("Mother Bear will take these stickers to complete the quest. Continue?", False),
-    ("Are you sure you want to use 1 Silver Egg?", True),
+@pytest.mark.parametrize("lines, clicked", [
+    (["Mother Bear will take these", "stickers to complete the quest.", "Continue?"], False),
+    (["quest. Continue?", "Mother Bear will take these"], False),
+    ([""], False),
+    (["Are you sure you want to use 1 Silver Egg?"], True),
 ])
-def test_yes_is_never_pressed_on_a_hand_in(monkeypatch, text, clicked):
+def test_yes_is_never_pressed_on_a_hand_in(monkeypatch, lines, clicked):
+    macro, clicks = yesBox(monkeypatch, lines)
+    macro.clickYes()
+    assert bool(clicks) is clicked
+
+
+def test_no_thread_presses_yes_during_a_quest_visit(monkeypatch):
+    macro, clicks = yesBox(monkeypatch, ["Are you sure you want to use 1 Glitter?"])
+    macro.talkingToQuestGiver = True
+    macro.clickYes()
+    assert not clicks
+
+
+def yesBox(monkeypatch, lines):
     clicks = []
-    monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: [[None, (text, 1)]])
-    monkeypatch.setattr(screen, "mssScreenshotNP", lambda *args: np.zeros((265, 580, 4), np.uint8))
+    monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: [[None, (line, 1)] for line in lines])
+    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: np.zeros((h, w, 4), np.uint8))
     monkeypatch.setattr(screen, "locateImageInScreen", lambda *args: (1, (10, 10)))
     monkeypatch.setattr(screen.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(screen.mouse, "moveTo", lambda *args: None)
+    monkeypatch.setattr(screen.mouse, "moveBy", lambda *args: None)
+    monkeypatch.setattr(screen.mouse, "click", lambda: clicks.append("yes"))
     macro = screen.ScreenMixin()
     macro.run = None
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600, multi=1)
     macro.adjustImage = lambda *args: None
-    macro._clickYesAt = lambda *args, **kwargs: clicks.append("yes") or True
-    macro.clickYes()
-    assert bool(clicks) is clicked
+    return macro, clicks
