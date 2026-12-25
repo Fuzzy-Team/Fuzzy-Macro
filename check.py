@@ -9,6 +9,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
+# Find ShellCheck beside this Python even when its environment is not activated.
+os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
