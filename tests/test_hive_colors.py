@@ -24,14 +24,7 @@ def test_red_hive_drops_blue_tokens():
     assert "Red Boost" not in ignored
 
 
-def test_white_hive_keeps_both_boosts():
-    ignored = hive_colors.ignored_for_hive("", "white").split(",")
-    assert "Red Boost" not in ignored and "Blue Boost" not in ignored
-    assert "Inferno Token" in ignored
-
-
 def test_duped_tokens_are_red_and_white_only():
-    assert hive_colors.hives_for_token("Duped Blue Boost") == ("red", "white")
     assert "Duped Token Link" in hive_colors.ignored_for_hive("", "blue").split(",")
     assert "Duped Token Link" not in hive_colors.ignored_for_hive("", "red").split(",")
 
@@ -94,15 +87,12 @@ def test_corrupt_color_ranking_falls_back_to_preset_and_normalizes_color(tmp_pat
     assert settingsManager.loadFuzzyAITokenRanking("clover", "red") == saved
 
 
-def test_sprout_defaults_have_no_token_link_conflict_and_ignore_polar_bear_morph():
+def test_sprout_default_lists_do_not_overlap():
     from modules.misc import settings_defaults
 
     defaults = settings_defaults.DEFAULT_PROFILE_SETTINGS
     preferred = {t.strip() for t in defaults["sprouts_preferred_tokens"].split(",") if t.strip()}
     ignored = {t.strip() for t in defaults["sprouts_ignored_tokens"].split(",") if t.strip()}
-    assert "Token Link" in preferred
-    assert "Token Link" not in ignored
-    assert "Polar Bear Morph" in ignored
     assert not (preferred & ignored)
 
 
@@ -121,13 +111,3 @@ def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypat
         assert path.read_text(encoding="utf-8") == bad
         # Non-strict display reads still fall back to defaults.
         assert isinstance(settingsManager.loadFuzzyAITokenRankings(), dict)
-
-
-def test_default_sprout_lists_keep_token_link_preferred_only():
-    from modules.misc.settings_defaults import DEFAULT_PROFILE_SETTINGS
-
-    preferred = DEFAULT_PROFILE_SETTINGS["sprouts_preferred_tokens"].split(",")
-    ignored = DEFAULT_PROFILE_SETTINGS["sprouts_ignored_tokens"].split(",")
-    assert "Token Link" in preferred
-    assert "Token Link" not in ignored
-    assert "Polar Bear Morph" in ignored

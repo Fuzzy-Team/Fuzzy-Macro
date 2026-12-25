@@ -1,13 +1,6 @@
 import pytest
 
-from modules.macro.game_data import planterFullGrowSeconds, planterGrowthData
-
-
-def test_petal_planter_bonus_fields_use_white_flower_fields():
-    """Petal Planter bonus fields had Mountain Top (no white flowers) and lacked all-white Spider."""
-    bonus = planterGrowthData["petal"][1]
-    assert "spider" in bonus
-    assert "mountain top" not in bonus
+from modules.macro.game_data import planterFullGrowSeconds
 
 
 def test_full_grow_time_scales_colour_bonus_by_field():

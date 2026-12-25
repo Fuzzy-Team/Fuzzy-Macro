@@ -14,6 +14,8 @@ def test_grouped_feed_quantity_is_read_whole(n):
 
 
 @given(st.text())
+@example("")
+@example(",")
 def test_parse_never_crashes_and_returns_positive_quantity(text):
     """Any OCR text gives a structured objective with a sane quantity."""
     result = parse(text)
