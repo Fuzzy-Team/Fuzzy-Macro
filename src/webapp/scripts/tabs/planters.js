@@ -191,7 +191,24 @@ function updatePlanterScheduleInputs(){
         const kind = document.getElementById(`planter_slot${slot}_schedule`).value
         document.getElementById(`planter_slot${slot}_hours`).hidden = kind !== "timer"
         document.getElementById(`planter_slot${slot}_times`).hidden = kind !== "clock"
+        updatePlanterTimesNote(slot, kind === "clock")
     }
+}
+
+//say which set times were understood, as the macro reads them
+async function updatePlanterTimesNote(slot, shown){
+    const note = document.getElementById(`planter_slot${slot}_times_note`)
+    note.hidden = !shown
+    if (!shown) return
+    const input = document.getElementById(`planter_slot${slot}_times`)
+    const text = input.value
+    const {times, unread} = await eel.readPlanterTimes(text)()
+    if (input.value !== text) return
+    const parts = []
+    if (times.length) parts.push(`Harvests at ${times.join(", ")}.`)
+    if (unread.length) parts.push(`Couldn't read "${unread.join('", "')}".`)
+    if (!times.length) parts.push("No time is set, so this slot uses the harvest settings.")
+    note.textContent = parts.join(" ")
 }
 
 function formatForecastTime(seconds){

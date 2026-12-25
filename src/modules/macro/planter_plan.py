@@ -41,22 +41,36 @@ def nectarThreshold(setdat):
     return min(100.0, max(0.0, _number(setdat.get("planter_rule_nectar"), 70)))
 
 
-def clockTimes(text):
-    '''(hour, minute) pairs from "8:00, 8:30pm, 9 PM", leaving out anything that isn't a time'''
-    times = set()
-    pattern = r"(?<![\d:])(?<!\d\.)(?<!(?<![\dm.])-)(\d{1,2})(?:[:.](\d{2}))?(?:\s*([ap])\.?m(?![a-z])\.?)?(?![\d:])(?!\.\d)"
-    for match in re.finditer(pattern, str(text or ""), re.IGNORECASE):
-        hour, minute, half = int(match.group(1)), match.group(2), (match.group(3) or "").lower()
-        if half:
-            if not 1 <= hour <= 12:
+def readTimes(text):
+    '''
+    (times, unread) from "8:00, 8:30pm, 9 PM": the (hour, minute) pairs, and the parts that aren't a
+    time. Each part has to be a whole time, so none is read with its AM or PM dropped.
+    '''
+    tidy = re.sub(r"([ap])\.\s?m\.?", r"\1m", str(text or "").lower())
+    tidy = re.sub(r"(\d)\s+([ap]m)(?![a-z])", r"\1\2", tidy)
+    tidy = re.sub(r"([ap]m)(?=\d)", r"\1 ", tidy)  # "8pm10pm"
+    tidy = re.sub(r"(?<=[\dm])\s*-\s*", " ", tidy)  # "8pm - 10pm", but not "-1:00"
+    times, unread = set(), []
+    for part in re.split(r"[\s,;/&]+", tidy):
+        part = part.rstrip(".")
+        if part in ("", "-", "and", "at", "to"):
+            continue
+        match = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?([ap]m)?", part)
+        if match:
+            hour, minute, half = int(match.group(1)), match.group(2), match.group(3)
+            if half:
+                hour = hour % 12 + (12 if half == "pm" else 0) if 1 <= hour <= 12 else 24
+            minutes = int(minute or 0)
+            # a number on its own isn't a time
+            if (minute or half) and hour < 24 and minutes < 60:
+                times.add((hour, minutes))
                 continue
-            hour = hour % 12 + (12 if half == "p" else 0)
-        elif minute is None:
-            continue  # a number on its own
-        minute = int(minute or 0)
-        if hour < 24 and minute < 60:
-            times.add((hour, minute))
-    return sorted(times)
+        unread.append(part)
+    return sorted(times), unread
+
+
+def clockTimes(text):
+    return readTimes(text)[0]
 
 
 def nextClockTime(times, after):

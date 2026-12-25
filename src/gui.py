@@ -1039,6 +1039,12 @@ def getPlanterHeldSeconds():
     return planterClock.heldSeconds()
 
 @eel.expose
+def readPlanterTimes(text):
+    """How a slot's set times are read, to show under the box"""
+    times, unread = planterPlan.readTimes(text)
+    return {"times": [f"{hour}:{minute:02d}" for hour, minute in times], "unread": unread}
+
+@eel.expose
 def getPlanterDueTimes():
     """Planter clock harvest time of each slot, as the macro will use it"""
     try:

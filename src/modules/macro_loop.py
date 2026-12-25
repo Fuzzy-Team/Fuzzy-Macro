@@ -1229,8 +1229,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return True
         percent = values[nectar]
         if placing:
-            percent += sum(gain for _, otherField, _, gain in planterPlan.placedPlanters(macro.setdat)
-                           if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
+            try:
+                percent += sum(gain for _, otherField, _, gain in planterPlan.placedPlanters(macro.setdat)
+                               if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
+            except Exception as error:
+                print(f"Could not count the planted nectar: {error}")
         if percent < planterPlan.nectarThreshold(macro.setdat):
             return True
         if planterWaitUntil.get(slot, 0) <= time.time():

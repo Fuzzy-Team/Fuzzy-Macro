@@ -142,9 +142,23 @@ def test_a_set_time_stays_put_when_time_is_held(clock, mode):
     ("20.30.", [(20, 30)]),
     ("8pm-10pm", [(20, 0), (22, 0)]),
     ("13pm, 0am, 8, 1.5, 8 amber", []),
+    ("8:00pm10:00pm", [(20, 0), (22, 0)]),
+    ("1:00pm2:00pm", [(13, 0), (14, 0)]),
+    ("8:00 - 20:00 and 9 P.M.", [(8, 0), (20, 0), (21, 0)]),
 ])
 def test_times_of_day_with_am_and_pm(text, expected):
     assert planter_plan.clockTimes(text) == expected
+
+
+@pytest.mark.parametrize("text, unread", [
+    ("8, 13pm, 24:00, 8p, noon", ["8", "13pm", "24:00", "8p", "noon"]),
+    ("8:00pmx", ["8:00pmx"]),
+    ("-1:00", ["-1:00"]),
+    ("8:00, 20:30", []),
+    ("", []),
+])
+def test_times_that_cannot_be_read_are_listed(text, unread):
+    assert planter_plan.readTimes(text)[1] == unread
 
 
 def test_the_nectar_threshold_stays_a_percentage():

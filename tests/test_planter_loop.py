@@ -83,3 +83,45 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
     assert len(placed) <= 4, summary
     assert len(harvested) >= 2
     assert any(key.startswith("candy_glue") for key in state), (summary, state)
+
+
+def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, tmp_path):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 1,
+        "cycle1_2_planter": "paper", "cycle1_2_field": "dandelion", "planter_slot2_rule": "nectar",
+    }
+    # no harvest times: the planter task pads them in memory, but the file stays short until something changes
+    (tmp_path / "manualplanters.txt").write_text("{'planters': ['', '', ''], 'fields': ['', '', '']}")
+    placed = []
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(monkeypatch, settings, {"on_pass": on_pass})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), getNectars=lambda: [0.0] * 5)
+
+    for name, method in {
+        "start": start,
+        "placePlanterInCycle": lambda self, slot, *_args: placed.append(slot),
+        "collectPlanter": lambda self, *_args: True,
+        "getTiming": lambda self, name: 0,
+    }.items():
+        monkeypatch.setattr(macro_module.macro, name, method, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass  # on_pass raised it to end the loop after one pass
+
+    assert 1 in placed

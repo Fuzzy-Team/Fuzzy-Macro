@@ -2100,6 +2100,12 @@ select:focus {
   margin-top: 0.5rem;
 }
 
+.planter-times-note {
+  margin: 0.35rem 0 0;
+  color: #6b7280;
+  overflow-wrap: anywhere;
+}
+
 .planter-plan-input[hidden] {
   display: none;
 }
