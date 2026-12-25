@@ -509,16 +509,16 @@ class InventoryMixin:
         win = self.robloxWindow
         time.sleep(0.4)
         title = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
-        # Joined, because OCR can split the title into "Use" and the name
-        text = _normalizeItemOCRText(''.join(line[1][0] for line in ocr.ocrRead(title)))
-        box = re.search(r"use([a-z-]+)\??$", text)
-        if not box:
-            return None
-        named = box.group(1)
-        if self.getStringSimilarity(_normalizeItemOCRText(itemName), named) >= 0.8:
+        boxes = list(ocr.ocrRead(title))
+        # OCR can split the title into "Use" and the name, so read each whole row as well
+        lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
+        found = (re.fullmatch(r"\s*use\s*([a-z][a-z '-]*?)[\s?]*", line, re.IGNORECASE) for line in lines)
+        names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
+        wanted = _normalizeItemOCRText(itemName)
+        if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 for name in names):
             return None
         # The words alone could be anything in the world behind, so there has to be a box too
-        return named if self.clickYes(detectOnly=True) else None
+        return names[-1] if self.clickYes(detectOnly=True) else None
 
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory

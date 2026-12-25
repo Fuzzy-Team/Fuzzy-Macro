@@ -19,8 +19,13 @@ def host(monkeypatch):
     monkeypatch.setattr(inventory, "mouse", SimpleNamespace(
         moveTo=lambda *a, **k: None, moveBy=lambda *a, **k: None, click=lambda: None))
     monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: state.boxes.pop(0))
-    monkeypatch.setattr(inventory.ocr, "ocrRead",
-                        lambda image: [([], (image, 1))])
+    # A test queues one line of text, or (text, left, top) pieces for what OCR read separately
+    def ocrRead(image):
+        if isinstance(image, str):
+            return [([], (image, 1))]
+        return [([(x, y), (x + 60, y), (x + 60, y + 30), (x, y + 30)], (text, 1)) for text, x, y in image]
+
+    monkeypatch.setattr(inventory.ocr, "ocrRead", ocrRead)
 
     class Host(inventory.InventoryMixin):
         robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1112, multi=1)
@@ -108,3 +113,15 @@ def test_words_with_no_box_on_screen_do_not_use_the_item_twice(host):
     host.state.box = False
     assert host.useItemInInventory("glitter") is True
     assert host.state.searches == 1
+
+
+def test_reads_a_title_split_and_returned_out_of_order(host):
+    host.state.boxes = [[("Glue?", 240, 80), ("Use", 160, 81)]] * 2
+    assert host.useItemInInventory("glitter") is False
+    assert host.state.answers == ["no", "no"]
+
+
+def test_ignores_words_behind_the_box(host):
+    host.state.boxes = [[("House", 10, 0), ("Use Glitter?", 160, 80)]]
+    assert host.useItemInInventory("glitter") is True
+    assert host.state.answers == ["yes"]
