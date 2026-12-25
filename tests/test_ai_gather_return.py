@@ -194,7 +194,10 @@ def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker
 
     try:
         assert started.wait(timeout=2)
-        ns["onGatherEnd"]()
+        # The worker stays blocked until release, so skip the second onGatherEnd would wait for it.
+        with monkeypatch.context() as patch:
+            patch.setattr(thread, "join", lambda timeout=None: None)
+            ns["onGatherEnd"]()
         assert thread.is_alive()
         assert state.pop("gather_end_offset") == (4, 1)
         if worker != "sprinkler":
