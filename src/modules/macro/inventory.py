@@ -508,11 +508,13 @@ class InventoryMixin:
         under the click opens the box of the row beside the one that was found."""
         win = self.robloxWindow
         time.sleep(0.4)
-        title = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
-        boxes = list(ocr.ocrRead(title))
+        capture = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
+        boxes = list(ocr.ocrRead(capture))
         # OCR can split the title into "Use" and the name, so read each whole row as well
         lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
-        found = (re.fullmatch(r"\s*use\s*([a-z][a-z '-]*?)[\s?]*", line, re.IGNORECASE) for line in lines)
+        # A space or a capital has to follow "Use", so words like "Useful" aren't read as a title
+        title = r"\s*[Uu][Ss][Ee](?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z '-]*?)[\s?]*"
+        found = (re.fullmatch(title, line) for line in lines)
         names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
         wanted = _normalizeItemOCRText(itemName)
         if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 for name in names):

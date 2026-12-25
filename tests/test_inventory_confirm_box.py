@@ -87,6 +87,8 @@ def test_searches_again_after_the_wrong_box(host):
     ("whirligig", ""),
     ("whirligig", "Snowman House"),
     ("gumdrops", "Use Gumdrops?"),
+    ("oil", "Use an Oil?"),
+    ("glitter", "Useful"),
 ])
 def test_accepts_its_own_box_and_boxes_it_cannot_read(host, item, box):
     host.state.boxes = [box]
@@ -109,7 +111,7 @@ def test_stops_when_no_cannot_be_clicked(host):
 
 
 def test_words_with_no_box_on_screen_do_not_use_the_item_twice(host):
-    host.state.boxes = ["Useful"]
+    host.state.boxes = ["Use Honey"]
     host.state.box = False
     assert host.useItemInInventory("glitter") is True
     assert host.state.searches == 1
@@ -125,3 +127,9 @@ def test_ignores_words_behind_the_box(host):
     host.state.boxes = [[("House", 10, 0), ("Use Glitter?", 160, 80)]]
     assert host.useItemInInventory("glitter") is True
     assert host.state.answers == ["yes"]
+
+
+def test_reads_a_title_with_no_space(host):
+    host.state.boxes = ["UseGlue?"] * 2
+    assert host.useItemInInventory("glitter") is False
+    assert host.state.answers == ["no", "no"]
