@@ -142,6 +142,7 @@ class macro(
         # the gather conversion rules time their minimum/maximum minutes from here
         self.lastConvertTime = time.time()
         self.finishedPattern = None #the pattern of the last gather that ended on its own limits
+        self.finishedAt = 0 #when it ended
         self.patternTries = {} #see pattern_trips.choose
         self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
         self.chainKillHeld = lambda mob: False

@@ -102,7 +102,7 @@ def test_the_file_stays_small(tripsFile, monkeypatch):
 class Macro:
     """The parts of the macro one gather needs."""
 
-    def __init__(self, monkeypatch, bag=0, honey=(1000, 1600), pattern=None, converts=True, mode="record"):
+    def __init__(self, monkeypatch, bag=0, honey=(1000, 1600), pattern=None, converts=True, mode="record", landingFails=False):
         pytest.importorskip("mss")
         pytest.importorskip("pyautogui")
         import modules.macro.gather as gather
@@ -115,13 +115,17 @@ class Macro:
         self.getBackpack = lambda: bag
         reads = iter(honey)
         self.getAgreedHoney = lambda: next(reads)
-        self.ran, self.pattern, self.converts = None, pattern, converts
+        self.ran, self.pattern, self.converts, self.landingFails = None, pattern, converts, landingFails
 
     def gather(self, field, settings):
         self.ran = settings
-        self.clock += 180
+        self.clock += 30
+        if self.landingFails:
+            self.lastConvertTime = self.clock  # resets and converts, then goes back to the field
+        self.clock += 130
         self.paused += 60
-        self.finishedPattern = self.pattern or settings["shape"]
+        self.finishedPattern, self.finishedAt = self.pattern or settings["shape"], self.clock
+        self.clock += 20
         if self.converts:
             self.lastConvertTime = self.clock
 
@@ -134,7 +138,8 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
 
 
 @pytest.mark.parametrize("problem", [
-    {"bag": 40}, {"bag": 5}, {"honey": (None, 1600)}, {"honey": (1000, None)}, {"honey": (1000, 0)}, {"honey": (1000, 900)}, {"pattern": "e_lol"}, {"converts": False}])
+    {"bag": 40}, {"bag": 5}, {"honey": (None, 1600)}, {"honey": (1000, None)}, {"honey": (1000, 0)}, {"honey": (1000, 900)}, {"pattern": "e_lol"}, {"converts": False},
+    {"converts": False, "landingFails": True}])
 def test_other_trips_do_not_count(monkeypatch, problem):
     Macro(monkeypatch, **problem).compare(ENTRY)
     assert pattern_trips.results("pine tree") == []

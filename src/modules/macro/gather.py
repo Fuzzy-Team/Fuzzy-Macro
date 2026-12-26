@@ -284,7 +284,8 @@ class GatherMixin:
         pausedBefore = paused_seconds()
         self.finishedPattern = None
         self.gather(field, settings)
-        if honeyBefore is not None and self.finishedPattern == settings["shape"] and self.lastConvertTime > started and self.location == "spawn" and not is_stopped():
+        #a conversion before the pattern ended, such as after a failed landing, doesn't count: this trip's pollen is still in the bag
+        if honeyBefore is not None and self.finishedPattern == settings["shape"] and self.lastConvertTime > self.finishedAt and self.location == "spawn" and not is_stopped():
             seconds = time.time() - started - (paused_seconds() - pausedBefore)
             honeyAfter = self.getAgreedHoney()
             if honeyAfter is not None and honeyAfter > honeyBefore and seconds > 0:
@@ -1101,6 +1102,7 @@ class GatherMixin:
             #a due balloon cuts the gather short, and the Honey Wreath turns the pollen into honey away from the hive
             if not (endedForBalloon or honeyWreathPending):
                 self.finishedPattern = patternRunner.active_pattern
+                self.finishedAt = time.time()
 
         def walkToHive(convertAtHive=True, returnToSprinkler=True):
             if is_stopped():
