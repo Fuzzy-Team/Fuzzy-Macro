@@ -216,7 +216,7 @@ def roblox_closed(wait=5):
     """True when the Roblox player has exited and the display still passes the helper's checks."""
     if not active():
         return False
-    from modules.misc.appManager import isRobloxPlayerRunningMac
+    from modules.misc.appManager import isRobloxPlayerRunningMac, ownsGameWindowMac
     deadline = time.monotonic() + wait
     # Its window goes away shortly before the process does.
     while isRobloxPlayerRunningMac():
@@ -230,7 +230,9 @@ def roblox_closed(wait=5):
         raise
     except (DisplayError, OSError):
         return False
-    return not result.get("window_ready") and not result.get("window_pid")
+    # A pid without a game window, such as one left over from a player that has quit, is not an open Roblox.
+    pid = result.get("window_pid")
+    return not result.get("window_ready") and not (pid and ownsGameWindowMac({pid}))
 
 
 def command(action, timeout=8, wait=True, cancelled=None):
