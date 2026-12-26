@@ -98,3 +98,15 @@ def test_a_beesmas_hand_in_never_saves_the_giver_off(card):
     assert empty_hand_in_switch_off(title, last, True, 1) == "skip"
     assert empty_hand_in_switch_off(title, last, False, 1) is None
     assert empty_hand_in_switch_off(last, last, True, 1) == "off"
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_red_in_the_gap_does_not_make_the_next_normal_card_a_beesmas_one(scale):
+    log = np.zeros((400 * scale, 300 * scale, 3), np.uint8)
+    log[:20 * scale] = quests.BEESMAS_TITLE_BGR
+    log[20 * scale:100 * scale, :12 * scale] = quests.BEESMAS_BODY_BGR
+    log[100 * scale:110 * scale] = quests.BEESMAS_BODY_BGR  # scenery filling the gap
+    log[110 * scale:140 * scale] = (247, 240, 229)
+    log[140 * scale:250 * scale, :12 * scale] = (222, 195, 150)
+    log[250 * scale:] = quests.BEESMAS_BODY_BGR
+    assert quests.findLogEnd(log) == 250 * scale

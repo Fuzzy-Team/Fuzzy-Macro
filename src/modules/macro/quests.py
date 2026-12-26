@@ -73,6 +73,8 @@ def findLogEnd(scanScreen):
             if not titleBar[row:row + solidRows].any():
                 return row - gap
             normalCard = beesmasCard = False
+        if titleBar[row] and not greenBar[row]:
+            beesmasCard = False  # a normal card can follow with the gap filled by something red
         beesmasCard = beesmasCard or bool(greenBar[row])
         normalCard = normalCard or bool(normal[row])
         gap = 0
