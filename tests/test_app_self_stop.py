@@ -372,8 +372,8 @@ def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, mon
             seen["armed"] = True
             stalls = onTheFuzzyDisplay(monkeypatch, [])
             seen["stalls"] = stalls
-            monkeypatch.setattr(virtual_display, "command", lambda action, **k: calls.append((action, k)))
-            monkeypatch.setattr(virtual_display, "prepare_window", lambda: calls.append(("prepare", {})))
+            monkeypatch.setattr(virtual_display, "command", lambda action, **k: calls.append((action, {n: v for n, v in k.items() if n != "cancelled"})))
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: calls.append(("prepare", {})))
             run.value = 6
             return False
         seen["ticks"] += 1
@@ -387,6 +387,37 @@ def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, mon
 
     runPlan(["play"], finished)
     assert calls == [("hide", {"wait": False}), ("prepare", {}), ("show", {})]
+
+
+def test_stop_during_a_resume_wait_stops_without_a_display_error(runPlan, monkeypatch):
+    import modules.screen.virtual_display as virtual_display
+    seen = {"ticks": 0, "armed": False, "stopped": False}
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["armed"]:
+            seen["armed"] = True
+            onTheFuzzyDisplay(monkeypatch, [])
+
+            def prepare(cancelled):
+                assert not cancelled()
+                run.value = 3  # Stop is pressed while the helper is stalled
+                assert cancelled()
+                seen["stopped"] = True
+                raise virtual_display.DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
+
+            monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
+            monkeypatch.setattr(virtual_display, "prepare_window", prepare)
+            run.value = 6
+            return False
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            run.value = 2
+        return seen["stopped"] and run.value == 3
+
+    titles, _ = runPlan(["play"], finished)
+    assert "Virtual Display Error" not in titles and "Macro Resumed" not in titles
 
 
 def test_a_roblox_reopened_after_it_was_seen_closed_is_left_open(runPlan):
@@ -420,7 +451,7 @@ def test_a_roblox_that_exited_is_not_closed_again_after_it_is_reopened(runPlan, 
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
     onTheFuzzyDisplay(monkeypatch, [])
     import modules.screen.virtual_display as virtual_display
-    monkeypatch.setattr(virtual_display, "prepare_window", lambda: None)
+    monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
     monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
 
     def finished(run, left):
@@ -486,7 +517,7 @@ def test_a_pause_hides_the_preview_once_the_other_command_ends(runPlan, monkeypa
         if not seen["ticks"]:
             onTheFuzzyDisplay(monkeypatch, [])
             monkeypatch.setattr(virtual_display, "command", command)
-            monkeypatch.setattr(virtual_display, "prepare_window", lambda: None)
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
             run.value = 6
         seen["ticks"] += 1
         if seen["ticks"] == 5:

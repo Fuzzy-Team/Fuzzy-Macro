@@ -315,6 +315,15 @@ def test_a_camera_turn_refused_by_a_pause_is_made_after_the_resume(monkeypatch, 
     assert drags == [(-90, 0)]
 
 
+def test_stop_or_pause_in_the_app_ends_the_wait_before_a_command(monkeypatch, session, inputs):
+    write(session, age=2, content=AREA)
+    asked = []
+    whileWaiting(monkeypatch, lambda: None)
+    with pytest.raises(virtual_display.DisplayWaitStopped):
+        virtual_display.prepare_window(lambda: asked.append(None) or len(asked) > 2)
+    assert len(asked) == 3 and not (session / "command.json").exists()
+
+
 def test_a_walk_lets_go_of_its_keys_during_a_stall(monkeypatch, session, inputs):
     write(session, content=AREA)
     keyboard = inputs.keyboard

@@ -815,10 +815,14 @@ def runApp(macroTarget):
                 except Exception:
                     pass
                 if virtual_display.active():
+                    # Stop or Pause must end a wait on a stalled helper.
+                    interrupted = lambda: run.value != 2
                     try:
                         # Moves Roblox back onto the virtual display it left on pause.
-                        virtual_display.prepare_window()
-                        virtual_display.command("show")
+                        virtual_display.prepare_window(interrupted)
+                        virtual_display.command("show", cancelled=interrupted)
+                    except virtual_display.DisplayWaitStopped:
+                        continue # handled on the next pass
                     except virtual_display.DisplayError as error:
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0

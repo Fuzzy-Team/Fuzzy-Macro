@@ -231,8 +231,9 @@ def roblox_closed(wait=5):
     return not result.get("window_ready") and not result.get("window_pid")
 
 
-def command(action, timeout=8, wait=True):
-    """wait=False never blocks: it sends without waiting for an answer, or returns False without sending
+def command(action, timeout=8, wait=True, cancelled=None):
+    """cancelled() ends the wait out of a stall, like Stop does in the macro process.
+    wait=False never blocks: it sends without waiting for an answer, or returns False without sending
     while another command holds the lock."""
     # GUI lifecycle and macro placement may request commands from different processes.
     import fcntl  # Fuzzy Display is macOS only
@@ -240,7 +241,7 @@ def command(action, timeout=8, wait=True):
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
     if wait and action != "quit":
-        _wait_for_current_status(directory)
+        _wait_for_current_status(directory, cancelled)
     with open(os.path.join(directory, "command.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -249,7 +250,7 @@ def command(action, timeout=8, wait=True):
         return _command(directory, action, timeout, wait)
 
 
-def _wait_for_current_status(directory):
+def _wait_for_current_status(directory, cancelled=None):
     """Wait out a stall before sending, so it doesn't use up the command's deadline. Stop ends the wait."""
     global _stalls
     while True:
@@ -262,7 +263,7 @@ def _wait_for_current_status(directory):
         if not 1 < age <= STALL_LIMIT_SECONDS:
             return
         _stalls += age > STALE_SECONDS
-        if check_run_state()[0]:
+        if check_run_state()[0] or (cancelled and cancelled()):
             raise DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
         time.sleep(0.1)
 
@@ -290,10 +291,10 @@ def _command(directory, action, timeout=8, wait=True):
     raise DisplayError("Fuzzy Display did not complete {}.".format(action))
 
 
-def prepare_window():
+def prepare_window(cancelled=None):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        result = command("prepare")
+        result = command("prepare", cancelled=cancelled)
         if not result.get("settling") and (result.get("window_ready") or not result.get("window_pid")):
             return result
         time.sleep(0.2)
