@@ -59,7 +59,8 @@ function showQuestPatterns(objective, settings) {
     const prefix = `quest_objective_${objective.value}_`;
     const field = settings[prefix + "field"];
     const {selected, options} = patternChoices(questPatterns,
-        objective.fields.includes(field) ? [field] : objective.fields, settings[prefix + "pattern"]);
+        objective.fields.includes(field) ? [field] : objective.fields, settings[prefix + "pattern"],
+        settings.show_disabled_patterns);
     const hiddenPatterns = settings.hidden_patterns || [];
     setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...options.filter(pattern =>
         !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === String(selected || "").toLowerCase())]);

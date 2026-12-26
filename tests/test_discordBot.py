@@ -13,6 +13,7 @@ def test_shape_menu_only_offers_patterns_that_fit_the_field():
     assert field_shapes(patterns, "pepper", "e_lol") == (["e_lol", "fuzzy_ai_gather", "red_ai_gather"], "e_lol")
     assert field_shapes(patterns, "pepper", "blue_ai_gather") == (["e_lol", "fuzzy_ai_gather", "red_ai_gather"], "fuzzy_ai_gather")
     assert field_shapes(patterns, "spider", "pine_dupe")[0] == ["e_lol", "fuzzy_ai_gather", "pine_dupe", "white_ai_gather"]
+    assert field_shapes(patterns, "pepper", "blue_ai_gather", any_field=True) == (patterns, "blue_ai_gather")
 
 
 @given(st.text())

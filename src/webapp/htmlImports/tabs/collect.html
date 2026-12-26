@@ -35,7 +35,7 @@
         settingCheckbox("robo_pass_dispenser", "(Free) Robo Pass Dispenser", "Collect the free Robo Pass dispenser"),
         settingCheckbox("treat_dispenser", "Treat Dispenser", "Collect the treat dispenser in front the pro shop"),
         settingCheckbox("honeystorm", "Honey Storm", "Summon a Honey Storm"),
-        settingCheckbox("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with AI Gathering"),
+        settingCheckbox("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with General AI"),
       ]);
 
       buildStandardContainer(parentCollectDispensers, "Glue Dispenser", "", [
@@ -268,7 +268,7 @@
                   <button type="button" data-hive="blue">Blue</button>
                   <button type="button" data-hive="white">White</button>
                 </div>
-                <p class="token-color-note" hidden>Other colors' tokens are hidden and turned off for every field and sprout. AI Gathering also switches to this color's own order.</p>
+                <p class="token-color-note" hidden>Other colors' tokens are hidden and turned off for every field and sprout. General AI and Blue AI also switch to this color's own order.</p>
               </div>
               <div class="profiles-toolbar">
                 <div class="token-presets">
@@ -413,7 +413,7 @@
         ]),
         settingTextbox("badge_gather_mins", "Gather Until Mins", "Gather time when Gather Until is Time. Set to 0 to use the field time.", "float", 4),
         settingDropdown("badge_gather_return", "Return To Hive", "Return behavior for badge gathers", ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"]),
-        settingCheckbox("badge_use_ai_gather", "Use AI Gathering", "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field"),
+        settingCheckbox("badge_use_ai_gather", "Use General AI", "Gather every badge field with General AI, so no pattern is needed per field"),
         settingCheckbox("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);
     </script>

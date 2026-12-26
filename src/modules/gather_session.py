@@ -4,7 +4,8 @@ import os
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
-from modules.quest_planning import FIELDS
+from modules.misc.settings_defaults import DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
+from modules.quest_planning import AI_PATTERN_FIELDS, FIELDS
 
 
 FALLBACK_PATTERN = "e_lol"
@@ -21,6 +22,7 @@ PATTERN_FIELDS = {
     "rose_sense": {"rose"},
     "strabry_sense": {"strawberry"},
     "target_sense": {"pepper", "rose", "strawberry"},
+    **{pattern: set(fields) for pattern, fields in AI_PATTERN_FIELDS.items()},
     "general_booster": set(FIELDS),
 }
 

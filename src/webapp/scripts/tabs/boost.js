@@ -137,8 +137,8 @@ function switchBoostHotbarSlot(slot) {
 let tadAltDefaultPatterns = [];
 
 // List the patterns that work in a field. extra: options that aren't patterns.
-function showTadAltPatterns(id, patterns, field, current, extra = []) {
-    const { selected, options } = patternChoices(patterns, [field], current);
+function showTadAltPatterns(id, patterns, field, current, anyField, extra = []) {
+    const { selected, options } = patternChoices(patterns, [field], current, anyField);
     setDropdownData(id, [...extra, ...options]);
     const dropdown = document.getElementById(id);
     if (dropdown) setDropdownValue(dropdown, selected);
@@ -146,7 +146,7 @@ function showTadAltPatterns(id, patterns, field, current, extra = []) {
 
 function showTadAltDefaultPatterns(settings) {
     showTadAltPatterns("tad_alt_gather_shape", tadAltDefaultPatterns,
-        settings.tad_alt_default_field || "pine tree", settings.tad_alt_gather_shape || "e_lol");
+        settings.tad_alt_default_field || "pine tree", settings.tad_alt_gather_shape || "e_lol", settings.show_disabled_patterns);
 }
 
 async function saveTadAltDefaultField(input) {
@@ -173,7 +173,8 @@ async function loadBoost(){
             ["tad_alt_bamboo_pattern", "bamboo"],
             ["tad_alt_blue_flower_pattern", "blue flower"],
         ]) {
-            showTadAltPatterns(id, patterns, field, settings[id] || "default", [{ label: "Alt's own", value: "default" }]);
+            showTadAltPatterns(id, patterns, field, settings[id] || "default", settings.show_disabled_patterns,
+                [{ label: "Alt's own", value: "default" }]);
         }
     } catch (error) {
         console.error("Could not load Alt Sync patterns", error);

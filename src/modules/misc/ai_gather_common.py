@@ -19,7 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from modules.controls.sleep import is_stopped
+from modules.controls.sleep import InterruptRequested, is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
@@ -61,6 +61,12 @@ LOST_POSITION_CONFIRM_S = 3.0
 LOST_POSITION_MIN_SIGHTINGS = 4
 _LOST_POSITION_MAX_GAP_S = 2.5
 _LOST_POSITION_SPOT_RADIUS = 1.5
+LEASH_HARD_MARGIN = 2.5
+
+MIN_MOVE_DISTANCE = 0.08
+TARGET_LOCK_LOST_TIMEOUT = 0.9
+TARGET_LOCK_SWITCH_DISTANCE = 1.25
+TARGET_LOCK_SWITCH_SCORE_MULTIPLIER = 2.25
 
 FRAME_POSE_LAG_S = 0.08
 _WALK_HISTORY_MAX_AGE_S = 10.0
@@ -662,23 +668,27 @@ def _ensure_thread(runtime, prefix, target, args, kwargs, started_message, debug
         debug_log_fn(started_message, min_interval=1.0, key=f"{prefix}_started")
 
 
-def _stop_runtime_thread(runtime, thread_key, stop_key):
+def _stop_thread(runtime, prefix):
     if not isinstance(runtime, dict):
         return
-    stop_event = runtime.get(stop_key)
+    stop_event = runtime.get(f"{prefix}_stop_event")
     if stop_event is not None:
         stop_event.set()
-    thread = runtime.get(thread_key)
+    thread = runtime.get(f"{prefix}_thread")
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
         thread.join(timeout=1)
-    runtime[thread_key] = None
+    runtime[f"{prefix}_thread"] = None
+
+
+def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
+    init_frame_mailbox(runtime)
+    _ensure_thread(runtime, "capture", capture_loop, (runtime, max(float(interval), 0.008)), {},
+                   "continuous capture thread started", debug_log_fn)
 
 
 def stop_capture_thread(runtime=None):
-    _stop_runtime_thread(runtime, "capture_thread", "capture_stop_event")
-    if not isinstance(runtime, dict):
-        return
-    if runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
+    _stop_thread(runtime, "capture")
+    if isinstance(runtime, dict) and runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
         # A new field must wait for its own capture, not the previous field's last frame.
         with runtime["frame_cond"]:
             runtime["latest_frame"] = None
@@ -1811,7 +1821,7 @@ def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_erro
 
 
 def stop_scanner_thread(runtime=None):
-    _stop_runtime_thread(runtime, "scanner_thread", "scanner_stop_event")
+    _stop_thread(runtime, "scanner")
 
 
 def sprinkler_scanner_loop(
@@ -1886,7 +1896,7 @@ def ensure_sprinkler_scanner_thread(
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
-    _stop_runtime_thread(runtime, "sprinkler_scanner_thread", "sprinkler_scanner_stop_event")
+    _stop_thread(runtime, "sprinkler_scanner")
 
 
 def stop_all_scanner_threads(runtime=None):
@@ -2732,8 +2742,8 @@ class AiPattern:
     def anchor_kwargs(self):
         return {**self.anchor_rules(), **self.sprinkler_kwargs(), "max_passive_distance": 8.0, "debug_log_fn": self.log}
 
-    def find_sprinkler(self, runtime):
-        return find_sprinkler(runtime, **self.sprinkler_kwargs())
+    def find_sprinkler(self, runtime, **options):
+        return find_sprinkler(runtime, **self.sprinkler_kwargs(), **options)
 
     def refresh_anchor(self, runtime, force=False):
         return refresh_sprinkler_anchor(runtime, force=force, **self.anchor_kwargs())
@@ -2794,11 +2804,13 @@ class AiPattern:
         shutdown_runtime(self.runtime, self.log)
 
     def run(self, initialise_fn, ready_message_fn, scan_fn, scan_interval, cycle_fn,
-            prepare_fn=None, fallback_fn=None, sprinkler_apply_fn=None):
+            prepare_fn=None, fallback_fn=None, sprinkler_apply_fn=None, background_anchor=True, track_walks=False):
         """Run one cycle. Loads the models first when needed, and only does that for a warm-up.
 
         scan_fn(runtime) runs on the scanner thread and cycle_fn(runtime) does the walking. prepare_fn(runtime) runs
-        before scanning starts, and fallback_fn() when the pattern can't run."""
+        before scanning starts, and fallback_fn() when the pattern can't run. background_anchor: correct the position
+        from the sprinkler on a thread of its own; without it the pattern does that itself. track_walks: remember where
+        the player was during each walk, to place what a frame shows from where it was taken."""
         runtime = self.runtime
         if not runtime.get("ready"):
             start_runtime(runtime, initialise_fn, self.log, ready_message_fn)
@@ -2816,9 +2828,11 @@ class AiPattern:
             runtime["sprinkler_spots"] = sprinkler_spots(self.setting("sprinkler_spots"))
             runtime["field_dimensions"] = self.field_dimensions if self.drift_compensation else None
             runtime["field_center"] = self.setting("field_center") if self.drift_compensation else None
+            if track_walks:
+                enable_pose_tracking(runtime)
             start_scanners(
-                runtime, scan_fn, scan_interval, self.sprinkler_kwargs(), self.anchor_kwargs(), self.log,
-                sprinkler_apply_fn=sprinkler_apply_fn)
+                runtime, scan_fn, scan_interval, self.sprinkler_kwargs(),
+                self.anchor_kwargs() if background_anchor else None, self.log, sprinkler_apply_fn=sprinkler_apply_fn)
             cycle_fn(runtime)
         except InterruptRequested:
             raise   # the macro was told to do something else, so the pattern didn't fail

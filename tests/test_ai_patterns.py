@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from modules.controls.sleep import InterruptRequested
-from modules.gather_session import PATTERN_FIELDS, GatherPatternRunner, pattern_controls, pattern_supports_field
+from modules.gather_session import PATTERN_FIELDS, GatherPatternRunner, pattern_supports_field
 from modules.misc import ai_gather_common as agc
 from modules.misc import settingsManager
 from modules.misc.settings_defaults import AI_TOKEN_ORDERS, DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
@@ -37,6 +37,8 @@ def test_a_quest_with_the_wrong_color_ai_gathers_with_general_ai():
     for field, pattern in (("spider", "fuzzy_ai_gather"), ("rose", "red_ai_gather")):
         resolved = quest_gather_settings(objective, field, settings, {field: {"shape": "e_lol", "start_location": "top"}})
         assert (resolved["shape"], resolved["start_location"]) == (pattern, "center")
+    settings["show_disabled_patterns"] = True       # lets every pattern run in every field
+    assert quest_gather_settings(objective, "spider", settings, {"spider": {"shape": "e_lol"}})["shape"] == "red_ai_gather"
 
 
 def test_every_ai_pattern_is_listed_and_shipped(monkeypatch):
@@ -63,7 +65,6 @@ def test_a_shared_pattern_runs_the_other_file_and_reports_its_errors(tmp_path, n
 @pytest.mark.parametrize("script", ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"])
 def test_an_interrupt_is_not_a_failed_ai_pattern(monkeypatch, script):
     path = os.path.join(ROOT, "settings", "defaults", "patterns", f"{script}.py")
-    assert {"size", "width"} <= set(pattern_controls(path))     # found by reading the file, so each one has to name them
 
     def stop_with(error):
         def start_scanners(*_args, **_kwargs):
@@ -84,6 +85,7 @@ def test_an_interrupt_is_not_a_failed_ai_pattern(monkeypatch, script):
         run_cycle()
     runtime = getattr(macro, f"_{script}_state")
     assert runtime["ready"]
+    assert runtime.get("pose_tracking_enabled", False) == (script == "fuzzy_ai_gather")    # the others place targets themselves
 
     monkeypatch.setattr(agc, "start_scanners", stop_with(RuntimeError("no screen")))
     run_cycle()

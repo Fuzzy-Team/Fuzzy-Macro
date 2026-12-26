@@ -38,6 +38,7 @@ from .settings_defaults import (
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
+    PATTERN_SCRIPTS,
 )
 
 profileName = DEFAULT_CURRENT_PROFILE
@@ -442,7 +443,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
+    """Insert the default AI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -562,8 +563,6 @@ def _fieldSettingsWithCurrentPatternPreset(settings):
 
     return exported_settings
 
-OWN_TOKEN_RANKINGS = {"red": DEFAULT_RED_AI_TOKEN_RANKING, "white": DEFAULT_WHITE_AI_TOKEN_RANKING}
-
 def _tokenRankingDefaults():
     return {
         "preferred_tokens": DEFAULT_FUZZY_AI_TOKEN_RANKING["preferred_tokens"],
@@ -571,7 +570,7 @@ def _tokenRankingDefaults():
     }
 
 def loadFuzzyAITokenRankings(strict=False):
-    """Load per-field AI Gathering token rankings from src/data/user."""
+    """Load per-field AI token rankings from src/data/user."""
     try:
         path = ensureUserFile("fuzzy_ai_token_rankings.json")
         data = json.loads(readFile(path, "r"))

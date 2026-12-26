@@ -24,9 +24,11 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.gather_session import pattern_supports_field
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
+from modules.quest_planning import ai_pattern_for_field
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -41,11 +43,12 @@ _cache_timestamp = 0
 _cache_duration = 5  # seconds
 
 
-def field_shapes(patterns, field, current):
+def field_shapes(patterns, field, current, any_field=False):
     """The patterns to offer for a field, and the one it uses. A saved pattern that doesn't fit stays listed, except a
-    color's AI pattern, which the macro swaps for General AI."""
-    current = ai_pattern_for_field(current, field)
-    return [pattern for pattern in patterns if pattern == current or pattern_supports_field(pattern, field)], current
+    color's AI pattern, which the macro swaps for General AI. any_field: the setting that lets every pattern run in every field."""
+    current = ai_pattern_for_field(current, field, any_field)
+    return [pattern for pattern in patterns
+            if any_field or pattern == current or pattern_supports_field(pattern, field)], current
 
 
 def parse_standby_duration(value: Optional[str]):
@@ -1613,7 +1616,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Shift Lock", value="Yes" if field_data.get("shift_lock", False) else "No", inline=True)
             embed.add_field(name="Drift Compensation", value="Yes" if field_data.get("field_drift_compensation", False) else "No", inline=True)
         elif section_key == "pattern":
-            embed.add_field(name="Shape", value=ai_pattern_for_field(str(field_data.get("shape", "e_lol")), field_name), inline=True)
+            embed.add_field(name="Shape", value=ai_pattern_for_field(
+                str(field_data.get("shape", "e_lol")), field_name, settings.get("show_disabled_patterns", False)), inline=True)
             embed.add_field(name="Size", value=str(field_data.get("size", "m")).upper(), inline=True)
             embed.add_field(name="Width", value=str(field_data.get("width", 3)), inline=True)
             embed.add_field(name="Invert L/R", value="Yes" if field_data.get("invert_lr", False) else "No", inline=True)
@@ -2334,11 +2338,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 self.add_item(EditBasicFormButton(slot_index=slot_index, section_key=section_key))
             elif section_key == "pattern":
                 shapes, current_shape = field_shapes(
-                    settingsManager.getAvailablePatterns(), field_name, str(field_data.get("shape", "")))
+                    settingsManager.getAvailablePatterns(), field_name, str(field_data.get("shape", "")),
+                    settings.get("show_disabled_patterns", False))
                 more_shapes = len(shapes) > 25
                 current_pattern_key = dropdown_key or "shape"
-                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
-                self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
+                if current_pattern_key == "shape_more" and not more_shapes:
+                    current_pattern_key = "shape"
+                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key, more_shapes=more_shapes))
+                self.add_item(PatternDropdownValueSelect(
+                    setting_key=current_pattern_key, field_data=field_data, shapes=shapes, current_shape=current_shape))
                 self.add_item(EditFormButton("Edit Pattern Form", PatternFlagsModal, slot_index, section_key))
             elif section_key == "until":
                 self.add_item(FieldReturnSelect(current_return=str(field_data.get("return", "walk"))))

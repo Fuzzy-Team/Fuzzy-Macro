@@ -285,9 +285,10 @@ def objective_matches_text(action, text):
     return False
 
 
-def ai_pattern_for_field(pattern, field):
-    """The pattern itself, or General AI for a color's AI pattern in a field it isn't made for."""
-    return pattern if field in AI_PATTERN_FIELDS.get(pattern, (field,)) else "fuzzy_ai_gather"
+def ai_pattern_for_field(pattern, field, any_field=False):
+    """The pattern itself, or General AI for a color's AI pattern in a field it isn't made for. any_field: the setting
+    that lets every pattern run in every field."""
+    return pattern if any_field or field in AI_PATTERN_FIELDS.get(pattern, (field,)) else "fuzzy_ai_gather"
 
 
 def allowed_fields(objective, settings, field_settings):
@@ -332,7 +333,7 @@ def quest_gather_settings(objective, field, settings, field_settings):
             resolved[setting] = int(value) if value.isdigit() else value
     resolved["infinite_gather"] = False
     resolved["plant_sprout"] = False
-    resolved["shape"] = ai_pattern_for_field(resolved["shape"], field)
+    resolved["shape"] = ai_pattern_for_field(resolved["shape"], field, settings.get("show_disabled_patterns", False))
     if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"):
         resolved["start_location"] = "center"
         resolved["shift_lock"] = False

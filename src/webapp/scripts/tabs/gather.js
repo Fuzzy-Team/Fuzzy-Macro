@@ -79,7 +79,7 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"];
+const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blue_ai_gather", "white_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
@@ -217,7 +217,15 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-// Red AI plays these itself, whatever its token list says, so its popup hides them
+// The AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the color picked in the popup.
+const AI_TOKEN_ORDERS = {
+  fuzzy_ai_gather: "all",
+  blue_ai_gather: "all",
+  red_ai_gather: "red",
+  white_ai_gather: "white",
+};
+
+// Red AI and White AI play these themselves, whatever their token list says, so their popup hides them
 const PLAYED_TARGETS = ["Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target"];
 
 function parseFuzzyAITokenList(value) {
@@ -373,9 +381,10 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
   if (!selectedPatternHive()) await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
 }
 
-// Red AI always uses the red hive's order. The others use the hive color picked in the popup.
+// Red AI and White AI always use their own hive's order. The others use the hive color picked in the popup.
 function selectedPatternHive() {
-  return getSelectedGatherPattern() === "red_ai_gather" ? "red" : undefined;
+  const hive = AI_TOKEN_ORDERS[getSelectedGatherPattern()];
+  return hive === "all" ? undefined : hive;
 }
 
 async function openFuzzyAITokenPopup() {
@@ -429,10 +438,11 @@ async function loadGatherPatterns() {
 
 // The patterns to list for one or more fields, and the one to select. The macro runs General AI in place of a color's AI
 // pattern that doesn't fit the field, so that is selected instead. Other misfits stay listed with a note.
-function patternChoices(patterns, fields, current) {
+// anyField: Show Disabled Patterns is on, so every pattern runs in every field.
+function patternChoices(patterns, fields, current, anyField) {
   const names = fields.map((field) => String(field).toLowerCase().replaceAll("_", " "));
   const supported = (pattern) =>
-    pattern.supported_fields == null || pattern.supported_fields.some((field) => names.includes(field));
+    anyField || pattern.supported_fields == null || pattern.supported_fields.some((field) => names.includes(field));
   const isCurrent = (pattern) => pattern.value.toLowerCase() === String(current || "").toLowerCase();
   const chosen = patterns.find(isCurrent);
   if (chosen && !supported(chosen) && chosen.value in AI_TOKEN_ORDERS) current = "fuzzy_ai_gather";
@@ -449,20 +459,14 @@ function patternChoices(patterns, fields, current) {
 
 // Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
 // So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
+// Returns the pattern to select.
 function showGatherPatternOptions(currentShape) {
-  const current = String(currentShape || "").toLowerCase();
-  const isHidden = (pattern) =>
-    hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
-  const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
-  const supportsField = (pattern) =>
-    showDisabledGatherPatterns || pattern.supported_fields == null || pattern.supported_fields.includes(field);
-  setDropdownData("shape", gatherPatterns
-    .filter((pattern) => !isHidden(pattern) &&
-      (supportsField(pattern) || pattern.value.toLowerCase() === current))
-    .map((pattern) => supportsField(pattern) ? pattern : {
-      ...pattern,
-      label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
-    }));
+  const { selected, options } = patternChoices(
+    gatherPatterns, [getSelectedGatherField()], currentShape, showDisabledGatherPatterns);
+  setDropdownData("shape", options.filter((pattern) =>
+    !hiddenGatherPatterns.includes(pattern.value.toLowerCase()) ||
+    pattern.value.toLowerCase() === String(selected || "").toLowerCase()));
+  return selected;
 }
 
 function getSelectedGatherField() {

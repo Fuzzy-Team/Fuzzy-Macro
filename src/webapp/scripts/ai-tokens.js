@@ -1,4 +1,4 @@
-// Rows shared by the AI Gathering and Sprout token popups.
+// Rows shared by the gather and Sprout token popups.
 
 // Look-alike tokens that share one row. Saving still writes every member.
 const BEAR_MORPHS = ["Black", "Brown", "Mother", "Panda", "Polar", "Science"].map((bear) => `${bear} Bear Morph`);
@@ -211,7 +211,7 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest?.(".token-colors button");
   if (!button) return;
   const list = button.closest(".token-dialog").querySelector(".token-list");
-  // AI Gathering swaps in that colour's own order, sprouts only filter
+  // the gather popup swaps in that colour's own order, sprouts only filter
   if (list.switchHive) list.switchHive(button.dataset.hive);
   else showTokenHive(list, button.dataset.hive);
 });
