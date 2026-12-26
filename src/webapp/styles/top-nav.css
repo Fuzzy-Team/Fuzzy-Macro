@@ -198,13 +198,8 @@
   font-weight: 500;
 }
 
-.sub-nav-bar > [class*="-tab-item"]:hover {
-  border-color: transparent;
-}
-
 .sub-nav-bar > [class*="-tab-item"].active {
   background: rgba(var(--primary-rgb), 0.12);
-  border-color: transparent;
   font-weight: 600;
 }
 

@@ -1,8 +1,3 @@
-
-function switchBoostTab(target){
-    switchSubtab("boost", target)
-}
-
 //items that can be picked for a hotbar slot, in the order the game lists them. every/unit is the item's cooldown
 //or buff time and becomes the slot's Use Every timer when picked. Sprinkler Builder has none: it is used once when
 //gathering starts, not on an interval.
@@ -136,23 +131,11 @@ async function pickBoostHotbarItem(dropdown) {
 }
 
 function switchBoostHotbarSlot(slot) {
-    Array.from(document.getElementsByClassName("boost-hotbar-slot")).forEach((button) => {
-        button.classList.remove("active")
-    })
-    Array.from(document.getElementsByClassName("boost-hotbar-panel")).forEach((panel) => {
-        panel.classList.remove("active")
-    })
-
-    const button = document.getElementById(`boost-slot-${slot}`)
-    const panel = document.getElementById(`boost-hotbar-slot-${slot}-panel`)
-    if (!button || !panel) return
-
-    button.classList.add("active")
-    panel.classList.add("active")
+    switchHotbarSlot("boost-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
 }
 
 async function loadBoost(){
-    switchBoostTab(document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
+    switchSubtab("boost", document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
     const activeSlot = document.querySelector("#boost-hotbar-strip .boost-hotbar-slot.active")
     switchBoostHotbarSlot(activeSlot ? Number(activeSlot.id.replace("boost-slot-", "")) : 1)
@@ -305,6 +288,6 @@ function clearAFBData(ele){
 $("#boost-placeholder")
 .load("../htmlImports/tabs/boost.html", loadBoost) //load boost tab
 .on("click", ".boost-tab-item", (event) => {
-    switchBoostTab(event.currentTarget)
+    switchSubtab("boost", event.currentTarget)
     if (event.currentTarget.id === "boost-tad-alt-sync") refreshTadAltStatus()
 }) //navigate between tabs

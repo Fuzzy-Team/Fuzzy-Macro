@@ -136,7 +136,7 @@ class macro(
         self.keyboard = keyboard(self.setdat["movespeed"], self.setdat["haste_compensation"], self.hasteCompensation)
         pingSettings = {key: self.setdat.get(key, False) for key in PING_SETTING_KEYS}
         
-        self.logger = logModule.log(logQueue, logModule.delivery_uses_webhook(self.setdat), logModule.get_default_delivery_route(self.setdat), self.setdat.get("send_screenshot", True), hourlyReportOnly=self.setdat.get("only_send_hourly_report", False), robloxWindow=self.robloxWindow, enableDiscordPing=True, discordUserID=self.setdat.get("discord_user_id", ""), pingSettings=pingSettings, webhookTimeFormat=self.setdat.get("webhook_time_format", 24), enableDiscordBot=logModule.delivery_uses_bot_messages(self.setdat), discordMessageQueue=discordMessageQueue, routeSettings=logModule.build_route_settings(self.setdat))
+        self.logger = logModule.log(logQueue, logModule.delivery_uses_webhook(self.setdat), logModule.get_default_delivery_route(self.setdat), self.setdat.get("send_screenshot", True), hourlyReportOnly=self.setdat.get("only_send_hourly_report", False), robloxWindow=self.robloxWindow, discordUserID=self.setdat.get("discord_user_id", ""), pingSettings=pingSettings, webhookTimeFormat=self.setdat.get("webhook_time_format", 24), enableDiscordBot=logModule.delivery_uses_bot_messages(self.setdat), discordMessageQueue=discordMessageQueue, routeSettings=logModule.build_route_settings(self.setdat))
         # Balloon age counts from the last finished balloon conversion, or from macro start, so an old session doesn't ping on launch.
         self.balloonConvertedAt = time.time()
         # the gather conversion rules time their minimum/maximum minutes from here
@@ -167,7 +167,7 @@ class macro(
         self.buffDetector = BuffDetector(self.robloxWindow)
         self.hourlyReport = HourlyReport(self.buffDetector, self.setdat.get("hourly_report_time_format", 24))
         self.itemMonitor = ItemMonitor(self.robloxWindow)
-        self.memoryMatch = MemoryMatch(self.robloxWindow, debug=True)
+        self.memoryMatch = MemoryMatch(self.robloxWindow)
 
         self._applySettingsState()
         self.canDetectNight = True
@@ -175,15 +175,12 @@ class macro(
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
         self.beesmas = False   # set by checkBeesmas() when the macro starts
         self.beesmasKnownOff = False # the online check answered that it is off
+        self.beesmasCheckFailed = False
         self.beesmasSkipNoted = False
         self.beesmasCheckedAt = 0
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
-        self.planterCooldowns = {}
-
-        #memory match
-        self.latestMM = "normal"
         self.questItemUses = {}
         self.questItemShort = {}
         self.questCollectBackoff = {}
@@ -235,7 +232,6 @@ class macro(
         self.cAFBglitter = False
         self.cAFBDice = False
         self.afb = False
-        self.stop = False
 
         self.hiveSlotTiles = 9.75 #distance between hive slots (in tiles)
 
@@ -294,7 +290,6 @@ class macro(
             self.logger.webhookURL = logModule.get_default_delivery_route(self.setdat)
             self.logger.routeSettings = logModule.build_route_settings(self.setdat)
             self.logger.sendScreenshots = self.setdat.get("send_screenshot", True)
-            self.logger.enableDiscordPing = True
             self.logger.discordUserID = self.setdat.get("discord_user_id", "")
             self.logger.pingSettings = pingSettings
             self.logger.webhookTimeFormat = self.setdat.get("webhook_time_format", 24)
@@ -305,7 +300,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
                 self.logger.webhook(
@@ -702,6 +696,7 @@ class macro(
                 mouse.mouseUp()
                 self.logger.webhook("Virtual Display Error", str(error), "red")
                 if self.run is not None:
+                    logModule.finishMessages()
                     self.run.value = 0
                 return
             except Exception:
@@ -831,6 +826,7 @@ class macro(
                     # A failed rejoin must stop the macro instead of entering the task
                     # loop with run.value still set, which keeps the loop running.
                     if not is_stopped() and self.run is not None:
+                        logModule.finishMessages()
                         self.run.value = 0
                     return False
             else:

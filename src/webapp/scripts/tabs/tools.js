@@ -1,5 +1,4 @@
 async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = []) {
-  if (!window.eel || typeof eel[methodName] !== "function") return;
   try {
     const result = await eel[methodName](...args)();
     const message = document.getElementById(messageId);
@@ -13,7 +12,6 @@ async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = 
 }
 
 let autoClickerTimer = null;
-let toolSessionSynced = false;
 const TOOL_SESSION_ID = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const AUTOCLICKER_MIN_INTERVAL = 10;
 const AUTOCLICKER_DEFAULT_INTERVAL = 100;
@@ -213,11 +211,6 @@ function initializeBondTreatCalculator() {
   const el = getBondCalcElements();
   if (!el.start || !el.end || !el.bonus || !el.beeCount) return;
 
-  if (!el.start.value) el.start.value = "1";
-  if (!el.end.value) el.end.value = "20";
-  if (!el.bonus.value) el.bonus.value = "20";
-  if (!el.beeCount.value) el.beeCount.value = "50";
-
   [el.start, el.end, el.bonus, el.beeCount].forEach((input) => {
     input.addEventListener("change", updateBondTreatCalculator);
     input.addEventListener("input", updateBondTreatCalculator);
@@ -282,37 +275,15 @@ function getTicketPriceAfterBought(ticketsBought) {
   return Math.ceil(Math.pow(ticketsBought, exponent) + 99) * 1000;
 }
 
-function calculateTicketPurchase(nextPrice, ticketCount) {
-  const ticketsToBuy = Math.max(0, Math.min(TICKET_CALC_MAX_TICKETS, Math.floor(Number(ticketCount) || 0)));
+// buys up to maxTickets, stopping before the total would pass the budget
+function calculateTicketPurchase(nextPrice, maxTickets, budget = Infinity) {
   const ticketsAlreadyBought = getTicketsBoughtFromNextPrice(nextPrice);
-  let totalCost = 0;
-  let finalTicketPrice = 0;
-
-  for (let index = 0; index < ticketsToBuy; index += 1) {
-    const ticketPrice = index === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + index);
-    totalCost += ticketPrice;
-    finalTicketPrice = ticketPrice;
-  }
-
-  return {
-    ticketsAlreadyBought,
-    ticketsToBuy,
-    totalCost,
-    averagePrice: ticketsToBuy > 0 ? totalCost / ticketsToBuy : 0,
-    finalTicketPrice,
-    nextPriceAfterPurchase: getTicketPriceAfterBought(ticketsAlreadyBought + ticketsToBuy),
-  };
-}
-
-function calculateTicketsForBudget(nextPrice, budget) {
-  const ticketsAlreadyBought = getTicketsBoughtFromNextPrice(nextPrice);
-  const honeyBudget = Math.max(0, Number(budget) || 0);
   let totalCost = 0;
   let tickets = 0;
 
-  while (tickets < TICKET_CALC_MAX_TICKETS) {
+  while (tickets < maxTickets) {
     const ticketPrice = tickets === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + tickets);
-    if (totalCost + ticketPrice > honeyBudget) break;
+    if (totalCost + ticketPrice > budget) break;
     totalCost += ticketPrice;
     tickets += 1;
   }
@@ -340,7 +311,7 @@ function updateTicketPriceCalculator() {
     el.warning.textContent = "Ticket prices below 100K are raised to 100K, and prices are rounded to the nearest 1,000 honey.";
   }
 
-  const budgetPurchase = calculateTicketsForBudget(nextPrice, budget);
+  const budgetPurchase = calculateTicketPurchase(nextPrice, TICKET_CALC_MAX_TICKETS, budget);
 
   const rows = [...TICKET_CALC_PRESETS, customAmount].filter(
     (amount, index, amounts) => amounts.indexOf(amount) === index
@@ -370,12 +341,6 @@ function updateTicketPriceCalculator() {
 function initializeTicketPriceCalculator() {
   const el = getTicketCalcElements();
   if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit) return;
-
-  if (!el.nextPrice.value) el.nextPrice.value = "100";
-  if (!el.nextPriceUnit.value) el.nextPriceUnit.value = "1000000";
-  if (!el.customAmount.value) el.customAmount.value = "1";
-  if (!el.budget.value) el.budget.value = "0";
-  if (!el.budgetUnit.value) el.budgetUnit.value = "1000000";
 
   [el.nextPrice, el.nextPriceUnit, el.customAmount, el.budget, el.budgetUnit].forEach((input) => {
     input.addEventListener("change", updateTicketPriceCalculator);
@@ -410,53 +375,24 @@ function getAutoClickerStartDelay() {
 }
 
 async function refreshToolStopHotkey() {
-  if (typeof loadAllSettings !== "function") return;
-
   try {
     const settings = await loadAllSettings();
     const stopKey = settings.stop_keybind || "F3";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
     const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
-    const autoClickerStartHotkey = document.getElementById("autoclicker_start_hotkey");
-    if (autoClickerStartHotkey) {
-      autoClickerStartHotkey.textContent = autoClickerStartKey;
-    }
-
-    const autoClickerStopHotkey = document.getElementById("autoclicker_stop_hotkey");
-    if (autoClickerStopHotkey) {
-      autoClickerStopHotkey.textContent = stopKey;
-    }
-
-    const autoGiftedBasicBeeStopHotkey = document.getElementById("auto-gifted-basic-bee-stop-hotkey");
-    if (autoGiftedBasicBeeStopHotkey) {
-      autoGiftedBasicBeeStopHotkey.textContent = stopKey;
-    }
-
-    const ssaRollerStopHotkey = document.getElementById("ssa-roller-stop-hotkey");
-    if (ssaRollerStopHotkey) {
-      ssaRollerStopHotkey.textContent = stopKey;
-    }
-
-    const autoGiftedBasicBeeStartHotkey = document.getElementById("auto-gifted-basic-bee-start-hotkey");
-    if (autoGiftedBasicBeeStartHotkey) {
-      autoGiftedBasicBeeStartHotkey.textContent = autoGiftedBasicBeeStartKey;
-    }
-
-    const hotbarBuffStartHotkey = document.getElementById("hotbar-buff-start-hotkey");
-    if (hotbarBuffStartHotkey) {
-      hotbarBuffStartHotkey.textContent = settings.hotbar_buff_start_keybind || "F4";
-    }
-
-    const hotbarBuffPauseHotkey = document.getElementById("hotbar-buff-pause-hotkey");
-    if (hotbarBuffPauseHotkey) {
-      hotbarBuffPauseHotkey.textContent = settings.pause_keybind || "F2";
-    }
-
-    const hotbarBuffStopHotkey = document.getElementById("hotbar-buff-stop-hotkey");
-    if (hotbarBuffStopHotkey) {
-      hotbarBuffStopHotkey.textContent = stopKey;
-    }
+    const setText = (id, text) => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = text;
+    };
+    setText("autoclicker_start_hotkey", autoClickerStartKey);
+    setText("autoclicker_stop_hotkey", stopKey);
+    setText("auto-gifted-basic-bee-stop-hotkey", stopKey);
+    setText("ssa-roller-stop-hotkey", stopKey);
+    setText("auto-gifted-basic-bee-start-hotkey", autoGiftedBasicBeeStartKey);
+    setText("hotbar-buff-start-hotkey", settings.hotbar_buff_start_keybind || "F4");
+    setText("hotbar-buff-pause-hotkey", settings.pause_keybind || "F2");
+    setText("hotbar-buff-stop-hotkey", stopKey);
   } catch (error) {
     console.error("Failed to load tool stop hotkey:", error);
   }
@@ -519,8 +455,6 @@ function renderAutoClickerStatus(status) {
 }
 
 async function refreshAutoClickerStatus() {
-  if (!window.eel || typeof eel.getAutoClickerStatus !== "function") return;
-
   try {
     const status = await eel.getAutoClickerStatus()();
     renderAutoClickerStatus(status);
@@ -530,12 +464,8 @@ async function refreshAutoClickerStatus() {
 }
 
 async function syncToolSessionState() {
-  if (toolSessionSynced) return;
-  if (!window.eel || typeof eel.syncToolSession !== "function") return;
-
   try {
     const result = await eel.syncToolSession(TOOL_SESSION_ID)();
-    toolSessionSynced = true;
 
     if (result?.status?.auto_clicker) {
       renderAutoClickerStatus(result.status.auto_clicker);
@@ -558,7 +488,6 @@ async function syncToolSessionState() {
 }
 
 async function startAutoClicker() {
-  if (!window.eel || typeof eel.startAutoClickerTool !== "function") return;
   if (autoClickerTimer) return;
 
   const startButton = document.getElementById("autoclicker_start");
@@ -584,8 +513,6 @@ async function startAutoClicker() {
 }
 
 async function stopAutoClicker() {
-  if (!window.eel || typeof eel.stopAutoClickerTool !== "function") return;
-
   try {
     const result = await eel.stopAutoClickerTool()();
     const statusElement = document.getElementById("autoclicker_status");
@@ -673,7 +600,6 @@ function renderAutoGiftedBasicBeeStatus(status) {
 }
 
 async function refreshAutoGiftedBasicBeeStatus() {
-  if (!window.eel || typeof eel.getAutoGiftedBasicBeeStatus !== "function") return;
   try {
     const status = await eel.getAutoGiftedBasicBeeStatus()();
     renderAutoGiftedBasicBeeStatus(status);
@@ -683,7 +609,6 @@ async function refreshAutoGiftedBasicBeeStatus() {
 }
 
 async function startAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function") return;
   await runToolCall(
     "startAutoGiftedBasicBeeTool",
     "auto-gifted-basic-bee-message",
@@ -700,7 +625,6 @@ async function stopAutoGiftedBasicBeeTool() {
 function initializeAutoGiftedBasicBeeTool() {
   const delayInput = document.getElementById("auto-gifted-basic-bee-delay");
   if (delayInput) {
-    if (!delayInput.value) delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
     delayInput.addEventListener("change", () => saveToolInput(delayInput.id, getAutoGiftedBasicBeeDelay()));
   }
   document.querySelectorAll("[id^='auto-gifted-basic-bee-pause-']").forEach((box) => {
@@ -749,7 +673,6 @@ function updateSsaMinPlaceholder(row) {
 
 // The tool page runs in an incognito browser, so the form is saved in the profile settings.
 function saveSsaRollerSettings() {
-  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
   eel.saveProfileSetting("ssa_roller_settings", getSsaRollerConfig())().catch((error) => {
     console.error("Failed to save SSA Roller settings:", error);
   });
@@ -847,7 +770,6 @@ function renderSsaRollerStatus(status) {
 }
 
 async function refreshSsaRollerStatus() {
-  if (!window.eel || typeof eel.getSsaRollerStatus !== "function") return;
   try {
     renderSsaRollerStatus(await eel.getSsaRollerStatus()());
   } catch (error) {
@@ -856,7 +778,6 @@ async function refreshSsaRollerStatus() {
 }
 
 async function startSsaRollerTool() {
-  if (!window.eel || typeof eel.startSsaRollerTool !== "function") return;
   try {
     const result = await eel.startSsaRollerTool(getSsaRollerConfig())();
     const message = document.getElementById("ssa-roller-message");
@@ -868,7 +789,6 @@ async function startSsaRollerTool() {
 }
 
 async function stopSsaRollerTool() {
-  if (!window.eel || typeof eel.stopSsaRollerTool !== "function") return;
   try {
     await eel.stopSsaRollerTool()();
     await refreshSsaRollerStatus();
@@ -947,8 +867,6 @@ function renderHotbarBuffStatus(status) {
 }
 
 async function refreshHotbarBuffStatus() {
-  if (!window.eel || typeof eel.getHotbarBuffStatus !== "function") return;
-
   try {
     const status = await eel.getHotbarBuffStatus()();
     renderHotbarBuffStatus(status);
@@ -966,8 +884,6 @@ async function stopHotbarBuffTool() {
 }
 
 async function toggleHotbarBuffPause() {
-  if (!window.eel || typeof eel.toggleHotbarBuffPause !== "function") return;
-
   try {
     await eel.toggleHotbarBuffPause()();
     await refreshHotbarBuffStatus();
@@ -1022,15 +938,11 @@ function formatAlarmTime(seconds) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
-// For text and attribute values. A profile can be imported, so none of it is trusted.
-function escapeAlarmText(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 function alarmRow(id) {
   return Array.from(document.querySelectorAll("#alarm-rows > [data-alarm-id]")).find((row) => row.dataset.alarmId === id);
 }
 
+// Rows are built as HTML. A profile can be imported, so none of its text is trusted.
 function renderAlarmRows() {
   document.getElementById("alarm-rows").innerHTML = alarmList
     .map((alarm, index) => {
@@ -1043,8 +955,8 @@ function renderAlarmRows() {
         .map((name) => `<option value="${name}"${name === alarm.alert ? " selected" : ""}>${name[0].toUpperCase() + name.slice(1)}</option>`)
         .join("");
       return `
-        <div data-alarm-id="${escapeAlarmText(alarm.id)}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
-          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeAlarmText(alarm.name ?? "Alarm")}" aria-label="Alarm name" style="width:11rem;" />
+        <div data-alarm-id="${escapeHtml(alarm.id)}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
+          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeHtml(alarm.name ?? "Alarm")}" aria-label="Alarm name" style="width:11rem;" />
           <input class="textbox" data-field="duration" type="number" min="1" step="any" value="${alarm.duration / size}" aria-label="Alarm time" style="width:5rem;" />
           <select class="textbox bond-calc-select" data-field="unit" aria-label="Alarm time unit" style="width:5.5rem;">${unitOptions}</select>
           <select class="textbox bond-calc-select" data-field="alert" aria-label="Alert" style="width:5.5rem;">${alertOptions}</select>
@@ -1112,7 +1024,6 @@ function onAlarmEdited(row) {
 }
 
 async function callAlarm(name, id) {
-  if (!window.eel || typeof eel[name] !== "function") return;
   try {
     await eel[name](id)();
     await refreshAlarmStatus();
@@ -1130,7 +1041,6 @@ function runAlarmAction(action, id) {
 }
 
 async function refreshAlarmStatus() {
-  if (!window.eel || typeof eel.getAlarmStatus !== "function") return;
   // A read that failed is tried again here, once a second while the page is open.
   if (!alarmsLoaded) {
     if (!alarmRestoring) restoreAlarms();
@@ -1214,19 +1124,7 @@ function initializeAlarms() {
 }
 
 function switchHotbarBuffToolSlot(slot) {
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-slot")).forEach((button) => {
-    button.classList.remove("active");
-  });
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-panel")).forEach((panel) => {
-    panel.classList.remove("active");
-  });
-
-  const button = document.getElementById(`hotbar-buff-tool-slot-${slot}`);
-  const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
-  if (!button || !panel) return;
-
-  button.classList.add("active");
-  panel.classList.add("active");
+  switchHotbarSlot("hotbar-buff-tool", `hotbar-buff-tool-slot-${slot}`, `hotbar-buff-tool-slot-${slot}-panel`);
 }
 
 let serverListRequested = false;
@@ -1294,7 +1192,6 @@ function renderServerHopState(state) {
 }
 
 async function refreshServerHopStatus() {
-  if (!window.eel || typeof eel.getServerHopState !== "function") return;
   const keep = document.getElementById("server_hop_keep_hopping").checked;
   document.getElementById("server-hop-keep-options").style.display = keep ? "" : "none";
   try {
@@ -1311,10 +1208,6 @@ async function refreshServerHopStatus() {
 
 async function refreshServerListTool(more = false) {
   renderServerHopState(await eel.refreshServerList(serverListOrder(), more)());
-}
-
-function onServerListOrderChange() {
-  refreshServerListTool();
 }
 
 async function saveServerHopOption(element) {
