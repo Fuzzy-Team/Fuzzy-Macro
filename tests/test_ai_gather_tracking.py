@@ -769,7 +769,7 @@ def test_capture_expires_during_inference_without_direct_grab(monkeypatch):
     monkeypatch.setattr(agc, 'grab_frame', failed_grab)
     monkeypatch.setattr(agc, 'ensure_video_writer', lambda *a, **kw: None)
     monkeypatch.setattr(agc, 'crop_rect', lambda frame, rect: frame)
-    ns['_preprocess_token_frame'] = lambda frame, *a, **kw: frame
+    monkeypatch.setattr(agc, 'preprocess_token_frame', lambda rt, frame: frame)
     monkeypatch.setattr(agc, 'run_model', lambda *a: clock.advance(0.05))
     monkeypatch.setattr(agc, 'decode_detections', lambda *a: [])
     assert ns['_scan_tokens_once'](runtime) == ([], None)
@@ -848,7 +848,7 @@ def test_stalled_capture_cannot_publish_positive_detections(monkeypatch):
     runtime.update(capture_thread=threading.current_thread(), token_crop=(0, 0, 1, 1),
                    token_labels={7: 'Blue Boost'}, locked_target={'name': 'Focus'})
     monkeypatch.setattr(agc, 'crop_rect', lambda frame, rect: frame)
-    ns['_preprocess_token_frame'] = lambda frame, *a, **kw: frame
+    monkeypatch.setattr(agc, 'preprocess_token_frame', lambda rt, frame: frame)
     monkeypatch.setattr(agc, 'model_point_to_capture', lambda rt, x, y: (x, y))
     monkeypatch.setattr(agc, 'run_model', lambda *a: clock.advance(0.05))
     agc.publish_frame(runtime, object())

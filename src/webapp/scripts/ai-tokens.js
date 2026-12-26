@@ -131,7 +131,8 @@ function showTokenHive(list, color) {
   list.dataset.hive = hive;
   list.querySelectorAll(".token-row").forEach((row) => {
     const hives = row.dataset.hives;
-    row.hidden = hive !== "all" && !hives.split(" ").includes(hive);
+    row.hidden = (hive !== "all" && !hives.split(" ").includes(hive))
+      || row.tokenMembers.every((token) => list.hiddenTokens?.includes(token.name));
   });
   const dialog = list.closest(".token-dialog");
   dialog.querySelectorAll(".token-colors button").forEach((button) => {

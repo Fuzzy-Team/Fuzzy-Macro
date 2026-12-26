@@ -441,7 +441,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / BloomsAI pattern presets when a field is missing them."""
+    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -1094,12 +1094,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "blooms_ai"):
+        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") == "fuzzy_ai_gather" and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()

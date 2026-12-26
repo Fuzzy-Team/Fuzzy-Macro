@@ -1,4 +1,4 @@
-"""Shared helpers for BloomsAI and Fuzzy AI Gather patterns."""
+"""Shared helpers for the BloomsAI, Fuzzy AI Gather and Red AI patterns."""
 
 from __future__ import annotations
 
@@ -46,6 +46,10 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# For patterns that ask to recover_outside: a sprinkler that keeps showing up on one spot outside the field means the tracked position is wrong, not the sprinkler.
+LOST_LOOKS = 3
+LOST_SECONDS = 5.0
+LOST_SPOT_RADIUS = 2.0
 # A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
 # and that sprinkler has been seen in one place for this long with none inside the field.
 LOST_POSITION_MARGIN = 1.0
@@ -67,6 +71,52 @@ NORMALIZED_CAL_RATIOS = [
 LABELS_SPRINKLER = {
     0: "Sprinkler",
     1: "Supreme",
+}
+
+LABELS_TOKENS = {
+    0: "Activated Target", 1: "Baby Love", 2: "Beamstorm", 3: "Beesmas Cheer Token",
+    4: "Black Bear Morph", 5: "Bloom", 6: "Blue Bomb Sync", 7: "Blue Boost",
+    8: "Blueberry", 9: "Bomb", 10: "Brown Bear Morph", 11: "Coconut",
+    12: "ComboCoconut", 13: "Duped Baby Love", 14: "Duped Beamstorm",
+    15: "Duped Beesmas Cheer Token", 16: "Duped Black Bear Morph",
+    17: "Duped Blue Bomb Sync", 18: "Duped Blue Boost", 19: "Duped Blueberry",
+    20: "Duped Bomb", 21: "Duped Brown Bear Morph", 22: "Duped Festive Blessing Token",
+    23: "Duped Festive Gift Token", 24: "Duped Festive Mark Token", 25: "Duped Fetch",
+    26: "Duped Flame Fuel", 27: "Duped Focus", 28: "Duped Fuzz Bombs Token",
+    29: "Duped Glitch Token", 30: "Duped Glob", 31: "Duped Gumdrop Barrage",
+    32: "Duped Haste", 33: "Duped Honey Mark Token", 34: "Duped Honey Token",
+    35: "Duped Impale", 36: "Duped Inferno Token", 37: "Duped Inflate Balloons",
+    38: "Duped Inspire Token", 39: "Duped Jelly Bean", 40: "Duped Map Corruption",
+    41: "Duped Mark Surge Token", 42: "Duped Melody", 43: "Duped Mind Hack",
+    44: "Duped Mother Bear Morph", 45: "Duped Panda Bear Morph", 46: "Duped Pineapple",
+    47: "Duped Polar Bear Morph", 48: "Duped Pollen Haze", 49: "Duped Pollen Mark Token",
+    50: "Duped Pulse", 51: "Duped Puppy Love", 52: "Duped Rage Token",
+    53: "Duped Rain Cloud", 54: "Duped Red Bomb Sync", 55: "Duped Red Boost",
+    56: "Duped Science Bear Morph", 57: "Duped Scratch", 58: "Duped Snowflake",
+    59: "Duped Snowglobe Shake", 60: "Duped Strawberry", 61: "Duped Summon Frog Token",
+    62: "Duped Sunflower Seed", 63: "Duped Surprise Party", 64: "Duped Tabby Love",
+    65: "Duped Target Practice Token", 66: "Duped Token Link", 67: "Duped Tornado",
+    68: "Duped Treat", 69: "Duped Triangulate Token", 70: "Duped White Boost",
+    71: "Falling Star", 72: "Festive Blessing Token", 73: "Festive Gift Token",
+    74: "Festive Mark Station", 75: "Festive Mark Token", 76: "Fetch",
+    77: "Flame Fuel", 78: "Focus", 79: "Fully Collected Target",
+    80: "Fuzz Bombs Token", 81: "Glitch Token", 82: "Glob",
+    83: "Gumdrop Barrage", 84: "Haste", 85: "Honey Mark Station",
+    86: "Honey Mark Token", 87: "Honey Token", 88: "Impale",
+    89: "Inferno Token", 90: "Inflate Balloons", 91: "Inspire Token",
+    92: "Jelly Bean", 93: "Map Corruption", 94: "Mark Surge Token",
+    95: "Melody", 96: "Mind Hack", 97: "Mother Bear Morph",
+    98: "Panda Bear Morph", 99: "Pineapple", 100: "Polar Bear Morph",
+    101: "Pollen Haze", 102: "Pollen Mark Station", 103: "Pollen Mark Token",
+    104: "Precise Mark Station", 105: "Precise Mark Target", 106: "Pulse",
+    107: "Puppy Love", 108: "Rage Token", 109: "Rain Cloud",
+    110: "Red Bomb Sync", 111: "Red Boost", 112: "Science Bear Morph",
+    113: "Scratch", 114: "Smiley", 115: "Snowflake",
+    116: "Snowglobe Shake", 117: "Strawberry", 118: "Summon Frog Token",
+    119: "Sunflower Seed", 120: "Surprise Party", 121: "Tabby Love",
+    122: "Target Practice Token", 123: "TennisBall", 124: "Token Link",
+    125: "Tornado", 126: "Treat", 127: "Triangulate Token",
+    128: "Unactivated Target", 129: "White Boost",
 }
 
 
@@ -205,8 +255,14 @@ def get_runtime_state(owner, attr_name, global_name, globals_dict):
 
 
 def default_points(screen_w, screen_h):
+    # Roblox fixes the vertical field of view, so a tile's size in pixels follows the window's height. A wider or
+    # narrower window only shows more or less at the sides.
+    reference_w = screen_h * ROBLOX_VIEWPORT_WIDTH / ROBLOX_VIEWPORT_HEIGHT
     return np.array(
-        [[int(round(nx * screen_w)), int(round(ny * screen_h))] for nx, ny in NORMALIZED_CAL_RATIOS],
+        [
+            [int(round(screen_w / 2 + (nx - 0.5) * reference_w)), int(round(ny * screen_h))]
+            for nx, ny in NORMALIZED_CAL_RATIOS
+        ],
         dtype=np.float32,
     )
 
@@ -1008,6 +1064,19 @@ def _infer_sprinkler_coalesced(runtime, frame):
             del inflight[key]
 
 
+def _position_is_lost(runtime, x, y):
+    """Whether a sprinkler seen at (x, y), outside the field by the tracked position, is there because that position
+    is wrong. Walks that didn't move the player (a pop-up was open, a wall was in the way) shift everything that is seen
+    by the same amount, so the sprinkler stays on one wrong spot. find_sprinkler forgets the spot once it finds a
+    sprinkler inside the field."""
+    now = time.monotonic()
+    spot = runtime.get("outside_sprinkler")
+    if not spot or math.hypot(x - spot["x"], y - spot["y"]) > LOST_SPOT_RADIUS:
+        spot = {"since": now, "looks": 0}
+    runtime["outside_sprinkler"] = spot = {**spot, "x": x, "y": y, "looks": spot["looks"] + 1}
+    return spot["looks"] >= LOST_LOOKS and now - spot["since"] >= LOST_SECONDS
+
+
 class _WalkHistory:
     """The walked path as (time, x, y) points, to look up where a frame was taken."""
 
@@ -1159,10 +1228,13 @@ def find_sprinkler(
     soft_radius=2.5,
     frame_time=None,
     return_frame_time=False,
+    recover_outside=False,
 ):
     """Find the sprinkler. Bees and effects covering it lower the model's confidence, so
     with a soft threshold a weaker detection still counts when it sits within soft_radius
-    tiles of where the dead-reckoned position says the sprinkler should be."""
+    tiles of where the dead-reckoned position says the sprinkler should be. A sprinkler outside the field is
+    ignored until _confirm_lost_position says that the position is wrong. A pattern that only looks now and then sets
+    recover_outside to go by _position_is_lost instead."""
     if runtime.get("sprinkler_session") is None:
         runtime["last_sprinkler_status"] = "model_missing"
         return (None, 0.0) if return_frame_time else None
@@ -1261,10 +1333,16 @@ def find_sprinkler(
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
 
+    if best:
+        runtime["outside_sprinkler"] = None
     if best_any is not None:
         runtime.pop("_lost_sprinkler", None)
+    if recover_outside:
+        nearest = min(outside, key=lambda item: item[2]) if outside and not best else None
+        if nearest and _position_is_lost(runtime, at_x + nearest[0], at_y + nearest[1]):
+            best = nearest
     # Without pose tracking, a frame taken mid-walk cannot be placed.
-    elif outside and (history is not None or not runtime.get("movement_active")):
+    elif best_any is None and outside and (history is not None or not runtime.get("movement_active")):
         spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
         # With one sprinkler placed, two in view means at least one is not ours.
         if len(outside) == 1 or len(spots) > 1:
@@ -1406,9 +1484,10 @@ def apply_sprinkler_anchor_result(
                 spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
                 _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
     else:
-        spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
-        runtime["current_x"] = spot_x - tx
-        runtime["current_y"] = spot_y - ty
+        with scan_lock_for(runtime):
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+            runtime["current_x"] = spot_x - tx
+            runtime["current_y"] = spot_y - ty
     # Sightings collected against the old position say nothing about the new one.
     runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
@@ -1821,7 +1900,7 @@ def require_coreml_or_raise():
     return ct
 
 
-# --- Helpers shared by the AI gather patterns (BloomsAI, Fuzzy AI Gather) ---
+# --- Helpers shared by the AI gather patterns (BloomsAI, Fuzzy AI Gather, Red AI) ---
 
 
 def common_pattern_settings(
@@ -1921,6 +2000,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_idle_return_time": time.time(),
             "idle_square_index": 0,
             "last_sprinkler_detection": {},
+            "outside_sprinkler": None,
             "last_rejected_tokens": [],
             "_walk_history": None,
             "_lost_sprinkler": None,
@@ -1953,7 +2033,8 @@ def start_runtime(runtime, initialise_fn, debug_log_fn, ready_message_fn):
 
 
 def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwargs, debug_log_fn, sprinkler_apply_fn=None):
-    """Start the capture, token and sprinkler threads, running one scan first if none has happened."""
+    """Start the capture, token and sprinkler threads, running one scan first if none has happened.
+    Without anchor_kwargs the pattern corrects its position itself, and there is no sprinkler thread."""
     ensure_capture_thread(runtime, interval=0.04, debug_log_fn=debug_log_fn)
     wait_for_capture_ready(runtime, timeout=1.0)
     # The previous gather left its stop event set; the first scan must not read that as a stop.
@@ -1971,6 +2052,8 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
         debug_log_fn=debug_log_fn,
         on_error=lambda _exc: release_video_writer(runtime, debug_log_fn=debug_log_fn),
     )
+    if anchor_kwargs is None:
+        return
     ensure_sprinkler_scanner_thread(
         runtime,
         scan_interval,
@@ -2002,6 +2085,200 @@ def next_scan_frame(runtime, scan_interval):
     runtime["token_last_frame_id"] = frame_id
     runtime["token_frame_time"] = float(frame_time) if frame_time else 0.0
     return frame
+
+
+def preprocess_token_frame(runtime, cropped):
+    input_width = int(runtime.get("token_input_width", INPUT_WIDTH))
+    input_height = int(runtime.get("token_input_height", INPUT_HEIGHT))
+    if cropped.shape[1] != input_width or cropped.shape[0] != input_height:
+        cropped = cv2.resize(cropped, (input_width, input_height), interpolation=cv2.INTER_LINEAR)
+
+    if runtime.get("token_model_kind") == "opencv_onnx":
+        if cropped.ndim == 3 and cropped.shape[2] == 4:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
+        else:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
+        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=np.float32)
+        for c in range(3):
+            np.copyto(out[0, c], rgb[:, :, c])
+        out /= np.float32(255.0)
+        return out
+
+    # CoreMLModel accepts BGRA/BGR numpy directly.
+    if cropped.ndim == 3 and cropped.shape[2] == 4:
+        return np.ascontiguousarray(cropped)
+    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
+
+
+def scan_token_frame(runtime, scan_interval, confidence_threshold):
+    """Run the token model on the newest frame. Returns the frame, the detections and the seconds spent on the
+    screenshot, preprocessing, inference and decoding. The frame is None when the capture has stalled."""
+    started = time.time()
+    full_frame = next_scan_frame(runtime, scan_interval)
+    if full_frame is None:
+        return None, [], (time.time() - started, 0.0, 0.0, 0.0)
+    token_frame = crop_rect(full_frame, runtime["token_crop"])
+    captured = time.time()
+    image = preprocess_token_frame(runtime, token_frame)
+    preprocessed = time.time()
+    output = run_model(runtime, "token", image)
+    inferred = time.time()
+    detections = decode_detections(runtime, "token", output, confidence_threshold)
+    input_width = float(runtime.get("token_input_width", INPUT_WIDTH))
+    input_height = float(runtime.get("token_input_height", INPUT_HEIGHT))
+    if input_width != INPUT_WIDTH or input_height != INPUT_HEIGHT:
+        scale_x = INPUT_WIDTH / input_width
+        scale_y = INPUT_HEIGHT / input_height
+        detections = [
+            ((box[0] * scale_x, box[1] * scale_y, box[2] * scale_x, box[3] * scale_y), class_id, confidence)
+            for box, class_id, confidence in detections
+        ]
+    decoded = time.time()
+    return full_frame, detections, (captured - started, preprocessed - captured, inferred - preprocessed, decoded - inferred)
+
+
+def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annotate_recording_frame=None):
+    """Load the token and sprinkler models and the capture: the starting runtime of a pattern that reads tokens."""
+    require_vision_deps()
+
+    coreml_ok = coreml_available()
+    standard_candidates = [
+        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
+        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
+    ]
+    if not coreml_ok:
+        standard_candidates.reverse()
+    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
+    download_result = {}
+    if not token_candidates:
+        missing_model_names = ["token_detection_standard.onnx"]
+        if coreml_ok:
+            missing_model_names.append("token_detection_standard.mlmodelc")
+        download_result = check_missing_models(tag, missing_model_names)
+        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
+    if not token_candidates:
+        failures = download_result.get("failures", {})
+        detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
+        raise FileNotFoundError(
+            f"No usable token AI model was found after attempting to download it. "
+            f"Checked Standard models in {MODEL_DIR}.{detail}"
+        )
+    token_path, token_model_kind, token_labels, token_model_label, token_input_width, token_input_height = token_candidates[0]
+    if token_model_kind == "coreml":
+        require_coreml_or_raise()
+
+    sprinkler_path, sprinkler_model_kind = resolve_sprinkler_model(tag=tag, download=False)
+
+    capture = build_capture(viewport, capture_backend)
+    token_crop_info = token_crop_for_capture(capture)
+    token_left, token_top, token_width, token_height = token_crop_info["rect"]
+    token_monitor = None
+    token_bbox = None
+    if capture["backend"] == "mss":
+        monitor = capture["monitor"]
+        token_monitor = {
+            "left": int(monitor["left"] + token_left),
+            "top": int(monitor["top"] + token_top),
+            "width": int(token_width),
+            "height": int(token_height),
+        }
+    elif capture["backend"] == "pil":
+        left, top, _right, _bottom = capture["bbox"]
+        token_bbox = (
+            int(left + token_left),
+            int(top + token_top),
+            int(left + token_left + token_width),
+            int(top + token_top + token_height),
+        )
+    debug_log_fn(
+        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_monitor or token_bbox or token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
+    )
+
+    homography = compute_homography(capture["width"], capture["height"])
+    if homography is None:
+        raise RuntimeError("Could not compute AI gather homography.")
+
+    token_load_errors = []
+    token_session = token_input = token_output = None
+    for candidate_path, candidate_kind, candidate_labels, candidate_label, candidate_width, candidate_height in token_candidates:
+        try:
+            if candidate_kind == "opencv_onnx":
+                token_session, token_input, token_output = load_onnx_model(candidate_path)
+            else:
+                token_session, token_input, token_output = load_coreml_model(candidate_path)
+            token_path = candidate_path
+            token_model_kind = candidate_kind
+            token_labels = candidate_labels
+            token_model_label = candidate_label
+            token_input_width = candidate_width
+            token_input_height = candidate_height
+            break
+        except Exception as exc:
+            error_message = f"{candidate_label} ({candidate_path.name}): {exc}"
+            token_load_errors.append(error_message)
+            print(f"[{tag}] token model load failed: {error_message}")
+    else:
+        raise RuntimeError("Could not load any token AI model: " + "; ".join(token_load_errors))
+
+    if token_path.name == "token_detection_standard.onnx":
+        delete_model_path(MODEL_DIR / "token_detection_standard.mlmodelc", debug_log_fn)
+    elif token_path.name == "token_detection_standard.mlmodelc":
+        delete_model_path(MODEL_DIR / "token_detection_standard.onnx", debug_log_fn)
+
+    sprinkler_session, sprinkler_input, sprinkler_output = load_sprinkler_session(
+        sprinkler_path,
+        sprinkler_model_kind,
+        debug_log_fn,
+    )
+
+    return {
+        "capture": capture,
+        "token_crop": token_crop_info["rect"],
+        "token_frame_is_crop": token_monitor is not None or token_bbox is not None,
+        "token_session": token_session,
+        "token_input": token_input,
+        "token_output": token_output,
+        "token_model_kind": token_model_kind,
+        "token_model_label": token_model_label,
+        "token_model_path": str(token_path),
+        "token_labels": dict(token_labels),
+        "token_input_width": token_input_width,
+        "token_input_height": token_input_height,
+        "sprinkler_session": sprinkler_session,
+        "sprinkler_input": sprinkler_input,
+        "sprinkler_output": sprinkler_output,
+        "sprinkler_model_kind": sprinkler_model_kind,
+        "homography": homography,
+        "current_x": 0.0,
+        "current_y": 0.0,
+        "movement_count": 0,
+        "last_token_time": time.time(),
+        "last_idle_return_time": time.time(),
+        "last_no_target_sweep_time": time.time(),
+        "sweep_index": 0,
+        "idle_square_index": 0,
+        "initialised_at": time.time(),
+        "video_writer": None,
+        "video_path": "",
+        "detection_fps": None,
+        "last_detection_ms": None,
+        "last_timing_ms": {},
+        "latest_detections": [],
+        "latest_target": None,
+        "latest_targets": [],
+        "locked_target": None,
+        "latest_scan_time": 0.0,
+        "last_anchor_time": 0.0,
+        "last_anchor": {},
+        "last_sprinkler_detection": {},
+        "last_sprinkler_status": "",
+        "movement_active": False,
+        "scan_lock": threading.Lock(),
+        "sprinkler_infer_lock": threading.Lock(),
+        "scanner_stop_event": None,
+        "scanner_thread": None,
+        "annotate_recording_frame": annotate_recording_frame,
+    }
 
 
 def best_target_with_anchor_retry(runtime, detections, find_best_fn, anchor_kwargs):

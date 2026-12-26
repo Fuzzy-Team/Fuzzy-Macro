@@ -2908,6 +2908,7 @@ select:focus {
   white-space: nowrap;
 }
 
+.token-colors button[hidden],
 .token-row[hidden],
 .token-color-note[hidden] {
   display: none;

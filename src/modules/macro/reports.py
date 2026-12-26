@@ -11,7 +11,7 @@ from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
 from modules.reports import statistics
-from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
+from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS, TILE_UPTIME_BUFFS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
 # The 70px field icons are about 38px on the buff bar. In a real buff bar the Pine Tree tile scored 0.03 against its icon, the other two icons scored 0.12 or more.
@@ -250,8 +250,14 @@ class ReportMixin:
                         if value:
                             sampleValues[j] = min(BUFF_RENDER_CONFIG[j][1], value)
 
+                for j in TILE_UPTIME_BUFFS:
+                    if j in selectedUptimeRows:
+                        value = self.buffDetector.readBuffTile(screen, j)
+                        if value:
+                            sampleValues[j] = value
+
                 for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
-                    res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
+                    res = self.buffDetector.findBuffColour(screen, j)
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:

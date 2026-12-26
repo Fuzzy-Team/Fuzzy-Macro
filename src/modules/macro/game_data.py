@@ -318,6 +318,27 @@ startLocationDimensions = {
     "hive hub": [0, 0]
 }
 
+#how many flowers each field is [long, wide], the same way round as startLocationDimensions, whose positions
+#stop about 2 to 8 tiles short of the edge. The stump is round, so it has none
+fieldFlowers = {
+    "sunflower": [20, 33],
+    "dandelion": [36, 18],
+    "mushroom": [23, 32],
+    "blue flower": [43, 17],
+    "clover": [29, 26],
+    "strawberry": [22, 26],
+    "spider": [28, 26],
+    "bamboo": [39, 18],
+    "pineapple": [23, 33],
+    "cactus": [18, 33],
+    "pumpkin": [17, 33],
+    "pine tree": [31, 23],
+    "rose": [31, 20],
+    "mountain top": [28, 24],
+    "pepper": [21, 27],
+    "coconut": [21, 30],
+}
+
 hiveHubStartLocationOffsets = {
     "center": [],
     "right": [("d", 2)],

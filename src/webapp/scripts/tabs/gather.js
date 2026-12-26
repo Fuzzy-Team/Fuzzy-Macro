@@ -30,6 +30,7 @@ const gatherFieldProperties = [
   "goo",
   "goo_interval",
   "pine_dupe_detection",
+  "red_ai_stand_on_targets",
 ];
 let activeGatherFieldData = {};
 
@@ -78,7 +79,7 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const AI_PATTERNS = ["fuzzy_ai_gather", "blooms_ai"];
+const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
@@ -216,6 +217,9 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
+// Red AI plays these itself, whatever its token list says, so its popup hides them
+const PLAYED_TARGETS = ["Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target"];
+
 function parseFuzzyAITokenList(value) {
   if (!value) return [];
   return value
@@ -273,7 +277,7 @@ async function showFuzzyAITokenColor(color) {
       fuzzyAITokenOwner = { fieldName };
       const settings = await loadAITokenSettings(fuzzyAITokenOwner);
       if (seq !== fuzzyAITokenRenderSeq) return;
-      color = settings.ai_token_hive_color;
+      color = selectedPatternHive() || settings.ai_token_hive_color;
     }
     if (!fuzzyAITokenOwner) return;
     return await renderFuzzyAITokenColor(color, seq);
@@ -366,17 +370,27 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
     // A later write can fail and leave the popup open for another edit.
     draft.saved = snapshot;
   }
-  await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
+  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
+}
+
+// Red AI always uses the red hive's order. The others use the hive color picked in the popup.
+function selectedPatternHive() {
+  return getSelectedGatherPattern() === "red_ai_gather" ? "red" : undefined;
 }
 
 async function openFuzzyAITokenPopup() {
   if (fuzzyAITokenPending === "saving") return;
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
+  const patternHive = selectedPatternHive();
   fuzzyAITokenOwner = null;
   fuzzyAITokenDrafts = {};
   delete list.dataset.hive;
   list.switchHive = showFuzzyAITokenColor;
+  list.hiddenTokens = patternHive ? PLAYED_TARGETS : [];
+  document.querySelectorAll("#fuzzy-ai-token-modal .token-colors button").forEach((button) => {
+    button.hidden = Boolean(patternHive) && button.dataset.hive !== patternHive;
+  });
   const openSeq = await showFuzzyAITokenColor();
   if (openSeq !== fuzzyAITokenRenderSeq) return;
   const modal = document.getElementById("fuzzy-ai-token-modal");
@@ -453,11 +467,15 @@ function updateGatherPatternUI() {
   const field = getSelectedGatherField();
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
-  const isFuzzyAI = pattern === "fuzzy_ai_gather";
+  const picksTokens = pattern === "fuzzy_ai_gather" || pattern === "red_ai_gather";
   const isHiveHubGather = pattern === "hive_hub" || field === "hive hub";
 
   if (fuzzySection) {
-    fuzzySection.style.display = isFuzzyAI ? "block" : "none";
+    fuzzySection.style.display = picksTokens ? "block" : "none";
+  }
+  const redAISection = document.getElementById("red-ai-section");
+  if (redAISection) {
+    redAISection.style.display = pattern === "red_ai_gather" ? "block" : "none";
   }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {

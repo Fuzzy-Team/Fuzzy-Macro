@@ -19,6 +19,7 @@ from modules.macro.game_data import (
     MAIN_GAME_PLACE_ID,
     regularMobTypesInFields,
     startLocationDimensions,
+    fieldFlowers,
 )
 
 
@@ -230,8 +231,10 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
-        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
+        """The pattern_* names Fuzzy AI Gather and Red AI read: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
+        #Red AI is always a red hive's; the hive color setting is AI Gathering's
+        hiveColor = "red" if fieldSetting.get("shape") == "red_ai_gather" else self.setdat.get("ai_token_hive_color")
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -246,20 +249,28 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_field_flowers": fieldFlowers.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
                 [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
                 if getattr(self, "gatherStartTiles", None) is not None
                 else None
             ),
+            #the dimensions only match the pattern's directions with the camera unturned, and the stump is round
+            "pattern_field_axis_aligned": (
+                field.replace("_", " ") != "stump"
+                and (fieldSetting.get("turn") not in ("left", "right") or not int(fieldSetting.get("turn_times", 0) or 0) % 8)
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
+            "pattern_backpack_limit": fieldSetting.get("backpack", 100),
+            "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(
                 fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
-                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                fieldSetting.get("fuzzy_ai_hive_color", hiveColor),
                 keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
             ),
             "pattern_sprout_idle_square": sproutIdleSquare,
@@ -299,7 +310,7 @@ class GatherMixin:
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
@@ -321,12 +332,14 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern == "fuzzy_ai_gather":
+        if pattern in ("fuzzy_ai_gather", "red_ai_gather"):
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
+                elif isSproutGather and pattern == "red_ai_gather":
+                    self._red_ai_gather_state = {}
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace)
             except InterruptRequested:

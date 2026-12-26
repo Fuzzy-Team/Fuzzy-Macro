@@ -74,7 +74,7 @@
             "Upper Left",
             "Top",
           ], triggerFunction),
-          settingDropdown("distance", "Distance", "Distance to travel in the direction of the start location. Does nothing if start location is set to center", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
+          settingDropdown("distance", "Distance", "How far to go from the center toward the start location. 1 stays close to the center and 10 goes near the edge of the field. Does nothing if start location is set to center", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
           settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
           settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
         ]
@@ -86,13 +86,13 @@
       parentElement.appendChild(fuzzyAIContainer);
       buildStandardContainer(
         fuzzyAIContainer,
-        "AI Gathering",
+        "AI Tokens",
         "",
         [
           {
             id: "configure-fuzzy-ai-tokens-button",
             title: "Preferred Tokens",
-            desc: "Choose which tokens AI Gathering should chase and sort them by priority.",
+            desc: "Choose which tokens to chase and sort them by priority. Red AI hits Precise Bee's targets first and picks up tokens in between.",
             type: {
               name: "button",
               text: "Customize Tokens",
@@ -133,6 +133,19 @@
             </div>
           </div>
         `
+      );
+
+      const redAIContainer = document.createElement("div");
+      redAIContainer.id = "red-ai-section";
+      redAIContainer.style.display = "none";
+      parentElement.appendChild(redAIContainer);
+      buildStandardContainer(
+        redAIContainer,
+        "Red AI",
+        "",
+        [
+          settingCheckbox("red_ai_stand_on_targets", "Stand on Hit Targets", "After each Target Practice, stand on a target you already hit until the bee shoots it. This collects every ability token, but uses up your Flame Heat to convert pollen. When off, this only happens when the backpack is almost full. Never happens during Scorching Star.", triggerFunction),
+        ]
       );
 
       const pineDupeContainer = document.createElement("div");

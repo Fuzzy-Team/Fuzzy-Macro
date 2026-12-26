@@ -774,7 +774,7 @@ def getQuestGatherDefaults(objective, settings):
 
 @eel.expose
 def getPatterns():
-    labels = {"fuzzy_ai_gather": "AI Gathering", "blooms_ai": "BloomsAI"}
+    labels = {"fuzzy_ai_gather": "AI Gathering", "red_ai_gather": "Red AI", "blooms_ai": "BloomsAI"}
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()

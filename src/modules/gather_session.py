@@ -7,7 +7,7 @@ from modules.controls.sleep import paused_seconds
 from modules.quest_planning import FIELDS
 
 
-AI_PATTERNS = {"fuzzy_ai_gather", "blooms_ai"}
+AI_PATTERNS = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
 FALLBACK_PATTERN = "e_lol"
 # Keys are lowercase filenames without extensions. Unlisted patterns work everywhere.
 PATTERN_FIELDS = {
@@ -243,6 +243,7 @@ class GatherPatternRunner:
             return ""
         state_names = {
             "fuzzy_ai_gather": ("_FUZZY_AI_GATHER_STATE", "_fuzzy_ai_gather_state"),
+            "red_ai_gather": ("_RED_AI_GATHER_STATE", "_red_ai_gather_state"),
             "blooms_ai": ("_BLOOMS_AI_STATE", "_blooms_ai_state"),
         }
         global_name, attribute_name = state_names[self.active_pattern]
