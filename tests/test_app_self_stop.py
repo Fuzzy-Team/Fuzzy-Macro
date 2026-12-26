@@ -211,6 +211,8 @@ def test_a_new_macro_process_does_not_start_as_rejoining(runPlan, monkeypatch, t
 
     def finished(run, left):
         if run.value == 3 and left == ["play"]:
+            if ending == "stop":
+                assert gui.remoteStatus.value == "", "Discord's /status still shows the stopped task"
             run.value = 1  # the user presses Start
         elif not asked and gui.remoteStatus.value == "rejoining" and ending in ("stop", "/rejoin"):
             asked.append(True)

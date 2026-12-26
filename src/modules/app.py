@@ -984,6 +984,7 @@ def runApp(macroTarget):
             finally:
                 run.value = 3
                 showRunState(3)
+                status.value = ""  # Discord's /status would keep showing the last task
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
