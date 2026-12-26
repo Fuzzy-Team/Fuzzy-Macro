@@ -398,3 +398,58 @@ def test_a_skip_inside_a_pattern_still_turns_shift_lock_off(monkeypatch):
     assert host.disableShiftLock.call_count == 1
     assert host._gatherShiftLockEnabled is False
     assert host.moveMouseToDefault.called
+
+
+def test_converting_balloon_waits_for_the_balloon(clock, pressed):
+    host = makeMacro(hotbar1_use_when="converting_balloon", hotbar1_use_every_value=10, hotbar1_use_every_format="mins")
+    host.convertingBalloon = False
+    host.status.value = "converting"  # still emptying the bag
+    host.useHotbar()
+    assert pressed == []
+    host.convertingBalloon = True
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 599
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 1
+    host.status.value = ""  # Auto Field Boost interrupted the conversion
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+
+
+@pytest.mark.parametrize("convert_balloon, expected", [("always", [False, False, True]), ("never", [False])])
+def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, expected):
+    from modules.macro import hive
+
+    now = [0.0]
+    monkeypatch.setattr(hive, "time", types.SimpleNamespace(
+        time=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
+    host = hive.HiveMixin()
+    host.setdat = {"convert_balloon": convert_balloon, "convert_wait": 0, "Auto_Field_Boost": False,
+                   "disable_tool_at_hive": True, "stinger_hunt": False}
+    host.convertingBalloon = host.startHoneyUnchecked = host.enableNightDetection = host.night = False
+    host.vicFields = []
+    host.keyboard = types.SimpleNamespace(press=lambda key: None)
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
+    host.buffDetector = types.SimpleNamespace(getBuffsWithImage=lambda buffs: [0])
+    host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: True
+    host.set_task_status = host.clear_task_status = lambda *args, **kwargs: None
+    host.liveGatherReportEnabled = host.checkPauseAndWait = lambda: False
+    host.isBalloonEveryDue = lambda: False
+    host.useQuestItems = host.saveTiming = lambda *args: None
+    host.convertSecsToMinsAndSecs = str
+    host.getHoney = host.getBackpack = lambda: 0
+    host.conversions = 0
+    seen = []
+
+    def use_items():
+        seen.append(host.convertingBalloon)
+        now[0] += 5
+
+    host.useInventoryTimers = use_items
+    host.getTextBesideE = lambda: "field" if host.convertingBalloon and seen[-1] else "stop making honey"
+    assert host.convert() is True
+    assert seen == expected
+    assert host.convertingBalloon is False
