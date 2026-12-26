@@ -320,7 +320,7 @@ class CollectiblesMixin:
         Raises RuntimeError if Glitter isn't in the inventory."""
         if int(slot) == 0:
             if not self.useItemInInventory("glitter"):
-                raise RuntimeError("Glitter was not found in the inventory")
+                raise RuntimeError("Glitter could not be used from the inventory")
         else:
             self.keyboard.press(str(slot))
 
@@ -496,7 +496,16 @@ class CollectiblesMixin:
         time.sleep(0.2)
         if is_stopped():
             return
-        if not self.clickYes(detect=True):
+        answered = self.clickYes(detect=True)
+        if answered is None:
+            if is_stopped():
+                return
+            self.clickNo()
+            self.logger.webhook("", "Sticker Printer: couldn't confirm the question, answered No and left it on", "orange", "screen")
+            self.keyboard.press("e")
+            self.saveTiming("sticker_printer")
+            return
+        if not answered:
             if is_stopped():
                 return
             egg = self.setdat["sticker_printer_egg"]
@@ -631,6 +640,9 @@ class CollectiblesMixin:
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
+            # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
+            # the caller resets.
+            if objective == "wreath": break
             if i != 2: self.reset(convert=False)
         
         if not reached:
@@ -638,6 +650,9 @@ class CollectiblesMixin:
             if objective == "coconut_dispenser" and not is_stopped():
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
+                self.collectBackedOff = objective
+            elif objective == "wreath" and not is_stopped():
+                self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
             updateHourlyTime()
             return
@@ -1253,7 +1268,18 @@ class CollectiblesMixin:
         for _ in range(4):
             if is_stopped():
                 return False
-            if not self.clickYes(detect=True, clickOnce=True):
+            answered = self.clickYes(detect=True, clickOnce=True)
+            if answered is None:
+                if is_stopped():
+                    return False
+                if yesPopup and not self._noButton():
+                    break  # the confirms are answered; this was only green scenery behind them
+                self.clickNo()
+                self.logger.webhook("", "Sticker Stack: couldn't confirm the question, answered No and left it on", "orange", "screen")
+                self.keyboard.press("e")
+                self.stickerStackRetryAt = time.time() + 15*60
+                return False
+            if not answered:
                 break
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning

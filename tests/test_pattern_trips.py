@@ -290,3 +290,17 @@ def test_switching_profiles_shows_patterns_to_try_only_for_pick_the_best():
     script = Path(__file__).parents[1] / "src/webapp/scripts/script.js"
     run = subprocess.run(["node", "-e", PAGE, str(script), "record", "auto", "record"], capture_output=True, text=True, check=True)
     assert json.loads(run.stdout) == ["none", "flex", "none"]
+
+
+@pytest.mark.parametrize("mode", ["normal", "field"])
+def test_the_macro_loop_compares_gather_tab_fields(monkeypatch, tmp_path, mode):
+    pytest.importorskip("mss")
+    pytest.importorskip("pyautogui")
+    from modules.macro.gather import GatherMixin
+    from test_task_rules_loop import _run, _settings
+    compared = []
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"compare_patterns": True})
+    _run(monkeypatch, tmp_path, _settings(["gather_rose"], macro_mode=mode), stubs={
+        "gather": GatherMixin.gather,
+        "gatherForComparison": lambda self, field, settings, tool: compared.append(field)})
+    assert compared == ["rose"]
