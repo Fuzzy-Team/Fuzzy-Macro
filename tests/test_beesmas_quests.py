@@ -203,6 +203,15 @@ def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, g
     assert titleRead(macro, giver, watched, wholeList=False) == beesmas
 
 
+def listScroller(screens, position):
+    """Scrolls a list where every notch is 50 pixels and brings up the next screen."""
+    def scroll(screen, notches):
+        before = position[0]
+        position[0] = max(0, min(before + notches, len(screens) - 1))
+        return screens[position[0]][0], (position[0] - before) * 50
+    return scroll
+
+
 @pytest.mark.parametrize("cards, wanted, endsAt", [
     (["beesmas", "nothing", "normal"], "lesson on ladybugs", 2),
     (["beesmas", "nothing", "nothing"], "panda bear's snowbear", 0),
@@ -216,20 +225,9 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
     macro.toggleInventory = lambda state: None
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
     macro._scrollQuestsToTop = lambda: not position.__setitem__(0, 0)
-    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
-        0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
 
-    class ListEnd:  # like the real one, it takes scrolls past the end to notice it
-        last, still = None, 0
-        ended = property(lambda self: self.still >= 2)
-        shift = property(lambda self: 0 if self.still else 50)  # one notch, in pixels
-
-        def moved(self, screen):
-            self.still = self.still + 1 if screen is self.last else 0
-            self.last = screen
-
-    monkeypatch.setattr(quests, "ListEnd", ListEnd)
+    macro.scrollQuestList = listScroller(screens, position)
     # where the list stood when the title was picked, before reading its rows scrolls on
     pickedAt = []
     macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
@@ -275,9 +273,7 @@ def test_a_stop_on_the_way_back_to_the_beesmas_card_records_nothing(monkeypatch)
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
     macro._scrollQuestsToTop = lambda: trips.append("top") or len(trips) == 1
     monkeypatch.setattr(quests, "is_stopped", lambda: len(trips) > 1)
-    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
-        0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(ended=False, shift=50, moved=lambda screen: True))
+    macro.scrollQuestList = listScroller(screens, position)
     assert macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False) is None
     assert len(trips) == 2 and macro.questGiverSteps == {}

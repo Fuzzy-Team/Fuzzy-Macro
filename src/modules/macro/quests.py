@@ -13,7 +13,7 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
-from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
@@ -121,46 +121,14 @@ def listText(screen):
     return cv2.resize(dark, (60, dark.shape[0]), interpolation=cv2.INTER_AREA)
 
 
-def listShift(before, after, downOnly=False):
-    """How many pixels down the list a scroll went between two listText results, negative when it went up.
-    downOnly: the list was only scrolled down. Cards that look alike can match the other way round too."""
+def listShift(before, after):
+    """How many pixels the list went down between two listText results. Swap them for a list that went up:
+    cards that look alike can match the wrong way round, so the direction has to be known."""
     height = min(len(before), len(after))
-    # Two scrolls seen as one still share a fifth of the log. A thinner strip can match the wrong card by chance.
+    # A strip thinner than a fifth of the log can match the wrong card by chance.
     minOverlap = min(height, max(20, height // 5))
-
-    def mismatches(a, b):
-        return [cv2.mean(cv2.absdiff(a[offset:height], b[:height - offset]))[0] for offset in range(height - minOverlap + 1)]
-    down = mismatches(before, after)
-    if downOnly:
-        return int(np.argmin(down))
-    up = mismatches(after, before)
-    return int(np.argmin(down)) if min(down) <= min(up) else -int(np.argmin(up))
-
-
-class ListEnd:
-    """Tells when scrolling has stopped moving the quest list.
-    A list only counts as ended after two scrolls in a row left the screen unchanged, since a
-    run of near-identical rows can look unchanged for one scroll while the list carries on."""
-
-    downOnly = False  # set while the list is only scrolled down
-
-    def __init__(self):
-        self.last = None
-        self.shift = 0  # how many pixels the last scroll moved the list
-        self.still = 0
-
-    def moved(self, frame):
-        """Feed the whole screen after each scroll. Returns whether the list moved since the last one."""
-        text = listText(frame)
-        self.shift = 0 if self.last is None else listShift(self.last, text, self.downOnly)
-        moved = self.last is None or self.shift != 0
-        self.last = text
-        self.still = 0 if moved else self.still + 1
-        return moved
-
-    @property
-    def ended(self):
-        return self.still >= 2
+    return int(np.argmin([cv2.mean(cv2.absdiff(before[offset:height], after[:height - offset]))[0]
+                          for offset in range(height - minOverlap + 1)]))
 
 
 # Field nouns that make a bloom-petal sentence field-specific. Colours do not:
@@ -219,8 +187,7 @@ def matchQuestTitle(giver, text):
 
 class QuestMixin:
     questNotch = None  # pixels one scroll notch moves the quest list, once a scroll has been measured
-    questUnseen = 0  # notches scrolled that no screen has shown yet
-    questMostNotches = 2  # the most to scroll at once, doubled each time a scroll measures as expected
+    questMostNotches = 1  # the most to scroll at once, doubled by every scroll of that many
 
     def recordQuestObjectives(self, giver, title, actions, statuses, remaining=None):
         if not hasattr(self, "questObservations"):
@@ -565,26 +532,23 @@ class QuestMixin:
         sleep(0.4)
         screens = []
         step = 0
-        self.questNotch, self.questMostNotches = None, 2  # measured again by the first scrolls of every scan
+        self.questNotch, self.questMostNotches = None, 1  # measured again by the first scrolls of every scan
         self.questScanSteps = []  # how many pixels down the list each screen was taken
-        listEnd = ListEnd()
-        listEnd.downOnly = True
         # Read each screen while the scan carries on, so findQuest finds the text waiting
         self.questReads = {}  # id(screen) -> (screen, its read); holding the screen keeps its id from being reused
         reader = ThreadPoolExecutor(max_workers=1)
         try:
+            screen = screenshotQuest(self.robloxWindow)
             for _ in range(maxScreens):
                 if is_stopped():
                     break
-                screen = screenshotQuest(self.robloxWindow)
-                if listEnd.moved(screen):
-                    step += self.questListMoved(listEnd.shift)
-                    screens.append(screen)
-                    self.questScanSteps.append(step)
-                    self.questReads[id(screen)] = (screen, reader.submit(self.readQuestTitles, screen))
-                elif listEnd.ended:
+                screens.append(screen)
+                self.questScanSteps.append(step)
+                self.questReads[id(screen)] = (screen, reader.submit(self.readQuestTitles, screen))
+                screen, moved = self.scrollQuestList(screen, self.questScrollStep(screen))
+                if not moved:
                     break
-                self.scrollQuestList(self.questScrollStep(screen))
+                step += moved
         finally:
             # Reading on past the scan would only compete with the work that follows
             for _, read in self.questReads.values():
@@ -600,58 +564,64 @@ class QuestMixin:
         self.moveMouseToDefault()
         return screens
 
-    def scrollQuestList(self, notches):
-        """Scroll the quest list down by a number of notches, or up when negative."""
-        direction = -1 if notches > 0 else 1
-        # One event per notch: an app can scale a single event of several notches differently
-        for left in range(abs(notches), 0, -1):
-            if is_stopped():
-                return
-            mouse.scroll(direction, left == 1)
-            self.questUnseen += 1
-        # The list glides to a stop, and the scroll that measures a notch has to be seen whole
-        time.sleep(0.25 if self.questNotch is None else 0.06)
-
-    def questListMoved(self, shift):
-        """How many pixels down the list a scroll moved it. The first scroll of all is a single notch,
-        which measures about how far a notch goes on this computer. That can come out short, so
-        every scroll that shows up measures it again."""
-        moved = abs(shift)
-        # A small part of what was scrolled is the end of an earlier scroll, and the rest is still to come
-        if moved and self.questUnseen and moved * 2 >= self.questUnseen * (self.questNotch or 0):
-            notch = moved / self.questUnseen
-            if self.questNotch and notch <= self.questNotch * 1.25:
-                self.questMostNotches = min(8, self.questMostNotches * 2)
-            self.questNotch = max(self.questNotch or 0, notch)
-            self.questUnseen = 0
-        return max(0, shift)
+    def scrollQuestList(self, screen, notches):
+        """Scroll the quest list down by a number of notches, or up when negative, and wait until it rests.
+        screen: the list before the scroll. Returns the list after it and how many pixels down it moved,
+        which is 0 at the end of the list and when the macro is stopped."""
+        direction = 1 if notches > 0 else -1
+        before = last = listText(screen)
+        scrolled = moved = 0
+        # The game can miss a scroll, so the list has only ended when one more notch doesn't move it either
+        for turns in (abs(notches), 1):
+            for left in range(turns, 0, -1):
+                if wait_while_paused():
+                    return screen, 0
+                # One event per notch: an app can scale a single event of several notches differently
+                mouse.scroll(-direction, left == 1)
+            scrolled += turns
+            # The list glides to its place, and a screenshot can still show it from before the scroll.
+            # It rests once two in a row match. If it moved less than it should have, it is at its end
+            # or the screenshots are behind, so a few more have to match.
+            matches = 0
+            for _ in range(20):
+                if is_stopped():
+                    return screen, 0
+                time.sleep(0.04)
+                screen = screenshotQuest(self.robloxWindow)
+                text = listText(screen)
+                matches = 0 if listShift(*(last, text)[::direction]) else matches + 1
+                last = text
+                moved = listShift(*(before, text)[::direction])
+                if matches == 3 or matches and moved > 0.75 * scrolled * (self.questNotch or 0):
+                    break
+            if moved:
+                self.questNotch = max(self.questNotch or 0, moved / scrolled)
+                # One scroll can measure short, so don't trust it with a much longer one right away
+                self.questMostNotches = min(8, max(self.questMostNotches, 2 * abs(notches)))
+                break
+        return screen, moved * direction
 
     def scrollQuestListTo(self, step):
         """Scroll to a place in the list, in pixels from its top. Each scroll is measured on the screen:
         counting notches instead drifts further off the longer the list is."""
-        listEnd = ListEnd()
-        self.questUnseen = 0
         screen = screenshotQuest(self.robloxWindow)
-        listEnd.moved(screen)
         for _ in range(150):
             distance = step - self.questMenuStep
-            if is_stopped() or listEnd.ended or abs(distance) <= (self.questNotch or 0) / 2:
+            if is_stopped() or abs(distance) <= (self.questNotch or 0) / 2:
                 return
             most = self.questScrollStep(screen)
             notches = round(distance / self.questNotch) if self.questNotch else distance
-            self.scrollQuestList(max(-most, min(most, notches)))
-            screen = screenshotQuest(self.robloxWindow)
-            listEnd.moved(screen)
-            self.questListMoved(listEnd.shift)
-            self.questMenuStep += listEnd.shift
+            screen, moved = self.scrollQuestList(screen, max(-most, min(most, notches)))
+            if not moved:
+                return
+            self.questMenuStep += moved
 
     def questScrollStep(self, screen):
-        """How many notches to scroll so that even a scroll the game shows late still leaves every
-        title and row whole on at least one screen."""
+        """How many notches to scroll so that every title and row is whole on at least one screen."""
         if self.questNotch is None:
             return 1
         logHeight = findLogEnd(cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)) or 0
-        return max(1, min(self.questMostNotches, int(0.4 * logHeight / self.questNotch)) - self.questUnseen)
+        return max(1, min(self.questMostNotches, int(0.4 * logHeight / self.questNotch)))
 
     def readQuestTitles(self, screen):
         """The text of the title bars on a quest screen. Reading only those takes a small part of the
@@ -682,15 +652,17 @@ class QuestMixin:
 
     def _scrollQuestsToTop(self):
         """Scroll until the quest list stops moving. Returns False if a stop was requested first."""
-        self.questUnseen = 0
-        listEnd = ListEnd()
+        last, still = None, 0
         for _ in range(200):
             if is_stopped():
                 return False
             mouse.scroll(100)
             sleep(0.08)
-            listEnd.moved(screenshotQuest(self.robloxWindow))
-            if listEnd.ended:
+            text = listText(screenshotQuest(self.robloxWindow))
+            still = still + 1 if last is not None and not listShift(text, last) else 0
+            last = text
+            # A run of near-identical rows can look unchanged for one scroll
+            if still == 2:
                 break
         return True
 
@@ -1196,8 +1168,6 @@ class QuestMixin:
             questGiverTemplates.extend(buildScaledTemplates(fallbackImg, fallbackScales, fallbackDisplayType))
         except Exception:
             pass
-        listEnd = ListEnd()
-        listEnd.downOnly = True
         nextScreen = None  # the screen the last scroll brought up
         screenSource = questScreens if questScreens is not None else range(150)
         # A Beesmas card can sit above the giver's normal one, so it is only used when the list has no other
@@ -1211,7 +1181,6 @@ class QuestMixin:
                 screen = nextScreen
             else:
                 screen = screenshotQuest(self.robloxWindow)
-                listEnd.moved(screen)
 
             ocrMatch, beesmasMatch = ocrQuestTitleFromScreen(screen)
             # not while returning to a recorded step: the list above it is not being searched
@@ -1270,17 +1239,13 @@ class QuestMixin:
                 positioned = False
                 scrollToTop()
                 sleep(0.4)
-                listEnd = ListEnd()
-                listEnd.downOnly = True
             elif manageQuestUi:
                 if is_stopped():
                     break
-                self.scrollQuestList(self.questScrollStep(screen))
-                nextScreen = screenshotQuest(self.robloxWindow)
-                listEnd.moved(nextScreen)
-                self.questMenuStep += self.questListMoved(listEnd.shift)
-                if listEnd.ended:
+                nextScreen, moved = self.scrollQuestList(screen, self.questScrollStep(screen))
+                if not moved:
                     break
+                self.questMenuStep += moved
 
         usedBeesmas = False
         searchedList = wholeList or questGiver in self.beesmasOnlyGivers
@@ -1636,19 +1601,12 @@ class QuestMixin:
             if questScreens is not None:
                 yield from screensAfterTitle
                 return
-            listEnd = ListEnd()
-            listEnd.downOnly = True
-            listEnd.moved(titleScreenFull)
+            scrolledScreen = titleScreenFull
             for _ in range(60):
-                if is_stopped():
+                scrolledScreen, moved = self.scrollQuestList(scrolledScreen, self.questScrollStep(scrolledScreen))
+                if not moved:
                     return
-                self.scrollQuestList(self.questScrollStep(titleScreenFull))
-                scrolledScreen = screenshotQuest(self.robloxWindow)
-                if not listEnd.moved(scrolledScreen):
-                    if listEnd.ended:
-                        return
-                    continue
-                self.questMenuStep += self.questListMoved(listEnd.shift)
+                self.questMenuStep += moved
                 yield scrolledScreen
 
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
@@ -1701,7 +1659,7 @@ class QuestMixin:
             screensWithoutNewRows = 0
             for nextScreen in screensBelowTitle():
                 nextText = listText(nextScreen)
-                shift = listShift(previousText, nextText, downOnly=True)
+                shift = listShift(previousText, nextText)
                 previousText = nextText
                 titleY = titleY - shift if titleY is not None and titleY > shift else None
                 rowsTop -= shift

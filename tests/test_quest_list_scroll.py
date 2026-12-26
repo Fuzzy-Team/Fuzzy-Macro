@@ -33,15 +33,18 @@ def listImage(cards, rowColor=BRIGHT):
 
 class Game:
     """A quest list that scrolls by a fixed distance for every notch and stops at its ends.
-    late: every so many screenshots miss the last scroll. lag: how many pixels short of its place the
-    list still is on the first screenshot after a scroll."""
+    late: every so many screenshots miss the last scroll, or (every, howMany in a row). lag: how many
+    pixels short of its place the list still is on the first screenshot after a scroll. All in points."""
 
-    def __init__(self, monkeypatch, cards=20, view=700, notch=50, late=0, lag=0):
-        self.lag, self.shown = lag, 0
+    def __init__(self, monkeypatch, cards=20, view=700, notch=50, late=0, lag=0, scale=1):
         self.frames = [listImage(cards), listImage(cards, DULL)]
-        self.view, self.notch, self.late = view, notch, late
+        if scale > 1:
+            self.frames = [np.repeat(np.repeat(frame, scale, axis=0), scale, axis=1) for frame in self.frames]
+        self.scale, self.lag, self.shown = scale, lag * scale, 0
+        self.view, self.notch = view * scale, notch * scale
+        self.late, self.lateRun = late if isinstance(late, tuple) else (late, 1)
         self.position, self.pending, self.shots, self.reads = 0, 0, 0, 0
-        self.end = cards * CARD - view
+        self.end = cards * CARD * scale - self.view
         monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", self.screenshot)
         monkeypatch.setattr(quests.mouse, "scroll", self.scroll)
         monkeypatch.setattr(quests, "sleep", lambda seconds: None)
@@ -60,11 +63,11 @@ class Game:
     def screenshot(self, *args):
         self.shots += 1
         before = self.position
-        if not self.late or self.shots % self.late:
+        if not self.late or self.shots % self.late >= self.lateRun:
             self.position, self.pending = self.place(), 0
         self.shown = self.position - int(np.sign(self.position - before)) * self.lag
         log = self.frames[self.shots % 2][self.shown:self.shown + self.view]
-        world = np.zeros((150, 300, 3), dtype=np.uint8)
+        world = np.zeros((150 * self.scale, 300 * self.scale, 3), dtype=np.uint8)
         world[:] = WORLD
         return Image.fromarray(np.vstack([log, world])).convert("RGBA")
 
@@ -82,12 +85,10 @@ def macro():
     return macro
 
 
-def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch):
+def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch, macro):
     game = Game(monkeypatch)
-    listEnd = quests.ListEnd()
-    assert listEnd.moved(game.screenshot())
-    assert [listEnd.moved(game.screenshot()), listEnd.moved(game.screenshot())] == [False, False]
-    assert listEnd.ended
+    assert macro._scrollQuestsToTop()
+    assert game.shots == 3
 
 
 def test_title_bars_are_found_whole_or_not_at_all(monkeypatch):
@@ -103,40 +104,47 @@ def test_no_title_bars_are_told_apart_from_no_quest_log():
     assert quests.findTitleBars(world) is None
 
 
-@pytest.mark.parametrize("view, notch, late", [(700, 50, 0), (700, 54, 0), (400, 50, 0), (700, 130, 0), (700, 50, 3)])
-def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notch, late):
-    game = Game(monkeypatch, view=view, notch=notch, late=late)
-    positions = []
+def scan(monkeypatch, macro, game, keepOpen=False):
+    """Scan the list, checking that the screens show every title and row whole, where the scan says they are."""
     monkeypatch.setattr(macro, "readQuestTitles", lambda screen: [])
-    screenshot = game.screenshot
-    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: (screenshot(), positions.append(game.position))[0])
-    screens = macro.captureQuestScreenshots()
-
-    assert game.position == game.end
-    seen = sorted(set(positions))
-    for top in range(0, game.end + view, 50):
-        assert any(position <= top and top + 40 <= position + view for position in seen)
-    # the place noted for each screen is where the list was
-    assert len(macro.questScanSteps) == len(screens)
-    assert set(macro.questScanSteps) <= set(seen) and macro.questScanSteps[-1] == game.end
-    if not late:
-        assert game.shots < game.end / notch / 2 + 12
+    screens, steps = macro.captureQuestScreenshots(keepOpen=keepOpen), macro.questScanSteps
+    assert len(screens) == len(steps) and steps[-1] == game.end
+    for screen, step in zip(screens, steps):
+        log = np.array(screen)[:game.view, :, :3]
+        assert any(np.array_equal(log, frame[step:step + game.view]) for frame in game.frames), step
+    for top in range(0, game.end + game.view, 50 * game.scale):
+        assert any(step <= top and top + 40 * game.scale <= step + game.view for step in steps), top
+    return screens
 
 
-@pytest.mark.parametrize("view", [400, 700])
-@pytest.mark.parametrize("lag", [20, 45])
-@pytest.mark.parametrize("late", [2, 3, 4])
-def test_a_first_notch_that_measures_short_skips_nothing(monkeypatch, macro, view, lag, late):
-    game = Game(monkeypatch, view=view, late=late, lag=lag)
-    shown = []
-    monkeypatch.setattr(macro, "readQuestTitles", lambda screen: [])
-    screenshot = game.screenshot
-    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: (screenshot(), shown.append(game.shown))[0])
-    macro.captureQuestScreenshots()
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("late", [0, 2, 3, 6, (5, 2)])
+@pytest.mark.parametrize("lag", [0, 20, 50])
+@pytest.mark.parametrize("view, notch", [(400, 50), (500, 100), (700, 54), (700, 130)])
+def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notch, lag, late, scale):
+    game = Game(monkeypatch, cards=6, view=view, notch=notch, lag=lag, late=late, scale=scale)
+    scan(monkeypatch, macro, game, keepOpen=True)
+    # and the way back to any place goes there directly, leaving no scroll that is still to come
+    for target in (game.end // 2, 0):
+        shots = game.shots
+        macro.scrollQuestListTo(target)
+        assert game.position == macro.questMenuStep and not game.pending
+        assert abs(game.position - target) <= game.notch / 2
+        assert game.shots - shots <= 60
 
-    assert game.position == game.end
-    for top in range(0, game.end + view, 50):
-        assert any(position <= top and top + 40 <= position + view for position in shown), top
+
+def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):
+    game = Game(monkeypatch)
+    assert len(scan(monkeypatch, macro, game)) < game.end / game.notch / 4
+    assert game.shots < 60
+
+
+def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):
+    game = Game(monkeypatch)
+    turns = []
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: (
+        turns.append(clicks), None if len(turns) in (2, 9) else game.scroll(clicks)))
+    scan(monkeypatch, macro, game)
 
 
 @pytest.mark.parametrize("scale", [1, 2])
@@ -153,18 +161,17 @@ def test_cards_that_look_alike_do_not_turn_a_scroll_around(scale, moved):
     before, after = text[:480].copy(), text[moved:moved + 480].copy()
     after[60:370][rng.rand(310, 60) < 0.02] = 30  # pulsing rows are never quite the same twice
     before, after = (np.repeat(image, scale, axis=0) for image in (before, after))
-    assert quests.listShift(before, after, downOnly=True) == moved * scale
-    if moved == 50:  # a strip a tenth of the log tall matches the other way round here
-        assert quests.listShift(before, after) == moved * scale
+    assert quests.listShift(before, after) == moved * scale
 
 
-def test_a_stop_ends_a_scroll_between_notches(monkeypatch, macro):
-    scrolled = []
-    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: scrolled.append(clicks))
-    monkeypatch.setattr(quests.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(quests, "is_stopped", lambda: len(scrolled) >= 3)
-    macro.scrollQuestList(8)
-    assert scrolled == [-1, -1, -1]
+def test_a_pause_or_stop_takes_hold_between_notches(monkeypatch, macro):
+    game, log = Game(monkeypatch), []
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: log.append(clicks))
+    # returns once the macro goes on, and True when it was stopped
+    monkeypatch.setattr(quests, "wait_while_paused", lambda: log.append("wait") or len(log) > 6)
+    screen = game.screenshot()
+    assert macro.scrollQuestList(screen, 8) == (screen, 0)
+    assert log == ["wait", -1, "wait", -1, "wait", -1, "wait"]
 
 
 def test_a_title_bar_is_read_once(monkeypatch, macro):
@@ -237,7 +244,7 @@ def test_a_giver_found_by_the_scan_is_returned_to_without_searching(monkeypatch,
     shots = game.shots
     monkeypatch.setattr(macro, "_scrollQuestsToTop", lambda: pytest.fail("went back to the top to search"))
     assert len(cardFinder(game, 30, "bucko bee", "bucko bee: medley")) == 1
-    assert game.shots - shots < 50
+    assert game.shots - shots < 80  # about 21 scrolls, each seen gliding and then at rest twice
 
 
 def test_an_empty_crop_has_no_quest_log():
