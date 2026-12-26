@@ -204,6 +204,25 @@ def test_coconut_haste_does_not_hide_the_haste_stacks(monkeypatch, haste, platfo
     assert haste.getHaste() == pytest.approx((29 + 10) * 2)
 
 
+@pytest.mark.parametrize("scale", (1, 2))
+@pytest.mark.parametrize("row", (0, 3, 47))
+def test_white_scenery_around_the_icons_is_not_haste(haste, standard_haste, row, scale):
+    """White hives behind the edge of the buff bar read as haste, so the last steps to the hive came up short."""
+    reader = haste if scale == 2 else standard_haste
+    reader.hasteFigure = None    # Windows finds haste by the figure on its icon instead
+    bar = np.full((48 * scale, 400 * scale, 3), (60, 90, 120), np.uint8)
+    for left in (200, 300):    # two of them also counted as Coconut Haste
+        bar[row * scale:(row + 1) * scale, left * scale:(left + 30) * scale] = 240
+    reader.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert reader.getHaste() == pytest.approx(29)
+    # the time-left bar still counts on the icon's first and last row
+    for iconRow in (4, 41):
+        real = bar.copy()
+        real[iconRow * scale:(iconRow + 1) * scale, 76 * scale:114 * scale] = 240
+        reader.screenshotBuff = lambda: Image.fromarray(real).convert("RGBA")
+        assert reader.getHaste() == pytest.approx(31.9)
+
+
 def report_haste(bar, multi):
     """Where the report's sampler finds the first haste icon."""
     color, size = UPTIME_BUFF_COLORS["haste"]
