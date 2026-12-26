@@ -1284,7 +1284,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     ]
 
     RETURN_OPTIONS = [
-        ("reset", "Reset"),
+        ("reset", "Reset (loses pollen)"),
         ("walk", "Walk"),
         ("rejoin", "Rejoin"),
         ("whirligig", "Whirligig"),
