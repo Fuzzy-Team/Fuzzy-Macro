@@ -367,9 +367,10 @@ def archiveSession(report, setdat=None):
     try:
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
         path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
-        if not os.path.exists(path):
+        try:
+            savedAt = os.path.getmtime(path)
+        except FileNotFoundError:
             return  # nothing has been recorded yet, as on a new install
-        savedAt = os.path.getmtime(path)
         session = _session(report, setdat, savedAt, _selectionFor(setdat))
         if session["duration"] < MIN_SESSION_SECONDS or len(session["honey"]["total"]) < 5:
             return
