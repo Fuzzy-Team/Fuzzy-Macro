@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+from PIL import Image
 
 from modules.macro import quests
 from modules.macro.game_data import quest_data
@@ -110,3 +113,119 @@ def test_red_in_the_gap_does_not_make_the_next_normal_card_a_beesmas_one(scale):
     log[140 * scale:250 * scale, :12 * scale] = (222, 195, 150)
     log[250 * scale:] = quests.BEESMAS_BODY_BGR
     assert quests.findLogEnd(log) == 250 * scale
+
+
+# A normal card and a Beesmas card for each giver that can show both
+BOTH_CARDS = [
+    ("onett", "star journey 1", "onett's yard art on the lid"),
+    ("panda bear", "panda bear: lesson on ladybugs", "panda bear's snowbear"),
+    ("science bear", "science bear: preliminary research", "science bear's beesmas lights"),
+]
+
+
+def logScreen(*titles):
+    """A quest screen holding these titles, one under the other, as (pixels, text read from it)."""
+    pixels = np.zeros((600, 300, 4), np.uint8)
+    pixels[..., 3] = 255
+    boxes = []
+    for index, title in enumerate(titles):
+        top = 20 + index * 200
+        pixels[top:top + 30, :, :3] = (229, 240, 247)  # RGB
+        boxes.append(([[10, top], [290, top], [290, top + 25], [10, top + 25]], (title, 1.0)))
+    return Image.fromarray(pixels, "RGBA"), boxes
+
+
+def questReader(monkeypatch, screens):
+    texts = {id(image): boxes for image, boxes in screens}
+    macro = quests.QuestMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=750, multi=1, isRetina=False, display_type="built-in")
+    macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    macro.convertCyrillic = lambda text: text
+    macro.readQuestScreen = lambda screen: texts[id(screen)]
+    macro.questMenuOpen, macro.questGiverSteps, macro.questItemUses = False, {}, {}
+    macro.questMenuStep = None
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [])
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0))
+    monkeypatch.setattr(quests.cv2, "imwrite", lambda *args: True)
+    return macro
+
+
+def titleRead(macro, giver, screens, **kwargs):
+    macro._last_quest_title = {}
+    macro.findQuest(giver, questScreens=[image for image, _ in screens], logDetection=False, **kwargs)
+    return macro._last_quest_title.get(giver)
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("layout", ["beesmas above", "beesmas below", "beesmas on an earlier screen", "beesmas only"])
+def test_the_beesmas_card_is_only_read_when_the_giver_has_no_other(monkeypatch, giver, normal, beesmas, layout):
+    screens = {
+        "beesmas above": [logScreen(beesmas, normal)],
+        "beesmas below": [logScreen(normal, beesmas)],
+        "beesmas on an earlier screen": [logScreen(beesmas), logScreen(normal)],
+        "beesmas only": [logScreen(beesmas), logScreen()],
+    }[layout]
+    macro = questReader(monkeypatch, screens)
+    wanted = beesmas if layout == "beesmas only" else quests.matchQuestTitle(giver, normal.split(": ")[-1])
+    assert titleRead(macro, giver, screens) == wanted
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, giver, normal, beesmas):
+    watched, whole = [logScreen(beesmas)], [logScreen(beesmas), logScreen()]
+    macro = questReader(monkeypatch, watched + whole)
+    assert titleRead(macro, giver, watched, wholeList=False) is None
+    # once the whole list has shown only the Beesmas card, the watched screen is enough
+    assert titleRead(macro, giver, whole) == beesmas
+    assert titleRead(macro, giver, watched, wholeList=False) == beesmas
+
+
+@pytest.mark.parametrize("cards, wanted, endsAt", [
+    (["beesmas", "nothing", "normal"], "lesson on ladybugs", 2),
+    (["beesmas", "nothing", "nothing"], "panda bear's snowbear", 0),
+])
+def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card(monkeypatch, cards, wanted, endsAt):
+    titles = {"beesmas": ["panda bear's snowbear"], "normal": ["panda bear: lesson on ladybugs"], "nothing": []}
+    screens = [logScreen(*titles[card]) for card in cards]
+    macro = questReader(monkeypatch, screens)
+    position = [0]
+    macro.toggleInventory = lambda state: None
+    macro.toggleQuest = macro.moveMouseToDefault = lambda: None
+    macro._scrollQuestsToTop = lambda: True
+    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
+        0, max(0, min(position[0] - amount, len(screens) - 1))))
+    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
+    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(
+        ended=False, moved=lambda screen: True))
+    macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False)
+    assert macro._last_quest_title["panda bear"] == wanted
+    assert macro.questGiverSteps["panda bear"] == endsAt
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_normal_log_does_not_grow_into_title_green_world(scale):
+    log = np.zeros((200 * scale, 300 * scale, 3), np.uint8)
+    log[:100 * scale] = (247, 240, 229)
+    log[100 * scale:, :2 * scale] = quests.BEESMAS_TITLE_BGR
+    assert quests.findLogEnd(log) == 100 * scale
+
+
+def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
+    image, boxes = logScreen()
+    pixels = np.array(image)
+    pixels[20:60, :, :3] = quests.BEESMAS_TITLE_BGR[::-1]
+    pixels[60:120, :, :3] = quests.BEESMAS_BODY_BGR[::-1]
+    pixels[70:110, 8:292, :3] = (230, 60, 60)  # the one row, unfinished
+    pixels[28:53, 20:180, :3] = pixels[78:103, 20:180, :3] = 0  # the text on the bar and on the row
+    screen = (Image.fromarray(pixels, "RGBA"),
+              [([[10, 25], [290, 25], [290, 50], [10, 50]], ("science bear's beesmas lights", 1.0))])
+    macro = questReader(monkeypatch, [screen])
+    actions = quest_data["science bear"]["science bear's beesmas lights"]
+    monkeypatch.setitem(quest_data["science bear"], "science bear's beesmas lights", actions[:2])
+    # the screen is BGR by the time it is read: the green bar reads as finished, the red row as not
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [[None, (
+        "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
+    # the second row is off screen, and the title bar must not stand in for it
+    assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None

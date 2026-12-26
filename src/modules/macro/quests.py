@@ -15,7 +15,7 @@ import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
 from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
-from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
+from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
@@ -59,8 +59,9 @@ def findLogEnd(scanScreen):
     gap = 0
     for row in range(start, height):
         matched = hasLog[row]
-        # Only a Beesmas card is red behind its rows, so red under a normal card is the game world
-        if matched and not normal[row] and not green[row] and normalCard and not beesmasCard:
+        # Only a Beesmas card is red behind its rows, so under a normal card that red, and its title
+        # green anywhere but on a solid bar, are the game world
+        if matched and not normal[row] and not greenBar[row] and normalCard and not beesmasCard:
             matched = False
         if not matched:
             gap += 1
@@ -334,7 +335,8 @@ class QuestMixin:
                 self.toggleQuest()
             self.moveMouseToDefault()
         else:
-            found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False)
+            found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False,
+                                   wholeList=False)
         if found is None:
             self.questObservations[objective["giver"]] = [{**row, "status": "unknown"} for row in previous]
             return "unknown"
@@ -568,7 +570,12 @@ class QuestMixin:
             screenshotHeight,
         )
 
-    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None):
+    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None,
+                  wholeList=True):
+        # wholeList=False: questScreens is only the part of the list on screen
+        # Givers whose only card, the last time the whole list was searched, was the Beesmas one
+        if not hasattr(self, "beesmasOnlyGivers"):
+            self.beesmasOnlyGivers = set()
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -902,8 +909,20 @@ class QuestMixin:
         # What the title search read, so a miss can say how close it came.
         titleSearch = {"lines": 0, "score": 0.0, "text": ""}
 
+        hasBeesmasQuest = any(title in BEESMAS_LINE_QUESTS for title in quest_data.get(questGiver, {}))
+
+        def isBeesmasTitle(line):
+            title = line.split(":", 1)[1].strip() if ":" in line else line
+            return hasBeesmasQuest and matchQuestTitle(questGiver, title) in BEESMAS_LINE_QUESTS
+
         def ocrQuestTitleFromScreen(screen):
-            bestMatch = None
+            """The best title match on the screen for the giver's normal card, then for their Beesmas one."""
+            bestMatches = [None, None]
+
+            def keepMatch(score, line, bbox):
+                kind = int(isBeesmasTitle(line))
+                if bestMatches[kind] is None or score > bestMatches[kind][0]:
+                    bestMatches[kind] = (score, line, int(min(point[1] for point in bbox)))
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
             observations = []
             cacheKey = id(screen)
@@ -952,9 +971,7 @@ class QuestMixin:
                     if score > titleSearch["score"]:
                         titleSearch.update(score=score, text=line)
                     if accepted:
-                        yPos = int(min(point[1] for point in bbox))
-                        if bestMatch is None or score > bestMatch[0]:
-                            bestMatch = (score, line, yPos)
+                        keepMatch(score, line, bbox)
                         continue
                 if any(phrase in line for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
                     continue
@@ -969,10 +986,8 @@ class QuestMixin:
                     score = SequenceMatcher(None, questGiver, line).ratio()
                 if score < 0.65:
                     continue
-                yPos = int(min(point[1] for point in bbox))
-                if bestMatch is None or score > bestMatch[0]:
-                    bestMatch = (score, line, yPos)
-            return bestMatch
+                keepMatch(score, line, bbox)
+            return bestMatches
         
         manageQuestUi = questScreens is None
         # A scan or watcher may have left the menu open; only open it when it is not.
@@ -1042,12 +1057,17 @@ class QuestMixin:
             pass
         listEnd = ListEnd()
         screenSource = questScreens if questScreens is not None else range(150)
+        # A Beesmas card can sit above the giver's normal one, so it is only used when the list has no other
+        beesmasFound = None
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
                 break
             screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow)
 
-            ocrMatch = ocrQuestTitleFromScreen(screen)
+            ocrMatch, beesmasMatch = ocrQuestTitleFromScreen(screen)
+            # not while returning to a recorded step: the list above it is not being searched
+            if beesmasMatch and beesmasFound is None and not positioned:
+                beesmasFound = (i, screen, beesmasMatch[1], beesmasMatch[2], self.questMenuStep if manageQuestUi else None)
             if ocrMatch:
                 _score, questTitleRaw, questTitleYPos = ocrMatch
                 if ":" in questTitleRaw:
@@ -1082,16 +1102,20 @@ class QuestMixin:
                     if word in text:
                         break
                 else:
-                    questTitleYPos = ry
-                    if logDetection:
-                        print(questTitleYPos)
-                    if questGiver == "brown bear":
-                        questTitle = text
+                    if questGiver != "brown bear" and isBeesmasTitle(text):
+                        if beesmasFound is None and not positioned:
+                            beesmasFound = (i, screen, text, ry, self.questMenuStep if manageQuestUi else None)
                     else:
-                        questTitle = matchQuestTitle(questGiver, text)
-                    if logDetection:
-                        self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
-                    break
+                        questTitleYPos = ry
+                        if logDetection:
+                            print(questTitleYPos)
+                        if questGiver == "brown bear":
+                            questTitle = text
+                        else:
+                            questTitle = matchQuestTitle(questGiver, text)
+                        if logDetection:
+                            self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
+                        break
                 
             if manageQuestUi and positioned:
                 positioned = False
@@ -1107,6 +1131,22 @@ class QuestMixin:
                 listEnd.moved(screenshotQuest(self.robloxWindow))
                 if listEnd.ended:
                     break
+
+        usedBeesmas = False
+        searchedList = wholeList or questGiver in self.beesmasOnlyGivers
+        if questTitle is None and beesmasFound and searchedList and not is_stopped():
+            usedBeesmas = True
+            i, screen, titleText, questTitleYPos, step = beesmasFound
+            while manageQuestUi and not is_stopped() and self.questMenuStep != step:
+                direction = -1 if step > self.questMenuStep else 1
+                mouse.scroll(direction, True)
+                time.sleep(0.06)
+                self.questMenuStep -= direction
+            questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
+            if logDetection:
+                self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
+        if wholeList and not is_stopped():
+            (self.beesmasOnlyGivers.add if usedBeesmas else self.beesmasOnlyGivers.discard)(questGiver)
 
         if questTitle is None:
             # A stop ends the scan early, so the quest was not looked for and is not missing.
@@ -1155,7 +1195,7 @@ class QuestMixin:
                     scrolledScreen = next(followingScreens, None)
                     if scrolledScreen is None:
                         break
-                scrolledMatch = ocrQuestTitleFromScreen(scrolledScreen)
+                scrolledMatch = ocrQuestTitleFromScreen(scrolledScreen)[usedBeesmas]
                 if not scrolledMatch or scrolledMatch[2] >= questTitleYPos:
                     break  # the list is at its end or the title scrolled out of view
                 if manageQuestUi:
@@ -1464,7 +1504,7 @@ class QuestMixin:
             # The title moves up by exactly the notch, when it is still on screen.
             a = cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2GRAY).astype(np.int16)
             b = cv2.cvtColor(np.array(after), cv2.COLOR_RGBA2GRAY).astype(np.int16)
-            titleNow = ocrQuestTitleFromScreen(after) if titleY is not None else None
+            titleNow = ocrQuestTitleFromScreen(after)[usedBeesmas] if titleY is not None else None
             if titleNow and 0 < titleY - titleNow[2] < a.shape[0] // 2:
                 return titleY - titleNow[2]
             # Only the rows of the log count: the game world under it moves on its own.
