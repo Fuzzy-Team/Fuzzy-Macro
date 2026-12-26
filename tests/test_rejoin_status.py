@@ -182,3 +182,25 @@ def test_a_failed_server_hop_join_leaves_its_popup_to_the_next_join(monkeypatch,
 
     assert not rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True, serverId)
     assert macro.status.value == status and macro.canDetectNight
+
+
+def test_a_roblox_that_keeps_quitting_mid_join_only_fails_the_attempts(monkeypatch, tmp_path):
+    """The helper keeps its error from the closing window until the next command."""
+    from modules.screen import virtual_display
+    macro, _ = rejoining(monkeypatch)
+    monkeypatch.setattr(rejoin, "virtual_display", virtual_display)
+    monkeypatch.setenv(virtual_display.ENV, str(tmp_path))
+    status = {"protocol": 1, "window_ready": False, "error": "Cannot read Roblox window geometry."}
+
+    def state(**kwargs):
+        raise virtual_display.DisplayError(status["error"])
+
+    monkeypatch.setattr(virtual_display, "state", state)
+    monkeypatch.setattr(virtual_display, "roblox_closed", lambda: True)
+    rejoin.appManager.isAppOpen.return_value = False
+
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True) is False
+    assert rejoin.appManager.openDeeplink.call_count == 10
+    monkeypatch.setattr(virtual_display, "roblox_closed", lambda: False)  # a real display failure
+    with pytest.raises(virtual_display.DisplayError):
+        rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)

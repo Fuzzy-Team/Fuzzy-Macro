@@ -29,11 +29,16 @@ def reportMove():
 
 #move the mouse instantly
 def teleport(x,y):
-    pag.moveTo(*virtual_display.to_global(x, y))
+    x, y = virtual_display.to_global(x, y)
+    if not virtual_display.input_allowed("move"):
+        return
+    pag.moveTo(x, y)
     reportMove()
 
 def moveTo(x,y, delay = 0.1):
     x, y = virtual_display.to_global(x, y)
+    if not virtual_display.input_allowed("move"):
+        return
     pag.moveTo(x, y, delay)
     pynputMouse.position = (x, y)
     reportMove()
@@ -54,22 +59,38 @@ def postLeftButton(eventType):
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
     time.sleep(pag.PAUSE) #pyautogui pauses after every call
 
+# The virtual display can refuse a press. Its release would then end a drag on the user's own screen.
+_down = False
+_refused = False
+
 #send a single press/release; posting through both pynput and pyautogui doubled every event
 def mouseDown():
-    if virtual_display.active(): virtual_display.state(require_window=True)
+    """False when the press was held back."""
+    global _down, _refused
+    _refused = not _down # also covers a check that raises
+    if not virtual_display.input_allowed("pointer"):
+        return False
+    _down, _refused = True, False
     postLeftButton("down" if IS_WINDOWS else Quartz.kCGEventLeftMouseDown)
+    return True
 
 def mouseUp():
+    global _down
+    if _refused:
+        return
+    _down = False
     postLeftButton("up" if IS_WINDOWS else Quartz.kCGEventLeftMouseUp)
 
 def moveBy(x = 0,y = 0, pause=True):
-    if virtual_display.active(): virtual_display.state(require_window=True)
+    if not virtual_display.input_allowed("pointer"):
+        return
     pag.move(x, y, _pause=pause)  
     reportMove()
 
 def rightDragBy(x, y):
     """Send relative camera motion while the caller holds the right button."""
-    if virtual_display.active(): virtual_display.state(require_window=True)
+    if not virtual_display.input_allowed("drag"):
+        return False
     if IS_WINDOWS:
         #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
@@ -92,14 +113,16 @@ def click():
         mouseUp()
 
 def fastClick():
-    if virtual_display.active(): virtual_display.state(require_window=True)
+    if not virtual_display.input_allowed("pointer"):
+        return
     try:
         pynputMouse.press(Button.left)
     finally:
         pynputMouse.release(Button.left)
 
 def scroll(clicks, pause = False):
-    if virtual_display.active(): virtual_display.state(require_window=True)
+    if not virtual_display.input_allowed("pointer"):
+        return
     if IS_WINDOWS:
         if robloxWindowGone():
             return
@@ -120,7 +143,8 @@ def dragTo(x, y, duration=0.6, button="left"):
     # raises (a corner fail-safe, for example).
     if button != "left":
         gx, gy = virtual_display.to_global(x, y)
-        pag.dragTo(gx, gy, duration, button=button)
+        if virtual_display.input_allowed("pointer"):
+            pag.dragTo(gx, gy, duration, button=button)
         return
 
     if IS_WINDOWS:
@@ -136,7 +160,8 @@ def dragTo(x, y, duration=0.6, button="left"):
 
     # Resolve the target before pressing: a display error must not click the source item.
     gx, gy = virtual_display.to_global(x, y)
-    mouseDown()
+    if mouseDown() is False:
+        return
     try:
         # pyautogui posts kCGEventLeftMouseDragged on macOS; skip its own down/up so the
         # helpers stay the only press/release. It also moves the cursor itself, so no
