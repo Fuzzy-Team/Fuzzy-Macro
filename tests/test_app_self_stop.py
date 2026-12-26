@@ -166,10 +166,16 @@ def test_starting_again_after_a_self_stop_still_rejoins_on_a_disconnect(runPlan)
 
 
 def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
-    monkeypatch.setitem(globals(), "SPEED", 4)  # so the 2 minute pause lasts 30 real seconds
+    from modules import app
+    monkeypatch.setitem(globals(), "SPEED", 4)
 
-    started = time.monotonic()
-    titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], startAgain)
+    def startAgainInRealTime(run, left):
+        # Without the speed-up, the 2 minute pause outlasts runUntil's 60 second limit
+        if run.value == 3 and len(left) == 2:
+            now, started = app.time.time(), time.monotonic()
+            app.time.time = lambda: now + time.monotonic() - started
+        return startAgain(run, left)
+
+    titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], startAgainInRealTime)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
     assert closed == 1
-    assert time.monotonic() - started < 25, "the rejoin waited for the old pause to run out"
