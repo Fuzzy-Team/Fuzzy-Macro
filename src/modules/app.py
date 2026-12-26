@@ -1195,7 +1195,9 @@ def runApp(macroTarget):
             disconnectCheckAt = time.time() + 5
             disconnected = False
             # A rejoin reads the pop-ups it gets itself, and can wait minutes with one open.
-            if time.time() > disconnectPopupIgnoredUntil and status.value != "rejoining":
+            # A resume since the presence update above leaves the status on "paused" until the next tick.
+            rejoining = (statusBeforePause if status.value == "paused" else status.value) == "rejoining"
+            if time.time() > disconnectPopupIgnoredUntil and not rejoining:
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
@@ -1211,7 +1213,7 @@ def runApp(macroTarget):
             if sys.platform in ("win32", "darwin"):
                 if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
-                elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
+                elif robloxWindowSeenBy is macroProc and not rejoining:
                     robloxWindowMisses += 1
                     if robloxWindowMisses >= 2:
                         robloxWindowSeenBy = None

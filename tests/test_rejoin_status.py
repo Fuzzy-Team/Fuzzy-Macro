@@ -3,6 +3,8 @@ import itertools
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from modules.macro import rejoin
 
 
@@ -25,7 +27,7 @@ def rejoining(monkeypatch):
     macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
     macro.checkPauseAndWait.return_value = False
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600)
-    macro._finish_rejoin.side_effect = lambda result: result
+    macro._finish_rejoin.side_effect = lambda result, **kwargs: result
     return macro, waits
 
 
@@ -103,3 +105,30 @@ def test_a_kick_seen_only_after_the_hive_claim_fails_still_waits(monkeypatch):
     macro._joinErrorFromDialog.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
     assert 120 <= sum(waits) < 240 and macro.hiveClaimMisses == 0
+
+
+def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(monkeypatch):
+    macro, waits = rejoining(monkeypatch)
+    macro.adjustImage.side_effect = lambda path, name: name
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    # Nothing in the first read, then the picture check finds the dialog and its message is read.
+    macro._joinErrorFromDialog.side_effect = itertools.chain([None, saving], itertools.repeat(None))
+    monkeypatch.setattr(rejoin, "locateImageOnScreen",
+                        lambda image, *a: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
+
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True)
+    assert 120 <= sum(waits) < 240 and macro.joinWasSaving
+
+
+@pytest.mark.parametrize("serverId, status", [("server0", "rejoining"), (None, "")])
+def test_a_failed_server_hop_join_leaves_its_popup_to_the_next_join(monkeypatch, serverId, status):
+    macro, _ = rejoining(monkeypatch)
+    macro.status = SimpleNamespace(value="")
+    macro.set_task_status.side_effect = lambda key, **presence: setattr(macro.status, "value", key)
+    macro.clear_task_status.side_effect = lambda: setattr(macro.status, "value", "")
+    macro._finish_rejoin.side_effect = lambda *args, **kwargs: rejoin.RejoinMixin._finish_rejoin(macro, *args, **kwargs)
+    macro._detectJoinError.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+
+    assert not rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True, serverId)
+    assert macro.status.value == status and macro.canDetectNight

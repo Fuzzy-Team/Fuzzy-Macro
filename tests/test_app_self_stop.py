@@ -159,21 +159,30 @@ def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step)
     assert closed == 0
 
 
-@pytest.mark.parametrize("pause", [False, True])
-def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, tmp_path, pause):
-    ticks = []
+@pytest.mark.parametrize("pause", [None, "between ticks", "inside a tick"])
+def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, monkeypatch, tmp_path, pause):
+    import modules.screen.virtual_display as virtual_display
+    gui, ticks = sys.modules["gui"], []
+
+    def displayActive():
+        # The app asks this between updating the status and looking for a pop-up.
+        if pause == "inside a tick" and len(ticks) >= 20 and gui.run.value == 6 and gui.remoteStatus.value == "paused":
+            gui.run.value = 2
+        return False
+
+    monkeypatch.setattr(virtual_display, "active", displayActive)
 
     def finished(run, left):
         if pause and (tmp_path / "kick").exists():
             ticks.append(run.value)
             if len(ticks) == 5:
                 run.value = 6
-            elif len(ticks) == 15:
+            elif len(ticks) == 15 and pause == "between ticks":
                 run.value = 2
         return left == ["waited", "play"] or not left
 
     titles, closed = runPlan(["still saving", "play"], finished)
-    assert titles == ["Macro Started"] + ["Macro Paused", "Macro Resumed"] * pause
+    assert titles == ["Macro Started"] + ["Macro Paused", "Macro Resumed"] * bool(pause)
     assert closed == 0
 
 

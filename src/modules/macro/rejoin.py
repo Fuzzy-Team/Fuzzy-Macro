@@ -323,14 +323,15 @@ class RejoinMixin:
                     break
         return False
 
-    def _finish_rejoin(self, result):
+    def _finish_rejoin(self, result, keepStatus = False):
         # Every exit path restores the rejoin-owned state, so a stopped or
         # failed rejoin cannot leave night detection disabled.
         if self.skipServer is not None:
             self.skipServer.value = 0
         self._loadWatchFinished.set()
         self.canDetectNight = True
-        self.clear_task_status()
+        if not keepStatus:
+            self.clear_task_status()
         return result
 
     def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
@@ -726,6 +727,17 @@ class RejoinMixin:
                             disconnected = False
                             break
                     if disconnected:
+                        # The dialog may have opened after the read above, and its message decides what to do.
+                        try:
+                            joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                        except (virtual_display.DisplayError, InterruptRequested):
+                            raise
+                        except Exception:
+                            joinError = None
+                        if joinError:
+                            if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                                return self._finish_rejoin(False)
+                            continue
                         self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
                         rejoinSuccess = False
 
@@ -865,4 +877,5 @@ class RejoinMixin:
                 self.convert(bypass=True)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
-        return self._finish_rejoin(False)
+        # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.
+        return self._finish_rejoin(False, keepStatus = bool(serverId))
