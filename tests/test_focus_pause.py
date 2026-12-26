@@ -88,3 +88,45 @@ def test_no_limit_waits():
     rule.update(False, RUNNING, 0)
     assert rule.update(False, RUNNING, 1) == "pause"
     assert rule.update(False, PAUSED, 1e6) is None
+
+
+class InterruptedRun:
+    """Stop arrives right after the watcher first reads the run state."""
+
+    def __init__(self, value):
+        self._value, self.writes = value, []
+
+    @property
+    def value(self):
+        value, self._value = self._value, 0
+        return value
+
+    @value.setter
+    def value(self, value):
+        self.writes.append(value)
+
+
+@pytest.mark.parametrize("state, front, times", [(RUNNING, False, (0, 1)), (PAUSED, True, (2,)), (PAUSED, False, (700,))])
+def test_a_stop_that_arrives_during_the_check_is_kept(watch, state, front, times):
+    if state == PAUSED:
+        leave(watch)
+    watch.window.front = front
+    for now in times:
+        watch.watcher.run = InterruptedRun(state)
+        watch.watcher.check(now)
+        assert watch.watcher.run.writes == []
+
+
+def test_the_pause_is_timed_without_another_thread_looking(watch, monkeypatch):
+    from modules.controls import sleep
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(sleep, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(sleep, "_run_state", watch.run)
+    monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
+    monkeypatch.setattr(sleep, "_pausedSince", None)
+    leave(watch)
+    clock.now = 30.0
+    watch.window.front = True
+    watch.watcher.check(30)
+    clock.now = 50.0
+    assert sleep.paused_seconds() == 30

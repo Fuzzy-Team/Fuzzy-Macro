@@ -62,19 +62,17 @@ class AFBMixin:
 
         settingsManager.saveDict(settingsManager.getUserDataPath("AFB.txt"), data)
 
-    def getAFBtiming(self,name = None):
+    def getAFBtiming(self,name):
         for _ in range(3):
             data = settingsManager.readSettingsFile(settingsManager.getUserDataPath("AFB.txt"))
             if data: break #most likely another process is writing to the file
             time.sleep(0.1)
         data = data or {}
-        if name is not None:
-            if not name in data:
-                print(f"could not find timing for {name}, setting a new one")
-                self.saveAFB(name)
-                return time.time()
-            return data[name]
-        return data
+        if not name in data:
+            print(f"could not find timing for {name}, setting a new one")
+            self.saveAFB(name)
+            return time.time()
+        return data[name]
 
     def hasAFBRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getAFBtiming(name)
@@ -167,8 +165,6 @@ class AFBMixin:
             if is_stopped():
                 return False
             self.keyboard.press(str(glitterslot))
-            if is_stopped():
-                return False
 
         if is_stopped():
             return False
@@ -202,32 +198,9 @@ class AFBMixin:
     def _getAFBTargetFields(self):
         raw = str(self.setdat.get("AFB_field", "sunflower")).lower().replace("_", " ")
         chunks = [x.strip() for x in re.split(r"[,/|]", raw) if x.strip()]
-        if not chunks:
-            chunks = [raw.strip()] if raw.strip() else []
-        if not chunks:
-            chunks = ["sunflower"]
-        return chunks
+        return chunks or [raw.strip() or "sunflower"]
 
     def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields):
-        fields = {
-            "rose": [["rose"]],
-            "strawberry": [["strawberry"]],
-            "mushroom": [["mushroom"]],
-            "pepper": [["pepper"]],
-            "sunflower": [["sunflower"]],
-            "dandelion": [["dandelion"]],
-            "spider": [["spider"]],
-            "coconut": [["coconut"]],
-            "pine tree": [["pine", "tree"]],
-            "blue flower": [["blue", "flower"]],
-            "bamboo": [["bamboo"]],
-            "stump": [["stump"]],
-            "clover": [["clover"]],
-            "pineapple": [["pineapple"]],
-            "pumpkin": [["pumpkin"]],
-            "cactus": [["cactus"]],
-            "mountain top": [["mountain", "top"]],
-        }
         ignore = {
             "strawberry",
             "strawberries",
@@ -248,8 +221,8 @@ class AFBMixin:
         prefix = r"(?:^|(?<=the)|(?<=in)|(?<=at)|(?<![a-z]))"
         tail = r"(?=\b|is|was|has|are|by|boost|guiding|falling)"
 
-        def findFieldPosition(line, pattern, requireSuffix=False):
-            words = r"\s*".join(re.escape(word) for word in pattern)
+        def findFieldPosition(line, name, requireSuffix=False):
+            words = r"\s*".join(re.escape(word) for word in name.split())
             if requireSuffix:
                 suffix = r"\s*(?:field|forest)s?"
             else:
@@ -257,17 +230,15 @@ class AFBMixin:
             match = re.search(prefix + words + suffix + tail, line)
             return match.start() if match else None
 
-        knownCandidates = [candidate for candidate in candidateFields if candidate in fields]
+        knownCandidates = [c for c in candidateFields if c in startLocationDimensions and c != "hive hub"]
 
         def findFields(line, candidates, requireSuffixForSingleWord=False):
             matches = []
             for candidate in candidates:
-                for pattern in fields[candidate]:
-                    requireSuffix = requireSuffixForSingleWord and len(pattern) == 1
-                    position = findFieldPosition(line, pattern, requireSuffix)
-                    if position is not None:
-                        matches.append((position, candidate))
-                        break
+                requireSuffix = requireSuffixForSingleWord and len(candidate.split()) == 1
+                position = findFieldPosition(line, candidate, requireSuffix)
+                if position is not None:
+                    matches.append((position, candidate))
             matches.sort()
             return [candidate for _, candidate in matches]
 
@@ -353,7 +324,7 @@ class AFBMixin:
         # roll; _AFBRun clears the latch when the next boost is actually due.
         return bool(canUseGlitter or canUseDice)
 
-    def AFB(self, gatherInterrupt = False, turnOffShiftLock = False):  # Auto Field Boost - WOOHOO
+    def AFB(self, gatherInterrupt = False):  # Auto Field Boost - WOOHOO
         """Returns the target fields on a boost. On a gather interrupt, other exits return whether
         the player was reset out of the field; the time limit always returns False."""
 
@@ -361,11 +332,11 @@ class AFBMixin:
         # AFB and is released on every exit, including failures, stops and interrupts.
         self.afb = True
         try:
-            return self._AFBRun(gatherInterrupt, turnOffShiftLock)
+            return self._AFBRun(gatherInterrupt)
         finally:
             self.afb = False
 
-    def _AFBRun(self, gatherInterrupt, turnOffShiftLock):
+    def _AFBRun(self, gatherInterrupt):
         returnVal = None
         # Only true when the inventory dice search ran and left the inventory open.
         # Initialized here because the cleanup below runs even when the dice branch is skipped.
@@ -400,10 +371,8 @@ class AFBMixin:
         if gatherInterrupt:
             canUseGlitter = glitterReady and self.AFBglitter
             canUseDice = diceReady and not self.AFBglitter
-            if (canUseGlitter or canUseDice) and not self.failed:
+            if canUseGlitter or canUseDice:
                 self.clear_task_status()
-                if turnOffShiftLock:
-                    self.disableShiftLock()
                 self.logger.webhook("Gathering: interrupted", "Automatic Field Boost", "orange")
                 if self.AFBglitter:
                     self.reset(convert=False)
@@ -552,12 +521,6 @@ class AFBMixin:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(boostedFields)}", "red")
                         else:
                             self.logger.webhook("", "Boosted Fields: None", "red")
-
-                            if glitter and not self.failed and self.hasAFBRespawned("AFB_glitter_cd", rebuff*60):
-                                if self.AFBglitter:
-                                    if self._AFBApplyGlitter(targetFields[0], glitterslot) is False:
-                                        return failedExit()
-                                    return targetFields
 
             if returnVal is None:
                 if is_stopped():

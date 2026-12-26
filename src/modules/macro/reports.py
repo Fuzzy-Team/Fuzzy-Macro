@@ -28,7 +28,7 @@ class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
             (logModule.delivery_uses_webhook(self.setdat) or logModule.delivery_uses_bot_messages(self.setdat))
-            and self.setdat.get("live_gather_report", self.setdat.get("live_honey_report", False))
+            and self.setdat.get("live_gather_report", False)
             and not self.setdat.get("only_send_hourly_report", False)
         )
 

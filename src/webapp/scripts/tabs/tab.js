@@ -4,9 +4,6 @@ Tab bar
 =============================================
 */
 
-//switch tab
-//start by hiding all tabs, then show the one that is relevant
-//also remove all tabs' active class and add it back to the target one
 function switchTab(event) {
     const tabName = event.currentTarget.id.split("-")[0]
     Array.from(document.getElementsByClassName("content")).forEach(x => {
@@ -21,11 +18,6 @@ function switchTab(event) {
     localStorage.setItem("activeTab", event.currentTarget.id)
 }
 
-function setActiveSubtab(storageKey, tabId) {
-    if (!storageKey || !tabId) return
-    localStorage.setItem(storageKey, tabId)
-}
-
 //falls back when the saved subtab no longer exists (renamed or merged)
 function getActiveSubtab(storageKey, fallbackTabId) {
     const saved = localStorage.getItem(storageKey)
@@ -34,7 +26,7 @@ function getActiveSubtab(storageKey, fallbackTabId) {
 
 //subtab bar: items are ".{prefix}-tab-item" and each shows the panel "#{item id}-tab"
 function switchSubtab(prefix, target) {
-    setActiveSubtab(`active${prefix[0].toUpperCase()}${prefix.slice(1)}Subtab`, target.id)
+    localStorage.setItem(`active${prefix[0].toUpperCase()}${prefix.slice(1)}Subtab`, target.id)
     Array.from(document.getElementsByClassName(`${prefix}-tab-item`)).forEach(x => {
         x.classList.remove("active")
         const panel = document.getElementById(`${x.id}-tab`)
@@ -48,6 +40,19 @@ function switchSubtab(prefix, target) {
     }
 }
 
+//highlight a hotbar slot button and show its panel
+function switchHotbarSlot(prefix, buttonId, panelId) {
+    Array.from(document.getElementsByClassName(`${prefix}-slot`)).forEach(x => x.classList.remove("active"))
+    Array.from(document.getElementsByClassName(`${prefix}-panel`)).forEach(x => x.classList.remove("active"))
+
+    const button = document.getElementById(buttonId)
+    const panel = document.getElementById(panelId)
+    if (!button || !panel) return
+
+    button.classList.add("active")
+    panel.classList.add("active")
+}
+
 //briefly mark a reset button active (ignoring clicks meanwhile) and run fn
 function flashButton(el, fn) {
     if (el.classList.contains("active")) return
@@ -55,7 +60,6 @@ function flashButton(el, fn) {
     el.classList.add("active")
     setTimeout(() => el.classList.remove("active"), 700)
 }
-//load and add event handlers
 $("#tabs-placeholder")
     .load("../htmlImports/persistent/tabs.html", function () {
         // Restore active tab

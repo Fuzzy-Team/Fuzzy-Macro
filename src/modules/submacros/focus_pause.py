@@ -2,6 +2,7 @@
 import threading
 import time
 
+from modules.controls.sleep import is_paused
 from modules.misc import appManager
 
 RUNNING = 2
@@ -61,12 +62,21 @@ class FocusPauseWatcher:
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
 
+    def _setRun(self, expected, value):
+        """Change the run state unless something else, such as Stop, changed it first. The state has no lock shared
+        with the app, so this looks again right before writing."""
+        if self.run.value != expected:
+            return False
+        self.run.value = value
+        is_paused() #notes when the pause starts or ends, so timers leave it out even while no one else is looking
+        return True
+
     def stop(self):
         """End the watch. A pause it made ends too, because nothing else would resume it."""
         with self._lock:
             self._stopped.set()
-            if self._rule.pausedAt is not None and self.run.value == PAUSED:
-                self.run.value = RUNNING
+            if self._rule.pausedAt is not None:
+                self._setRun(PAUSED, RUNNING)
             self._rule.pausedAt = None
 
     def _loop(self):
@@ -82,10 +92,11 @@ class FocusPauseWatcher:
             if self._stopped.is_set():
                 return
             action = self._rule.update(inFront, self.run.value, now)
-            if action == "pause":
-                self.run.value = PAUSED
-            elif action:
-                self.run.value = RUNNING
+            if action == "pause" and not self._setRun(RUNNING, PAUSED):
+                self._rule.pausedAt = None
+                return
+            if action in ("back", "limit") and not self._setRun(PAUSED, RUNNING):
+                return
         if action == "pause":
             limit = f", or after {self.limitMinutes:g} minutes" if self.limitMinutes > 0 else ""
             self.notify(f"Another window is in front of Roblox. Gathering continues when Roblox is back in front{limit}")
