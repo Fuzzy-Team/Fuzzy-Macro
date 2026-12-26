@@ -11,6 +11,7 @@ PAUSED = 6
 AWAY_SECONDS = 1 #a window that flashes up for a moment doesn't pause
 POLL_SECONDS = 0.5
 BRING_SECONDS = 5 #how often to try to put Roblox in front. Windows can refuse while someone is typing
+UNKNOWN = "unknown" #the windows could not be read
 
 
 def bringRobloxBack():
@@ -28,18 +29,24 @@ class FocusPause:
         self._armed = True
 
     def update(self, inFront, state, now):
-        """inFront is None when Roblox is closed. Returns "pause", "back", "bring" or None. After the limit it asks for
-        Roblox to be brought to the front, and the pause ends once it is there, so no key goes to another window."""
+        """inFront is None when Roblox is closed. Returns "pause", "back", "bring" or None. UNKNOWN never pauses or
+        ends a pause, but a resume by hand is still noticed. After the limit it asks for Roblox to be brought to the
+        front, and the pause ends once it is there, so no key goes to another window."""
         if self.pausedAt is not None:
             if state != PAUSED: #resumed by the user, who may not have clicked Roblox yet
                 self.pausedAt = self._awaySince = None
                 self._armed = False
+            elif inFront is UNKNOWN:
+                return None
             elif inFront or inFront is None:
                 self.pausedAt = self._awaySince = None
                 return "back"
             elif now >= self.bringAt:
                 self.bringAt = now + BRING_SECONDS
                 return "bring"
+            return None
+        if inFront is UNKNOWN: #the time away starts over, because nothing shows Roblox was away all along
+            self._awaySince = None
             return None
         if inFront:
             self._armed = True
@@ -68,9 +75,21 @@ class FocusPauseWatcher:
         self._lock = threading.Lock()
         self._stopped = threading.Event()
         self._noticed = False #whether this pause's limit was reported
+        self._unreadable = False #whether the last look failed, so a run of failures is printed once
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
+
+    def _look(self):
+        try:
+            inFront = self._inFront()
+        except Exception as error:
+            if not self._unreadable:
+                print(f"Could not check which window is in front: {error}")
+            self._unreadable = True
+            return UNKNOWN
+        self._unreadable = False
+        return inFront
 
     def _setRun(self, expected, value):
         """Change the run state unless something else, such as Stop, changed it first. The state has no lock shared
@@ -92,11 +111,12 @@ class FocusPauseWatcher:
         bringAt = self._rule.bringAt
         while self.run.value == PAUSED:
             is_paused() #shows the hang check that the macro is only waiting
+            inFront = self._look()
+            if inFront is not UNKNOWN and inFront is not False:
+                self._setRun(PAUSED, RUNNING)
+                return
             try:
-                if self._inFront() is not False:
-                    self._setRun(PAUSED, RUNNING)
-                    return
-                if time.monotonic() >= bringAt and self.run.value == PAUSED: #Stop can arrive while the windows are read
+                if inFront is False and time.monotonic() >= bringAt and self.run.value == PAUSED: #Stop can arrive while the windows are read
                     bringAt = time.monotonic() + BRING_SECONDS
                     self._bringBack()
             except Exception as error:
@@ -108,10 +128,10 @@ class FocusPauseWatcher:
             try:
                 self.check(time.monotonic())
             except Exception as error:
-                print(f"Could not check which window is in front: {error}")
+                print(f"The check for another window in front of Roblox failed: {error}")
 
     def check(self, now):
-        inFront = self._inFront()
+        inFront = self._look()
         with self._lock:
             if self._stopped.is_set():
                 return

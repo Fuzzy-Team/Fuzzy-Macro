@@ -179,9 +179,47 @@ def test_a_failed_window_list_keeps_the_pause(watch, monkeypatch):
     monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *args: None)
     leave(watch)
     watch.watcher._inFront = appManager.robloxInFrontMac
-    with pytest.raises(OSError):  # the watching thread prints it and looks again
-        watch.watcher.check(2)
+    watch.watcher.check(2)
     assert watch.run.value == PAUSED
+
+
+def unreadable():
+    raise OSError("no window list")
+
+
+def test_a_failed_look_does_not_count_as_time_away(watch):
+    look = watch.watcher._inFront
+    watch.window.front = False
+    watch.watcher.check(0)
+    watch.watcher._inFront = unreadable
+    watch.watcher.check(0.5)
+    watch.watcher._inFront = look
+    watch.watcher.check(1)
+    assert watch.run.value == RUNNING
+    watch.watcher.check(2)
+    assert watch.run.value == PAUSED
+
+
+def test_a_pause_by_hand_after_a_resume_during_failed_looks_is_kept(watch):
+    leave(watch)
+    look = watch.watcher._inFront
+    watch.watcher._inFront = unreadable
+    watch.run.value = RUNNING  # resumed by hand
+    watch.watcher.check(2)
+    watch.run.value = PAUSED  # and paused by hand
+    watch.watcher.check(3)
+    watch.watcher._inFront = look
+    watch.window.front = True
+    watch.watcher.check(4)
+    assert watch.run.value == PAUSED
+
+
+def test_a_run_of_failed_looks_is_printed_once(watch, capsys):
+    look = watch.watcher._inFront
+    for inFront in (unreadable, unreadable, look, unreadable):
+        watch.watcher._inFront = inFront
+        watch.watcher.check(0)
+    assert capsys.readouterr().out.count("no window list") == 2
 
 
 def test_stop_during_the_last_look_does_not_bring_roblox_back(watch, monkeypatch):
