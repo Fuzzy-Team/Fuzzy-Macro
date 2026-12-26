@@ -91,6 +91,7 @@ def test_a_closed_roblox_is_left_to_the_crash_recovery(watch, paused_first):
 
 def test_stop_ends_its_own_pause_only(watch):
     leave(watch)
+    watch.window.front = True
     watch.watcher.stop()
     assert watch.run.value == RUNNING
     watch.watcher.check(50)
@@ -100,25 +101,56 @@ def test_stop_ends_its_own_pause_only(watch):
     assert watch.run.value == 0
 
 
+@pytest.mark.parametrize("limit, tries", [(10, 2), (0, 0)])
 @pytest.mark.parametrize("ending, state", [("front", RUNNING), ("closed", RUNNING), ("stop", 0), ("by hand", RUNNING)])
-def test_a_gather_that_ends_while_paused_waits_for_roblox(watch, monkeypatch, ending, state):
-    """A skipped gather still presses keys on its way out."""
+def test_a_gather_that_ends_while_paused_waits_for_roblox(watch, monkeypatch, ending, state, limit, tries):
+    """A skipped gather still presses keys on its way out, so the pause goes on with its own limit."""
     watch.window.obeys = False
-    leave(watch)
-    waits = []
+    watch.watcher._rule.limitSeconds = limit * 60
+    leave(watch)  # paused at 1, so the limit is at 601
+    clock = SimpleNamespace(now=590.0)
 
     def wait(seconds):
         assert watch.run.value == PAUSED
-        waits.append(seconds)
-        if len(waits) == 3:
+        assert clock.now >= 601 or watch.brought == []
+        clock.now += seconds
+        if clock.now >= 610:
             if ending in ("stop", "by hand"):
                 watch.run.value = state
             else:
                 watch.window.front = True if ending == "front" else None
-    monkeypatch.setattr(focus_pause, "time", SimpleNamespace(sleep=wait, monotonic=lambda: 100.0))
+    monkeypatch.setattr(focus_pause, "time", SimpleNamespace(sleep=wait, monotonic=lambda: clock.now))
     watch.watcher.stop()
-    assert len(waits) == 3 and watch.brought == [PAUSED]
+    assert clock.now == 610 and watch.brought == [PAUSED] * tries
     assert watch.run.value == state
+
+
+def test_an_error_does_not_count_as_roblox_being_back(watch, monkeypatch):
+    leave(watch)
+    answers = iter([OSError("no answer"), False, True])
+
+    def inFront():
+        assert watch.run.value == PAUSED
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    watch.watcher._inFront = inFront
+    monkeypatch.setattr(focus_pause, "time", SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 2.0))
+    watch.watcher.stop()
+    assert watch.run.value == RUNNING and next(answers, "used") == "used"
+
+
+def test_a_gather_that_ends_during_the_message_does_not_bring_roblox_back(watch):
+    leave(watch)
+
+    def notify(text):
+        watch.window.front = True
+        watch.watcher.stop()
+        watch.run.value = PAUSED  # the user pauses
+    watch.watcher.notify = notify
+    watch.watcher.check(601)
+    assert watch.brought == [] and watch.run.value == PAUSED
 
 
 def test_stop_does_not_bring_roblox_back(watch):
