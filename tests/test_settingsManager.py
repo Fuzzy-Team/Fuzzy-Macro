@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -223,8 +222,8 @@ def test_import_keeps_superscript_digits(profiles):
 
 @pytest.fixture
 def gather_profile(profiles, monkeypatch):
-    bundled_patterns = Path(settingsManager.getSettingsDir()) / "defaults" / "patterns"
-    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(bundled_patterns))
+    bundled_patterns = f"{settingsManager.getSettingsDir()}/defaults/patterns"
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: bundled_patterns)
     monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
     monkeypatch.setattr(settingsManager, "profileName", "default")
     settingsManager.initializeMacroProfile()
