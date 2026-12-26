@@ -435,7 +435,9 @@ class SenseFight:
             sleep(1 / 60)
         if not found:
             found = self.sprinklerSearch()
-        if not found:
+        if found:
+            self.missed = 0
+        else:
             self.hold()
             self.missed += 1
             if self.missed > 2:
