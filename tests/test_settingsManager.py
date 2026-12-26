@@ -78,6 +78,47 @@ def profiles(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("method", ["create", "duplicate", "fuzzy_import", "natro_import"])
+def test_new_profiles_reject_dot_prefixed_names(profiles, method):
+    assert settingsManager.createProfile("source")[0]
+    if method == "create":
+        result = settingsManager.createProfile("  .Evening  ")
+    elif method == "duplicate":
+        result = settingsManager.duplicateProfile("source", ".evening")
+    elif method == "fuzzy_import":
+        ok, content, _ = settingsManager.exportProfile("source")
+        assert ok
+        result = settingsManager.importProfileContent(content, ".evening")
+    else:
+        ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n"
+        result = settingsManager.importNatroConfig(ini, ".evening")
+
+    ok, message = result
+    assert (ok, message, sorted(p.name for p in profiles.iterdir())) == (
+        False, "Profile name cannot start with a dot", ["source"],
+    )
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_new_profiles_still_reject_special_directory_names(profiles, name):
+    assert settingsManager.createProfile(name) == (False, "Invalid profile name")
+    assert not list(profiles.iterdir())
+
+
+def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
+    settingsManager.ensureProfileFiles(".legacy")
+    settings_file = profiles / ".legacy" / "settings.txt"
+    original = settings_file.read_bytes()
+
+    assert not settingsManager.loadMacroProfile(".legacy")["errors"]
+    assert settingsManager.listProfiles() == []
+    ok, message = settingsManager.duplicateProfile(".legacy", " Evening.v2 ")
+    assert ok, message
+    assert settingsManager.listProfiles() == ["evening.v2"]
+    assert (profiles / "evening.v2" / "settings.txt").read_bytes() == original
+    assert settings_file.read_bytes() == original
+
+
 def import_profile(**sections):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
