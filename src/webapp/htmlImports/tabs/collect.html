@@ -37,7 +37,7 @@
     <div class="split-settings"></div>
     <script>
       const parentCollectDispensers = document.querySelector("#collect-dispensers-tab .split-settings");
-      buildCollectTiles(parentCollectDispensers, "", "", [
+      buildTaskTiles(parentCollectDispensers, "", "", [
         settingCheckbox("wealth_clock", "Wealth Clock", "Collect the wealth clock"),
         settingCheckbox("honey_dispenser", "Honey Dispenser", "Collect the honey dispenser near your hive"),
         settingCheckbox("blueberry_dispenser", "Blueberry Dispenser", "Collect the blueberry dispenser in the blue HQ"),
@@ -50,11 +50,11 @@
         settingCheckbox("treat_dispenser", "Treat Dispenser", "Collect the treat dispenser in front the pro shop"),
       ]);
 
-      buildCollectTask(parentCollectDispensers, "Honey Storm", settingCheckbox("honeystorm", "Honey Storm", "Summon a Honey Storm"), [
+      buildTaskSection(parentCollectDispensers, "Honey Storm", settingCheckbox("honeystorm", "Honey Storm", "Summon a Honey Storm"), [
         settingCheckbox("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with AI Gathering"),
       ]);
 
-      buildCollectTask(parentCollectDispensers, "Glue Dispenser", settingCheckbox("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
+      buildTaskSection(parentCollectDispensers, "Glue Dispenser", settingCheckbox("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
         settingCheckbox("glue_dispenser_use_gumdrop_slot", "Use Gumdrop Slot", "Use the gumdrop quickslot instead of searching the inventory when using gumdrops"),
       ]);
     </script>
@@ -73,7 +73,7 @@
     <div class="split-settings"></div>
     <script>
       const parentCollectActivities = document.querySelector("#collect-activities-tab .split-settings");
-      buildCollectTask(parentCollectActivities, "Sticker Printer", settingCheckbox("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"), [
+      buildTaskSection(parentCollectActivities, "Sticker Printer", settingCheckbox("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"), [
         settingDropdown("sticker_printer_egg", "Egg", "The type of egg to donate to the printer", ["Basic", "Silver", "Gold", "Diamond", "Mythic"]),
       ]);
 
@@ -156,7 +156,7 @@
         })),
       ];
 
-      buildCollectTiles(parentCollectActivities, "Memory Match", "", [
+      buildTaskTiles(parentCollectActivities, "Memory Match", "", [
         settingCheckbox("memory_match", "Memory Match", "Complete the memory match in front of pro shop"),
         settingCheckbox("mega_memory_match", "Mega Memory Match", "Complete the memory match inside the badge bearer guild"),
         settingCheckbox("extreme_memory_match", "Extreme Memory Match", "Complete the memory match near pepper field"),
@@ -169,12 +169,12 @@
       })));
 
       const windShrineItemsArray = toImgArray(blenderIcons);
-      buildCollectTask(parentCollectActivities, "Wind Shrine", settingCheckbox("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
+      buildTaskSection(parentCollectActivities, "Wind Shrine", settingCheckbox("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
         settingDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
         settingTextbox("wind_shrine_quantity", "Quantity", "Quantity to offer", "int", 4),
       ]);
 
-      buildCollectTask(parentCollectActivities, "Ant Challenge", settingCheckbox("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"), []);
+      buildTaskSection(parentCollectActivities, "Ant Challenge", settingCheckbox("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"), []);
 
       parentCollectActivities.insertAdjacentHTML("beforeend", `
         <div id="memory-match-reward-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="memory-match-reward-title" style="display: none">
@@ -218,7 +218,7 @@
     <div class="split-settings"></div>
     <script>
       const parentCollectSeasonal = document.querySelector("#collect-seasonal-tab .split-settings");
-      buildCollectTiles(parentCollectSeasonal, "Beesmas", BEESMAS_STATUS, [
+      buildTaskTiles(parentCollectSeasonal, "Beesmas", BEESMAS_STATUS, [
         settingCheckbox("stockings", "Stockings", "Collect the stockings near clover field"),
         settingCheckbox("feast", "Feast", "Collect the feast near polar bear"),
         settingCheckbox("gingerbread", "Gingerbread House", "Collect the gingerbread house"),
@@ -286,7 +286,7 @@
         value: field,
       }));
 
-      buildCollectTask(parentCollectSprouts, "Sprouts", settingCheckbox("sprouts_enable", "Enable Task", "Plant Magic Beans in the selected field and gather sprout drops with AI token targeting."), [
+      buildTaskSection(parentCollectSprouts, "Sprouts", settingCheckbox("sprouts_enable", "Enable Task", "Plant Magic Beans in the selected field and gather sprout drops with AI token targeting."), [
         settingDropdown("sprouts_magic_bean_slot", "Magic Bean Slot", "Hotbar slot containing Magic Beans.", slotArray),
         settingTextbox("sprouts_max_beans", "Max Per Session", "How many Magic Beans the macro may use this session.", "int", 3, saveProfileTriggerFunction, { length: 6 }),
         settingTextbox("sprouts_max_beans_per_gather", "Max Per Gather", "How many Magic Beans the macro may use during one Sprouts gather before moving on.", "int", 3, saveProfileTriggerFunction, { length: 6 }),
@@ -309,7 +309,7 @@
         },
       ]);
 
-      buildCollectTask(parentCollectSprouts, "Sticker Sprout", settingCheckbox("sticker_sprout_watch", "Watch For Sticker Sprout", "Watch blue text for Sticker Sprout Hive Hub spawn messages, then travel to Hive Hub and collect drops."), [
+      buildTaskSection(parentCollectSprouts, "Sticker Sprout", settingCheckbox("sticker_sprout_watch", "Watch For Sticker Sprout", "Watch blue text for Sticker Sprout Hive Hub spawn messages, then travel to Hive Hub and collect drops."), [
         settingTextbox("sticker_sprout_gather_minutes", "Gather Time", "Minutes to gather in Hive Hub after a Sticker Sprout spawn is detected.", "int", 2, saveProfileTriggerFunction, { length: 6 }),
       ]);
 
@@ -471,7 +471,7 @@
         ["mountain_top_badge", "Mountain Top"],
       ];
 
-      buildCollectTiles(
+      buildTaskTiles(
         parentCollectBadges,
         "Field Badges",
         "Gather in a field until its badge tier is complete, then claim it. Enabled badges run in their order on the Home page Tasks list. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
@@ -480,7 +480,7 @@
         "names-only"
       );
 
-      buildCollectTiles(parentCollectBadges, "Special Badges", "", [
+      buildTaskTiles(parentCollectBadges, "Special Badges", "", [
         settingCheckbox("goo_badge", "Goo Badge", "Gather in Pine Tree with goo on"),
         settingCheckbox("honey_badge", "Honey Badge", "Make honey in the field chosen by Hive Color"),
       ], [

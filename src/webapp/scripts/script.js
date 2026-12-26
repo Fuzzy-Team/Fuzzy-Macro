@@ -621,7 +621,8 @@ function loadInputs(obj, save = "") {
   });
   syncMemoryMatchBoardRewardTiles();
   showBeesmasStatus();
-  if (typeof refreshCollect === "function") refreshCollect();
+  if (typeof refreshTaskCards === "function") refreshTaskCards();
+  if (typeof refreshRewardPicker === "function") refreshRewardPicker();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }

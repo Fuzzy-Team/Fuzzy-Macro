@@ -266,8 +266,6 @@ function buildInput(id, type) {
 // Sections with a matching docs page get a Guide button in their heading.
 const SECTION_GUIDES = {
   "Gather Field": "using-the-macro/gathering-and-converting",
-  "Regular Mobs 🐞": "using-the-macro/mobs-and-bosses",
-  "Stinger Hunt 🌙": "using-the-macro/mobs-and-bosses",
   "Field Boosters": "using-the-macro/boosts-and-hotbar",
   "Account Role": "using-the-macro/multiple-accounts",
   "Quest Scheduling": "using-the-macro/quests",
@@ -344,4 +342,47 @@ function buildStandardContainer(parentElement, title, desc, settings) {
 
   parts.push("</div>");
   parentElement.insertAdjacentHTML("beforeend", parts.join(""));
+}
+
+// a task's row: its picture, name, description and on/off switch. Tasks with settings of their own get a heading.
+function taskRowHTML({ id, title, desc, type }, heading) {
+  const special = { sprouts_enable: "collect_sprouts", sticker_sprout_watch: "collect_sticker_sprout" }[id];
+  const keys = [
+    special,
+    id,
+    `collect_${id}`,
+    `kill_${id}`,
+    `badge_${id.replace(/_badge$/, "")}`,
+    `gather_${id.replace(/^stinger_/, "")}`,
+  ];
+  // some tasks are named after their setting (spider), and two elements can't share an id
+  const headingId = heading && heading.toLowerCase().replaceAll(" ", "-");
+  return `
+        <form class="${heading ? "task-heading" : "task-tile"}" title="${stripHTMLTags(desc)}" onsubmit="return false">
+            ${itemIcon(TASK_ICONS, keys.find((key) => TASK_ICONS[key]), title)}
+            <div class="task-text">
+                ${heading ? `<h2${headingId === id ? "" : ` id="${headingId}"`}>${heading}</h2>` : ""}
+                <label for="${id}">${title}</label>
+                <p>${desc}</p>
+            </div>
+            <label class="checkbox-container switch">
+                <input type="checkbox" role="switch" id="${id}" aria-label="${heading || title}" onchange="${type.triggerFunction}">
+                <span class="checkmark"></span>
+            </label>
+        </form>`;
+}
+
+// things that are only on or off, side by side, then any settings they share
+function buildTaskTiles(parent, title, desc, tasks, settings = [], className = "") {
+  buildStandardContainer(parent, title, desc, settings);
+  parent.lastElementChild
+    .querySelector(".seperator")
+    .insertAdjacentHTML("afterend", `<div class="task-tiles ${className}">${tasks.map((task) => taskRowHTML(task)).join("")}</div>`);
+}
+
+// one task with its settings below it, after any tiles that belong to it
+function buildTaskSection(parent, name, task, settings, tiles = []) {
+  if (tiles.length) buildTaskTiles(parent, name, "", tiles, settings, "names-only");
+  else buildStandardContainer(parent, name, "", settings);
+  parent.lastElementChild.querySelector("h2").outerHTML = taskRowHTML(task, name);
 }

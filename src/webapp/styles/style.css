@@ -607,10 +607,8 @@ select:focus {
 }
 
 .sub-nav-bar .boost-tab-item,
-.sub-nav-bar .kill-tab-item,
 .sub-nav-bar .quests-tab-item,
 .sub-nav-bar .config-tab-item,
-.sub-nav-bar .collect-tab-item,
 .sub-nav-bar .tools-tab-item {
   padding: 0.45rem 0.75rem;
   border-radius: 8px;
@@ -623,10 +621,8 @@ select:focus {
 }
 
 .sub-nav-bar .boost-tab-item:hover,
-.sub-nav-bar .kill-tab-item:hover,
 .sub-nav-bar .quests-tab-item:hover,
 .sub-nav-bar .config-tab-item:hover,
-.sub-nav-bar .collect-tab-item:hover,
 .sub-nav-bar .tools-tab-item:hover {
   background-color: var(--surface-hover);
   color: var(--text-main);
@@ -634,10 +630,8 @@ select:focus {
 }
 
 .sub-nav-bar .boost-tab-item.active,
-.sub-nav-bar .kill-tab-item.active,
 .sub-nav-bar .quests-tab-item.active,
 .sub-nav-bar .config-tab-item.active,
-.sub-nav-bar .collect-tab-item.active,
 .sub-nav-bar .tools-tab-item.active {
   background: rgba(var(--primary-rgb), 0.12);
   color: var(--primary);
@@ -714,9 +708,10 @@ select:focus {
   font-size: 1.02rem;
 }
 
-/* Gather and Collect fill the window like Home: a list of cards on the left, the open one's settings beside it */
+/* Gather, Collect and Kill fill the window like Home: a list of cards on the left, the open one's settings beside it */
 #gather-placeholder,
-#collect-placeholder {
+#collect-placeholder,
+#kill-placeholder {
   flex: 1;
   min-height: 0;
 }
@@ -990,6 +985,8 @@ select:focus {
 }
 
 .split-settings {
+  /* holds the chips' hidden checkboxes, which would otherwise make the whole window scroll */
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: 0 1.25rem;
@@ -1074,14 +1071,15 @@ select:focus {
   border-top: 1px solid var(--border);
 }
 
-/* Collect tasks: side by side when they are only on or off, a heading when settings follow */
+/* Collect and Kill tasks: side by side when they are only on or off, a heading when settings follow */
 .task-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
-.standard-container > p:not(:empty) ~ .task-tiles {
+.standard-container > p:not(:empty) ~ .task-tiles,
+.task-heading ~ div {
   margin-top: 0.75rem;
 }
 
@@ -1172,10 +1170,19 @@ select:focus {
 
 .narrow .split-sections {
   gap: 0;
+  padding-right: 0.5rem;
 }
 
 .narrow .split-sections button {
-  padding: 0.3rem 0.4rem;
+  padding: 0.3rem;
+}
+
+.narrow .split-sections button:first-child {
+  margin-left: -0.3rem;
+}
+
+.very-narrow .split-sections button {
+  font-size: 0.7rem;
 }
 
 .narrow .split-settings form > .custom-select,

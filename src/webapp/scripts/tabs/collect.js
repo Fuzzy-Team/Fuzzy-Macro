@@ -5,61 +5,6 @@ Collect Tab
 */
 
 
-// a task's row: its picture, name, description and on/off switch. Tasks with settings of their own get a heading.
-function collectTaskHTML({ id, title, desc, type }, heading) {
-    const key = { ant_challenge: id, sprouts_enable: "collect_sprouts", sticker_sprout_watch: "collect_sticker_sprout" }[id]
-        || (id.endsWith("_badge") ? `badge_${id.replace("_badge", "")}` : `collect_${id}`)
-    return `
-        <form class="${heading ? "task-heading" : "task-tile"}" title="${stripHTMLTags(desc)}" onsubmit="return false">
-            ${itemIcon(TASK_ICONS, key, title)}
-            <div class="task-text">
-                ${heading ? `<h2 id="${heading.toLowerCase().replaceAll(" ", "-")}">${heading}</h2>` : ""}
-                <label for="${id}">${title}</label>
-                <p>${desc}</p>
-            </div>
-            <label class="checkbox-container switch">
-                <input type="checkbox" role="switch" id="${id}" aria-label="${heading || title}" onchange="${type.triggerFunction}">
-                <span class="checkmark"></span>
-            </label>
-        </form>`
-}
-
-// tasks that are only on or off, side by side, then any settings they share
-function buildCollectTiles(parent, title, desc, tasks, settings = [], className = "") {
-    buildStandardContainer(parent, title, desc, settings)
-    parent.lastElementChild.querySelector(".seperator")
-        .insertAdjacentHTML("afterend", `<div class="task-tiles ${className}">${tasks.map((task) => collectTaskHTML(task)).join("")}</div>`)
-}
-
-// one task with its settings below it
-function buildCollectTask(parent, name, task, settings) {
-    buildStandardContainer(parent, name, "", settings)
-    parent.lastElementChild.querySelector("h2").outerHTML = collectTaskHTML(task, name)
-}
-
-// the page cards' counts, which pictures are dimmed, and the open reward popup's count
-function refreshCollect() {
-    document.querySelectorAll(".collect-tab-item").forEach((card) => {
-        const switches = Array.from(document.querySelectorAll(`#${card.id}-tab input[role="switch"]`))
-        const on = switches.filter((input) => input.checked).length
-        const state = switches.length === 1 ? (on ? "On" : "Off") : `${on} of ${switches.length} on`
-        switches.forEach((input) => input.closest("form").classList.toggle("off", !input.checked))
-        card.querySelector("small").textContent = state
-        card.title = `${card.querySelector(".tab-name").textContent} (${state})`
-        card.setAttribute("aria-label", card.title)
-    })
-    refreshRewardPicker()
-}
-
-function openCollectPage(card) {
-    switchSubtab("collect", card)
-    document.querySelectorAll(".collect-tab-item").forEach((x) => x.setAttribute("aria-current", String(x === card)))
-    const settings = document.querySelector(`#${card.id}-tab .split-settings`)
-    settings.scrollTo(0, 0)
-    settings.dataset.jumped = ""
-    updateSections(settings)
-}
-
 // Memory Match reward lists: every list is in the popup, and only the one being chosen is shown
 let rewardOpener = null
 
@@ -107,7 +52,7 @@ async function resetRewards() {
     const list = openRewardList()
     list.querySelectorAll("input").forEach((input) => (input.checked = !!list.dataset.inverted))
     await saveSetting(list, "profile")
-    refreshCollect()
+    refreshRewardPicker()
 }
 
 function clearBlenderData(ele){
@@ -410,7 +355,7 @@ async function loadCollect(){
     const settings = await loadAllSettings()
     setBlenderSlots(settings.blender_slots)
     loadInputs(settings)
-    openCollectPage(document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
+    openSplitPage("collect", document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
 }
 
 $("#collect-placeholder")
@@ -420,8 +365,8 @@ $("#collect-placeholder")
     document.getElementById("memory-match-reward-modal").addEventListener("change", refreshRewardPicker, true)
     return loadCollect()
  })
- .on("click", ".collect-tab-item", (event) => openCollectPage(event.currentTarget))
- .on("change", "input[role=switch]", refreshCollect)
+ .on("click", ".collect-tab-item", (event) => openSplitPage("collect", event.currentTarget))
+ .on("change", "input[role=switch]", refreshTaskCards)
  .on("input", "#memory-match-reward-search", refreshRewardPicker)
  .on("click", "#reset-memory-match-rewards", resetRewards)
  .on("click", "#close-memory-match-rewards", closeRewardPicker)

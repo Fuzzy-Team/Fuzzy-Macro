@@ -52,7 +52,7 @@ def test_force_beesmas_on_works_in_a_running_macro(monkeypatch):
 
 def test_every_beesmas_task_is_covered():
     page = (Path(__file__).parents[1] / "src/webapp/htmlImports/tabs/collect.html").read_text(encoding="utf-8")
-    section = page.split('buildCollectTiles(parentCollectSeasonal, "Beesmas', 1)[1].split("]);", 1)[0]
+    section = page.split('buildTaskTiles(parentCollectSeasonal, "Beesmas', 1)[1].split("]);", 1)[0]
     shown = set(re.findall(r'(?:id: |settingCheckbox\()"(\w+)"', section)) & set(game_data.collectData)
     assert {"feast", "gummy_beacon"} <= shown
     # Winter Memory Match is listed with the other Memory Match boards

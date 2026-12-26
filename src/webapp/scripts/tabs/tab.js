@@ -90,6 +90,34 @@ function watchSections(settings) {
     })
 }
 
+//open the page of a card in a .split-page
+function openSplitPage(prefix, card) {
+    switchSubtab(prefix, card)
+    document.querySelectorAll(`.${prefix}-tab-item`).forEach((x) => x.setAttribute("aria-current", String(x === card)))
+    const settings = document.querySelector(`#${card.id}-tab .split-settings`)
+    settings.scrollTo(0, 0)
+    settings.dataset.jumped = ""
+    updateSections(settings)
+}
+
+//Collect and Kill: what each card says is on, and which pictures are dimmed.
+//a card with data-task stands for that one task, whatever other switches its page has
+function refreshTaskCards() {
+    document.querySelectorAll(".collect-tab-item, .kill-tab-item").forEach((card) => {
+        const switches = Array.from(document.querySelectorAll(`#${card.id}-tab input[role="switch"]`))
+        if (!switches.length) return // a page of settings with no tasks says what it is instead
+        switches.forEach((input) => input.closest("form").classList.toggle("off", !input.checked))
+        const task = card.dataset.task
+        const tasks = task ? switches.filter((input) => input.id === task) : switches
+        const on = tasks.filter((input) => input.checked).length
+        const state = tasks.length === 1 ? (on ? "On" : "Off") : `${on} of ${tasks.length} on`
+        if (task) card.classList.toggle("off", !on)
+        card.querySelector("small").textContent = state
+        card.title = `${card.querySelector(".tab-name").textContent} (${state})`
+        card.setAttribute("aria-label", card.title)
+    })
+}
+
 //highlight a hotbar slot button and show its panel
 function switchHotbarSlot(prefix, buttonId, panelId) {
     Array.from(document.getElementsByClassName(`${prefix}-slot`)).forEach(x => x.classList.remove("active"))
