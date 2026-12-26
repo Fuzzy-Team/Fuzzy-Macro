@@ -594,7 +594,7 @@ class Hub:
             for key, find in list(self.finds.items()):
                 if find["deadline"] and now > find["deadline"]:
                     self._dispatch(find)
-                if now - find["at"] > REMEMBER_SECONDS:
+                if now - find["at"] > REMEMBER_SECONDS and (find["closed"] or not find["fighter"]):
                     self.finds.pop(key, None)
 
 

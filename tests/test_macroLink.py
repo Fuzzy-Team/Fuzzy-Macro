@@ -405,3 +405,21 @@ def test_a_fight_that_outlasts_the_find_still_covers_its_server(network):
         find["at"] -= macroLink.FIND_SECONDS["vicious"] + 1
 
     assert hopper.offer("vicious", SERVER)[0] == "duplicate"
+
+
+def test_a_find_is_remembered_while_its_fighter_is_still_on_it(network):
+    hopper = network.join("Hopper")
+    fighter = network.join("Fighter", ["vicious"])
+    assert sees(hopper, 2)
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    job = fighter.next_job()
+    for find in network.hub.finds.values():
+        find["at"] -= macroLink.REMEMBER_SECONDS + 1
+
+    network.hub.tick()
+    assert hopper.offer("vicious", SERVER)[0] == "duplicate"
+
+    fighter.finish(job, "done")
+    assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
+    network.hub.tick()
+    assert not network.hub.finds
