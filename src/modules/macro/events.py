@@ -96,33 +96,52 @@ TAP_GATHER_WINDOW = 15 * 60
 PINE_TAP_INTERVAL = 14.98 * 60
 
 
+def readBeesmasFile():
+    """"true" or "false" from the file on GitHub. Raises when it can't be read."""
+    response = requests.get(BEESMAS_URL, timeout=5,
+                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+    response.raise_for_status()
+    answer = response.text.strip().lower()
+    if answer not in ("true", "false"):
+        raise ValueError("the answer was not true or false")
+    return answer
+
+
 # a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
 # GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
 BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
 BEESMAS_RECHECK = 30 * 60  # seconds between checks while it is off, so a running macro notices it starting
+BEESMAS_RETRY = 60  # seconds before trying again after a check that got no answer
 
 
 class EventDetectionMixin:
     def checkBeesmas(self):
         """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
-        off when the file can't be read."""
+        off until the file can be read."""
         self.beesmasCheckedAt = time.time()
         self.beesmas = bool(self.setdat.get("beesmas_override", False))
         if self.beesmas:
             return
         try:
-            response = requests.get(BEESMAS_URL, timeout=5,
-                                    headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
-            response.raise_for_status()
-            answer = response.text.strip().lower()
-            if answer not in ("true", "false"):
-                raise ValueError("the answer was not true or false")
+            answer = readBeesmasFile()
             self.beesmas = answer == "true"
             self.beesmasKnownOff = answer == "false"
+            self.beesmasCheckFailed = False
         except Exception as error:
+            self.beesmasCheckFailed = not self.beesmasKnownOff
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
         # a failed recheck keeps the last answer. /cooldowns runs in another process, so it reads this from a file
         settingsManager.saveUserText("beesmas_off.txt", "off" if self.beesmasKnownOff else "")
+
+    def beesmasOn(self):
+        """Whether Beesmas is on. After a failed check this tries again in the background and
+        answers from what is known now, so it never waits for the network."""
+        if self.setdat.get("beesmas_override"):
+            return True
+        if self.beesmasCheckFailed and time.time() - self.beesmasCheckedAt >= BEESMAS_RETRY:
+            self.beesmasCheckedAt = time.time()
+            threading.Thread(target=self.checkBeesmas, daemon=True).start()
+        return self.beesmas
 
     def beesmasSkips(self, item):
         """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
@@ -273,13 +292,13 @@ class EventDetectionMixin:
             time.sleep(0.025)
 
         win = self.robloxWindow
-        # Search the central 400 client pixels for ground bitmaps.
-        width = min(400, win.mw)
-        screen = mssScreenshotNP(win.mx + win.mw // 2 - width // 2,
-                                 win.my, width, win.mh)
+        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-        bgr = cv2.resize(bgr, (width, win.mh), interpolation=cv2.INTER_AREA)
-        isNight = vicious_ground_is_night(bgr)
+        bgr = cv2.resize(bgr, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
+        # A balloon over the hive can cover all of the floor in the central 400 client pixels, so
+        # search the whole width too. The middle goes first: something at the sides can't veto it.
+        left = max(0, win.mw // 2 - 200)
+        isNight = vicious_ground_is_night(bgr[:, left:left + 400]) or vicious_ground_is_night(bgr)
 
         if not isNight:
             isNight = self._skyLooksNight()
@@ -318,7 +337,7 @@ class EventDetectionMixin:
             return
         self.lastBlueTextScan = now
 
-        text = self.readBlueText()
+        text = self.readBlueText(includePopups=True)
         if generation != self.serverGeneration:
             return
         for detect, _ in detectors:
@@ -533,12 +552,14 @@ class EventDetectionMixin:
         )
 
     def detectWindyBeeAnnouncement(self, text, now):
-        match = re.search(r"\bfound\s+windy\s+bee\s+in\s+the\s+(.+?)\s+field\b", text)
-        if not match:
-            return
-
-        field = match.group(1).strip()
-        if field not in startLocationDimensions:
+        # The popup can wrap between any two words and the lines are joined with no space ("windy beein the").
+        # The Windows reader also often takes the final "!" for a letter, so nothing is required after "field".
+        # Numbers floating in the field can land between the lines.
+        # The popup and the corner message can both be in the text, so a misread field in one moves on to the other.
+        names = ["".join(name.split()) for name in re.findall(r"found\s*windy\s*bee[\s\d]*in[\s\d]*the[\s\d]*((?:(?!windy\s*bee).)+?)[\s\d]*(?:field|patch|forest)", text)]
+        knownFields = {known.replace(" ", ""): known for known in startLocationDimensions}
+        field = next((knownFields[name] for name in names if name in knownFields), None)
+        if field is None:
             return
         if now - self.windyBeeLastAnnounced.get(field, 0) < 10 * 60:
             return

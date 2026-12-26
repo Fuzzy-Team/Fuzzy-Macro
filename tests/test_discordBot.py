@@ -362,45 +362,44 @@ def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(
     assert len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"]) == 5
 
 
-def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
-    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
+def _save_slot_field_setting(get_cached_settings, get_field_slots):
+    """The bot's nested _save_slot_field_setting, with its neighbours replaced."""
     import ast
-    import os
     from pathlib import Path
     from typing import Optional, Tuple
 
+    from modules.discord_bot import discordBot
+
+    fn_node = next(n for n in ast.walk(ast.parse(Path(discordBot.__file__).read_text(encoding="utf-8")))
+                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
+    ns = {
+        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
+        "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
+        "clear_settings_cache": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
+    return ns["_save_slot_field_setting"]
+
+
+def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
+    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])
     settingsManager.saveProfileSetting("fields_enabled", [True, True])
     cached = {"fields": ["rose", "clover", "pine tree"], "fields_enabled": [True, True, True]}
 
-    bot_path = os.path.join(os.path.dirname(__file__), "..", "src", "modules", "discord_bot", "discordBot.py")
-    tree = ast.parse(Path(bot_path).read_text(encoding="utf-8"))
-    fn_node = next(
-        (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting"),
-        None,
-    )
-    assert fn_node is not None
-    ns = {
-        "Optional": Optional,
-        "Tuple": Tuple,
-        "settingsManager": settingsManager,
-        "get_cached_settings": lambda: dict(cached),
-        "_get_field_slots": lambda s: (
-            list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
-            list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"])),
-        ),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), bot_path, "exec"), ns)
+    save = _save_slot_field_setting(
+        lambda: dict(cached),
+        lambda s: (list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
+                   list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"]))))
 
-    ok, msg = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, msg = save(2, "shift_lock", True)
     assert not ok and "no longer pine tree" in msg
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover"]
 
     # An untouched placeholder slot beyond cached fields still extends cleanly.
     cached["fields"] = ["rose", "clover"]
     cached["fields_enabled"] = [True, True]
-    ok, _ = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, _ = save(2, "shift_lock", True)
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
@@ -409,12 +408,8 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
     """The sunflower placeholder was saved before the setting update was refused for an unreadable
     fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
-    import ast
     import os
-    from pathlib import Path
-    from typing import Optional, Tuple
 
-    from modules.discord_bot import discordBot
     from modules.misc.macro_profile import MacroProfileError
 
     settingsManager.saveProfileSetting("fields", ["rose"])
@@ -434,17 +429,10 @@ def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_fi
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 
     # The Discord helper reports the refusal and leaves the list untouched as well.
-    bot_path = Path(discordBot.__file__)
-    fn_node = next(n for n in ast.walk(ast.parse(bot_path.read_text(encoding="utf-8")))
-                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
-    ns = {
-        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
-        "get_cached_settings": lambda: {"fields": ["rose"], "fields_enabled": [True]},
-        "_get_field_slots": lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(bot_path), "exec"), ns)
-    ok, message = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    save = _save_slot_field_setting(
+        lambda: {"fields": ["rose"], "fields_enabled": [True]},
+        lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]))
+    ok, message = save(2, "shift_lock", True)
     assert not ok and "Cannot save" in message
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 

@@ -67,6 +67,29 @@ def test_the_player_stays_in_the_field():
     assert world.at_edge > 8
 
 
+def test_nothing_counts_after_the_deadline(run):
+    world = sim.World(20.0, 20.0, [_token("Haste", 10.0, 0.0)], movespeed=29)
+    world.deadline = 1.0
+    world.press("d")
+    world.advance(2.0)
+    world.release("d")
+    assert world.x > 14 and world.collected == []  # it walked over the token at 1.3 s
+    assert world.walked == pytest.approx(29 / 4)
+    # The pattern is still walking to this token when the gather's time is up.
+    assert run(seed=0, seconds=0.5, tokens=[_token("Haste", 5.0, 0.0)])["collected"] == 0
+    assert run(seed=0, seconds=10, tokens=[_token("Haste", 5.0, 0.0)])["collected"] == 1
+
+
+@pytest.mark.parametrize("arguments", [
+    ["--miss", "2"], ["--miss", "nan"], ["--spawn-rate", "-3"], ["--spawn-rate", "inf"], ["--noise", "nan"],
+    ["--seconds", "inf"], ["--movespeed", "nan"], ["--jobs", "0"], ["--mix", "Haste=-1"], ["--mix", "Haste=0"],
+    ["--mix", "Haste=many"], ["--set", "capture_backend=mss"]])
+def test_bad_options_are_refused(arguments):
+    command = [sys.executable, sim.__file__, "--json", "--seeds", "1", "--seconds", "1", *arguments]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 2 and done.stdout == "" and "error:" in done.stderr
+
+
 def _run_with_input_spies():
     calls = []
 
@@ -78,9 +101,14 @@ def _run_with_input_spies():
                 raise AttributeError(name)
             return lambda *args, **kwargs: calls.append((self.__name__, name, args))
 
-    # Stand in for real input libraries that something imported before the run.
-    for name in ("pyautogui", "pydirectinput", "modules.controls.mouse"):
+    # Stand in for the real modules when something imported them, and the macro's keyboard, before the run.
+    sys.path.insert(0, str(sim.SRC))
+    import modules.misc
+    for name in ("pyautogui", "pydirectinput", "modules.controls.mouse", "modules.misc.appManager"):
         sys.modules[name] = Spy(name)
+    modules.misc.appManager = sys.modules["modules.misc.appManager"]
+    import modules.controls.keyboard  # noqa: F401
+    calls.clear()  # importing the keyboard early may set up input; the run itself must not
     result = sim.simulate(0, seconds=30)
     return calls, result["distance_walked"]
 
@@ -90,3 +118,15 @@ def test_no_real_input_is_sent():
         calls, walked = pool.submit(_run_with_input_spies).result()
     assert walked > 0  # keys were pressed, on the pretend keyboard
     assert calls == []
+
+
+def _imported_names():
+    game = sim._load()
+    stub = sys.modules["modules.misc.appManager"]
+    return game.keyboard.useSessionEventTap is stub.useSessionEventTap if sys.platform != "win32" else True, \
+        stub.robloxInFront(), len(stub.getWindowSize("Roblox"))
+
+
+def test_the_stubs_have_the_window_helpers_macro_modules_import():
+    with _new_process() as pool:
+        assert pool.submit(_imported_names).result() == (True, True, 4)

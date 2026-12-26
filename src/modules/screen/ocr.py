@@ -1,5 +1,6 @@
 from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, hang_watchdog_started
 from modules.screen.screenshot import mssScreenshot, mw, mh
+from modules.screen.vision_process import VisionProcess, run_with_limit
 import numpy as np
 import platform
 import threading
@@ -217,12 +218,16 @@ def probeVision():
         raise RuntimeError("Vision self-test ended without a result")
     return outcome["result"]
 
-def accurateVisionWorks():
-    """On some Macs Vision's accurate mode fails (a Neural Engine error) and ocrmac hides it by
-    returning no text, so every read comes back empty. Fast mode still works there."""
+def visionTestImage():
     from PIL import Image, ImageDraw, ImageFont
     img = Image.new("RGB", (240, 80), "white")
     ImageDraw.Draw(img).text((10, 10), "Claim Hive", fill="black", font=ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 40))
+    return img
+
+def accurateVisionWorks():
+    """On some Macs Vision's accurate mode fails (a Neural Engine error) and ocrmac hides it by
+    returning no text, so every read comes back empty. Fast mode still works there."""
+    img = visionTestImage()
     try:
         return bool(ocrmac.OCR(img, recognition_level="accurate").recognize())
     except InterruptRequested:
@@ -230,11 +235,30 @@ def accurateVisionWorks():
     except Exception:
         return False
 
+# A read takes well under a second once Vision has loaded, and up to 2 seconds next to the AI gather
+# models. Vision reloading its text model can take about 30.
+VISION_READ_TIMEOUT = 45
+# Set once a read has hung in the macro process. Vision may stay stuck there, so later reads use it too.
+visionProcess = None
+
 def readVision(img):
+    global visionProcess
+    options = {"recognition_level": visionLevel}
+    if useLangPref:
+        options["language_preference"] = ["en-US"]
     try:
-        if useLangPref:
-            return ocrmac.OCR(img,language_preference=['en-US'],recognition_level=visionLevel).recognize(px=True)
-        return ocrmac.OCR(img,recognition_level=visionLevel).recognize(px=True)
+        if not hang_watchdog_started():
+            return ocrmac.OCR(img, **options).recognize(px=True)
+        if visionProcess is None:
+            finished, result = run_with_limit(lambda: ocrmac.OCR(img, **options).recognize(px=True), VISION_READ_TIMEOUT)
+            if finished:
+                return result
+            print(f"Text reading did not answer in {VISION_READ_TIMEOUT} seconds, moving it to its own process")
+            visionProcess = VisionProcess()
+        heartbeat()
+        return visionProcess.read(img, options)
+    except TimeoutError as error:
+        hang_exit(f"Text reading froze: {error}")
     except InterruptRequested:
         raise
     except Exception:
@@ -253,7 +277,8 @@ def ocrMac_(img):
     # are normal when no text is on screen, so test it again on an empty read, at most once per 5
     # seconds after a probe that returns. A probe that raises does not stamp lastVisionCheck.
     if not result and visionLevel == "accurate" and time.monotonic() - lastVisionCheck > 5:
-        works = probeVision()
+        # readVision's shorter limit, unlike the probe's, leaves time to recover before the lock wait ends.
+        works = bool(readVision(visionTestImage())) if hang_watchdog_started() else probeVision()
         lastVisionCheck = time.monotonic()
         if not works:
             visionLevel = "fast"
@@ -277,8 +302,10 @@ def ocrEasy(img):
         return [[(x[0]), (x[1], x[2])] for x in result]
 
 #read the blue notification text in the bottom right of the screen
-def readBlueText():
-    cap = mssScreenshot(mw*3//4, mh//3*2, mw//4,mh//3)
+def readBlueText(includePopups=False):
+    # The Windy Bee and Vicious Bee popups sit above the corner messages, from 48% of the window height.
+    top = mh*45//100 if includePopups else mh//3*2
+    cap = mssScreenshot(mw*3//4, top, mw//4, mh-top if includePopups else mh//3)
     result = ocrFunc(cap)
     try:
         result = sorted(result, key = lambda x: (min(point[1] for point in x[0]), min(point[0] for point in x[0])))
@@ -304,12 +331,13 @@ def lockedOcrMac(img):
     _abandonedProbe); only a process without the hang watchdog ever sets that, so the macro process
     never raises here. After a probe timeout in the macro process an abandoned accurate call may
     still be inside Vision when the first fast read starts, so that read can be the second Vision
-    call in flight; see probeVision. If a call never returns, the next read gives up waiting after
-    VISION_PROBE_TIMEOUT plus a margin and calls hang_exit (controls/sleep.py), which exits the
+    call in flight; see probeVision. In the macro process readVision moves a hung read to a new
+    process. If the lock is still held after VISION_PROBE_TIMEOUT plus a margin, the next read
+    gives up waiting and calls hang_exit (controls/sleep.py), which exits the
     process only where the hang watchdog was started; where it was not, the read waits for the
     lock with no timeout."""
     _refuseAbandonedProbe()
-    # This wait is longer than VISION_PROBE_TIMEOUT, the longest a probe's join can last.
+    # Longer than a probe's join can last, and than VISION_READ_TIMEOUT plus VisionProcess.TOTAL_TIMEOUT.
     lockWait = VISION_PROBE_TIMEOUT + 30
     if not ocrLock.acquire(timeout=lockWait):
         hang_exit(f"Text reading froze: another read held the lock for {lockWait} seconds")

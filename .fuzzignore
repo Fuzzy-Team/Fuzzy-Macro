@@ -17,6 +17,7 @@ tools/
 AGENTS.md
 ARCHITECTURE.md
 CONTRIBUTING.md
+DESIGN.md
 src/assets/fuzzy-display/README.md
 
 # Read from main over the network, never from the install

@@ -12,11 +12,14 @@ from modules.submacros.backpack import bpc
 
 
 class ScreenMixin:
-    def readBlueText(self):
+    def readBlueText(self, includePopups=False):
         try:
-            text = ocr.readBlueText().lower()
+            text = ocr.readBlueText(includePopups).lower()
         except Exception:
             text = ""
+        if includePopups:
+            # blueSproutMessageInfo() reuses the last read, and a popup can name a player with "sprout" in their name.
+            return text
         self._lastBlueText = (time.monotonic(), getattr(self, "serverGeneration", 0), text)
         return text
 

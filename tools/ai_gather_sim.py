@@ -108,6 +108,11 @@ class World:
         self.heading = (0.0, 0.0)
         self.path = [(0.0, 0.0, 0.0)]  # (time, x, y)
         self.walked = self.still = self.at_edge = self.sprinkler_distance = self.max_sprinkler_distance = 0.0
+        # The pattern may finish its last walk after this. The player still moves then, but nothing counts any more.
+        self.deadline = math.inf
+
+    def _counting(self):
+        return self.now < self.deadline - 1e-9
 
     def press(self, key):
         self.held.add(key)
@@ -118,7 +123,7 @@ class World:
         self.held.discard(key)
         if not self.held:
             slide = WALK_HEAD_START_STUDS / STUDS_PER_TILE
-            self._move(self.heading[0] * slide, self.heading[1] * slide)
+            self._move(self.heading[0] * slide, self.heading[1] * slide, self._counting())
             self.heading = (0.0, 0.0)
 
     def _direction(self):
@@ -129,33 +134,40 @@ class World:
 
     def advance(self, until):
         while self.now < until - 1e-12:
+            counting = self._counting()
             step = min(until - self.now, 0.05)
+            if counting:
+                step = min(step, self.deadline - self.now)
             dx, dy = self._direction()
             if dx or dy:
                 self.heading = (dx, dy)
-            else:
+            elif counting:
                 self.still += step
             self.now += step
-            while self.waiting and self.waiting[0].born <= self.now:
+            while counting and self.waiting and self.waiting[0].born <= self.now:
                 token = self.waiting.pop(0)
                 self.spawned.append(token)
                 self.alive.append(token)
             self.alive = [token for token in self.alive if token.expires > self.now]
-            self._move(dx * self.speed * step, dy * self.speed * step)
+            self._move(dx * self.speed * step, dy * self.speed * step, counting)
             self.path.append((self.now, self.x, self.y))
+            if not counting:
+                continue
             distance = math.hypot(self.x, self.y)
             self.sprinkler_distance += distance * step
             self.max_sprinkler_distance = max(self.max_sprinkler_distance, distance)
             if abs(self.x) >= self.half_right - EDGE_MARGIN or abs(self.y) >= self.half_up - EDGE_MARGIN:
                 self.at_edge += step
 
-    def _move(self, dx, dy):
-        """Move within the field and pick up every token passed on the way."""
+    def _move(self, dx, dy, counting):
+        """Move within the field and, while counting, pick up every token passed on the way."""
         start_x, start_y = self.x, self.y
         self.x = max(-self.half_right, min(self.half_right, start_x + dx))
         self.y = max(-self.half_up, min(self.half_up, start_y + dy))
         dx, dy = self.x - start_x, self.y - start_y
         length_squared = dx * dx + dy * dy
+        if not counting:
+            return
         self.walked += math.sqrt(length_squared)
         for token in self.alive[:]:
             along = 0.0
@@ -323,12 +335,12 @@ _loaded = None
 def _stub(name, **attributes):
     module = types.ModuleType(name)
     module.__dict__.update(attributes)
-    sys.modules.setdefault(name, module)
+    sys.modules[name] = module
 
 
 def _load():
     """Import the macro's modules. The ones that would load input libraries, ask for permissions or read the screen
-    are replaced, for this whole process, unless something already imported them."""
+    are replaced, for this whole process, even when something already imported the real ones."""
     global _loaded
     if _loaded:
         return _loaded
@@ -336,10 +348,14 @@ def _load():
     def nothing(*args, **kwargs):
         return None
 
+    # A macro module that is already loaded keeps using the real modules it imported, so load them all again.
+    for name in [name for name in sys.modules if name == "modules" or name.startswith("modules.")]:
+        del sys.modules[name]
     for name in ("pyautogui", "pydirectinput"):
         _stub(name, PAUSE=0, keyDown=nothing, keyUp=nothing, press=nothing, typewrite=nothing)
     _stub("modules.controls.mouse")
-    _stub("modules.misc.appManager", useSessionEventTap=nothing, robloxWindowGone=lambda: False)
+    _stub("modules.misc.appManager", useSessionEventTap=nothing, robloxWindowGone=lambda: False,
+          robloxInFront=lambda: True, getWindowSize=lambda *_: (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT))
     # The pattern imports what it needs itself and takes nothing from these names.
     _stub("modules.macro.pattern_environment")
 
@@ -381,7 +397,7 @@ class Screen:
         self.inverse = agc.np.linalg.inv(agc.compute_homography(SCREEN_WIDTH, SCREEN_HEIGHT))
         # which sign of w is in front of the camera
         self.front = self.inverse[2, 2]
-        self.buffers = [agc.np.zeros((SCREEN_HEIGHT, SCREEN_WIDTH, 4), dtype=agc.np.uint8) for _ in range(64)]
+        self.buffers = [agc.np.zeros((SCREEN_HEIGHT, SCREEN_WIDTH, 4), dtype=agc.np.uint8) for _ in range(8)]
         self.frames = {}
         self.count = 0
 
@@ -500,8 +516,9 @@ def pattern_variables():
         for path in (game.patterns / f"{PATTERN}.py", SRC / "modules" / "misc" / "ai_gather_common.py"))
     names = set(re.findall(r"\bpattern_(\w+)", source))
     names.update(re.findall(r"\b(?:ai|self)\.(?:number|whole_number|flag|setting)\(\"(\w+)\"", source))
-    # These would open a window or start ffmpeg; the last is set by the simulator itself.
-    return sorted(names - {"live_overlay", "record_video", "record_video_fps", "ai_warmup_only", "settings", "globals"})
+    # These would open a window or start ffmpeg, or are replaced or set by the simulator itself.
+    return sorted(names - {"live_overlay", "record_video", "record_video_fps", "capture_backend", "ai_warmup_only",
+                           "settings", "globals"})
 
 
 def token_labels():
@@ -537,7 +554,25 @@ def simulate(seed, seconds=300.0, field="pine tree", movespeed=MOVESPEED, overri
         return _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens)
 
 
+def check_numbers(seconds, movespeed, spawn_rate, miss, noise, mix=None, lifetime=TOKEN_LIFETIME):
+    """Raise SimulationError for a number the pretend world can't work with."""
+    for name, value in (("seconds", seconds), ("movespeed", movespeed)):
+        if not (math.isfinite(value) and value > 0):
+            raise SimulationError(f"{name} must be a number above zero, not {value}")
+    for name, value in (("spawn rate", spawn_rate), ("noise", noise)):
+        if not (math.isfinite(value) and value >= 0):
+            raise SimulationError(f"{name} must be zero or more, not {value}")
+    if not 0 <= miss <= 1:
+        raise SimulationError(f"miss must be from 0 to 1, not {miss}")
+    if not (math.isfinite(lifetime[1]) and 0 < lifetime[0] <= lifetime[1]):
+        raise SimulationError(f"token lifetime must be two rising numbers above zero, not {lifetime}")
+    if mix is not None:
+        if not all(math.isfinite(weight) and weight >= 0 for weight in mix.values()) or not sum(mix.values()) > 0:
+            raise SimulationError("token weights must be zero or more, with at least one above zero")
+
+
 def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens):
+    check_numbers(seconds, movespeed, spawn_rate, miss, noise, mix, lifetime)
     game = _load()
     agc = game.agc
     dimensions = game.game_data.startLocationDimensions.get(field)
@@ -613,6 +648,7 @@ def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifet
         namespace["pattern_ai_warmup_only"] = False
         session = game.gather_session.GatherSession(runner, time.monotonic)
         session.start()
+        world.deadline = clock.now + seconds
         try:
             while session.elapsed() < seconds:
                 session.run_cycle(namespace, owner)
@@ -633,7 +669,7 @@ def _results(world, seconds, values):
         by_name[token.name]["collected"] += 1
     score = sum(values.get(token.name, 1) for token in world.collected)
     available = sum(values.get(token.name, 1) for token in world.spawned)
-    elapsed = max(world.now, seconds, 1e-9)
+    elapsed = max(min(world.now, world.deadline), 1e-9)
     return {
         "score": score,
         "score_percent": 100.0 * score / available if available else 0.0,
@@ -706,9 +742,9 @@ def _parse_pairs(items, option):
         if not separator:
             raise SimulationError(f"{option} takes name=value, not '{item}'")
         try:
-            value = json.loads(value)
+            value = json.loads(value, parse_constant=str)  # NaN and Infinity stay text
         except ValueError:
-            pass
+            pass  # plain text, such as a token name, is kept as it is
         out[name.strip().replace("pattern_", "", 1)] = value
     return out
 
@@ -722,7 +758,10 @@ def _parse_mix(text, known):
         name = name.strip()
         if name not in known:
             raise SimulationError(f"Unknown token '{name}'")
-        mix[name] = float(weight or 1)
+        try:
+            mix[name] = float(weight or 1)
+        except ValueError:
+            raise SimulationError(f"The weight of '{name}' is not a number: '{weight}'") from None
     return mix
 
 
@@ -769,8 +808,8 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="processes (default: %(default)s)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
-    if args.seeds < 1 or args.seconds <= 0 or args.movespeed <= 0:
-        parser.error("--seeds, --seconds and --movespeed must be above zero")
+    if args.seeds < 1 or args.jobs < 1:
+        parser.error("--seeds and --jobs must be above zero")
 
     started = time.perf_counter()
     try:
@@ -790,6 +829,7 @@ def main(argv=None):
             "seconds": args.seconds, "field": field, "movespeed": args.movespeed, "spawn_rate": args.spawn_rate,
             "miss": args.miss, "noise": args.noise, "mix": _parse_mix(args.mix, set(token_labels().values())),
         }
+        check_numbers(args.seconds, args.movespeed, args.spawn_rate, args.miss, args.noise, shared["mix"])
         jobs = [{**shared, "seed": seed, "overrides": rules} for rules in rule_sets for seed in range(args.seeds)]
         results = run_all(jobs, args.jobs)
     except SimulationError as error:
