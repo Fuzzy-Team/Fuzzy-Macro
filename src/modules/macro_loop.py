@@ -2942,35 +2942,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         allGatheredFields = runQuestGathers()
 
-        # Handle planter gather fields (if not already gathered)
+        # Only an unreadable planter file is skipped. An error while gathering must reach macro().
+        planterFields = []
         if planterDataRaw:
             try:
-                planterGatherFields = [x for x in normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"] if x]
-                for field in planterGatherFields:
-                    if field not in allGatheredFields:
-                        runBeforeGather()
-                        runTask(macro.gather, args=(field,), resetAfter=False)
-                        allGatheredFields.append(field)
+                planterFields += normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"]
             except Exception:
                 pass
         # Auto-planters: if global gather flag enabled, gather each cycle for any planted fields
-        try:
-            # Only auto-gather when planters mode is auto and the auto-planter gather toggle is on
-            if macro.setdat.get("planters_mode") == 2 and not ruleBlocked("planters"):
+        if macro.setdat.get("planters_mode") == 2 and not ruleBlocked("planters"):
+            try:
                 with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
                     auto_data = json.load(f)
-                auto_planters = auto_data.get("planters", [])
-                auto_gather = auto_data.get("gather", False)
-                if auto_gather:
-                    for p in auto_planters:
-                        field = p.get("field", "")
-                        if field and field not in allGatheredFields:
-                            runBeforeGather()
-                            runTask(macro.gather, args=(field,), resetAfter=False)
-                            allGatheredFields.append(field)
-        except Exception:
-            pass
-        
+                if auto_data.get("gather", False):
+                    planterFields += [p.get("field", "") for p in auto_data.get("planters", [])]
+            except Exception:
+                pass
+        for field in planterFields:
+            if field and field not in allGatheredFields:
+                runBeforeGather()
+                runTask(macro.gather, args=(field,), resetAfter=False)
+                allGatheredFields.append(field)
+
         if taskCompleted:
             mouse.click()
         waitForReadyTask()

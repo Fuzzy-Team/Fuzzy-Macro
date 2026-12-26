@@ -15,28 +15,12 @@ def move(distance, *keys):
 
 
 def bamb_dupe_move(distance, *keys):
-    global bamb_found_dupe
     loops = math.floor(distance / 2 + 0.5) if distance > 1 else 1
     interval = distance / loops
     for _ in range(loops):
         if self.checkPauseAndWait():
             return
         move(interval, *keys)
-        if bamb_found_dupe == 1:
-            # Source's one-shot EndDupeLoop timer expires after 1000 ms.
-            deadline = time.monotonic() + 1
-            while True:
-                if self.checkPauseAndWait():
-                    return
-                stop_dupe_loop = time.monotonic() >= deadline
-                bamb_found_dupe = int(findBlackPixel(
-                    self.robloxWindow,
-                    bamb_win_x * 0.5 - bamb_win_y * 0.12,
-                    bamb_win_x * 0.5 + bamb_win_y * 0.1,
-                    bamb_win_y * 0.5,
-                ) is not None)
-                if bamb_found_dupe == 0 or stop_dupe_loop:
-                    break
 
 
 def bamb_moves(reps):
@@ -70,12 +54,6 @@ def bamb_moves(reps):
 
 
 if not globals().get("bamb_started"):
-    # Fuzzy caches content bounds and cannot distinguish a missing window from
-    # its screen-size fallback. The source instead raises for a missing client.
-    bamb_win_x, bamb_win_y = self.robloxWindow.mw, self.robloxWindow.mh
-    bamb_found_dupe = 0
-    # Source: duplicated setup never runs twice; FindDupe's SetTimer is commented
-    # out. Keep detection dormant, rather than enabling a timer absent upstream.
     for _ in range(4):
         if self.checkPauseAndWait():
             break
