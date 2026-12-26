@@ -121,3 +121,24 @@ def test_mobs_killed_on_the_way_are_not_visited_again(monkeypatch):
     owner.hasMobRespawned = lambda mob, field: field == "clover"
     owner.killReadyQuestMobs(LADYBUGS)
     assert events == FIGHT[1:]
+
+
+def test_no_ready_mobs_left_means_no_extra_reset(monkeypatch):
+    owner, events = macro(monkeypatch)
+    owner.hasMobRespawned = lambda mob, field: False
+    owner.killReadyQuestMobs(LADYBUGS)
+    assert events == [("read", "polar bear")]
+
+
+def test_a_failed_trip_to_the_mob_still_returns_to_the_hive(monkeypatch):
+    owner, events = macro(monkeypatch)
+    owner.killMob = lambda mob, field: None  # the cannon was not found, so the location is still "spawn"
+    owner.killReadyQuestMobs(LADYBUGS)
+    assert owner.location == "spawn" and events[-1] == ("reset", False)
+
+
+def test_a_stop_during_the_last_fight_does_not_reset(monkeypatch):
+    owner, events = macro(monkeypatch)
+    owner.killMob = lambda mob, field: monkeypatch.setattr(gather, "is_stopped", lambda: True)
+    owner.killReadyQuestMobs(LADYBUGS)
+    assert events == []

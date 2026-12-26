@@ -267,11 +267,13 @@ class GatherMixin:
 
     def killReadyQuestMobs(self, readyMobs):
         """Kill the (mob, field) pairs that interrupted a gather, then reread the quests they count toward."""
+        fought = False
         for mob, mobField in readyMobs:
             if is_stopped():
                 return
             # Recheck because another field run can update shared mob timings.
             if self.hasMobRespawned(mob, mobField):
+                fought = True
                 self.killMob(mob, mobField)
         # A finished kill objective stops interrupting later gathers.
         killedMobs = {mob for mob, _ in readyMobs}
@@ -282,7 +284,8 @@ class GatherMixin:
             if remaining is not None:
                 mobs &= {kill_objective_mob(action) for action in remaining}
         # The next gather walks to the cannon without resetting, so it has to start at the hive.
-        if self.location != "spawn" and not is_stopped():
+        # A failed trip to a mob can end anywhere with the location still "spawn".
+        if fought and not is_stopped():
             self.reset(convert=False)
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
