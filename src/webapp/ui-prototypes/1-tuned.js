@@ -22,7 +22,10 @@ addEventListener('keydown',e=>{if(/^Arrow(Left|Right)$/.test(e.key)&&e.target===
 // Embedded in the Split draft: only the app's own pages, with the draft's bar and Home around them.
 if(q.has('embed')){
  mode(true);const say=m=>parent.postMessage(m,'*'),css=document.createElement('style');// With the sidebar, the window's and the page's top padding stacked up; pages now start 24px down, like Home.
- css.textContent='.app-nav{display:none!important}.side-nav .main-content-container{padding-top:24px}.side-nav .page{padding-top:0}';document.head.append(css);
+ css.textContent='.app-nav{display:none!important}.side-nav .main-content-container{padding-top:24px}.side-nav .page{padding-top:0}.side-nav .page>.sub-nav-bar{margin-bottom:0!important}.planter-mode .slider{accent-color:var(--primary)}[data-short]{font-size:0}[data-short]::after{content:attr(data-short);font-size:.875rem}';document.head.append(css);
+ // Shorter names keep the Tools tabs on one row. They're only drawn over the full name, which search still reads.
+ const SHORT={'Bond Calculator':'Bonds','Ticket Price Calculator':'Ticket Prices','Auto Gifted Basic Bee':'Gifted Basic Bee'};
+ document.querySelectorAll('.tools-tab-item').forEach(e=>{const n=SHORT[e.textContent.trim()];if(n){e.title=e.textContent.trim();e.dataset.short=n}});
  const rail=document.createElement('link');rail.rel='stylesheet';rail.href='styles/top-nav.css';sheet.before(rail);
  const top=b=>{document.documentElement.classList.toggle('side-nav',!b);rail.disabled=!b;if(!b)rail.media='not all';else rail.media='all';const t=document.getElementById('top_nav');if(t)t.checked=b};top(q.has('top'));
  window.isMac=true;const s=document.createElement('script');s.src='scripts/search.js';s.onload=()=>say({ready:1});document.body.append(s);
