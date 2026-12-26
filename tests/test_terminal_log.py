@@ -57,8 +57,66 @@ def test_another_program_can_outlive_the_app(tmp_path):
 
 
 def test_the_saved_log_has_no_secrets(tmp_path):
-    _, _, saved = runApp(tmp_path, "print('https://discord.com/api/webhooks/1/secret-token')")
-    assert saved == "https://discord.com/api/webhooks/1/[hidden]\n"
+    _, _, saved = runApp(tmp_path, "print('https://discord.com/api/webhooks/1/secret-token https://some-words.trycloudflare.com/report')")
+    assert saved == "https://discord.com/api/webhooks/1/[hidden] https://[hidden].trycloudflare.com/report\n"
+
+
+def test_an_export_has_everything_up_to_that_moment(tmp_path):
+    runApp(tmp_path, """
+for number in range(50):
+    print("message", number)
+    text = terminal_log.read()
+    assert f"message {number}\\n" in text and terminal_log.MISSING not in text
+open(os.path.join(sys.argv[1], "passed"), "w").close()
+""")
+    assert (tmp_path / "passed").exists()
+
+
+def test_clearing_the_logs_also_clears_the_export(tmp_path):
+    _, shown, saved = runApp(tmp_path, """
+print("before")
+assert terminal_log.clear()
+print("after")
+""")
+    assert "before" in shown and saved == "after\n"
+
+
+def test_an_export_says_when_the_log_stopped_being_saved(tmp_path):
+    script = """
+import subprocess, sys
+from modules.logging import terminal, terminal_log
+popen, helpers = subprocess.Popen, []
+subprocess.Popen = lambda *args, **options: helpers.append(popen(*args, **options)) or helpers[0]
+terminal_log.start(sys.argv[1])
+terminal.info("first message")
+assert terminal_log.MISSING not in terminal_log.read()
+helpers[0].kill()
+helpers[0].wait()
+terminal.info("second message")
+text = terminal_log.read()
+assert text.startswith(terminal_log.MISSING) and "first message" in text and "second message" not in text
+open(sys.argv[1] + "/passed", "w").close()
+"""
+    subprocess.run([sys.executable, "-c", script, str(tmp_path)], cwd=SRC, timeout=60, stdout=subprocess.DEVNULL)
+    assert (tmp_path / "passed").exists()
+
+
+def test_the_log_says_where_messages_are_missing(tmp_path, monkeypatch):
+    path = tmp_path / "terminal.log"
+    with open(path, "ab", buffering=0) as f:
+        assert terminal_log._save(f, ["first"], False)
+
+        class Full:
+            fileno = f.fileno
+
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+        assert not terminal_log._save(Full(), ["second"], False)
+        assert terminal_log._save(f, ["third"], True)
+        monkeypatch.setattr(terminal_log, "MAX_BYTES", 10)
+        assert not terminal_log._save(f, ["too much"], False)
+    assert path.read_text().split() == f"first {terminal_log.MISSING} here. third".split()
 
 
 def test_messages_from_several_processes_stay_whole(tmp_path):
@@ -128,6 +186,7 @@ def test_everything_in_the_apps_log_is_in_the_terminal_once(capsys):
     pytest.importorskip("mss")
     import modules.logging.log as logModule
     messages = queue.Queue()
+    app_log.setQueue(messages)
     logger = logModule.log(messages, False, None, False)
     logger.webhook("Gathering: Ended", "Time: 9m", "light green")
     logger.webhook("", "collect failed", "orange", appLog=("Skipping a task", "Collect did not work"))
@@ -140,12 +199,12 @@ def test_everything_in_the_apps_log_is_in_the_terminal_once(capsys):
         assert text.count(line) == 1
 
 
-def test_exported_logs_leave_out_the_user_name_and_stream_link(tmp_path, monkeypatch):
+def test_exported_logs_leave_out_the_user_name(tmp_path, monkeypatch):
     path = tmp_path / "terminal.log"
-    path.write_text(f"Saved {os.path.join(os.path.expanduser('~'), 'file.txt')}, watch at https://some-words.trycloudflare.com", encoding="utf-8")
+    path.write_text(f"Saved {os.path.join(os.path.expanduser('~'), 'file.txt')}", encoding="utf-8")
     monkeypatch.setenv(terminal_log.PATH_VARIABLE, str(path))
-    text = terminal_log.read()
-    assert f"Saved ~{os.sep}file.txt" in text and "https://[hidden].trycloudflare.com" in text
+    monkeypatch.setattr(terminal_log, "SETTLE_SECONDS", 0)  # nothing is saving this one
+    assert f"Saved ~{os.sep}file.txt" in terminal_log.read()
 
 
 def test_only_the_newest_logs_are_kept(tmp_path, monkeypatch):

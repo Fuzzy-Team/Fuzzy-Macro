@@ -107,6 +107,23 @@ def test_a_blocked_task_is_left_out(monkeypatch, tmp_path):
     assert calls == [HONEY]
 
 
+def test_a_held_task_is_reported_once_after_it_is_turned_on(monkeypatch, tmp_path, capsys):
+    checks, heldBefore = [], []
+
+    def turnsOnLater(macro, name):
+        if name == "wealth_clock":
+            checks.append(name)
+            if len(checks) == 4:
+                heldBefore.append(capsys.readouterr().out)
+            macro.setdat["wealth_clock"] = len(checks) >= 4
+        return False
+
+    _run(monkeypatch, tmp_path, _settings(ORDER, {"collect_wealth_clock": {"when": "night"}}, wealth_clock=False),
+         passes=8, stubs={"questWantsCollect": turnsOnLater})
+    assert len(checks) > 5 and "Holding" not in heldBefore[0]
+    assert capsys.readouterr().out.count("Holding collect wealth clock back") == 1
+
+
 def test_limits_count_runs_across_passes(monkeypatch, tmp_path):
     rules = {"gather_rose": {"per_session": 1}, "collect_wealth_clock": {"per_hour": 2}}
     calls, _, _ = _run(monkeypatch, tmp_path, _settings(ORDER, rules), passes=3)

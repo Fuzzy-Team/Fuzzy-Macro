@@ -1804,12 +1804,14 @@ def getRecentLogs():
 
 @eel.expose
 def exportLogs():
-    """Everything the terminal has shown since the app opened, as text"""
+    """Everything the terminal has shown since the app opened or the logs were cleared, as text"""
     return terminal_log.read()
 
 @eel.expose
 def clearRecentLogs():
     global _recent_logs
+    if terminal_log.clear():
+        terminal.startup(settingsManager.getMacroVersion())  # support needs it in every export
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):

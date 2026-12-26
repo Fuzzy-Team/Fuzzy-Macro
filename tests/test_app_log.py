@@ -32,6 +32,32 @@ def test_the_app_gets_plain_words_while_the_terminal_keeps_the_details(appQueue,
     assert "Traceback: KeyError" in capsys.readouterr().out
 
 
+def test_a_temporary_macro_keeps_its_messages_to_itself(appQueue):
+    """/finditem runs one inside the Discord bot's process."""
+    app_log.setQueue(appQueue)
+    private = queue.Queue()
+    logModule.log(private, False, None, False).webhook("Searching", "Glitter", "light blue")
+    app_log.tell("Discord bot", "It can't post in #reports.", "orange")
+    assert private.get_nowait()["title"] == "Searching" and private.empty()
+    assert appQueue.get_nowait()["title"] == "Discord bot" and appQueue.empty()
+
+
+@pytest.mark.parametrize("downloaded, failures, told", [
+    (["a.onnx"], {}, ["Downloaded"]),
+    ([], {"a.onnx": "could not lock the model folder"}, ["Could not download any"]),
+    (["a.onnx"], {"b.onnx": "404"}, ["Downloaded", "Could not download some"]),
+    ([], {}, []),
+])
+def test_the_user_hears_which_model_downloads_failed(appQueue, monkeypatch, downloaded, failures, told):
+    from modules.misc import ai_gather_common, modelManager
+    app_log.setQueue(appQueue)
+    monkeypatch.setattr(modelManager, "ensure_missing_models",
+                        lambda names: {"downloaded": downloaded, "missing_remote": [], "failures": failures})
+    ai_gather_common.check_missing_models("AI Gather", ["a.onnx", "b.onnx"])
+    messages = [appQueue.get_nowait()["desc"] for _ in range(appQueue.qsize())]
+    assert len(messages) == len(told) and all(desc.startswith(start) for desc, start in zip(messages, told))
+
+
 def test_a_closed_app_does_not_stop_the_macro():
     class Closed:
         def put(self, _entry):
@@ -69,6 +95,11 @@ def test_the_user_is_sent_to_the_log_they_can_see(monkeypatch):
     ("ant_challenge", {"ant_challenge": True}, True),
     ("planters", {"planters_mode": 0}, False),
     ("planters", {"planters_mode": 2}, True),
+    ("auto_field_boost", {"Auto_Field_Boost": True}, True),
+    ("blender", {"blender_enable": True}, True),
+    ("blender", {"blender_enable": False}, False),
+    ("collect_sprouts", {"sprouts_enable": True}, True),
+    ("collect_sticker_sprout", {"sticker_sprout_watch": True}, True),
 ])
 def test_only_tasks_that_are_on_are_reported_as_held(task, settings, on):
     assert macro_loop.taskIsOn(task, settings, {}) is on

@@ -114,7 +114,10 @@ def runApp(macroTarget):
     # First, so a failure below is in the log together with the version and system it happened on.
     import modules.logging.log as logModule
     import modules.misc.settingsManager as settingsManager
-    terminal_log.start(logModule.getLogDir())
+    try:
+        terminal_log.start(logModule.getLogDir())
+    except OSError as error:
+        terminal.warn(f"Could not make the log folder, so there will be no log to export: {error}")
     terminal.startup(settingsManager.getMacroVersion())
     logModule.installCrashLog()
 
@@ -165,6 +168,7 @@ def runApp(macroTarget):
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
     presence = manager.Value(ctypes.c_wchar_p, "")
     logQueue = manager.Queue()
+    app_log.setQueue(logQueue)
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
     streamControlQueue = manager.Queue()

@@ -166,6 +166,15 @@ def taskLabel(func, args):
 ROUTINE_HOLDS = ("cooling down", "waiting for a conversion", "waiting to retry")
 
 
+# Tasks whose setting is not named after them.
+TASK_SETTINGS = {
+    "auto_field_boost": "Auto_Field_Boost",
+    "blender": "blender_enable",
+    "collect_sprouts": "sprouts_enable",
+    "collect_sticker_sprout": "sticker_sprout_watch",
+}
+
+
 def taskIsOn(taskId, settings, fieldSettings):
     """Whether the user turned the task on. The rules are also checked for tasks that are off."""
     kind, _, name = taskId.partition("_")
@@ -173,6 +182,8 @@ def taskIsOn(taskId, settings, fieldSettings):
         return bool(gather_entries(settings, fieldSettings, name.replace("_", " ")))
     if kind == "badge":
         return bool(settings.get(setting_key(badge_id_from_task(taskId))))
+    if taskId in TASK_SETTINGS:
+        return bool(settings.get(TASK_SETTINGS[taskId]))
     return any(settings.get(key) for key in (taskId, name, f"{name}_quest", f"{taskId}_mode"))
 
 
@@ -195,6 +206,7 @@ def idle_wait(seconds, run_state):
     
 def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
     from modules.screen.virtual_display import DisplayError
+    app_log.setQueue(logQueue)
     try:
         _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
     except DisplayError as error:
@@ -312,12 +324,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         clock = time.localtime(time.time())
         reason = ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
                                     night=bool(macro.night), conversions=getattr(macro, "conversions", 0))
-        if reason and heldBy.get(taskId) != reason and taskIsOn(taskId, macro.setdat, macro.fieldSettings):
+        told = reason if reason and taskIsOn(taskId, macro.setdat, macro.fieldSettings) else None
+        if told and heldBy.get(taskId) != told:
             name = taskId.replace("_", " ")
             terminal.info(f"Holding {name} back: {reason}")
             if reason not in ROUTINE_HOLDS:
                 app_log.tell("Task on hold", f"{name.capitalize()}: {reason}", "dark brown")
-        heldBy[taskId] = reason
+        heldBy[taskId] = told
         return reason is not None
 
     def waitsForGather(taskId):

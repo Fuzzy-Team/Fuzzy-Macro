@@ -19,6 +19,9 @@ KEEP = 5  # logs, one for each time the app was opened
 MAX_BYTES = 50 * 1024 * 1024  # weeks of messages; only stops a stuck loop from filling the disk
 START_SECONDS = 5
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+SETTLE_SECONDS = 2
+MISSING = "Part of the log is missing"
+TUNNEL = re.compile(r"[\w-]+\.trycloudflare\.com")  # opens the user's reports while it is up
 COLOR_CODES = re.compile(r"\033\[[\d;]*m")
 
 screen = None  # SCREEN_VARIABLE, once this process's output goes to the helper
@@ -68,8 +71,9 @@ def join():
 
 
 def read():
-    """This session's log, without what shouldn't be posted: the user's folder name and the link to their screen."""
+    """This session's log without the user's folder name. It says so first if messages are missing from it."""
     try:
+        complete = _settle("Exporting the log")
         with open(os.environ[PATH_VARIABLE], encoding="utf-8", errors="replace") as f:
             text = f.read()
     except (KeyError, OSError):
@@ -78,7 +82,39 @@ def read():
     if len(home) > 3:
         for path in (home.replace("\\", "\\\\"), home, home.replace("\\", "/")):
             text = re.sub(re.escape(path) + r"(?![\w-])", "~", text, flags=re.I)
-    return re.sub(r"[\w-]+\.trycloudflare\.com", "[hidden].trycloudflare.com", text)
+    if text and (not complete or MISSING in text):
+        from modules.logging import app_log
+        app_log.tell("Export", f"{MISSING}, because it could not be saved. The disk may be full.", "orange")
+        if not complete:
+            text = f"{MISSING}: the newest messages could not be saved.\n\n{text}"
+    return text
+
+
+def clear():
+    """Empty this session's log. Returns whether there is one."""
+    try:
+        _settle("Clearing the log")
+        os.truncate(os.environ[PATH_VARIABLE], 0)
+        return True
+    except (KeyError, OSError):
+        return False
+
+
+def _settle(message):
+    """Print a message and wait until it is saved, and so is everything before it. False if it never is."""
+    from modules.logging import terminal
+    path = os.environ[PATH_VARIABLE]
+    deadline = time.monotonic() + SETTLE_SECONDS
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        terminal.info(message)
+        saved = b""
+        while message.encode() not in saved:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.01)
+            saved += f.read()
+    return True
 
 
 def _help(path):
@@ -88,9 +124,9 @@ def _help(path):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.SIG_IGN)
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    unfinished, size = "", 0
-    with open(path, "w", encoding="utf-8", errors="backslashreplace", newline="\n",
-              opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
+    unfinished, lost = "", False
+    # Appending and unbuffered, so clear() can empty the file and a failed write leaves nothing behind.
+    with open(path, "ab", buffering=0, opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
         while True:
             data = os.read(0, 65536)
             text = decoder.decode(data, final=not data).replace("\r\n", "\n")
@@ -99,19 +135,30 @@ def _help(path):
             unfinished = lines.pop()
             if unfinished and not data:
                 lines.append(unfinished)
-            try:
-                for line in lines:
-                    # after a progress bar redraws its line, only the last version is left on the screen
-                    line = terminal.redact(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2]))
-                    size += len(line) + 1
-                    if size < MAX_BYTES:
-                        f.write(line + "\n")
-                f.flush()
-            except OSError:
-                pass  # the disk is full
+            # after a progress bar redraws its line, only the last version is left on the screen
+            lines = [TUNNEL.sub("[hidden].trycloudflare.com", terminal.redact(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2])))
+                     for line in lines]
+            if lines:
+                lost = not _save(f, lines, lost)
             if not data:
                 return
             unfinished = unfinished[-MAX_BYTES // 100:]
+
+
+def _save(f, lines, lost):
+    """lost: whether the lines before these are missing. Returns whether these were saved."""
+    try:
+        size = os.fstat(f.fileno()).st_size
+        if size >= MAX_BYTES:
+            return False
+        if lost and size:
+            lines = ["", f"{MISSING} here.", *lines]
+        data = "".join(line + "\n" for line in lines).encode("utf-8", "backslashreplace")
+        while data:
+            data = data[f.write(data):]
+        return True
+    except OSError:
+        return False  # the disk is full
 
 
 if __name__ == "__main__":

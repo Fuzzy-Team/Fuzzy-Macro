@@ -471,7 +471,7 @@ class log:
     MAX_BOT_QUEUE_BACKLOG = 500
 
     def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
-        app_log.setQueue(logQueue)
+        self.logQueue = logQueue
         self.webhookURL = webhookURL
         self.enableWebhook = enableWebhook
         self.enableDiscordBot = enableDiscordBot
@@ -721,7 +721,7 @@ class log:
             "color": colors.get(color, colors["light blue"]),
             "onlyInApp": appLog is not None
         }
-        app_log.put(logData)
+        app_log.put(logData, self.logQueue)
 
         terminal.activity(title, desc, color)
 

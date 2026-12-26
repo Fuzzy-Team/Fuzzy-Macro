@@ -21,10 +21,12 @@ def tell(title, desc, color="light blue", every=0):
          "color": colors.get(color, colors["light blue"]), "every": every})
 
 
-def put(entry):
+def put(entry, queue=None):
+    """queue: where to put it instead of this process's log."""
+    queue = queue or _queue
     try:
-        if _queue is not None:
-            _queue.put(entry)
+        if queue is not None:
+            queue.put(entry)
     except Exception:
         pass  # the app is closing
 

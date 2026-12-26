@@ -162,8 +162,11 @@ def check_missing_models(tag, model_names):
         if result.get("downloaded"):
             terminal.info(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
             app_log.tell(tag, "Downloaded the AI models it needs.", "bright green")
-        elif result.get("missing_remote"):
-            terminal.warn(f"[{tag}] Missing AI model(s) were not found remotely: {', '.join(result['missing_remote'])}")
+        failures = result.get("failures")
+        if failures:
+            terminal.warn(f"[{tag}] Could not download AI model(s): {'; '.join(f'{name}: {reason}' for name, reason in failures.items())}")
+            app_log.tell(tag, f"Could not download {'some' if result.get('downloaded') else 'any'} of the AI models it needs."
+                              f" The reason is in {app_log.detailsPlace()}.", "orange", every=3600)
         return result
     except Exception as exc:
         terminal.warn(f"[{tag}] Could not check missing AI models: {exc}")
