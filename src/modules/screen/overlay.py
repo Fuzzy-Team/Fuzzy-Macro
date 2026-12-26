@@ -270,6 +270,14 @@ def draw_boxes(size, boxes, font):
     return image
 
 
+def _windows_too_old():
+    """Whether Windows is older than 10 version 2004. The plain build number can be the one of an older
+    Windows that this Python is made to see; platform_version is the real one. A version below 10, which the
+    macro doesn't run on, means the real one couldn't be read."""
+    major, _, build = sys.getwindowsversion().platform_version
+    return major >= 10 and build < 19041
+
+
 def _run_windows(directory, parent):
     import ctypes
     from ctypes import wintypes
@@ -292,6 +300,7 @@ def _run_windows(directory, parent):
         wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
         ctypes.c_int, ctypes.c_int, HANDLE, HANDLE, HANDLE, wintypes.LPVOID]
     user32.SetWindowDisplayAffinity.argtypes = [HANDLE, wintypes.DWORD]
+    user32.GetWindowDisplayAffinity.argtypes = [HANDLE, POINTER(wintypes.DWORD)]
     user32.SetWindowLongW.argtypes = [HANDLE, ctypes.c_int, wintypes.LONG]
     user32.ShowWindow.argtypes = [HANDLE, ctypes.c_int]
     user32.SetWindowPos.argtypes = [HANDLE, HANDLE, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
@@ -311,7 +320,7 @@ def _run_windows(directory, parent):
 
     # WDA_EXCLUDEFROMCAPTURE makes screen capture skip the window, so the macro never detects its own
     # drawing. Before this version Windows can only black it out.
-    if sys.getwindowsversion().build < 19041:
+    if _windows_too_old():
         sys.exit("it needs Windows 10 version 2004 or newer")
     # WS_EX_TRANSPARENT (clicks go through) | WS_EX_TOPMOST | WS_EX_TOOLWINDOW (no taskbar
     # button) | WS_EX_NOACTIVATE, and WS_POPUP
@@ -320,8 +329,12 @@ def _run_windows(directory, parent):
                                     0, 0, 1, 1, None, None, None, None)
     if not window:
         raise ctypes.WinError(ctypes.get_last_error())
-    if not user32.SetWindowDisplayAffinity(window, 0x11):
+    affinity = wintypes.DWORD()
+    if not (user32.SetWindowDisplayAffinity(window, 0x11)
+            and user32.GetWindowDisplayAffinity(window, ctypes.byref(affinity))):
         raise ctypes.WinError(ctypes.get_last_error())
+    if affinity.value != 0x11:
+        sys.exit("Windows can't leave it out of screenshots")
     # GWL_EXSTYLE, WS_EX_LAYERED. Windows 10 refuses the call above on a window that is layered already.
     user32.SetWindowLongW(window, -20, style | 0x80000)
     macro = kernel32.OpenProcess(0x100000, False, parent)  # SYNCHRONIZE

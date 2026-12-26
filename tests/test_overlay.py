@@ -3,6 +3,7 @@ import ctypes
 import os
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageChops, ImageFont, ImageGrab
@@ -49,6 +50,20 @@ def test_a_file_the_helper_is_reading_only_skips_that_scan(monkeypatch, helper, 
     overlay.publish((0, 0), (640, 360), BOXES)
     assert (tmp_path / overlay.FILE).exists()
     helper["process"] = None
+
+
+@pytest.mark.parametrize("build, real, tooOld", [
+    (9200, (10, 0, 19045), False),  # Python is told it runs on Windows 8
+    (9200, (10, 0, 19041), False),
+    (22631, (10, 0, 22631), False),
+    (9200, (10, 0, 18362), True),
+    (18363, (10, 0, 18362), True),
+    (9200, (6, 2, 9200), False),  # the real version couldn't be read, so it is worth a try
+])
+def test_the_real_windows_version_decides_if_it_is_too_old(monkeypatch, build, real, tooOld):
+    version = SimpleNamespace(build=build, platform_version=real)
+    monkeypatch.setattr(overlay.sys, "getwindowsversion", lambda: version, raising=False)
+    assert overlay._windows_too_old() is tooOld
 
 
 @windowsOnly
