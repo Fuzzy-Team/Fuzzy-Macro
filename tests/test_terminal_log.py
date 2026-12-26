@@ -83,7 +83,7 @@ print("after")
 
 def test_an_export_says_when_the_log_stopped_being_saved(tmp_path):
     script = """
-import subprocess, sys
+import os, subprocess, sys, time
 from modules.logging import terminal, terminal_log
 popen, helpers = subprocess.Popen, []
 subprocess.Popen = lambda *args, **options: helpers.append(popen(*args, **options)) or helpers[0]
@@ -93,15 +93,21 @@ terminal.info("first message")
 assert terminal_log.MISSING not in terminal_log.read()
 helpers[0].kill()
 helpers[0].wait()
+try:  # in a virtual environment on Windows that was only its launcher, and the helper itself ends a moment later
+    for _ in range(1000):
+        os.write(1, b"waiting\\n")
+        time.sleep(0.01)
+except OSError:
+    pass
 terminal.info("second message")
 print("a library")  # raised an error, which would have stopped the task
 subprocess.run([sys.executable, "-c", "print('another program')"], check=True)
-text = terminal_log.read()
-assert text.startswith(terminal_log.MISSING) and "first message" in text and "second message" not in text
-open(sys.argv[1] + "/passed", "w").close()
+with open(sys.argv[1] + "/export.txt", "w", encoding="utf-8") as f:
+    f.write(terminal_log.read())
 """
     subprocess.run([sys.executable, "-c", script, str(tmp_path)], cwd=SRC, timeout=60, stdout=subprocess.DEVNULL)
-    assert (tmp_path / "passed").exists()
+    text = (tmp_path / "export.txt").read_text(encoding="utf-8")
+    assert text.startswith(terminal_log.MISSING) and "first message" in text and "second message" not in text
 
 
 def test_the_log_says_where_messages_are_missing(tmp_path, monkeypatch):
