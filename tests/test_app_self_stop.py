@@ -414,6 +414,7 @@ def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, mon
 
 
 def test_stop_during_a_resume_wait_stops_without_a_display_error(runPlan, monkeypatch):
+    import gevent
     import modules.screen.virtual_display as virtual_display
     seen = {"ticks": 0, "armed": False, "stopped": False}
 
@@ -426,7 +427,7 @@ def test_stop_during_a_resume_wait_stops_without_a_display_error(runPlan, monkey
 
             def prepare(cancelled):
                 assert not cancelled()
-                run.value = 3  # Stop is pressed while the helper is stalled
+                gevent.spawn(setattr, run, "value", 3)  # the window's Stop button, while the helper is stalled
                 assert cancelled()
                 seen["stopped"] = True
                 raise virtual_display.DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
@@ -605,6 +606,8 @@ def test_only_the_virtual_display_limits_restarts_for_a_roblox_that_exits(runPla
     def isRunning():
         """Each macro process gets a Roblox window, which then exits."""
         left = plan.read_text()
+        if left in ("", json.dumps(["play"] * 7 + ["spare"])):
+            return False  # the first macro process hasn't started yet
         seen[left] = seen.get(left, 0) + 1
         return seen[left] == 1
 

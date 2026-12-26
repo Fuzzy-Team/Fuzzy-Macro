@@ -294,8 +294,14 @@ def _command(directory, action, timeout=8, wait=True):
 
 
 def prepare_window(cancelled=None):
+    directory = session_dir()
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
+        if directory:
+            # Time spent waiting out a stall isn't time Roblox had to settle.
+            started = time.monotonic()
+            _wait_for_current_status(directory, cancelled)
+            deadline += time.monotonic() - started
         result = command("prepare", cancelled=cancelled)
         if not result.get("settling") and (result.get("window_ready") or not result.get("window_pid")):
             return result

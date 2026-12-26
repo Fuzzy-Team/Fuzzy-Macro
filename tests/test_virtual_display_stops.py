@@ -285,6 +285,29 @@ def test_stop_while_checking_for_a_closed_roblox_is_not_a_display_failure(monkey
         virtual_display.roblox_closed(wait=0)
 
 
+def test_a_long_stall_leaves_roblox_its_time_to_settle(monkeypatch, session):
+    clock, sent = [time.time()], []
+    start = clock[0]
+    write(session, age=4)
+
+    def sleep(duration):
+        clock[0] += duration
+        if clock[0] - start < 10:
+            return
+        request = session / "command.json"
+        command = json.loads(request.read_text())["id"] if request.exists() else None
+        if command and command not in sent:
+            sent.append(command)
+        status = {"protocol": 1, "updated": clock[0], "window_ready": True, "error": "", "command": command,
+                  "settling": len(sent) < 2}  # the first answer is from a Roblox still leaving full screen
+        (session / "status.json").write_text(json.dumps(status))
+
+    monkeypatch.setattr(virtual_display, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0], sleep=sleep))
+    assert virtual_display.prepare_window()["settling"] is False
+    assert len(sent) == 2
+
+
 def shiftLocked(inputs):
     macro = ShiftLockMixin()
     macro.keyboard = inputs.keyboard.keyboard(16, False, None)

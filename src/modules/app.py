@@ -815,7 +815,9 @@ def runApp(macroTarget):
                     pass
                 if virtual_display.active():
                     # Stop or Pause must end a wait on a stalled helper.
-                    interrupted = lambda: run.value != 2
+                    def interrupted():
+                        gevent.sleep(0.01) # the app window's buttons are only handled when gevent gets to run
+                        return run.value != 2
                     try:
                         # Moves Roblox back onto the virtual display it left on pause.
                         virtual_display.prepare_window(interrupted)
