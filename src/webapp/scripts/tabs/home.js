@@ -418,6 +418,7 @@ function disableHomeTask(taskId, entry) {
     if (id === "fields_enabled") {
       const fieldEnable = document.getElementById("field_enable");
       if (fieldEnable) fieldEnable.checked = Boolean(value[fieldNo - 1]);
+      renderGatherTabs({ ...settings, fields_enabled: value });
     } else {
       loadInputs({ [id]: value });
       if (id === "planters_mode" && document.getElementById(id)) changePlanterMode(false);

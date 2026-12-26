@@ -1,11 +1,36 @@
-<div class="page">
-  <div class="sub-nav-bar">
-    <button id="add-field-button" class="gather-add-field"><span>+</span><span>Add</span><span>Field</span></button>
-    <button id="import-patterns-button" class="import-export-button sub-nav-action">Import Patterns</button>
+<div class="gather-page">
+  <div class="gather-list">
+    <h2>Fields</h2>
+    <div id="gather-field-list" class="gather-field-list"></div>
+    <button id="add-field-button" class="gather-add-field" title="Add Field" aria-label="Add Field"><span>+</span><span class="gather-wide">Add Field</span></button>
+    <button id="import-patterns-button" class="bar-button" title="Import Patterns" aria-label="Import Patterns"><span>Import</span><span class="gather-wide">Patterns</span></button>
   </div>
-  <div id="gather" class="sub-tab-panel active">
+  <div id="gather" class="gather-panel">
+    <div class="gather-panel-header">
+      <h2 id="gather-title">Gather Field 1</h2>
+      <button id="remove-field-button" class="bar-button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /></svg>
+      </button>
+    </div>
+    <div id="gather-sections" class="log-filters" role="group" aria-label="Jump to a section">
+      <button data-section="gather-field" aria-current="true">Field</button>
+      <button data-section="pattern">Pattern</button>
+      <button data-section="camera">Camera</button>
+      <button data-section="gather-until">Gather Until</button>
+      <button data-section="goo-settings" title="Goo Settings">Goo</button>
+      <button data-section="start-location" title="Start Location"><span class="long-label">Start Location</span><span class="short-label">Start</span></button>
+      <button data-section="ai-gathering" title="AI Gathering" hidden><span class="long-label">AI Gathering</span><span class="short-label">AI</span></button>
+      <button data-section="pinedupe" hidden>PineDupe</button>
+    </div>
+    <div id="gather-settings" class="gather-settings"></div>
+    <div class="gather-actions">
+      <button id="export-field-button" class="bar-button" title="Export Settings"><span class="long-label">Export Settings</span><span class="short-label">Export</span></button>
+      <button id="import-field-button" class="bar-button" title="Import Settings"><span class="long-label">Import Settings</span><span class="short-label">Import</span></button>
+      <button id="save-field-defaults-button" class="bar-button" title="Save as Field Defaults"><span class="long-label">Save as Field Defaults</span><span class="short-label">Save Defaults</span></button>
+      <button id="reset-field-button" class="bar-button" title="Reset to Default"><span class="long-label">Reset to Default</span><span class="short-label">Reset</span></button>
+    </div>
     <script>
-      const parentElement = document.getElementById("gather");
+      const parentElement = document.getElementById("gather-settings");
       const triggerFunction = "saveField()";
       const patternTriggerFunction = "saveFieldPatternChange()";
       const fieldData = toEmojiArray(fieldEmojis);
@@ -148,24 +173,6 @@
         ]
       );
 
-      const buttonContainer = document.createElement('div');
-      buttonContainer.style.cssText = 'display: flex; justify-content: center; gap: 10px; margin-top: 20px; margin-bottom: 20px;';
-      buttonContainer.innerHTML = `
-        <button id="export-field-button" class="import-export-button">
-          Export Settings
-        </button>
-        <button id="import-field-button" class="import-export-button">
-          Import Settings
-        </button>
-        <button id="save-field-defaults-button" class="import-export-button">
-          Save as Field Defaults
-        </button>
-        <button id="reset-field-button" class="import-export-button">
-          Reset to Default
-        </button>
-      `;
-      parentElement.appendChild(buttonContainer);
-
       const importModal = document.createElement('div');
       importModal.id = 'import-modal';
       importModal.className = 'modal-overlay';
@@ -180,7 +187,7 @@
           </div>
         </div>
       `;
-      parentElement.appendChild(importModal);
+      document.getElementById("gather").appendChild(importModal);
     </script>
   </div>
 </div>

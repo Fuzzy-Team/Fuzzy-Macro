@@ -469,7 +469,11 @@ function updateGatherPatternUI() {
       : "";
     description.style.display = isHiveHubGather ? "block" : "none";
   }
+  document.querySelector('#gather-sections [data-section="ai-gathering"]').hidden = !isFuzzyAI;
+  document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateInfiniteGatherUI();
+  updateGatherSections();
+  drawOpenGatherCard();
 }
 
 //show this gather-list entry's saved settings
@@ -546,6 +550,7 @@ async function updateFieldEnable(ele) {
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
+  renderGatherTabs(await loadSettings());
 }
 
 //point this entry at the field selected in the dropdown; it starts from that field's default settings
@@ -561,19 +566,112 @@ async function loadAndSaveField(ele) {
 
 const MIN_GATHER_FIELD_COUNT = 3;
 
-//one tab per configured field, kept in front of the + button; the x shows once there are more than the minimum
-function renderGatherTabs(count) {
-  const tabs = document.getElementsByClassName("gather-tab-item");
-  while (tabs.length > count) tabs[tabs.length - 1].remove();
-  const addButton = document.getElementById("add-field-button");
-  for (let i = tabs.length + 1; i <= count; i++) {
-    const tab = document.createElement("div");
-    tab.id = `field-${i}`;
-    tab.className = "gather-tab-item";
-    tab.innerHTML = `Field ${i}<span class="gather-remove-field" title="Remove this field" aria-label="Remove field ${i}">&times;</span>`;
-    addButton.before(tab);
+//settings of fields whose gather-list entry has none of its own yet
+let gatherFieldDefaults = {};
+
+//second line of a field card: the entry's number and pattern, then how long it gathers
+function gatherCardDetails(number, enabled, data) {
+  if (!enabled) return [`${number}. Off`, ""];
+  const shape = String(data.shape || "");
+  const pattern = gatherPatterns.find((x) => x.value.toLowerCase() === shape.toLowerCase());
+  let time = "";
+  if (data.infinite_gather) time = ", no limit";
+  else if (data.mins) time = `, ${data.mins} ${Number(data.mins) === 1 ? "min" : "mins"}`;
+  return [`${number}. ${pattern?.label || pattern?.name || shape}`, time];
+}
+
+function drawGatherCard(number, field, enabled, data) {
+  const card = document.getElementById(`field-${number}`);
+  if (!card) return;
+  const name = toTitleCase(String(field || ""));
+  const [details, time] = gatherCardDetails(number, enabled, data);
+  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="gather-card-text gather-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
+  if (card.drawn !== html) card.innerHTML = html;
+  card.drawn = html;
+  card.title = `${name} (${details}${time})`;
+  card.setAttribute("aria-label", card.title);
+  card.classList.toggle("off", !enabled);
+}
+
+//one card per configured field; a field can only be removed while there are more than the minimum
+function renderGatherTabs(settings) {
+  const list = document.getElementById("gather-field-list");
+  if (!list) return;
+  const count = Math.max(settings.fields.length, MIN_GATHER_FIELD_COUNT);
+  while (list.children.length > count) list.lastElementChild.remove();
+  for (let i = 1; i <= count; i++) {
+    if (i > list.children.length) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.id = `field-${i}`;
+      card.className = "gather-tab-item";
+      list.appendChild(card);
+    }
+    const field = settings.fields[i - 1];
+    drawGatherCard(i, field, settings.fields_enabled[i - 1], {
+      ...gatherFieldDefaults[field],
+      ...settings.fields_settings?.[i - 1],
+    });
   }
-  addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
+  const removeButton = document.getElementById("remove-field-button");
+  removeButton.disabled = count <= MIN_GATHER_FIELD_COUNT;
+  removeButton.title = removeButton.disabled
+    ? `Keep at least ${MIN_GATHER_FIELD_COUNT} fields`
+    : "Remove this field";
+}
+
+//redraw the open field's card from the settings on the page
+function drawOpenGatherCard() {
+  drawGatherCard(fieldNo, getSelectedGatherField(), document.getElementById("field_enable").checked, activeGatherFieldData);
+}
+
+/*
+Section shortcuts above the settings
+*/
+let gatherJumpSection = "";
+
+function gatherSection(id) {
+  const section = document.getElementById("gather-settings")?.querySelector(`#${id}`)?.closest(".standard-container");
+  return section?.offsetParent ? section : null;
+}
+
+//mark the section at the top of the settings; one that was jumped to stays marked until the user scrolls,
+//because the last sections are too short to reach the top
+function updateGatherSections() {
+  const settings = document.getElementById("gather-settings");
+  if (!settings?.offsetParent) return;
+  const buttons = Array.from(document.querySelectorAll("#gather-sections button"));
+  const top = settings.getBoundingClientRect().top + 24;
+  let current = "";
+  for (const button of buttons) {
+    const section = gatherSection(button.dataset.section);
+    if (section && (!current || section.getBoundingClientRect().top <= top)) current = button.dataset.section;
+  }
+  if (gatherJumpSection && gatherSection(gatherJumpSection)) current = gatherJumpSection;
+  buttons.forEach((button) => {
+    if (button.dataset.section === current) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  });
+}
+
+function jumpToGatherSection(id) {
+  const settings = document.getElementById("gather-settings");
+  const section = gatherSection(id);
+  if (!section) return;
+  gatherJumpSection = id;
+  updateGatherSections();
+  settings.scrollTo({
+    top: settings.scrollTop + section.getBoundingClientRect().top - settings.getBoundingClientRect().top,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+}
+
+function watchGatherScroll() {
+  const settings = document.getElementById("gather-settings");
+  settings.addEventListener("scroll", updateGatherSections, { passive: true });
+  for (const type of ["wheel", "touchmove", "mousedown", "keydown", "focusin"]) {
+    settings.addEventListener(type, () => { gatherJumpSection = ""; }, { passive: true });
+  }
 }
 
 //the lists are saved in one write so a running macro never reads them with different lengths
@@ -607,13 +705,14 @@ async function addGatherField() {
   const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
   fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
   if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
-  renderGatherTabs(fields.length);
+  renderGatherTabs({ fields, fields_enabled, fields_settings });
   await switchGatherTab(document.getElementById(`field-${fields.length}`));
 }
 
 async function switchGatherTab(target) {
   const settings = await loadSettings();
-  renderGatherTabs(Math.max(settings.fields.length, MIN_GATHER_FIELD_COUNT));
+  gatherFieldDefaults = await eel.loadFields()();
+  renderGatherTabs(settings);
   if (!target.isConnected) target = document.getElementById("field-1");
   localStorage.setItem("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
@@ -623,8 +722,9 @@ async function switchGatherTab(target) {
       x.classList.remove("active")
     );
     target.classList.add("active");
-    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
-    document.getElementById("gather").scrollTo(0, 0);
+    target.scrollIntoView({ block: "nearest" });
+    document.getElementById("gather-title").textContent = `Gather Field ${fieldNo}`;
+    document.getElementById("remove-field-button").setAttribute("aria-label", `Remove field ${fieldNo}`);
     const fieldDropdown = document.getElementById("field");
     setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
     document.getElementById("field_enable").checked =
@@ -651,17 +751,16 @@ async function runFieldOperation(operation) {
 
 $("#gather-placeholder")
   .load("../htmlImports/tabs/gather.html", async () => {
-    renderGatherTabs(Math.max((await loadSettings()).fields.length, MIN_GATHER_FIELD_COUNT));
+    watchGatherScroll();
+    await loadGatherPatterns();
+    renderGatherTabs(await loadSettings());
     await switchGatherTab(
       document.getElementById(getActiveSubtab("activeGatherSubtab", "field-1"))
     );
   }) //load gather tab, restore active field once its done loading
   .on("click", "#add-field-button", () => runFieldOperation(addGatherField))
-  .on("click", ".gather-remove-field", (event) => {
-    event.stopPropagation();
-    const number = Number(event.currentTarget.parentElement.id.split("-")[1]);
-    runFieldOperation(() => removeGatherField(number));
-  })
+  .on("click", "#remove-field-button", () => runFieldOperation(() => removeGatherField(Number(fieldNo))))
+  .on("click", "#gather-sections button", (event) => jumpToGatherSection(event.currentTarget.dataset.section))
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
   ) //navigate between fields

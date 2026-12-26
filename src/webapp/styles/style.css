@@ -606,7 +606,6 @@ select:focus {
   align-items: center;
 }
 
-.sub-nav-bar .gather-tab-item,
 .sub-nav-bar .boost-tab-item,
 .sub-nav-bar .kill-tab-item,
 .sub-nav-bar .quests-tab-item,
@@ -623,7 +622,6 @@ select:focus {
   border: 1px solid transparent;
 }
 
-.sub-nav-bar .gather-tab-item:hover,
 .sub-nav-bar .boost-tab-item:hover,
 .sub-nav-bar .kill-tab-item:hover,
 .sub-nav-bar .quests-tab-item:hover,
@@ -635,7 +633,6 @@ select:focus {
   border-color: var(--border);
 }
 
-.sub-nav-bar .gather-tab-item.active,
 .sub-nav-bar .boost-tab-item.active,
 .sub-nav-bar .kill-tab-item.active,
 .sub-nav-bar .quests-tab-item.active,
@@ -671,10 +668,6 @@ select:focus {
 
 .page > .sub-nav-bar {
   margin-bottom: 0;
-}
-
-.sub-nav-bar > .sub-nav-action {
-  margin-left: auto;
 }
 
 /* Planters: the slider sits at the top right, the settings below, export and import under them */
@@ -721,18 +714,132 @@ select:focus {
   font-size: 1.02rem;
 }
 
-/* Gather fields: the + button adds one, the x on a field tab removes it */
+/* Gather fills the window like Home: the field list on the left, the open field's settings beside it */
+#gather-placeholder {
+  flex: 1;
+  min-height: 0;
+}
+
+.gather-page {
+  display: grid;
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+  gap: 0.875rem;
+  flex: 1;
+  min-height: 24rem;
+}
+
+.gather-list,
+.gather-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background-color: var(--surface);
+}
+
+.gather-list {
+  padding: 1rem 1.25rem;
+}
+
+.gather-list h2,
+.gather-panel-header h2 {
+  color: var(--text-main);
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 2.25rem;
+}
+
+.gather-list h2 {
+  margin-bottom: 0.875rem;
+}
+
+/* only the fields scroll, so adding one and importing patterns stay in reach */
+.gather-field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-height: 0;
+  margin-right: -0.75rem;
+  padding-right: 0.75rem;
+  overflow-y: auto;
+}
+
+.gather-tab-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 3.5rem;
+  padding: 0.3rem 0.75rem 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.gather-tab-item:hover {
+  border-color: var(--border);
+}
+
+.gather-tab-item.active {
+  border-color: var(--primary);
+  background-color: rgba(var(--primary-rgb), 0.16);
+}
+
+.gather-tab-item .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.gather-tab-item.off > * {
+  opacity: 0.5;
+}
+
+.gather-card-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.gather-card-text > *,
+.gather-card-text small > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* a long pattern name is cut short, the time after it is not */
+.gather-card-text small {
+  display: flex;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
 .gather-add-field {
   display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 0.35rem;
-  padding: 0.45rem 0.75rem;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 2.75rem;
+  margin: 0.5rem 0 0.625rem;
   border: 1px dashed var(--border);
-  border-radius: 8px;
-  background: none;
+  border-radius: 10px;
   color: var(--text-dim);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   transition: background-color 0.15s, color 0.15s;
 }
 
@@ -741,34 +848,204 @@ select:focus {
   color: var(--text-main);
 }
 
-.gather-tab-item {
-  position: relative;
+#import-patterns-button {
+  gap: 0.3rem;
+  margin-top: auto;
 }
 
-.can-remove-field .gather-tab-item {
-  padding-right: 1.6rem;
+.gather-tab-item:focus-visible,
+.gather-add-field:focus-visible,
+#gather-sections button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
-.gather-remove-field {
+.gather-panel {
+  padding-top: 1rem;
+  overflow: hidden;
+}
+
+.gather-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  padding: 0 1.25rem;
+}
+
+#remove-field-button {
+  padding: 0;
+}
+
+#gather-sections {
+  flex-shrink: 0;
+  margin: 0.75rem 0 0;
+  padding: 0 1.25rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+/* the names line up with the settings below them */
+#gather-sections button:first-child {
+  margin-left: -0.5rem;
+}
+
+#gather-sections [hidden],
+.short-label,
+.narrow .long-label {
   display: none;
-  position: absolute;
-  top: 50%;
-  right: 0.5rem;
-  transform: translateY(-50%);
-  padding: 0 0.3rem;
-  border-radius: 4px;
+}
+
+.narrow .short-label {
+  display: inline;
+}
+
+.gather-settings {
+  flex: 1;
+  min-height: 0;
+  padding: 0 1.25rem;
+  overflow-y: auto;
+}
+
+.gather-settings .standard-container {
+  margin: 0;
+  padding: 1.1rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.gather-settings > .standard-container + .standard-container,
+.gather-settings > div > .standard-container {
+  border-top: 1px solid var(--border);
+}
+
+.gather-settings .standard-container h2 {
+  margin: 0 0 0.35rem;
+  padding: 0;
+  border: 0;
   font-size: 1rem;
-  line-height: 1.2;
-  opacity: 0.6;
 }
 
-.gather-remove-field:hover {
-  opacity: 1;
-  background-color: var(--surface-hover);
+/* the panel's own heading names the first section */
+#gather-field,
+.gather-settings .standard-container > p:empty,
+.gather-settings .seperator {
+  display: none;
 }
 
-.can-remove-field .gather-tab-item:hover .gather-remove-field {
-  display: block;
+.gather-settings .standard-container p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+/* text and rows from buildStandardContainer carry their own inline size and spacing */
+.gather-settings .standard-container > p {
+  font-size: 0.8rem !important;
+  font-weight: 400 !important;
+}
+
+.gather-settings form {
+  gap: 1.25rem;
+  align-items: center !important;
+  margin-top: 0.85rem !important;
+  padding-right: 0 !important;
+}
+
+.gather-settings form > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.gather-settings form label {
+  margin: 0 !important;
+}
+
+.gather-settings form > .custom-select,
+.gather-settings form > .textbox,
+.gather-settings form > .purple-button {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 12rem !important;
+  margin: 0 !important;
+}
+
+.gather-settings form > .checkbox-container {
+  flex-shrink: 0;
+  width: 20px;
+  padding: 0;
+}
+
+.gather-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+/* beside the open sidebar */
+.narrow:not(.sidebar-collapsed) .gather-page {
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+}
+
+.narrow:not(.sidebar-collapsed) .gather-tab-item {
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.25rem;
+}
+
+.narrow .gather-list {
+  padding: 1rem 0.875rem;
+}
+
+.narrow #gather-sections {
+  gap: 0;
+}
+
+.narrow #gather-sections button {
+  padding: 0.3rem 0.4rem;
+}
+
+.narrow .gather-settings form > .custom-select,
+.narrow .gather-settings form > .textbox,
+.narrow .gather-settings form > .purple-button {
+  width: 9.5rem !important;
+}
+
+/* no room for the names: the list keeps the field pictures */
+.narrow.very-narrow .gather-page {
+  grid-template-columns: 4.75rem minmax(0, 1fr);
+}
+
+.very-narrow .gather-list {
+  padding: 1rem 0.5rem;
+}
+
+.very-narrow .gather-list h2 {
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.very-narrow .gather-wide {
+  display: none;
+}
+
+.very-narrow .gather-field-list {
+  margin-right: -0.5rem;
+  padding-right: 0.5rem;
+}
+
+.narrow.very-narrow .gather-tab-item {
+  justify-content: center;
+  padding: 0.3rem 0;
+}
+
+.very-narrow #import-patterns-button {
+  padding: 0;
+  font-size: 0.75rem;
 }
 
 .boost-hotbar-strip {
@@ -2569,7 +2846,8 @@ select:focus {
   color: var(--text-main);
 }
 
-.log-filters button[aria-pressed="true"] {
+.log-filters button[aria-pressed="true"],
+.log-filters button[aria-current="true"] {
   background-color: var(--surface-hover);
   color: var(--text-main);
 }

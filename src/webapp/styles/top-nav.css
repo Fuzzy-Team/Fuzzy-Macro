@@ -192,29 +192,6 @@
   font-size: 0.8rem;
 }
 
-/* page-level actions under the sub-tabs */
-.sub-nav-bar > .import-export-button {
-  text-align: center;
-  margin-top: 0.5rem;
-}
-
-.sub-nav-bar > .sub-nav-action {
-  margin: 1.25rem 0 0;
-}
-
-.sub-nav-bar > .gather-add-field {
-  position: relative;
-  justify-content: center;
-  gap: 0.7rem;
-  padding: 0.55rem 0.8rem;
-  font-weight: 500;
-}
-
-.gather-add-field > :first-child {
-  position: absolute;
-  left: 0.8rem;
-}
-
 .planter-mode {
   width: 100%;
 }
@@ -232,17 +209,13 @@
     width: 100%;
   }
 
-  .sub-nav-bar > .sub-nav-action {
-    margin: 0 0 0 auto;
-  }
-
-  .sub-nav-bar > .import-export-button {
-    margin-top: 0;
-  }
-
   .page > .sub-tab-panel {
     width: 100%;
   }
+}
+
+.narrow:not(.very-narrow):not(.sidebar-collapsed) .gather-page {
+  grid-template-columns: 17.5rem minmax(0, 1fr);
 }
 
 /* .snug, .narrow and .very-narrow are set by themes.js, so they follow the text size as well as the window */
