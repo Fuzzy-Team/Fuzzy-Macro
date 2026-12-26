@@ -20,6 +20,10 @@ def runAppleScript(code):
     os.system(cmd)
 
 def isAppOpenMac(app="roblox"):
+    #Roblox's background copy isn't an open Roblox: "open -a" on it brings up the home page, which then
+    #looks like a game and keeps the macro from rejoining
+    if app.lower() == "roblox":
+        return isRobloxPlayerRunningMac()
     #only this macOS account's processes: another account can have its own Roblox open
     tmp = os.popen("ps -xf").read()
     return app.lower() in tmp.lower()

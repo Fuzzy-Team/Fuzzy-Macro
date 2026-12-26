@@ -1,5 +1,8 @@
 """The app loop next to a real macro process that stops itself, with the screen, input and Roblox faked."""
+import importlib
+import io
 import json
+import subprocess
 import os
 import sys
 import time
@@ -531,6 +534,53 @@ def test_a_roblox_that_exited_is_not_closed_again_after_it_is_reopened(runPlan, 
     titles, closed = runPlan(["play", "play"], finished)
     assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
     assert closed == 0
+
+
+@pytest.fixture
+def realAppManager():
+    """Taken before runPlan puts a fake in its place."""
+    return importlib.import_module("modules.misc.appManager")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Roblox's background copy is a macOS process")
+def test_resume_does_not_open_the_background_copy_of_a_quit_roblox(realAppManager, runPlan, monkeypatch):
+    """Opening it brings up Roblox's home page, which looks like a game and stops the rejoin."""
+    import Quartz
+    from modules import app
+    player = "/Applications/Roblox.app/Contents/MacOS/RobloxPlayer"
+    args, opened, ticks = [player], [], []
+
+    def ps(command, **kwargs):
+        stdout = "    7 {}\n".format(player) if command[-1] == "pid=,comm=" else args[0]
+        return SimpleNamespace(stdout=stdout, returncode=0)
+
+    monkeypatch.setattr(realAppManager, "subprocess",
+                        SimpleNamespace(run=ps, SubprocessError=subprocess.SubprocessError))
+    monkeypatch.setattr(realAppManager, "os", SimpleNamespace(popen=lambda command: io.StringIO(player)))
+    monkeypatch.setattr(realAppManager, "NSWorkspace", MagicMock())
+    for name in ("runAppleScript", "openWith"):
+        monkeypatch.setattr(realAppManager, name, lambda *a: opened.append(a))
+    monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *a: [])
+    sys.modules["modules.misc.appManager"].openApp.side_effect = realAppManager.openAppMac
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", realAppManager.isRobloxPlayerRunningMac)
+    onTheFuzzyDisplay(monkeypatch, [])
+    import modules.screen.virtual_display as virtual_display
+    monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
+    monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
+
+    def finished(run, left):
+        if len(left) != 1:
+            return not left
+        ticks.append(run.value)
+        if len(ticks) == 3:  # the game has been seen open
+            run.value, args[0] = 6, player + " -launchToTray"
+        elif len(ticks) == 30:
+            run.value = 2
+        return False
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert opened == [] and closed == 0
 
 
 def test_pausing_again_during_a_stall_still_hides_the_preview(runPlan, monkeypatch):
