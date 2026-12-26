@@ -471,7 +471,7 @@ class log:
     # backlog instead of letting a long unattended session grow it without bound.
     MAX_BOT_QUEUE_BACKLOG = 500
 
-    def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, enableDiscordPing=False, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
+    def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
         self.logQueue = logQueue
         self.webhookURL = webhookURL
         self.enableWebhook = enableWebhook
@@ -481,7 +481,6 @@ class log:
         self.hourlyReportOnly = hourlyReportOnly
         self.robloxWindow = robloxWindow
         self.sendScreenshots = sendScreenshots
-        self.enableDiscordPing = enableDiscordPing
         self.discordUserID = discordUserID
         self.pingSettings = pingSettings or {}
         self.webhookTimeFormat = webhookTimeFormat
