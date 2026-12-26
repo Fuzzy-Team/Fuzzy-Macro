@@ -185,6 +185,7 @@ def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, g
 @pytest.mark.parametrize("cards, wanted, endsAt", [
     (["beesmas", "nothing", "normal"], "lesson on ladybugs", 2),
     (["beesmas", "nothing", "nothing"], "panda bear's snowbear", 0),
+    (["nothing", "nothing", "beesmas"], "panda bear's snowbear", 2),
 ])
 def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card(monkeypatch, cards, wanted, endsAt):
     titles = {"beesmas": ["panda bear's snowbear"], "normal": ["panda bear: lesson on ladybugs"], "nothing": []}
@@ -193,15 +194,28 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
     position = [0]
     macro.toggleInventory = lambda state: None
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
-    macro._scrollQuestsToTop = lambda: True
+    macro._scrollQuestsToTop = lambda: not position.__setitem__(0, 0)
     monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
         0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(
-        ended=False, moved=lambda screen: True))
-    macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False)
+
+    class ListEnd:  # like the real one, it takes scrolls past the end to notice it
+        last, still = None, 0
+        ended = property(lambda self: self.still >= 2)
+
+        def moved(self, screen):
+            self.still = self.still + 1 if screen is self.last else 0
+            self.last = screen
+
+    monkeypatch.setattr(quests, "ListEnd", ListEnd)
+    # where the list stood when the title was picked, before reading its rows scrolls on
+    pickedAt = []
+    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
+        pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
+    macro.findQuest("panda bear", keepQuestMenuOpen=True)
     assert macro._last_quest_title["panda bear"] == wanted
     assert macro.questGiverSteps["panda bear"] == endsAt
+    assert pickedAt == [endsAt]
 
 
 @pytest.mark.parametrize("scale", [1, 2])

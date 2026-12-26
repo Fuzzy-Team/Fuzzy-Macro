@@ -1137,11 +1137,16 @@ class QuestMixin:
         if questTitle is None and beesmasFound and searchedList and not is_stopped():
             usedBeesmas = True
             i, screen, titleText, questTitleYPos, step = beesmasFound
-            while manageQuestUi and not is_stopped() and self.questMenuStep != step:
-                direction = -1 if step > self.questMenuStep else 1
-                mouse.scroll(direction, True)
-                time.sleep(0.06)
-                self.questMenuStep -= direction
+            if manageQuestUi:
+                # From the top, since the scrolls that found the end of the list did not all move it
+                scrollToTop()
+                for _ in range(step):
+                    if is_stopped():
+                        break
+                    mouse.scroll(-1, True)
+                    self.questMenuStep += 1
+                    time.sleep(0.06)
+                sleep(0.4)
             questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
             if logDetection:
                 self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
