@@ -82,11 +82,10 @@ def read():
     if len(home) > 3:
         for path in (home.replace("\\", "\\\\"), home, home.replace("\\", "/")):
             text = re.sub(re.escape(path) + r"(?![\w-])", "~", text, flags=re.I)
-    if text and (not complete or MISSING in text):
-        from modules.logging import app_log
-        app_log.tell("Export", f"{MISSING}, because it could not be saved. The disk may be full.", "orange")
-        if not complete:
-            text = f"{MISSING}: the newest messages could not be saved.\n\n{text}"
+    if text and not complete:
+        return f"{MISSING}: the newest messages could not be saved.\n\n{text}"
+    if MISSING in text:
+        return f"{MISSING}. Search for the same words below to find where.\n\n{text}"
     return text
 
 

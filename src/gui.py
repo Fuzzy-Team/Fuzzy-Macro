@@ -35,7 +35,7 @@ import modules.controls.keyboard as keyboardModule
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
-from modules.logging import terminal, terminal_log
+from modules.logging import app_log, terminal, terminal_log
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
@@ -1805,7 +1805,10 @@ def getRecentLogs():
 @eel.expose
 def exportLogs():
     """Everything the terminal has shown since the app opened or the logs were cleared, as text"""
-    return terminal_log.read()
+    text = terminal_log.read()
+    if text.startswith(terminal_log.MISSING):
+        app_log.tell("Export", f"{terminal_log.MISSING}, because it could not be saved. The disk may be full.", "orange")
+    return text
 
 @eel.expose
 def clearRecentLogs():
