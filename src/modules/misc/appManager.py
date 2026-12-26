@@ -177,6 +177,17 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
+def isRobloxPlayerRunningMac():
+    """True while this macOS account runs the Roblox player; Roblox Studio and Roblox's menu bar helper do not match."""
+    try:
+        listing = subprocess.run(["ps", "-xo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True  # keep the old "still open" answer when the process list cannot be read
+    for line in listing.splitlines():
+        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
+            return True
+    return False
+
 def isRobloxPlayerFocusedMac():
     """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
     # NSWorkspace keeps returning an old front app in the macro's child process, so ask lsappinfo each time.

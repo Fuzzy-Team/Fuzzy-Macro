@@ -692,11 +692,13 @@ class macro(
             except virtual_display.DisplayError as error:
                 self.keyboard.releaseMovement()
                 mouse.mouseUp()
-                self.logger.webhook("Virtual Display Error", str(error), "red")
-                if self.run is not None:
-                    logModule.finishMessages()
-                    self.run.value = 0
-                return
+                # With Roblox gone, the main thread or the app rejoins.
+                if not virtual_display.roblox_closed():
+                    self.logger.webhook("Virtual Display Error", str(error), "red")
+                    if self.run is not None:
+                        logModule.finishMessages()
+                        self.run.value = 0
+                    return
             except Exception:
                 print(traceback.format_exc())
             raw_time.sleep(1)

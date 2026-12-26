@@ -1,5 +1,6 @@
 import ast
 import json
+import sys
 import time
 from collections import Counter
 import modules.controls.mouse as mouse
@@ -177,6 +178,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
+        rejoin = False
         try:
             # A tripped PyAutoGUI fail-safe must not hide the display error below.
             for release in (keyboard.releaseMovement, mouse.mouseUp):
@@ -184,19 +186,26 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                     release()
                 except Exception as releaseError:
                     print(f"Could not release input after the display error: {releaseError}")
-            settings = settingsManager.loadMacroProfile()["settings"]
-            logger = logModule.log(
-                logQueue, logModule.delivery_uses_webhook(settings),
-                logModule.get_default_delivery_route(settings), False,
-                enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
-                discordMessageQueue=discordMessageQueue,
-                routeSettings=logModule.build_route_settings(settings),
-                webhookTimeFormat=settings.get("webhook_time_format", 24),
-            )
-            logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
-            logModule.finishMessages()
+            # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
+            rejoin = virtual_display.roblox_closed()
+            if not rejoin:
+                settings = settingsManager.loadMacroProfile()["settings"]
+                logger = logModule.log(
+                    logQueue, logModule.delivery_uses_webhook(settings),
+                    logModule.get_default_delivery_route(settings), False,
+                    enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                    discordMessageQueue=discordMessageQueue,
+                    routeSettings=logModule.build_route_settings(settings),
+                    webhookTimeFormat=settings.get("webhook_time_format", 24),
+                )
+                logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+                logModule.finishMessages()
         finally:
-            run.value = 0
+            if not rejoin:
+                run.value = 0
+        if rejoin:
+            print(f"Roblox closed, rejoining: {error}")
+            sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     finally:
         statistics.flush()
 

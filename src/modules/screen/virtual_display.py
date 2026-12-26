@@ -18,10 +18,19 @@ POINTER = os.path.join(tempfile.gettempdir(), "fuzzy-display-session.json")
 SIZES = {"1920x1080": (1920, 1080), "1600x900": (1600, 900), "1366x768": (1366, 768)}
 DEFAULT_SIZE = "1920x1080"
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "fuzzy-display"
+# The helper rewrites status.json every 0.2 s from its main thread, which its macOS calls can hold up.
+STALE_SECONDS = 3
+STALL_LIMIT_SECONDS = 15
+# The macro process exits with this code when Roblox is gone and the app should rejoin.
+ROBLOX_CLOSED_EXIT = 75
 
 
 class DisplayError(RuntimeError):
     pass
+
+
+class DisplayStalled(DisplayError):
+    """The status is old, but not yet old enough to give up on the helper."""
 
 
 def active():
@@ -59,11 +68,11 @@ def adopted_session():
 
 
 def live_status(directory):
-    """True while the helper in directory is still writing status.json."""
+    """True while the helper in directory is writing status.json, or has only just stalled."""
     try:
         with open(os.path.join(directory, "status.json")) as handle:
             result = json.load(handle)
-        return result.get("protocol") == 1 and abs(time.time() - result["updated"]) <= 3
+        return result.get("protocol") == 1 and abs(time.time() - result["updated"]) <= STALL_LIMIT_SECONDS
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -88,15 +97,32 @@ def unpublish_session(directory):
         pass
 
 
-def state(require_window=False, allow_error=False):
+def state(require_window=False, allow_error=False, wait=True):
+    """The helper's status, never older than STALE_SECONDS.
+
+    During a short stall this waits for a new status, so no input or capture uses the old one.
+    wait=False raises DisplayStalled instead of waiting.
+    """
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
+    stalledFor = 0
     try:
-        with open(os.path.join(directory, "status.json")) as handle:
-            result = json.load(handle)
-        if result.get("protocol") != 1 or abs(time.time() - result["updated"]) > 3:
-            raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
+        while True:
+            with open(os.path.join(directory, "status.json")) as handle:
+                result = json.load(handle)
+            age = time.time() - result["updated"]
+            if result.get("protocol") == 1 and abs(age) <= STALE_SECONDS:
+                break
+            stalled = result.get("protocol") == 1 and STALE_SECONDS < age <= STALL_LIMIT_SECONDS
+            if stalled and not wait:
+                raise DisplayStalled("Fuzzy Display is slow to respond.")
+            if not stalled:
+                raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
+            stalledFor = age
+            time.sleep(0.1)
+        if stalledFor:
+            print("Fuzzy Display recovered after not responding for {:.1f}s.".format(stalledFor))
         if result.get("error") and not allow_error:
             raise DisplayError(result["error"])
         if require_window and not result.get("window_ready"):
@@ -104,6 +130,25 @@ def state(require_window=False, allow_error=False):
         return result
     except (OSError, ValueError, KeyError) as error:
         raise DisplayError("Cannot read Fuzzy Display status: {}".format(error))
+
+
+def roblox_closed(wait=5):
+    """True when the Roblox player has exited and the display still passes the helper's checks."""
+    if not active():
+        return False
+    from modules.misc.appManager import isRobloxPlayerRunningMac
+    deadline = time.monotonic() + wait
+    # Its window goes away shortly before the process does.
+    while isRobloxPlayerRunningMac():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+    try:
+        # A new command also clears an error the helper kept from reading the closing window.
+        result = prepare_window()
+    except (DisplayError, OSError):
+        return False
+    return not result.get("window_ready") and not result.get("window_pid")
 
 
 def command(action, timeout=8):

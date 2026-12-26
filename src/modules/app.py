@@ -18,7 +18,7 @@ from modules.gather_session import gather_entries
 from modules.misc import messageBox
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
-from modules.misc.appManager import getWindowSize, missingPermissions
+from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
@@ -71,18 +71,6 @@ def killProcess(proc):
         proc.kill()
     except PermissionError:
         print(f"Process {proc.pid} did not exit after terminate")
-
-def isRobloxPlayerRunningMac():
-    """True while this macOS account runs the Roblox player; Roblox Studio and Roblox's menu bar helper do not match."""
-    try:
-        listing = subprocess.run(["ps", "-xo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return True  # keep the old "still open" answer when the process list cannot be read
-    for line in listing.splitlines():
-        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
-            return True
-    return False
-
 
 def offerFastCapture():
     """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
@@ -1082,13 +1070,26 @@ def runApp(macroTarget):
                 showRunState(2)
         # Note: run.value == 6 (paused) is handled in the macro process loop - it waits for resume
         
+        displayStalled = False
         if virtual_display.active() and run.value in (2, 6):
+            displayError = None
             try:
-                virtual_display.state()
+                virtual_display.state(wait=False)
+            except virtual_display.DisplayStalled as error:
+                # Waiting here would hold up Stop and Pause. A helper that has exited can't recover.
+                displayStalled = True
+                if displaySession.process and displaySession.process.poll() is not None:
+                    displayError = error
             except virtual_display.DisplayError as error:
+                displayError = error
+            if displayError:
                 release_inputs()
-                logger.webhook("Virtual Display Error", str(error), "red")
-                run.value = 0
+                if virtual_display.roblox_closed():
+                    if run.value == 2:
+                        disconnectDetected = True
+                else:
+                    logger.webhook("Virtual Display Error", str(displayError), "red")
+                    run.value = 0
                 continue
 
         # Check for crash (non-zero exitcodes). This must be independent of the
@@ -1098,7 +1099,9 @@ def runApp(macroTarget):
         # Pause and standby keep seeing a running session during the backoff.
         # The restart itself is a deadline checked on later ticks; blocking here
         # would hold up the logQueue, /standby and auto-stop handling.
-        if run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode:
+        if run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode == virtual_display.ROBLOX_CLOSED_EXIT:
+            disconnectDetected = True
+        elif run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode:
             if nextRestartAt == 0.0:
                 extra = ""
                 if macroProc.exitcode < 0:
@@ -1185,7 +1188,7 @@ def runApp(macroTarget):
         
         # Only read the screen once a macro process is actually running; during a
         # crash backoff Roblox may be gone and the pending restart owns the window.
-        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCheckAt:
+        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCheckAt and not displayStalled:
             # checking every few seconds is enough to catch a disconnect
             disconnectCheckAt = time.time() + 5
             disconnected = False

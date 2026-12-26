@@ -23,6 +23,9 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
         status.value = "playing"
     elif steps[0] == "disconnect":
         status.value = "popup"
+    elif steps[0] == "roblox closed":
+        from modules.screen import virtual_display
+        sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     else:
         from modules.logging import log as logModule
         from modules.macro import rejoin
@@ -178,4 +181,51 @@ def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
 
     titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], startAgainInRealTime)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
+    assert closed == 1
+
+
+def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
+    titles, closed = runPlan(["roblox closed", "play"], lambda run, left: not left)
+    assert titles == ["Macro Started", "Disconnected"]
+    assert closed == 1
+
+
+def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
+    """The app's display check raises each failure in turn, then finds the display healthy."""
+    import modules.screen.virtual_display as virtual_display
+    failures = list(failures)
+
+    def state(**kwargs):
+        if failures:
+            raise failures.pop(0)
+        return {"window_ready": True}
+
+    monkeypatch.setattr(virtual_display, "active", lambda: True)
+    monkeypatch.setattr(virtual_display, "screen_size", lambda: (1920, 1080))
+    monkeypatch.setattr(virtual_display, "state", state)
+    monkeypatch.setattr(virtual_display, "roblox_closed", lambda: closed)
+    virtual_display.DisplaySession.return_value.process.poll.return_value = None
+    return failures
+
+
+def test_a_short_display_stall_does_not_stop_the_app(runPlan, monkeypatch):
+    from modules.screen.virtual_display import DisplayStalled
+    failures = onTheFuzzyDisplay(monkeypatch, [DisplayStalled("slow")] * 3)
+    titles, closed = runPlan(["play"], lambda run, left: not failures and not left and run.value == 2)
+    assert titles == ["Macro Started"]
+    assert closed == 0
+
+
+def test_a_display_error_from_a_closing_roblox_rejoins(runPlan, monkeypatch):
+    from modules.screen.virtual_display import DisplayError
+    armed = []
+
+    def finished(run, left):
+        # Fail the display check once the first macro is running.
+        if len(left) == 1 and not armed:
+            armed.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")], closed=True))
+        return not left
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Disconnected"]
     assert closed == 1
