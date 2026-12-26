@@ -120,13 +120,18 @@ def test_no_real_input_is_sent():
     assert calls == []
 
 
+def _screenshot_file():
+    from modules.screen import screenshot  # as macro modules import it; the real one measures the screen as it loads
+    return getattr(screenshot, "__file__", None)
+
+
 def _imported_names():
     game = sim._load()
     stub = sys.modules["modules.misc.appManager"]
     return game.keyboard.useSessionEventTap is stub.useSessionEventTap if sys.platform != "win32" else True, \
-        stub.robloxInFront(), len(stub.getWindowSize("Roblox"))
+        stub.robloxInFront(), len(stub.getWindowSize("Roblox")), _screenshot_file()
 
 
-def test_the_stubs_have_the_window_helpers_macro_modules_import():
+def test_the_stubs_have_the_window_and_screen_helpers_macro_modules_import():
     with _new_process() as pool:
-        assert pool.submit(_imported_names).result() == (True, True, 4)
+        assert pool.submit(_imported_names).result() == (True, True, 4, None)
