@@ -92,10 +92,17 @@ def raise_if_walk_blocked():
         check.check()
 
 
-def walk_interrupted():
+@contextlib.contextmanager
+def walk_on_hold():
+    """The walk check doesn't count time in here. For waits that let go of the walking keys, until they are pressed again."""
     check = walkCheck
     if check:
-        check.interrupted()
+        check.hold()
+    try:
+        yield
+    finally:
+        if check:
+            check.release()
 
 
 def set_run_state(run):
@@ -279,30 +286,27 @@ def is_stopped():
 
 def wait_while_paused():
     """Wait while the macro is paused, return True if stop was requested"""
-    was_paused = False
-    while True:
-        stopped, paused = check_run_state()
-        if stopped:
-            return True
-        if not paused:
-            break
-        was_paused = True
-        time.sleep(0.1)
-    # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
-    # the main thread only. Every waiting thread used to run it, so one pause redetected the
-    # window once per waiter.
-    on_main_thread = threading.current_thread() is threading.main_thread()
-    if was_paused and _resume_callback is not None and on_main_thread:
-        if is_stopped():
-            return True
-        try:
-            _resume_callback()
-        except Exception:
-            pass
-        walk_interrupted() # last, the callback can take seconds with the keys up
-        return is_stopped()
-    if was_paused:
-        walk_interrupted()
+    stopped, paused = check_run_state()
+    if stopped or not paused:
+        return stopped
+    with walk_on_hold():
+        while paused:
+            time.sleep(0.1)
+            stopped, paused = check_run_state()
+            if stopped:
+                return True
+        # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
+        # the main thread only. Every waiting thread used to run it, so one pause redetected the
+        # window once per waiter.
+        on_main_thread = threading.current_thread() is threading.main_thread()
+        if _resume_callback is not None and on_main_thread:
+            if is_stopped():
+                return True
+            try:
+                _resume_callback()
+            except Exception:
+                pass
+            return is_stopped()
     return False
 
 def sleep(duration, get_now=time.perf_counter):
@@ -350,8 +354,8 @@ class _PauseAwareTimeModule:
             while True:
                 stopped, paused = check_run_state()
                 if paused:
-                    walk_interrupted()
-                    time.sleep(0.1)
+                    with walk_on_hold():
+                        time.sleep(0.1)
                     continue
                 remaining = end - time.perf_counter()
                 if remaining <= 0 or stopped:

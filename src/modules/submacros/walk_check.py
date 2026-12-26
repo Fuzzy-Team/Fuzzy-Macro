@@ -105,6 +105,7 @@ class WalkCheck:
         self._ended = threading.Event()
         self._view = None
         self._step = None
+        self._holds = 0  #waits with the keys up that are still going, see walk_on_hold()
         self._breaks = self._countBreaks()
         self._lookedAt = None
         self._still = 0.0  #time stood still since the held keys last changed
@@ -160,9 +161,15 @@ class WalkCheck:
                 self._step = None
                 self._restart()
 
-    def interrupted(self):
-        """The walk waited out a pause with its keys up."""
+    def hold(self):
         with self._lock:
+            self._holds += 1
+            self._restart()
+
+    def release(self):
+        with self._lock:
+            self._holds -= 1
+            self._view = None
             self._restart()
 
     def _restart(self):
@@ -199,6 +206,8 @@ class WalkCheck:
             try:
                 started = time.monotonic()
                 self.look(started)
+                if self._ended.is_set():
+                    return
                 failed = 0
                 slow = slow + 1 if time.monotonic() - started > SLOW_SECONDS else 0
                 if slow >= MAX_SLOW_LOOKS:
@@ -206,6 +215,8 @@ class WalkCheck:
                     _warnSlow()
                     return
             except Exception as error:
+                if self._ended.is_set():
+                    return
                 with self._lock:
                     self._view = None
                     self._restart()
@@ -223,7 +234,7 @@ class WalkCheck:
             self._restart()
 
     def look(self, now):
-        if is_paused():
+        if self._holds or is_paused():
             with self._lock:
                 self._view = None
                 self._restart()
@@ -232,7 +243,7 @@ class WalkCheck:
         breaks = self._countBreaks()
         with self._lock:
             last, self._view = self._view, view
-            if breaks != self._breaks:
+            if self._holds or breaks != self._breaks:
                 self._breaks = breaks
                 self._restart()
                 return

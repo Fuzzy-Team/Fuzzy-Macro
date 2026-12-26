@@ -7,7 +7,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 import modules.controls.sleep as sleepModule
-from modules.controls.sleep import begin_walk_step, check_run_state, is_paused, is_stopped, raise_if_walk_blocked, wait_while_paused
+from modules.controls.sleep import begin_walk_step, check_run_state, is_paused, is_stopped, raise_if_walk_blocked, wait_while_paused, walk_on_hold
 
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
@@ -72,14 +72,15 @@ def _pausePoint(beforeResume=None):
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
     start = time.perf_counter()
     held = list(_held)
-    for k in held:
-        keys.keyUp(k, _pause=False)
-    if not wait_while_paused():
-        if beforeResume: beforeResume()
-        # Stop can arrive during window validation on resume.
-        if virtual_display.input_allowed("key") and not is_stopped():
-            for k in list(_held): # as it is now, not as it was before the wait
-                _sendDown(k, False)
+    with walk_on_hold():
+        for k in held:
+            keys.keyUp(k, _pause=False)
+        if not wait_while_paused():
+            if beforeResume: beforeResume()
+            # Stop can arrive during window validation on resume.
+            if virtual_display.input_allowed("key") and not is_stopped():
+                for k in list(_held): # as it is now, not as it was before the wait
+                    _sendDown(k, False)
     return time.perf_counter() - start
 
 
@@ -237,10 +238,10 @@ class keyboard:
             _noteKeyChange(k)
         keys.keyUp(k, _pause = pause)
 
-    def press(self,key, delay = 0.02, cleanup = False):
+    def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
         try:
             keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
-            _holdFor(delay, walkStep=False)
+            _holdFor(delay, walkStep=walkStep)
         finally:
             keyboard.keyUp(key, False)
 
@@ -306,7 +307,7 @@ class keyboard:
             finally:
                 self.keyUp(key, False)
         else:
-            self.press(key,(tiles/8.3)*28/self.ws)
+            self.press(key,(tiles/8.3)*28/self.ws, walkStep=True)
 
     def multiTileWalk(self, keys, tiles, applyHaste = True):
         key_list = list(keys)

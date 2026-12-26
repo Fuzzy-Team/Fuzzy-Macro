@@ -294,6 +294,53 @@ def test_a_pause_clears_a_stop_that_was_about_to_happen(run):
         keyboardModule._holdFor(0.01)
 
 
+def test_a_display_stall_clears_a_stop_that_was_about_to_happen(monkeypatch, run):
+    stalls = iter([True])
+    monkeypatch.setattr(virtual_display, "stalled", lambda: next(stalls, False))
+    monkeypatch.setattr(virtual_display, "input_allowed", lambda kind: True)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        check._stuckFor = 9.0
+        keyboardModule._holdFor(0.01)
+
+
+def test_a_slow_resume_is_not_learned(monkeypatch, run):
+    """The keys stay up while the resume callback and the speed reading run."""
+    monkeypatch.setattr(virtual_display, "input_allowed", lambda kind: True)
+    with WalkCheck("field_to_hive/rose", None, look=view) as check:
+        check.begin(7)
+        clock = itertools.count()
+
+        def slowly():
+            for _ in range(8):
+                check.look(next(clock) * 0.25)
+
+        monkeypatch.setattr(sleepModule, "_resume_callback", slowly)
+        run.value = 6
+        threading.Timer(0.05, setattr, (run, "value", 2)).start()
+        keyboardModule._pausePoint(slowly)
+        assert check._longest == {"w:7.0": 0.0}
+        slowly()  # with the keys down again it counts
+        assert check._longest["w:7.0"] > 1
+
+
+def test_a_walk_that_ended_during_a_slow_look_does_not_warn(monkeypatch, capsys):
+    monkeypatch.setattr(walk_check, "POLL_SECONDS", 0)
+    monkeypatch.setattr(walk_check, "SLOW_SECONDS", -1)
+    monkeypatch.setattr(walk_check, "MAX_SLOW_LOOKS", 1)
+    monkeypatch.setattr(walk_check, "_warnedSlow", False)
+    check = WalkCheck("field_to_hive/rose", None)
+    check.look = lambda now: check._ended.set()
+    check._loop()
+    assert check._canLearn and not capsys.readouterr().out
+
+
+def test_a_tile_walk_without_haste_is_a_step(monkeypatch):
+    monkeypatch.setattr(keyboardModule, "_held", [])
+    with WalkCheck("field_to_hive/rose", None) as check:
+        keyboardModule.keyboard(2800, False, None).tileWalk("w", 8.3 * 10, applyHaste=False)
+    assert check._longest == {"w:0.1": 0.0}
+
+
 def test_slow_captures_end_the_check_and_teach_nothing(monkeypatch, setup, capsys):
     monkeypatch.setattr(walk_check, "POLL_SECONDS", 0)
     monkeypatch.setattr(walk_check, "SLOW_SECONDS", 0.001)
