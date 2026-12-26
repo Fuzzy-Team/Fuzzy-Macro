@@ -21,6 +21,7 @@ from .macro_profile import (
 
 from modules.misc import hive_colors
 from .settings_defaults import (
+    AI_TOKEN_ORDERS,
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
     DEFAULT_AUTO_PLANTERS,
@@ -37,6 +38,7 @@ from .settings_defaults import (
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
+    PATTERN_SCRIPTS,
 )
 
 profileName = DEFAULT_CURRENT_PROFILE
@@ -441,7 +443,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
+    """Insert the default AI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -568,7 +570,7 @@ def _tokenRankingDefaults():
     }
 
 def loadFuzzyAITokenRankings(strict=False):
-    """Load per-field AI Gathering token rankings from src/data/user."""
+    """Load per-field AI token rankings from src/data/user."""
     try:
         path = ensureUserFile("fuzzy_ai_token_rankings.json")
         data = json.loads(readFile(path, "r"))
@@ -1094,12 +1096,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
+        if settings.get("shape") in DEFAULT_AI_PATTERN_PRESETS:
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in AI_TOKEN_ORDERS and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
@@ -1276,6 +1278,9 @@ def getAvailablePatterns():
             if ext_lower == ".ahk" and root.lower() in python_patterns:
                 continue
             out.setdefault(root.lower(), root)
+        for name, script in PATTERN_SCRIPTS.items():
+            if script in out:
+                out[name] = name
         return sorted(out.values(), key=str.lower)
     return []
 

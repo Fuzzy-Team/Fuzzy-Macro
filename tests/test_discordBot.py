@@ -2,10 +2,18 @@ import time
 import pytest
 from hypothesis import given, example, strategies as st
 
-from modules.discord_bot.discordBot import parse_standby_duration, parse_tad_alt_sync_command
+from modules.discord_bot.discordBot import field_shapes, parse_standby_duration, parse_tad_alt_sync_command
 from modules.misc import settingsManager
 
 MAX = 7 * 86400
+
+
+def test_shape_menu_only_offers_patterns_that_fit_the_field():
+    patterns = ["blue_ai_gather", "e_lol", "fuzzy_ai_gather", "pine_dupe", "red_ai_gather", "white_ai_gather"]
+    assert field_shapes(patterns, "pepper", "e_lol") == (["e_lol", "fuzzy_ai_gather", "red_ai_gather"], "e_lol")
+    assert field_shapes(patterns, "pepper", "blue_ai_gather") == (["e_lol", "fuzzy_ai_gather", "red_ai_gather"], "fuzzy_ai_gather")
+    assert field_shapes(patterns, "spider", "pine_dupe")[0] == ["e_lol", "fuzzy_ai_gather", "pine_dupe", "white_ai_gather"]
+    assert field_shapes(patterns, "pepper", "blue_ai_gather", any_field=True) == (patterns, "blue_ai_gather")
 
 
 @given(st.text())

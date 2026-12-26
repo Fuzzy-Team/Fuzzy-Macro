@@ -902,9 +902,32 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
     "turn": "none",
 }
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
+FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
+RED_AI_GATHER_PATTERN = "red_ai_gather"
+BLUE_AI_GATHER_PATTERN = "blue_ai_gather"
+WHITE_AI_GATHER_PATTERN = "white_ai_gather"
+BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
-    for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
+    for shape in (
+        FUZZY_AI_GATHER_PATTERN,
+        RED_AI_GATHER_PATTERN,
+        BLUE_AI_GATHER_PATTERN,
+        WHITE_AI_GATHER_PATTERN,
+        BLOOMS_AI_PATTERN,
+    )
+}
+# Patterns that run another pattern's file under their own name.
+PATTERN_SCRIPTS = {
+    BLUE_AI_GATHER_PATTERN: FUZZY_AI_GATHER_PATTERN,
+    WHITE_AI_GATHER_PATTERN: RED_AI_GATHER_PATTERN,
+}
+# AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the hive color setting.
+AI_TOKEN_ORDERS = {
+    FUZZY_AI_GATHER_PATTERN: "all",
+    BLUE_AI_GATHER_PATTERN: "all",
+    RED_AI_GATHER_PATTERN: "red",
+    WHITE_AI_GATHER_PATTERN: "white",
 }
 
 

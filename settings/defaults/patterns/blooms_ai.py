@@ -23,29 +23,14 @@ import time
 
 from modules.misc import ai_gather_common as agc
 
-MODEL_DIR = agc.MODEL_DIR
-SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
-SPRINKLER_SOFT_CONFIDENCE_THRESHOLD = 0.35
 RUNTIME_VERSION = 45
-MIN_TOKEN_DISTANCE = 0.3
-MAX_SPRINKLER_DISTANCE = 10.0
-DEBUG_MODE = False
-RECORD_VIDEO = False
-RECORD_VIDEO_FPS = 12.0
 CONTINUOUS_SCAN_INTERVAL = 0.08
 FEED_READ_INTERVAL = 3.0
 FEED_LINE_LIFETIME = 6.0
 PETALS_PER_READ = 3
 PETAL_FEED_LINE = re.compile(r"\+\s*(\d[\d,.]*)\s*hon\w*\s*\(\s*from\s+(\w+)\s+bloom\s*pet")
-CONTINUOUS_MIN_REPLAN_DISTANCE = 0.08
-TARGET_LOCK_LOST_TIMEOUT = 0.9
-TARGET_LOCK_SWITCH_SCORE_MULTIPLIER = 2.25
-TARGET_LOCK_SWITCH_DISTANCE = 1.25
 BLOOM_APPROACH_STEP = 3.0
 ANCHOR_SETTLE_TIME = 0.3
-ANCHOR_REFRESH_INTERVAL = 0.35
-ANCHOR_MAX_PASSIVE_DISTANCE = 8.0
-LEASH_HARD_MARGIN = 2.5
 BLOOM_LABEL = "Bloom"
 PETAL_ORBIT_RADIUS = 3.5
 PETAL_ORBIT_DURATION = 5.0
@@ -97,75 +82,18 @@ LABELS_BLOOMS = {
     0: BLOOM_LABEL,
 }
 
-IGNORED_TOKENS = set()
-_DEBUG_LOG_TIMES = {}
-
-
-(
-    SPRINKLER_CONFIDENCE_THRESHOLD,
-    MAX_SPRINKLER_DISTANCE,
-    TARGET_SPRINKLER_LABEL,
-    FIELD_DRIFT_COMPENSATION,
-    FIELD_DIMENSIONS,
-    USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
-    CAPTURE_BACKEND,
-    DEBUG_MODE,
-    RECORD_VIDEO,
-    RECORD_VIDEO_FPS,
-) = agc.common_pattern_settings(
-    globals(),
-    SPRINKLER_CONFIDENCE_THRESHOLD,
-    MAX_SPRINKLER_DISTANCE,
-    DEBUG_MODE,
-    RECORD_VIDEO,
-    RECORD_VIDEO_FPS,
-)
-LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
-MIN_TOKEN_DISTANCE = agc.coerce_float(globals().get("pattern_min_token_distance"), MIN_TOKEN_DISTANCE)
-BLOOM_MODEL_SELECTION = agc.coerce_text(
-    globals().get("pattern_blooms_ai_model"),
-    "Standard",
-).strip().lower()
-if BLOOM_MODEL_SELECTION not in BLOOM_MODEL_VARIANTS:
-    BLOOM_MODEL_SELECTION = "standard"
-IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), IGNORED_TOKENS)
+ai = agc.AiPattern(
+    "blooms_ai", "blooms_ai", globals(),
+    anchor_refresh_interval=BLOOM_SPRINKLER_ANCHOR_INTERVAL, soft_sprinkler_confidence=0.35)
 # BloomsAI exists specifically to target blooms. Field token-ranking defaults may
 # ignore Bloom for normal gathering, but that setting must never apply here.
-IGNORED_TOKENS.discard(BLOOM_LABEL)
-
+ai.ignored_tokens.discard(BLOOM_LABEL)
+MIN_TOKEN_DISTANCE = ai.number("min_token_distance", 0.3)
+BLOOM_MODEL_SELECTION = agc.coerce_text(ai.setting("blooms_ai_model"), "Standard").strip().lower()
+if BLOOM_MODEL_SELECTION not in BLOOM_MODEL_VARIANTS:
+    BLOOM_MODEL_SELECTION = "standard"
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
-
-
-def _debug_log(message, min_interval=0.0, key=None):
-    agc.debug_log("blooms_ai", message, DEBUG_MODE, min_interval=min_interval, key=key, log_times=_DEBUG_LOG_TIMES)
-
-
-def _runtime_state():
-    return agc.get_runtime_state(self, "_blooms_ai_state", "_BLOOMS_AI_STATE", globals())
-
-
-def _sprinkler_kwargs():
-    return {
-        "confidence_threshold": SPRINKLER_CONFIDENCE_THRESHOLD,
-        "soft_confidence_threshold": SPRINKLER_SOFT_CONFIDENCE_THRESHOLD,
-        "max_distance": MAX_SPRINKLER_DISTANCE,
-        "target_label": TARGET_SPRINKLER_LABEL,
-    }
-
-
-def _anchor_kwargs():
-    return {
-        "field_drift_compensation": FIELD_DRIFT_COMPENSATION,
-        "use_sprinkler_model": USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
-        "anchor_refresh_interval": ANCHOR_REFRESH_INTERVAL,
-        "max_passive_distance": ANCHOR_MAX_PASSIVE_DISTANCE,
-        "confidence_threshold": SPRINKLER_CONFIDENCE_THRESHOLD,
-        "soft_confidence_threshold": SPRINKLER_SOFT_CONFIDENCE_THRESHOLD,
-        "max_distance": MAX_SPRINKLER_DISTANCE,
-        "target_label": TARGET_SPRINKLER_LABEL,
-        "debug_log_fn": _debug_log,
-    }
 
 
 def _petal_feed_loop(counts, stop_event):
@@ -219,7 +147,7 @@ def _ensure_petal_counter(runtime):
 
 
 def onGatherEnd():
-    runtime = _runtime_state()
+    runtime = ai.runtime
     stop_event = runtime.pop("petal_feed_stop", None)
     if stop_event is not None:
         stop_event.set()
@@ -227,22 +155,13 @@ def onGatherEnd():
     if thread is not None:
         thread.join(timeout=2.0)
     counts = runtime.pop("petal_counts", None) or {"blooms": 0, "petals": 0}
-    agc.shutdown_runtime(runtime, _debug_log)
+    ai.finish()
     if counts["blooms"]:
         self.logger.webhook("", f"Blooms AI: caught about {counts['petals']} petals from {counts['blooms']} blooms", "light blue")
 
 
-def _record_debug_frame(runtime, frame, detections, target):
-    if not agc.prepare_recording(runtime, frame, "blooms_ai", RECORD_VIDEO, RECORD_VIDEO_FPS, _debug_log):
-        return
-
-    now = time.time()
-    overlay = agc.recording_overlay_base(
-        runtime, target, TARGET_SPRINKLER_LABEL, FIELD_DRIFT_COMPENSATION, USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION
-    )
-    overlay.update({
-        "detections": list(detections),
-        "raw_detection_count": len(detections),
+def _recording_details(runtime):
+    return {
         "bloom_mode": runtime.get("bloom_mode", "patrol"),
         "active_bloom": dict(runtime.get("active_bloom", {})) if isinstance(runtime.get("active_bloom"), dict) else None,
         "bloom_contact_distance": runtime.get("bloom_contact_distance", 0.0),
@@ -250,23 +169,13 @@ def _record_debug_frame(runtime, frame, detections, target):
         "petal_orbit_deadline": runtime.get("petal_orbit_deadline", 0.0),
         "petal_orbit_index": runtime.get("petal_orbit_index"),
         "petal_counts": dict(runtime.get("petal_counts") or {}),
-        "updated_at": now,
-    })
-    runtime["latest_recording_overlay"] = overlay
+    }
 
 
-def _annotate_recording_frame(runtime, frame):
-    annotated = agc.bgr_frame(frame)
-
-    overlay = runtime.get("latest_recording_overlay", {})
-    detections = overlay.get("detections", [])
-    agc.draw_detection_boxes(annotated, runtime, detections, overlay.get("target"), LABELS_BLOOMS, IGNORED_TOKENS)
-
-    agc.draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})
-
+def _recording_status(overlay):
     status_lines = agc.base_status_lines(
         overlay,
-        f"mode={overlay.get('bloom_mode', 'patrol')} blooms={len(detections)} candidates={overlay.get('candidate_count', 0)} pos=({overlay.get('current_x', 0.0):.2f},{overlay.get('current_y', 0.0):.2f}) moves={overlay.get('movement_count', 0)}",
+        f"mode={overlay.get('bloom_mode', 'patrol')} blooms={len(overlay.get('detections', []))} candidates={overlay.get('candidate_count', 0)} pos=({overlay.get('current_x', 0.0):.2f},{overlay.get('current_y', 0.0):.2f}) moves={overlay.get('movement_count', 0)}",
     )
     active_bloom = overlay.get("active_bloom") or {}
     if active_bloom:
@@ -281,8 +190,11 @@ def _annotate_recording_frame(runtime, frame):
         status_lines.append(
             f"petal_orbit=({orbit_center[0]:.2f},{orbit_center[1]:.2f}) corner={int(overlay.get('petal_orbit_index') or 0) + 1} left={seconds_left:.1f}s"
         )
-    agc.draw_status_and_timing(annotated, status_lines, overlay)
-    return annotated
+    return status_lines
+
+
+def _annotate_recording_frame(runtime, frame):
+    return ai.annotate_recording(runtime, frame, LABELS_BLOOMS, _recording_status)
 
 
 def _scan_tokens_once(runtime):
@@ -335,16 +247,16 @@ def _scan_tokens_once(runtime):
     previous_rejected_tokens = runtime.get("last_rejected_tokens", [])
     # Scoring reads the live pose, as on base; the anchor retry updates that pose
     # before it re-scores, so the second call sees the correction.
-    target = agc.best_target_with_anchor_retry(runtime, detections, _find_best_token, _anchor_kwargs())
+    target = ai.best_target(runtime, detections, _find_best_token)
     scoring_elapsed = time.time() - scoring_start
     total_elapsed = time.time() - detection_start
 
     agc.record_scan_timing(
-        runtime, _debug_log, screenshot_elapsed, preprocess_elapsed, inference_elapsed,
+        runtime, ai.log, screenshot_elapsed, preprocess_elapsed, inference_elapsed,
         postprocess_elapsed, scoring_elapsed, total_elapsed,
     )
-    _record_debug_frame(runtime, frame, detections, target)
-    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_BLOOMS, IGNORED_TOKENS)
+    ai.record_scan(runtime, frame, detections, target, lambda: _recording_details(runtime))
+    ai.show_scan(runtime, detections, target, LABELS_BLOOMS)
 
     # Discard only scans a walk touched: one already running when the scan started,
     # one running at publish, or one whose revision changed. An anchor correction
@@ -375,7 +287,7 @@ def _scan_tokens_once(runtime):
 
 
 def _token_metrics():
-    metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)
+    metrics = ai.leash_metrics(width, size)
     metrics["max_consider"] = max(BLOOM_MAX_DISTANCE, metrics["max_leash"] + 1.0)
     return metrics
 
@@ -384,9 +296,9 @@ def _leash_distance(x, y):
     """Distance from the leash origin with each axis scaled by the field's half size on that axis,
     so the narrow side counts one-for-one and a long field lets the character roam along its length.
     Fields are rectangles, so the larger axis decides and the corners stay reachable.
-    FIELD_DIMENSIONS is the (forward, right) half size."""
+    ai.field_dimensions is the (forward, right) half size."""
     try:
-        forward, right = (float(value) for value in FIELD_DIMENSIONS)
+        forward, right = (float(value) for value in ai.field_dimensions)
         narrow = min(forward, right)
         if narrow <= 0:
             raise ValueError
@@ -398,7 +310,7 @@ def _leash_distance(x, y):
 def _field_center(runtime):
     """Field centre in the pattern frame, (right, up) tiles, or (0,0) when it is unknown.
     Returning the old start origin on missing or malformed data keeps the old box exactly."""
-    if not FIELD_DRIFT_COMPENSATION:
+    if not ai.drift_compensation:
         return (0.0, 0.0)
     dimensions = runtime.get("field_dimensions")
     center = runtime.get("field_center")
@@ -454,9 +366,7 @@ def _find_best_token(runtime, detections):
     for box, class_id, confidence in detections:
         token_name = LABELS_BLOOMS[class_id]
 
-        x1, y1, x2, y2 = box
-        center_x, center_y = agc.model_point_to_capture(runtime, (x1 + x2) / 2.0, (y1 + y2) / 2.0)
-        tx, ty = agc.relative_distance(center_x, center_y, runtime["homography"])
+        tx, ty = agc.box_offset(runtime, box)
         distance = math.hypot(tx, ty)
         future_x = current_x + tx
         future_y = current_y + ty
@@ -493,8 +403,7 @@ def _find_best_token(runtime, detections):
             home_bonus *= metrics["leash_edge_penalty"]
         if future_dist > metrics["max_leash"]:
             home_bonus *= metrics["outside_leash_penalty"]
-        score = proximity * home_bonus * (0.8 + confidence)
-        candidates.append({**bloom, "score": score})
+        candidates.append({**bloom, "score": proximity * home_bonus * (0.8 + confidence)})
 
     runtime["last_candidate_count"] = len(candidates)
     runtime["last_rejected_tokens"] = rejected
@@ -502,14 +411,12 @@ def _find_best_token(runtime, detections):
     return max(candidates, key=lambda item: item["score"], default=None)
 
 
-def _execute_movement(tx, ty):
-    magnitude = math.hypot(tx, ty)
-    if magnitude <= 0.001:
+def _execute_movement(runtime, tx, ty):
+    if math.hypot(tx, ty) <= 0.001:
         return False
 
-    runtime = _runtime_state()
     runtime["movement_revision"] = int(runtime.get("movement_revision", 0)) + 1
-    moved = agc.walk_tracked(runtime, self.keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey)
+    moved = ai.walk(runtime, tx, ty)
     runtime["last_move_end"] = time.time()
 
     if moved:
@@ -520,10 +427,6 @@ def _execute_movement(tx, ty):
             runtime["movement_requires_fresh_scan"] = True
 
     return moved
-
-
-def _execute_movement_to_target(tx, ty):
-    return agc.move_if_far_enough(tx, ty, CONTINUOUS_MIN_REPLAN_DISTANCE, _execute_movement)
 
 
 def _idle_square_side():
@@ -576,10 +479,7 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
             self.keyboard,
             tx,
             ty,
-            tcfbkey,
-            afcfbkey,
-            tclrkey,
-            afclrkey,
+            *ai.keys,
             should_stop=lambda: _bloom_seen_for_patrol(runtime),
         )
         if abs(moved_x) > 1e-9 or abs(moved_y) > 1e-9:
@@ -613,7 +513,7 @@ def _walk_toward_sprinkler_if_far(runtime, side):
             step = min(IDLE_RETURN_STEP, sdist)
             scale = step / sdist
             tx, ty = sx * scale, sy * scale
-            _debug_log(
+            ai.log(
                 f"patrol walking to sprinkler move=({tx:.2f},{ty:.2f}) distance={sdist:.2f}",
                 min_interval=0.25,
                 key="idle_return",
@@ -628,7 +528,7 @@ def _walk_toward_sprinkler_if_far(runtime, side):
         step = min(IDLE_RETURN_STEP, home_dist)
         scale = step / home_dist
         tx, ty = -current_x * scale, -current_y * scale
-        _debug_log(
+        ai.log(
             f"patrol returning toward sprinkler origin move=({tx:.2f},{ty:.2f}) distance={home_dist:.2f}",
             min_interval=0.25,
             key="idle_return",
@@ -659,7 +559,7 @@ def _execute_sprinkler_patrol(runtime):
         square_index = int(runtime.get("idle_square_index", 0)) % len(sides)
         for _ in range(IDLE_PATROL_MAX_SIDES):
             if _bloom_seen_for_patrol(runtime):
-                _debug_log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
+                ai.log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
                 return True
 
             # If we drift away mid-lap, walk back toward the sprinkler before continuing.
@@ -671,7 +571,7 @@ def _execute_sprinkler_patrol(runtime):
                 continue
 
             tx, ty = sides[square_index]
-            _debug_log(
+            ai.log(
                 f"sprinkler patrol square side={square_index + 1}/{len(sides)} "
                 f"move=({tx:.2f},{ty:.2f}) side={side:.2f}",
                 min_interval=0.25,
@@ -680,7 +580,7 @@ def _execute_sprinkler_patrol(runtime):
             moved, interrupted = _execute_interruptible_patrol_move(runtime, tx, ty)
             moved_any = moved_any or moved
             if interrupted:
-                _debug_log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
+                ai.log("sprinkler patrol interrupted by bloom", min_interval=0.1, key="idle_interrupt")
                 runtime["idle_square_index"] = square_index
                 return True
 
@@ -701,7 +601,7 @@ def _active_bloom_detection(runtime):
         return None
     candidates = runtime.get("latest_bloom_candidates", [])
     for candidate in candidates if isinstance(candidates, list) else []:
-        if agc.same_token_candidate(active, candidate, TARGET_LOCK_SWITCH_DISTANCE):
+        if agc.same_token_candidate(active, candidate, agc.TARGET_LOCK_SWITCH_DISTANCE):
             runtime["active_bloom"] = dict(candidate)
             return dict(candidate)
     return None
@@ -723,7 +623,7 @@ def _start_bloom_work(runtime, target):
 def _resync_anchor(runtime):
     """Re-measure the position from the sprinkler once the character has stopped."""
     time.sleep(0.1)
-    return agc.refresh_sprinkler_anchor(runtime, force=True, **_anchor_kwargs())
+    return ai.refresh_anchor(runtime, force=True)
 
 
 def _start_petal_orbit(runtime):
@@ -759,7 +659,7 @@ def _finish_petal_orbit(runtime):
     runtime["petal_orbit_deadline"] = 0.0
     runtime["petal_orbit_index"] = None
     agc.clear_locked_target(runtime)
-    agc.refresh_sprinkler_anchor(runtime, force=True, **_anchor_kwargs())
+    ai.refresh_anchor(runtime, force=True)
 
 
 def _execute_petal_orbit(runtime):
@@ -782,7 +682,7 @@ def _execute_petal_orbit(runtime):
     # a bloom near one edge can still be swept along the other axis.
     max_radius = _token_metrics()["hard_leash"]
     try:
-        forward, right = (float(value) for value in FIELD_DIMENSIONS)
+        forward, right = (float(value) for value in ai.field_dimensions)
         narrow = min(forward, right)
         if narrow <= 0:
             raise ValueError
@@ -854,16 +754,16 @@ def _execute_petal_orbit(runtime):
             move_y = target_y - float(runtime.get("current_y", 0.0))
             # The planner drops a move whose diagonal and axial components are
             # both under 0.01; skipping that corner keeps the sweep going.
-            if not agc.movement_segments(move_x, move_y, tcfbkey, afcfbkey, tclrkey, afclrkey):
+            if not agc.movement_segments(move_x, move_y, *ai.keys):
                 continue
             executed += 1
             runtime["petal_orbit_index"] = orbit_index
-            _debug_log(
+            ai.log(
                 f"orbiting popped bloom corner={orbit_index + 1}/{corners} move=({move_x:.2f},{move_y:.2f})",
                 min_interval=0.25,
                 key="petal_orbit",
             )
-            if not _execute_movement(move_x, move_y):
+            if not _execute_movement(runtime, move_x, move_y):
                 _finish_petal_orbit(runtime)
                 return True
             _resync_anchor(runtime)
@@ -885,7 +785,7 @@ def _execute_bloom_sequence(runtime):
         bloom = _active_bloom_detection(runtime)
         if bloom and now - runtime.get("bloom_work_started", now) > BLOOM_WORK_TIMEOUT:
             # The bees are not popping it, so there are no petals to collect.
-            _debug_log("bloom work timed out, abandoning bloom", min_interval=0.25, key="bloom_timeout")
+            ai.log("bloom work timed out, abandoning bloom", min_interval=0.25, key="bloom_timeout")
             runtime["bloom_mode"] = "patrol"
             runtime["active_bloom"] = None
             agc.clear_locked_target(runtime)
@@ -929,15 +829,15 @@ def _execute_bloom_sequence(runtime):
                 max(filtered_distance - BLOOM_CONTACT_DEAD_ZONE, 0.0),
                 remaining_budget,
             )
-            if move_distance <= CONTINUOUS_MIN_REPLAN_DISTANCE:
+            if move_distance <= agc.MIN_MOVE_DISTANCE:
                 return True
             scale = move_distance / filtered_distance
             runtime["bloom_contact_confirmations"] = 0
             runtime["bloom_contact_last_move_time"] = now
             runtime["bloom_contact_distance"] += move_distance
-            return _execute_movement(filtered_tx * scale, filtered_ty * scale)
+            return _execute_movement(runtime, filtered_tx * scale, filtered_ty * scale)
 
-        if now - runtime.get("bloom_last_visible_time", now) < TARGET_LOCK_LOST_TIMEOUT:
+        if now - runtime.get("bloom_last_visible_time", now) < agc.TARGET_LOCK_LOST_TIMEOUT:
             return True
         _start_petal_orbit(runtime)
         mode = "orbit"
@@ -947,64 +847,22 @@ def _execute_bloom_sequence(runtime):
     return False
 
 
-def _select_movement_target(runtime):
+def _execute_planned_movement(runtime):
     if runtime.get("movement_requires_fresh_scan"):
-        return None
+        return False
 
     latest = agc.latest_target(runtime)
-    locked = agc.locked_target(runtime)
-    now = time.time()
-
-    if locked:
-        remaining_x = float(locked.get("future_x", runtime["current_x"])) - runtime["current_x"]
-        remaining_y = float(locked.get("future_y", runtime["current_y"])) - runtime["current_y"]
-        remaining = math.hypot(remaining_x, remaining_y)
-        if remaining <= BLOOM_SETTLE_DISTANCE:
-            agc.clear_locked_target(runtime)
-            return None
-
-        last_seen = float(locked.get("last_seen", locked.get("locked_at", now)))
-        if latest and agc.same_token_candidate(locked, latest, TARGET_LOCK_SWITCH_DISTANCE):
-            locked.update(latest)
-            locked["last_seen"] = now
-            agc.set_locked_target(runtime, locked)
-            return locked
-
-        if now - last_seen <= TARGET_LOCK_LOST_TIMEOUT:
-            return locked
-
-        if latest and latest.get("score", 0.0) >= locked.get("score", 0.0) * TARGET_LOCK_SWITCH_SCORE_MULTIPLIER:
-            latest["locked_at"] = now
-            latest["last_seen"] = now
-            agc.set_locked_target(runtime, latest)
-            return latest
-
-        agc.clear_locked_target(runtime)
-        if latest:
-            latest["locked_at"] = now
-            latest["last_seen"] = now
-            agc.set_locked_target(runtime, latest)
-        return latest
-
-    if latest:
-        latest["locked_at"] = now
-        latest["last_seen"] = now
-        agc.set_locked_target(runtime, latest)
-    return latest
-
-
-def _execute_planned_movement(runtime):
-    target = _select_movement_target(runtime)
+    target = agc.follow_target(
+        runtime, latest, BLOOM_SETTLE_DISTANCE, next_target=lambda locked, reached: None if reached else latest)
     if not target:
         return False
 
-    remaining_x = float(target["future_x"]) - runtime["current_x"]
-    remaining_y = float(target["future_y"]) - runtime["current_y"]
+    remaining_x, remaining_y = agc.distance_left(runtime, target)
     remaining_distance = math.hypot(remaining_x, remaining_y)
     if remaining_distance <= BLOOM_SETTLE_DISTANCE:
         agc.clear_locked_target(runtime)
         return False
-    _debug_log(
+    ai.log(
         f"moving toward planned target={target['name']} remaining=({remaining_x:.2f},{remaining_y:.2f}) score={target['score']:.2f}",
         min_interval=0.25,
         key="planned_move",
@@ -1014,7 +872,7 @@ def _execute_planned_movement(runtime):
         scale = BLOOM_APPROACH_STEP / remaining_distance
         remaining_x *= scale
         remaining_y *= scale
-    return _execute_movement_to_target(remaining_x, remaining_y)
+    return _execute_movement(runtime, remaining_x, remaining_y)
 
 
 def _process_bloom_detections(runtime, output, transform):
@@ -1044,12 +902,8 @@ def _apply_bloom_sprinkler_result(runtime, result):
     return agc.maybe_apply_sprinkler_anchor(
         runtime,
         result,
-        field_drift_compensation=FIELD_DRIFT_COMPENSATION,
-        use_sprinkler_model=USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
-        anchor_refresh_interval=ANCHOR_REFRESH_INTERVAL,
-        max_passive_distance=ANCHOR_MAX_PASSIVE_DISTANCE,
         force=force_anchor_needed(runtime),
-        debug_log_fn=_debug_log,
+        **ai.anchor_kwargs(),
     )
 
 
@@ -1063,21 +917,15 @@ def _bloom_sprinkler_anchor_should_run(runtime):
         return False
     return agc.sprinkler_anchor_should_run(
         runtime,
-        field_drift_compensation=FIELD_DRIFT_COMPENSATION,
-        use_sprinkler_model=USE_SPRINKLER_MODEL_FOR_DRIFT_COMPENSATION,
-        anchor_refresh_interval=ANCHOR_REFRESH_INTERVAL,
         force=force,
+        **ai.anchor_rules(),
     )
 
 
 def _refresh_bloom_sprinkler_anchor(runtime):
     if not _bloom_sprinkler_anchor_should_run(runtime):
         return False
-    return agc.refresh_sprinkler_anchor(
-        runtime,
-        force=force_anchor_needed(runtime),
-        **_anchor_kwargs(),
-    )
+    return ai.refresh_anchor(runtime, force=force_anchor_needed(runtime))
 
 
 def force_anchor_needed(runtime):
@@ -1088,22 +936,11 @@ def _initialise_runtime():
     agc.require_vision_deps()
 
     model_label, model_coreml, model_onnx, model_size, model_output = BLOOM_MODEL_VARIANTS[BLOOM_MODEL_SELECTION]
-    bloom_candidates = [
-        (MODEL_DIR / model_coreml, "coreml"),
-        (MODEL_DIR / model_onnx, "opencv_onnx"),
-    ]
-    bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
-    download_result = {}
+    bloom_candidates, detail = agc.existing_models("blooms_ai", [
+        (agc.MODEL_DIR / model_coreml, "coreml"),
+        (agc.MODEL_DIR / model_onnx, "opencv_onnx"),
+    ], [model_coreml, model_onnx])
     if not bloom_candidates:
-        download_result = agc.check_missing_models("blooms_ai", [model_coreml, model_onnx])
-        bloom_candidates = [
-            (MODEL_DIR / model_coreml, "coreml"),
-            (MODEL_DIR / model_onnx, "opencv_onnx"),
-        ]
-        bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
-    if not bloom_candidates:
-        failures = download_result.get("failures", {})
-        detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
         raise FileNotFoundError(
             f"No Bloom-only AI model was found for {model_label} "
             f"({model_coreml} or {model_onnx}).{detail}"
@@ -1112,17 +949,13 @@ def _initialise_runtime():
     if bloom_model_kind == "coreml":
         agc.require_coreml_or_raise()
 
-    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="blooms_ai")
+    sprinkler_model = agc.resolve_sprinkler_model(tag="blooms_ai")
 
-    capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
+    capture = agc.build_capture(getattr(self, "robloxWindow", None), ai.capture_backend)
     token_crop_info = agc.token_crop_for_capture(capture)
-    _debug_log(
-        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} bloom_model={bloom_path} sprinkler_model={sprinkler_path or 'missing'}"
+    ai.log(
+        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} bloom_model={bloom_path} sprinkler_model={sprinkler_model[0] or 'missing'}"
     )
-
-    homography = agc.compute_homography(capture["width"], capture["height"])
-    if homography is None:
-        raise RuntimeError("Could not compute BloomsAI homography.")
 
     if bloom_model_kind == "opencv_onnx":
         bloom_session, bloom_input, bloom_output = agc.load_onnx_model(bloom_path)
@@ -1132,16 +965,9 @@ def _initialise_runtime():
             compiled_output_name=model_output,
         )
 
-    sprinkler_session, sprinkler_input, sprinkler_output = agc.load_sprinkler_session(
-        sprinkler_path,
-        sprinkler_model_kind,
-        _debug_log,
-    )
-
     return {
+        **agc.base_runtime(capture, token_crop_info["rect"], sprinkler_model, ai.log, _annotate_recording_frame),
         "runtime_version": RUNTIME_VERSION,
-        "capture": capture,
-        "token_crop": token_crop_info["rect"],
         "bloom_session": bloom_session,
         "bloom_input": bloom_input,
         "bloom_output": bloom_output,
@@ -1150,38 +976,10 @@ def _initialise_runtime():
         "bloom_model_label": model_label,
         "bloom_input_width": model_size,
         "bloom_input_height": model_size,
-        "sprinkler_session": sprinkler_session,
-        "sprinkler_input": sprinkler_input,
-        "sprinkler_output": sprinkler_output,
-        "sprinkler_model_kind": sprinkler_model_kind,
-        "homography": homography,
-        "current_x": 0.0,
-        "current_y": 0.0,
-        "movement_count": 0,
-        "last_move_end": 0.0,
-        "video_writer": None,
-        "video_path": "",
-        "detection_fps": None,
-        "last_detection_ms": None,
-        "last_timing_ms": {},
-        "latest_detections": [],
-        "latest_target": None,
         "latest_bloom_candidates": [],
-        "locked_target": None,
-        "latest_scan_time": 0.0,
-        "last_anchor_time": 0.0,
-        "last_anchor": {},
-        "last_sprinkler_detection": {},
-        "last_sprinkler_status": "",
-        "movement_active": False,
         "movement_revision": 0,
         "movement_requires_fresh_scan": False,
-        "idle_square_index": 0,
         "idle_patrol_active": False,
-        "scan_lock": threading.Lock(),
-        "sprinkler_infer_lock": threading.Lock(),
-        "scanner_stop_event": None,
-        "scanner_thread": None,
         "bloom_mode": "patrol",
         "active_bloom": None,
         "bloom_last_visible_time": 0.0,
@@ -1194,74 +992,58 @@ def _initialise_runtime():
         "petal_orbit_bloom": None,
         "petal_orbit_deadline": 0.0,
         "petal_orbit_index": None,
-        "annotate_recording_frame": _annotate_recording_frame,
     }
 
 
-runtime = _runtime_state()
+def _gather_cycle(runtime):
+    _refresh_bloom_sprinkler_anchor(runtime)
+    _ensure_petal_counter(runtime)
+
+    if runtime.get("bloom_mode", "patrol") in ("work", "orbit"):
+        _execute_bloom_sequence(runtime)
+        return
+
+    target = agc.locked_target(runtime) or agc.latest_target(runtime)
+    if not target:
+        detections = runtime.get("latest_detections", [])
+        ai.log(
+            f"no target from detections={len(detections)} pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f})",
+            min_interval=0.5,
+            key="no_target",
+        )
+        _execute_sprinkler_patrol(runtime)
+        return
+
+    ai.log(
+        f"target={target['name']} confidence={target['confidence']:.2f} score={target['score']:.2f} planned=({target['future_x']:.2f},{target['future_y']:.2f})",
+        min_interval=0.25,
+        key="target",
+    )
+    # After a step the old detections are stale. Wait for a fresh scan
+    # instead of treating the pause as arriving at the bloom.
+    if (not _execute_planned_movement(runtime) and target.get("name") == BLOOM_LABEL
+            and not runtime.get("movement_requires_fresh_scan")):
+        _start_bloom_work(runtime, target)
+        _execute_bloom_sequence(runtime)
+
+
+runtime = ai.runtime
 if (
     runtime.get("runtime_version") != RUNTIME_VERSION
     or runtime.get("bloom_model_selection") != BLOOM_MODEL_SELECTION
 ):
     _stop_petal_feed(runtime)
-    agc.shutdown_runtime(runtime, _debug_log)
-    runtime = _runtime_state()
+    ai.finish()
+    runtime = ai.runtime
     runtime["ready"] = False
 if not runtime.get("ready"):
     _stop_petal_feed(runtime)
-    agc.start_runtime(
-        runtime,
-        _initialise_runtime,
-        _debug_log,
-        lambda: f"runtime ready bloom_model={runtime['bloom_model_label']} kind={runtime['bloom_model_kind']} input={runtime['bloom_input']} output={runtime['bloom_output']} bloom_confidence={BLOOM_MIN_CONFIDENCE} record={RECORD_VIDEO}",
-    )
 
-
-if not runtime.get("ready"):
-    print(f"[blooms_ai] {runtime.get('error', 'initialisation failed')}")
-else:
-    try:
-        runtime["sprinkler_spots"] = agc.sprinkler_spots(globals().get("pattern_sprinkler_spots"))
-        runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
-        runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
-        agc.start_scanners(
-            runtime,
-            _scan_tokens_once,
-            CONTINUOUS_SCAN_INTERVAL,
-            _sprinkler_kwargs(),
-            _anchor_kwargs(),
-            _debug_log,
-            sprinkler_apply_fn=_apply_bloom_sprinkler_result,
-        )
-        _refresh_bloom_sprinkler_anchor(runtime)
-        _ensure_petal_counter(runtime)
-
-        target = agc.locked_target(runtime) or agc.latest_target(runtime)
-        bloom_mode = runtime.get("bloom_mode", "patrol")
-        if bloom_mode in ("work", "orbit"):
-            _execute_bloom_sequence(runtime)
-        elif target:
-            _debug_log(
-                f"target={target['name']} confidence={target['confidence']:.2f} score={target['score']:.2f} planned=({target['future_x']:.2f},{target['future_y']:.2f})",
-                min_interval=0.25,
-                key="target",
-            )
-            if not _execute_planned_movement(runtime):
-                # After a step the old detections are stale. Wait for a fresh scan
-                # instead of treating the pause as arriving at the bloom.
-                if target.get("name") == BLOOM_LABEL and not runtime.get("movement_requires_fresh_scan"):
-                    _start_bloom_work(runtime, target)
-                    _execute_bloom_sequence(runtime)
-        else:
-            detections = runtime.get("latest_detections", [])
-            _debug_log(
-                f"no target from detections={len(detections)} pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f})",
-                min_interval=0.5,
-                key="no_target",
-            )
-            _execute_sprinkler_patrol(runtime)
-    except Exception as exc:
-        runtime["ready"] = False
-        runtime["error"] = str(exc)
-        agc.release_video_writer(runtime, debug_log_fn=_debug_log)
-        print(f"[blooms_ai] runtime error: {exc}")
+ai.run(
+    initialise_fn=_initialise_runtime,
+    ready_message_fn=lambda: f"runtime ready bloom_model={runtime['bloom_model_label']} kind={runtime['bloom_model_kind']} input={runtime['bloom_input']} output={runtime['bloom_output']} bloom_confidence={BLOOM_MIN_CONFIDENCE} record={ai.record_video}",
+    scan_fn=_scan_tokens_once,
+    scan_interval=CONTINUOUS_SCAN_INTERVAL,
+    cycle_fn=_gather_cycle,
+    sprinkler_apply_fn=_apply_bloom_sprinkler_result,
+)

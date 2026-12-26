@@ -1,4 +1,4 @@
-"""Decisions for the Red AI gather pattern.
+"""Decisions for the Red AI and White AI gather patterns.
 
 Token AI walks to the best token on screen. A red hive earns more from Precise Bee's targets, so Red AI
 plans around them:
@@ -14,6 +14,12 @@ So it fills all three while Precision is missing or about to run out, takes only
 every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
 stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
 detections and does the walking; nothing here touches the screen or the keyboard.
+
+White AI runs the same plan. A white hive uses Precise Bee too, but has no Scorching Star or Flame Heat, so the
+pattern file never reports a star or a full bag for it. It adds Vector Bee's Triangulate: the token opens a
+triangle between the spot it lay on, the bee and the player, which collects everything inside after 3 seconds,
+and more for each mark it covers. So after taking one while a mark is up, it walks to the mark's far side and
+stays where the triangle covers it. The bee's corner can't be seen, so only the other two are planned.
 
 Positions are tiles from where the gather started: x to the right, y away from the camera.
 """
@@ -84,6 +90,9 @@ PRECISION_SECONDS = 60.0
 PRECISION_HOLD = 30.0       # fill a new set this long after the last one, so one missed set doesn't lose the stacks
 STAR_GRACE = 5.0            # the buff bar is read about once a second, but not during a run of targets
 BAG_HIT_SECONDS = 10.0
+
+TRIANGLE_TOKENS = ("Triangulate Token", "Duped Triangulate Token")
+TRIANGLE_SECONDS = 3.0
 
 Goal = namedtuple("Goal", "kind name x y")
 
@@ -507,9 +516,10 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, triangles=False, stand_on_hits=False):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
+        triangles: stretch the triangle after taking Triangulate.
         stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
@@ -530,6 +540,8 @@ class RedBrain:
         self.speed = math.inf       # tiles a second
         self.bag_full_since = None
         self.stand_on_hits = stand_on_hits
+        self.triangles = triangles
+        self.triangle = None        # {start, mark, end, until, reached} while one is open over a mark
 
     # --- what is on the field ---
 
@@ -578,6 +590,10 @@ class RedBrain:
             item["x"] += dx
             item["y"] += dy
         self.taken = [(name, x + dx, y + dy, when) for name, x, y, when in self.taken]
+        if self.triangle:
+            for corner in ("start", "mark", "end"):
+                x, y = self.triangle[corner]
+                self.triangle[corner] = x + dx, y + dy
         self.search = None
 
     def search_back(self, position):
@@ -687,6 +703,10 @@ class RedBrain:
             self.taken.append((goal.name, goal.x, goal.y, now))
             self.tokens = [t for t in self.tokens
                            if t["name"] != goal.name or distance((t["x"], t["y"]), (goal.x, goal.y)) >= SAME_TARGET]
+            if self.triangles and goal.name in TRIANGLE_TOKENS:
+                self.triangle = self._open_triangle((goal.x, goal.y), now)
+        elif goal.kind == "stretch" and self.triangle:
+            self.triangle["reached"] = True
 
     # --- buffs ---
 
@@ -743,9 +763,16 @@ class RedBrain:
             goal = self._target_goal(position, now, mode, current) or self._shot_goal(position)
             if goal:
                 return goal
-        return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
-            or (self.search and Goal("search", "", *self.search)) \
-            or self._token_goal(position, now, mode, current) or self._stay_goal(position, now, current)
+        if self.triangle and now >= self.triangle["until"]:
+            self.triangle = None
+        goal = self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode)
+        if goal is None and self.triangle and not self.triangle["reached"]:
+            goal = Goal("stretch", "", *self.triangle["end"])
+        if goal is None and self.search:
+            goal = Goal("search", "", *self.search)
+        goal = goal or self._token_goal(position, now, mode, current)
+        # standing still keeps an open triangle over the mark
+        return goal if goal or self.triangle else self._stay_goal(position, now, current)
 
     def _shot_goal(self, position, wanted=lambda _target: True):
         hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t) and wanted(t)]
@@ -761,6 +788,24 @@ class RedBrain:
         return self._shot_goal(position, lambda t: (
             now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS
             and all(distance((t["x"], t["y"]), d) >= CLEAR_DISTANCE for d in dangers)))
+
+    def _open_triangle(self, start, now):
+        """The triangle from a Triangulate taken at start, with a place to stand that stretches it over a mark, or
+        None when no mark is up."""
+        mark = self._mark(start, now)
+        if not mark:
+            return None
+        centre = mark["x"], mark["y"]
+        away = distance(start, centre)
+        end = centre
+        if away > REACHED:
+            # past the middle, but still inside the mark, and a tile or more from the edge (field reaches two past it)
+            step_x, step_y = (centre[0] - start[0]) / away, (centre[1] - start[1]) / away
+            past = 0.7 * MARK_REACH[mark["name"]]
+            if self._in_field({"x": centre[0] + step_x * (past + 3), "y": centre[1] + step_y * (past + 3)}):
+                end = centre[0] + step_x * past, centre[1] + step_y * past
+        return {"start": start, "mark": centre, "end": self._clear_spot(end, self.obstacles(now)),
+                "until": now + TRIANGLE_SECONDS, "reached": False}
 
     def _target_goal(self, position, now, mode, current):
         targets = self.open_targets()
@@ -809,6 +854,8 @@ class RedBrain:
             beside = inside and distance(spot, (mark["x"], mark["y"])) <= MARK_REACH[mark["name"]]
             if not (beside or self._in_leash(token)) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
+            if self.triangle and _point_to_segment(self.triangle["mark"], self.triangle["start"], spot) > 1:
+                continue    # going there would pull the triangle off the mark
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
             if mode == "star":

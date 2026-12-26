@@ -71,8 +71,8 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
 
 
-def test_red_ai_ranking_is_saved_apart_from_ai_gathering():
-    """Red AI's order starts from the red hive's preset, and saving either order leaves the other alone."""
+def test_red_and_white_ai_rankings_are_saved_apart_from_general_ai():
+    """Red AI and White AI start from their own hive's preset, and saving one order leaves the others alone."""
     flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
     red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}
     store = {"sunflower": dict(flat)}
@@ -83,6 +83,10 @@ def test_red_ai_ranking_is_saved_apart_from_ai_gathering():
         assert store == {"sunflower": {"standard": flat, "red": red}}
         settingsManager.saveFuzzyAITokenRanking("sunflower", {"preferred_tokens": "Pulse"})
         assert settingsManager.loadFuzzyAITokenRanking("sunflower")["preferred_tokens"] == "Pulse"
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "white") == hive_colors.preset_ranking("white")
+        settingsManager.saveFuzzyAITokenRanking("sunflower", flat, "white")
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "white") == flat
         assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
 
 

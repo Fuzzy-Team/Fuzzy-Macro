@@ -196,7 +196,7 @@
         settingTextbox("tad_alt_2_webhook", "Alt 2 Remote-Control Webhook", "A webhook in a channel visible to the second alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
         settingCheckbox("tad_alt_3_enabled", "Alt 3", "Enable the third alt."),
         settingTextbox("tad_alt_3_webhook", "Alt 3 Remote-Control Webhook", "A webhook in a channel visible to the third alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
-        settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", hotbarFields, saveProfileTriggerFunction, 13),
+        settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", hotbarFields, "saveTadAltDefaultField(this)", 13),
         {
           id: "tad_alt_copy_field_settings",
           title: "Use My Field Settings For This Field",

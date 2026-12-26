@@ -34,6 +34,12 @@ FIELDS = ("sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawb
           "rose", "mountain top", "pepper", "coconut")
 COLOR_FIELDS = {"blue": BLUE_FIELDS, "red": RED_FIELDS,
                 "white": tuple(field for field in FIELDS if field != "mountain top"), "any": FIELDS}
+# Where the AI patterns made for one hive color work. General AI works in every field.
+AI_PATTERN_FIELDS = {
+    "red_ai_gather": RED_FIELDS,
+    "blue_ai_gather": (*BLUE_FIELDS, "clover", "cactus", "mountain top"),
+    "white_ai_gather": ("sunflower", "dandelion", "spider", "pineapple", "pumpkin", "coconut"),
+}
 # Quest-only gather settings per objective: allowed values besides "auto", which keeps the field's value.
 OBJECTIVE_SETTING_CHOICES = {
     "size": ("xs", "s", "m", "l", "xl"),
@@ -279,6 +285,12 @@ def objective_matches_text(action, text):
     return False
 
 
+def ai_pattern_for_field(pattern, field, any_field=False):
+    """The pattern itself, or General AI for a color's AI pattern in a field it isn't made for. any_field: the setting
+    that lets every pattern run in every field."""
+    return pattern if any_field or field in AI_PATTERN_FIELDS.get(pattern, (field,)) else "fuzzy_ai_gather"
+
+
 def allowed_fields(objective, settings, field_settings):
     if objective["field"]:
         return [objective["field"]] if objective["field"] in field_settings else []
@@ -321,7 +333,8 @@ def quest_gather_settings(objective, field, settings, field_settings):
             resolved[setting] = int(value) if value.isdigit() else value
     resolved["infinite_gather"] = False
     resolved["plant_sprout"] = False
-    if resolved["shape"] in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
+    resolved["shape"] = ai_pattern_for_field(resolved["shape"], field, settings.get("show_disabled_patterns", False))
+    if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"):
         resolved["start_location"] = "center"
         resolved["shift_lock"] = False
     return resolved

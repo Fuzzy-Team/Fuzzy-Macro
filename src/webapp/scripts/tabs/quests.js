@@ -54,6 +54,18 @@ async function saveQuestMappingSetting(input) {
     if (request === questObjectiveSettingsRequest && getDropdownValue(document.getElementById("quest_mapping_objective")) === key) await showQuestObjectiveSettings(key);
 }
 
+// List the patterns that work in the objective's field, or in any field Auto may pick.
+function showQuestPatterns(objective, settings) {
+    const prefix = `quest_objective_${objective.value}_`;
+    const field = settings[prefix + "field"];
+    const {selected, options} = patternChoices(questPatterns,
+        objective.fields.includes(field) ? [field] : objective.fields, settings[prefix + "pattern"],
+        settings.show_disabled_patterns);
+    const hiddenPatterns = settings.hidden_patterns || [];
+    setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...options.filter(pattern =>
+        !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === String(selected || "").toLowerCase())]);
+}
+
 async function showQuestObjectiveSettings(key, settings) {
     const objective = questObjectiveTypes.find(item => item.value === key);
     if (!objective) return;
@@ -66,10 +78,7 @@ async function showQuestObjectiveSettings(key, settings) {
     settings = settings || await loadAllSettings();
     const defaults = await eel.getQuestGatherDefaults(key, settings)();
     if (request !== questObjectiveSettingsRequest || getDropdownValue(document.getElementById("quest_mapping_objective")) !== key) return;
-    const currentPattern = String(settings[prefix + "pattern"] || "").toLowerCase();
-    const hiddenPatterns = settings.hidden_patterns || [];
-    setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...questPatterns.filter(pattern =>
-        !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === currentPattern)]);
+    showQuestPatterns(objective, settings);
     const fieldOptions = objective.fields.map(field => ({
         label: `${fieldEmojis[field.replaceAll(" ", "_")]} ${toTitleCase(field)}`,
         value: field,

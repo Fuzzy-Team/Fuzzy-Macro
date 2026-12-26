@@ -24,9 +24,11 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.gather_session import pattern_supports_field
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
+from modules.quest_planning import ai_pattern_for_field
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -39,6 +41,14 @@ from modules.quest_planning import FIELDS
 _settings_cache = {}
 _cache_timestamp = 0
 _cache_duration = 5  # seconds
+
+
+def field_shapes(patterns, field, current, any_field=False):
+    """The patterns to offer for a field, and the one it uses. A saved pattern that doesn't fit stays listed, except a
+    color's AI pattern, which the macro swaps for General AI. any_field: the setting that lets every pattern run in every field."""
+    current = ai_pattern_for_field(current, field, any_field)
+    return [pattern for pattern in patterns
+            if any_field or pattern == current or pattern_supports_field(pattern, field)], current
 
 
 def parse_standby_duration(value: Optional[str]):
@@ -1606,7 +1616,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Shift Lock", value="Yes" if field_data.get("shift_lock", False) else "No", inline=True)
             embed.add_field(name="Drift Compensation", value="Yes" if field_data.get("field_drift_compensation", False) else "No", inline=True)
         elif section_key == "pattern":
-            embed.add_field(name="Shape", value=str(field_data.get("shape", "e_lol")), inline=True)
+            embed.add_field(name="Shape", value=ai_pattern_for_field(
+                str(field_data.get("shape", "e_lol")), field_name, settings.get("show_disabled_patterns", False)), inline=True)
             embed.add_field(name="Size", value=str(field_data.get("size", "m")).upper(), inline=True)
             embed.add_field(name="Width", value=str(field_data.get("width", 3)), inline=True)
             embed.add_field(name="Invert L/R", value="Yes" if field_data.get("invert_lr", False) else "No", inline=True)
@@ -2190,10 +2201,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownSettingSelect(discord.ui.Select):
-        def __init__(self, current_key: str):
+        def __init__(self, current_key: str, more_shapes: bool):
             options = [
                 discord.SelectOption(label="Shape", value="shape", default=(current_key == "shape")),
-                discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more")),
+                *([discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more"))] if more_shapes else []),
                 discord.SelectOption(label="Size", value="size", default=(current_key == "size")),
                 discord.SelectOption(label="Width", value="width", default=(current_key == "width")),
                 discord.SelectOption(label="Turn", value="turn", default=(current_key == "turn")),
@@ -2211,13 +2222,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownValueSelect(discord.ui.Select):
-        def __init__(self, setting_key: str, field_data: Dict):
+        def __init__(self, setting_key: str, field_data: Dict, shapes: List[str], current_shape: str):
             current_value = str(field_data.get(setting_key, ""))
             if setting_key in {"shape", "shape_more"}:
                 # Discord selects hold 25 options, so shapes beyond 25 live under "Shape (more)".
-                current_value = str(field_data.get("shape", ""))
-                patterns = settingsManager.getAvailablePatterns()
-                values = (patterns[25:50] if setting_key == "shape_more" else patterns[:25]) or ["e_lol"]
+                current_value = current_shape
+                values = (shapes[25:50] if setting_key == "shape_more" else shapes[:25]) or ["e_lol"]
                 options = [discord.SelectOption(label=v, value=v, default=(v == current_value)) for v in values]
             elif setting_key == "size":
                 options = [
@@ -2327,9 +2337,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 self.add_item(FieldNameSelect(current_field=field_name, slot_exists=slot_index < len(settings.get("fields") or [])))
                 self.add_item(EditBasicFormButton(slot_index=slot_index, section_key=section_key))
             elif section_key == "pattern":
+                shapes, current_shape = field_shapes(
+                    settingsManager.getAvailablePatterns(), field_name, str(field_data.get("shape", "")),
+                    settings.get("show_disabled_patterns", False))
+                more_shapes = len(shapes) > 25
                 current_pattern_key = dropdown_key or "shape"
-                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
-                self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
+                if current_pattern_key == "shape_more" and not more_shapes:
+                    current_pattern_key = "shape"
+                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key, more_shapes=more_shapes))
+                self.add_item(PatternDropdownValueSelect(
+                    setting_key=current_pattern_key, field_data=field_data, shapes=shapes, current_shape=current_shape))
                 self.add_item(EditFormButton("Edit Pattern Form", PatternFlagsModal, slot_index, section_key))
             elif section_key == "until":
                 self.add_item(FieldReturnSelect(current_return=str(field_data.get("return", "walk"))))

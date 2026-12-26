@@ -752,7 +752,7 @@ def test_stop_during_the_speed_read_after_a_pause_leaves_the_keys_up(monkeypatch
 
 def test_capture_expires_during_inference_without_direct_grab(monkeypatch):
     ns, _ = _load_fuzzy_pattern(monkeypatch)
-    ns['RECORD_VIDEO'] = True
+    ns['ai'].record_video = True
     clock = _Clock()
     monkeypatch.setattr(time, 'monotonic', clock)
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
@@ -947,7 +947,7 @@ def test_recalibration_does_not_walk_to_superseded_anchor(monkeypatch):
     owner._fuzzy_ai_gather_state = runtime
     assert agc.apply_sprinkler_anchor_result(runtime, (-1, 0, 1, 'Sprinkler', 0.9),
                                              max_passive_distance=8, frame_time=12)
-    ns['_find_sprinkler_with_retry'] = lambda *a, **kw: ((2, 0, 2, 'Sprinkler', 0.9), 11)
+    ns['_find_sprinkler_with_retry'] = lambda _rt: ((2, 0, 2, 'Sprinkler', 0.9), 11)
     assert not ns['_recalibrate'](runtime)
     assert not owner.keyboard.walked
     assert runtime['current_x'] == 1
@@ -957,7 +957,7 @@ def test_recalibration_shift_applies_to_inflight_scores(monkeypatch):
     ns, owner = _load_fuzzy_pattern(monkeypatch)
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [], current_x=3)
     owner._fuzzy_ai_gather_state = runtime
-    ns['_find_sprinkler_with_retry'] = lambda *a, **kw: ((-1, 0, 1, 'Sprinkler', 0.9), 11)
+    ns['_find_sprinkler_with_retry'] = lambda _rt: ((-1, 0, 1, 'Sprinkler', 0.9), 11)
     assert ns['_recalibrate'](runtime)
     assert runtime['_anchor_shift'] == pytest.approx((-2, 0))
     assert runtime['current_x'] == 0
@@ -981,12 +981,12 @@ def test_fuzzy_recalibrate_retries_at_once_and_subtracts_walk(monkeypatch):
     }
     agc.enable_pose_tracking(runtime)
 
-    def fake_find_retry(_rt, return_frame_time=False):
+    def fake_find_retry(_rt):
         calls["find"] += 1
-        return (None, 0.0) if return_frame_time else None
+        return None, 0.0
 
     ns["_find_sprinkler_with_retry"] = fake_find_retry
-    ns["_execute_movement"] = lambda tx, ty: calls["moves"].append((tx, ty)) or True
+    ns["_execute_movement"] = lambda _rt, tx, ty: calls["moves"].append((tx, ty)) or True
 
     assert not ns["_recalibrate"](runtime)
     assert calls["find"] == 1
@@ -999,10 +999,10 @@ def test_fuzzy_recalibrate_retries_at_once_and_subtracts_walk(monkeypatch):
     assert agc.walk_tracked(runtime, fake_self.keyboard, 1.0, 0.0, "w", "s", "a", "d")
     captured_frame_time = t0 + agc.FRAME_POSE_LAG_S
 
-    def fake_find_hit(_rt, return_frame_time=False):
+    def fake_find_hit(_rt):
         calls["find"] += 1
         hit = (-2.0, 0.0, 2.0, "Sprinkler", 0.95, (0, 0, 0, 0))
-        return (hit, captured_frame_time) if return_frame_time else hit
+        return hit, captured_frame_time
 
     ns["_find_sprinkler_with_retry"] = fake_find_hit
     assert ns["_recalibrate"](runtime)

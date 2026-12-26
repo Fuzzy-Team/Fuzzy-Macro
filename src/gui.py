@@ -1,5 +1,6 @@
 import eel
 from modules.gather_session import PATTERN_FIELDS
+from modules.misc.settings_defaults import PATTERN_SCRIPTS
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -774,7 +775,13 @@ def getQuestGatherDefaults(objective, settings):
 
 @eel.expose
 def getPatterns():
-    labels = {"fuzzy_ai_gather": "AI Gathering", "red_ai_gather": "Red AI", "blooms_ai": "BloomsAI"}
+    labels = {
+        "fuzzy_ai_gather": "General AI",
+        "blue_ai_gather": "Blue AI",
+        "red_ai_gather": "Red AI",
+        "white_ai_gather": "White AI",
+        "blooms_ai": "BloomsAI",
+    }
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()
@@ -796,6 +803,14 @@ def getPatterns():
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
                 }
             )
+        scripts = {pattern["name"]: pattern for pattern in patterns}
+        for name, script in PATTERN_SCRIPTS.items():
+            if script in scripts:
+                patterns = [pattern for pattern in patterns if pattern["name"] != name]
+                patterns.append({
+                    **scripts[script], "name": name, "label": labels[name], "value": name,
+                    "supported_fields": sorted(PATTERN_FIELDS[name]),
+                })
     except Exception:
         # folder may not exist yet
         pass
@@ -818,7 +833,7 @@ def getDefaultPatterns():
     return [
         pattern
         for pattern in getPatterns()
-        if (pattern["name"].lower(), pattern["type"].lower()) in default_patterns
+        if (PATTERN_SCRIPTS.get(pattern["name"], pattern["name"]).lower(), pattern["type"].lower()) in default_patterns
     ]
 
 
