@@ -1,3 +1,4 @@
+from collections import deque
 from types import SimpleNamespace
 
 import pytest
@@ -124,6 +125,7 @@ def test_the_pause_is_timed_without_another_thread_looking(watch, monkeypatch):
     monkeypatch.setattr(sleep, "_run_state", watch.run)
     monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
     monkeypatch.setattr(sleep, "_pausedSince", None)
+    monkeypatch.setattr(sleep, "_pauses", deque())
     leave(watch)
     clock.now = 30.0
     watch.window.front = True
