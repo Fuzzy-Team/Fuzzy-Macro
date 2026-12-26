@@ -338,15 +338,35 @@ select:focus {
 }
 
 .run-controls .purple-button {
-  padding: 0 1rem;
+  padding: 0 0.5rem 0 0.75rem;
+  gap: 0.6rem;
 }
 
+/* The hotkey, drawn as a key. An outline keeps it readable on every accent color. */
 .run-key {
-  font-weight: 500;
-  opacity: 0.65;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.45rem;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.run-key::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  opacity: 0.45;
 }
 
 .narrow .run-state,
+.run-state:empty,
 .run-key:empty,
 #pause-btn .resume-icon,
 #pause-btn.paused .pause-icon {

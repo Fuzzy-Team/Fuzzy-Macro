@@ -1,10 +1,14 @@
-//set a run button's words, touching the page only when they change
-function setRunButton(button, label, key) {
-  const labelEl = button.querySelector(".run-label");
+//set a run button's hotkey and state, touching the page only when they change. The icon stands for the name, which shows on hover
+function setRunButton(button, name, key, state = "") {
+  const stateEl = button.querySelector(".run-state");
   const keyEl = button.querySelector(".run-key");
-  if (labelEl.textContent !== label) labelEl.textContent = label;
+  if (stateEl.textContent !== state) stateEl.textContent = state;
   if (keyEl.textContent !== key) keyEl.textContent = key;
-  button.title = key ? `${label} [${key}]` : label;
+  // hidden on narrow windows, so the tooltip says the state too
+  const title = [state, name, key && `[${key}]`].filter(Boolean).join(" ");
+  if (button.title === title) return;
+  button.title = title;
+  button.setAttribute("aria-label", title);
 }
 
 //show the start/stop and pause buttons for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
@@ -20,15 +24,8 @@ function renderRunButtons(runState, settings) {
   // Stopping: keep the button disabled until backend cleanup finishes
   stopBtn.disabled = runState === 0;
   setRunButton(startBtn, "Start", settings.start_keybind || "F1");
-  if (runState === 0) setRunButton(stopBtn, "Stopping...", "");
-  else {
-    setRunButton(stopBtn, "Stop", settings.stop_keybind || "F3");
-  }
-  // hidden on narrow windows, so the tooltip says it too
-  const state = { 1: "Starting... ", 4: "Reconnecting... " }[runState] || "";
-  const stateEl = stopBtn.querySelector(".run-state");
-  if (stateEl.textContent !== state) stateEl.textContent = state;
-  stopBtn.title = state + stopBtn.title;
+  if (runState === 0) setRunButton(stopBtn, "", "", "Stopping...");
+  else setRunButton(stopBtn, "Stop", settings.stop_keybind || "F3", { 1: "Starting...", 4: "Reconnecting..." }[runState]);
 
   const paused = runState === 6;
   const pauseName = `${paused ? "Unpause" : "Pause"} [${settings.pause_keybind || "F2"}]`;

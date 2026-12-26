@@ -151,6 +151,7 @@ function applyFontScale(value) {
 function markNarrow() {
   const root = document.documentElement;
   const width = innerWidth / parseFloat(getComputedStyle(root).fontSize);
+  root.classList.toggle("snug", width < 80);
   root.classList.toggle("narrow", width < 75);
   root.classList.toggle("icon-tabs", width < 62);
   root.classList.toggle("very-narrow", width < 56);

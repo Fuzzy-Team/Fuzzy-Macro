@@ -22,6 +22,7 @@
 .sidebar-list {
   flex-direction: row;
   gap: 0.25rem;
+  transition: gap 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* each page's name sits under its icon */
@@ -34,6 +35,12 @@
   padding: 0;
   font-size: 0.7rem;
   line-height: 1;
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), height 0.2s cubic-bezier(0.2, 0, 0, 1), gap 0.2s cubic-bezier(0.2, 0, 0, 1), background-color 0.2s ease, color 0.2s ease;
+}
+
+.sidebar-item span {
+  height: 1em;
+  transition: height 0.2s cubic-bezier(0.2, 0, 0, 1), opacity 0.1s linear;
 }
 
 .narrow .sidebar-list {
@@ -64,9 +71,18 @@
   height: 2.25rem;
 }
 
-.icon-tabs .sidebar-item span,
-.app-bar-start:focus-within ~ #tabs-placeholder .sidebar-item span {
+.icon-tabs .sidebar-item span {
   display: none;
+}
+
+/* the names fade while the tabs slide, in step with the search box */
+.app-bar-start:focus-within ~ #tabs-placeholder .sidebar-item {
+  gap: 0;
+}
+
+.app-bar-start:focus-within ~ #tabs-placeholder .sidebar-item span {
+  height: 0;
+  opacity: 0;
 }
 
 /* The search box opens on click, not hover, so the tabs never move away from the pointer */
@@ -83,8 +99,26 @@
 }
 
 /* it takes its own room in the bar instead of covering the first tabs */
+:root:not(.icon-tabs) .settings-search {
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
 :root:not(.icon-tabs) .settings-search:focus-within {
   width: 13.75rem;
+}
+
+:root:not(.icon-tabs) .settings-search input {
+  width: 100%;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-list,
+  .sidebar-item,
+  .sidebar-item span,
+  :root:not(.icon-tabs) .settings-search {
+    transition: none;
+  }
 }
 
 .sidebar-item:focus-visible {
@@ -211,15 +245,16 @@
   }
 }
 
-/* .narrow and .very-narrow are set by themes.js, so they follow the text size as well as the window */
-.narrow .app-bar {
-  padding: 0 0.875rem;
-}
-
+/* .snug, .narrow and .very-narrow are set by themes.js, so they follow the text size as well as the window */
+/* the tabs need this room; the button's hover name still says the state */
+.snug .run-state,
 .narrow .app-name,
-.narrow .run-key,
 .very-narrow .app-icon {
   display: none;
+}
+
+.narrow .app-bar {
+  padding: 0 0.875rem;
 }
 
 .very-narrow #home-parent {
