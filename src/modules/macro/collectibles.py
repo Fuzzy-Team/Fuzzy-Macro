@@ -27,7 +27,7 @@ from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, lo
 from modules.screen.screenshot import mssScreenshot
 
 
-#the fields each booster can boost, mirroring the `fields` global in its collect path
+#the fields each booster can boost
 fieldBoosterCandidateFields = {
     "blue_booster": ["pine tree", "blue flower", "bamboo", "stump"],
     "red_booster": ["rose", "strawberry", "mushroom", "pepper"],
@@ -87,9 +87,6 @@ class CollectiblesMixin:
             # A full item name must not also accept longer ones containing it ("treat" and "star treat").
             isKnownItem = any(normalizeShrineItemName(knownItem) == normalizedValue for knownItem in windShrineDonationItems)
             for knownItem in windShrineDonationItems:
-                if normalizeShrineItemName(knownItem) == normalizedValue:
-                    aliases.add(normalizeShrineItemName(knownItem))
-                    continue
                 if normalizedValue and not isKnownItem and normalizedValue in normalizeShrineItemName(knownItem):
                     aliases.add(normalizeShrineItemName(knownItem))
             if normalizedValue.endswith("y"):
@@ -469,7 +466,6 @@ class CollectiblesMixin:
         if is_stopped():
             return
         self.keyboard.press("e")
-        #claim sticker
         eggPosData = {
             "basic": -95, 
             "silver": -40,
@@ -477,7 +473,6 @@ class CollectiblesMixin:
             "diamond": 70,
             "mythic": 125
         }
-        #click egg
         time.sleep(2)
         eggPos = eggPosData[self.setdat["sticker_printer_egg"]]
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw//2+eggPos), self.robloxWindow.my+(4*self.robloxWindow.mh//10-20))
@@ -528,7 +523,6 @@ class CollectiblesMixin:
         st = time.time()
         def updateHourlyTime():
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
-        #go to collect and check that player has reached
         for i in range(3):
             if is_stopped():
                 updateHourlyTime()
@@ -624,10 +618,8 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
-            if objectiveData[1] is None:
-                reached = self.isBesideE(objectiveData[0])
-            else:
-                reached = self.isBesideE(objectiveData[0])
+            reached = self.isBesideE(objectiveData[0])
+            if objectiveData[1] is not None:
                 for _ in range(6):
                     if reached: break
                     if is_stopped():
@@ -639,6 +631,9 @@ class CollectiblesMixin:
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
+            # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
+            # the caller resets.
+            if objective == "wreath": break
             if i != 2: self.reset(convert=False)
         
         if not reached:
@@ -646,6 +641,9 @@ class CollectiblesMixin:
             if objective == "coconut_dispenser" and not is_stopped():
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
+                self.collectBackedOff = objective
+            elif objective == "wreath" and not is_stopped():
+                self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
             updateHourlyTime()
             return
@@ -700,8 +698,6 @@ class CollectiblesMixin:
                     self.saveTiming(objective, remaining=cd)
                     updateHourlyTime()
                     return
-        #player has reached, get cooldown info
-        #check if on cooldown
         cooldownSeconds = objectiveData[2]
         remaining = None
         returnVal = None
@@ -729,7 +725,6 @@ class CollectiblesMixin:
                     mmType = "normal"
                 else:
                     mmType = objective.split("_")[0]
-                self.latestMM = mmType
                 time.sleep(2)
                 self.logger.webhook("", f"Solving: {displayName}", "dark brown", "screen")
                 self.canDetectNight = False
@@ -802,7 +797,6 @@ class CollectiblesMixin:
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
-        #update the internal cooldown
         if is_stopped():
             updateHourlyTime()
             return
@@ -976,7 +970,6 @@ class CollectiblesMixin:
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
-        #check for cancel button
         cancelImg = self.adjustImage("images/menu", "blendercancel")
         res = locateImageInScreen(cancelImg, screen, 0.75)
         if res:
@@ -1011,7 +1004,6 @@ class CollectiblesMixin:
             else: #cant detect cd, just cancel craft
                 cancelCraft()
         
-        #time to craft
         if questCraft and collected:
             # Read the quest log again before crafting more, so a batch it already counts is not crafted twice.
             self.closeBlenderGUI()
@@ -1058,11 +1050,6 @@ class CollectiblesMixin:
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-60), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+140)
         #check if max
         if not questCraft and self.setdat[f"blender_quantity_max_{itemNo}"]:
-            #get a screenshot of the quantity
-            #add more
-            #get another screenshot
-            #if both screenshots are the same, break
-
             def quantityScreenshot(save = False):
                 return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2, save))
             quantity1Img = quantityScreenshot()
@@ -1110,7 +1097,6 @@ class CollectiblesMixin:
                 self.setdat = {**self.setdat, **settingsManager.incrementProfileSetting(f"blender_repeat_{itemNo}", -1)}
                 self.updateGUI.value = 1
             blenderData["item"] = getNextItem()
-        #calculate the time to collect the blender
         craftTime = quantity*5*60 #5mins per item
         blenderData["collectTime"] = time.time() + craftTime
         time.sleep(1) #add a delay here before taking a screenshot, since bss displays the crafting screen with default values for a bit
@@ -1192,7 +1178,6 @@ class CollectiblesMixin:
         else:
             cantDetectTime()
         stickerUsed = False
-        #use sticker
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
             batches = [(regularSticker, False)]
@@ -1296,7 +1281,6 @@ class CollectiblesMixin:
         else:
             with open(settingsManager.ensureUserFile("sticker_stack.txt"), "r") as f: #get the cooldown from the prev detection
                 stickerStackCD = int(f.read())
-            f.close()
             if stickerStackCD > 15*60: #make sure the time is valid
                 finalTime = min(stickerStackCD + 10, 60*60)
             else:
@@ -1343,7 +1327,6 @@ class CollectiblesMixin:
 
         frx, fry = [x//self.robloxWindow.multi for x in fres[1]]
 
-        #change quantity
         mouse.moveTo(fx+frx+150, fy+fry+8)
         time.sleep(0.1)
         for _ in range(2):
@@ -1351,7 +1334,6 @@ class CollectiblesMixin:
             time.sleep(0.02)
         self.keyboard.write(str(quantity))
 
-        #click feed button
         mouse.moveTo(fx+frx, fy+fry)
         time.sleep(0.1)
         for _ in range(2):

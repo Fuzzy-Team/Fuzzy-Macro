@@ -25,7 +25,6 @@ from modules.misc import ai_gather_common as agc
 
 cv2 = agc.cv2
 np = agc.np
-Image = agc.Image
 
 INPUT_WIDTH = agc.INPUT_WIDTH
 INPUT_HEIGHT = agc.INPUT_HEIGHT
@@ -40,7 +39,6 @@ SPRINKLER_ARRIVAL_THRESHOLD = 0.8
 MAX_SPRINKLER_DISTANCE = 10.0
 SPRINKLER_RESCAN_ATTEMPTS = 3
 SPRINKLER_RESCAN_DELAY = 0.3
-TARGET_SPRINKLER_LABEL = None
 DEBUG_MODE = False
 RECORD_VIDEO = False
 RECORD_VIDEO_FPS = 12.0
@@ -56,7 +54,6 @@ LEASH_HARD_MARGIN = 2.5
 LEASH_NEAR_TOKEN_ALLOWANCE = 2.25
 
 PREFERRED_TOKENS = {}
-PREFERRED_TOKEN_RANKS = {}
 IGNORED_TOKENS = set()
 _DEBUG_LOG_TIMES = {}
 
@@ -129,10 +126,6 @@ LABELS_TOKENS = {
 LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), CONFIDENCE_THRESHOLD)
 IDLE_RETURN_INTERVAL = agc.coerce_float(globals().get("pattern_idle_return_interval"), IDLE_RETURN_INTERVAL)
-NO_TARGET_SWEEP_INTERVAL = agc.coerce_float(
-    globals().get("pattern_no_target_sweep_interval"),
-    NO_TARGET_SWEEP_INTERVAL,
-)
 NO_TOKEN_RECALIBRATION_TIMEOUT = agc.coerce_float(
     globals().get("pattern_no_token_recalibration_timeout"),
     NO_TOKEN_RECALIBRATION_TIMEOUT,
@@ -195,17 +188,9 @@ def onGatherEnd():
     agc.shutdown_runtime(_runtime_state(), _debug_log)
 
 
-def _preprocess_token_frame(frame, runtime, already_cropped=False):
-    if already_cropped or runtime.get("token_frame_is_crop"):
-        cropped = frame
-    else:
-        left, top, width_px, height_px = runtime["token_crop"]
-        cropped = frame[top:top + height_px, left:left + width_px]
-
-    input_width = int(runtime.get("token_input_width", INPUT_WIDTH))
-    input_height = int(runtime.get("token_input_height", INPUT_HEIGHT))
-    if cropped.shape[1] != input_width or cropped.shape[0] != input_height:
-        cropped = cv2.resize(cropped, (input_width, input_height), interpolation=cv2.INTER_LINEAR)
+def _preprocess_token_frame(cropped, runtime):
+    if cropped.shape[1] != INPUT_WIDTH or cropped.shape[0] != INPUT_HEIGHT:
+        cropped = cv2.resize(cropped, (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_LINEAR)
 
     if runtime.get("token_model_kind") == "opencv_onnx":
         if cropped.ndim == 3 and cropped.shape[2] == 4:
@@ -249,7 +234,7 @@ def _annotate_recording_frame(runtime, frame):
     overlay = runtime.get("latest_recording_overlay", {})
     detections = overlay.get("detections", [])
     agc.draw_detection_boxes(
-        annotated, runtime, detections, overlay.get("target"), runtime.get("token_labels", LABELS_TOKENS), IGNORED_TOKENS
+        annotated, runtime, detections, overlay.get("target"), LABELS_TOKENS, IGNORED_TOKENS
     )
     agc.draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})
 
@@ -292,22 +277,13 @@ def _scan_tokens_once(runtime):
     token_frame = agc.crop_rect(full_frame, runtime["token_crop"])
     screenshot_elapsed = time.time() - screenshot_start
     preprocess_start = time.time()
-    image = _preprocess_token_frame(token_frame, runtime, already_cropped=True)
+    image = _preprocess_token_frame(token_frame, runtime)
     preprocess_elapsed = time.time() - preprocess_start
     inference_start = time.time()
     output = agc.run_model(runtime, "token", image)
     inference_elapsed = time.time() - inference_start
     postprocess_start = time.time()
     detections = agc.decode_detections(runtime, "token", output, CONFIDENCE_THRESHOLD)
-    input_width = float(runtime.get("token_input_width", INPUT_WIDTH))
-    input_height = float(runtime.get("token_input_height", INPUT_HEIGHT))
-    if input_width != INPUT_WIDTH or input_height != INPUT_HEIGHT:
-        scale_x = INPUT_WIDTH / input_width
-        scale_y = INPUT_HEIGHT / input_height
-        detections = [
-            ((box[0] * scale_x, box[1] * scale_y, box[2] * scale_x, box[3] * scale_y), class_id, confidence)
-            for box, class_id, confidence in detections
-        ]
     postprocess_elapsed = time.time() - postprocess_start
     # A scan that outlived its scanner being stopped must not store a target for the next gather.
     if agc.scan_stopped(stop_event):
@@ -324,7 +300,7 @@ def _scan_tokens_once(runtime):
         postprocess_elapsed, scoring_elapsed, total_elapsed,
     )
     _record_debug_frame(runtime, full_frame, detections, target)
-    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, runtime.get("token_labels", LABELS_TOKENS), IGNORED_TOKENS)
+    agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_TOKENS, IGNORED_TOKENS)
 
     now = time.time()
     with agc.scan_lock_for(runtime):
@@ -385,7 +361,7 @@ def _find_best_token(runtime, detections):
             rejected.append(item)
 
     for box, class_id, confidence in detections:
-        token_name = runtime.get("token_labels", LABELS_TOKENS).get(class_id)
+        token_name = LABELS_TOKENS.get(class_id)
         if not token_name:
             record_rejected({"class_id": class_id, "reason": "unknown", "confidence": confidence})
             continue
@@ -573,32 +549,15 @@ def _execute_sprinkler_idle_square(runtime):
 
 
 def _latest_target_lineup(runtime):
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
+    with agc.scan_lock_for(runtime):
         lineup = runtime.get("latest_targets", [])
-    else:
-        with scan_lock:
-            lineup = runtime.get("latest_targets", [])
     if not isinstance(lineup, list):
         return []
     return [dict(target) for target in lineup if isinstance(target, dict)]
 
 
 def _pop_lineup_target(runtime, excluded=None):
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
-        lineup = runtime.get("latest_targets", [])
-        for index, target in enumerate(list(lineup)):
-            if not isinstance(target, dict):
-                continue
-            if excluded and agc.same_token_candidate(excluded, target, TARGET_LOCK_SWITCH_DISTANCE):
-                continue
-            runtime["latest_targets"] = lineup[index + 1:]
-            return dict(target)
-        runtime["latest_targets"] = []
-        return None
-
-    with scan_lock:
+    with agc.scan_lock_for(runtime):
         lineup = runtime.get("latest_targets", [])
         for index, target in enumerate(list(lineup)):
             if not isinstance(target, dict):
@@ -673,24 +632,15 @@ def _execute_planned_movement(runtime):
     if not target:
         return False
 
-    target_x = target.get("future_x")
-    target_y = target.get("future_y")
-    if target_x is None or target_y is None:
-        return _execute_movement_to_target(target.get("tx", 0.0), target.get("ty", 0.0))
-
-    remaining_x = float(target_x) - runtime["current_x"]
-    remaining_y = float(target_y) - runtime["current_y"]
+    remaining_x = float(target["future_x"]) - runtime["current_x"]
+    remaining_y = float(target["future_y"]) - runtime["current_y"]
     if math.hypot(remaining_x, remaining_y) <= CONTINUOUS_MIN_REPLAN_DISTANCE:
         agc.clear_locked_target(runtime)
         next_target = _pop_lineup_target(runtime, excluded=target)
         if not next_target:
             return False
-        next_x = next_target.get("future_x")
-        next_y = next_target.get("future_y")
-        if next_x is None or next_y is None:
-            return _execute_movement_to_target(next_target.get("tx", 0.0), next_target.get("ty", 0.0))
-        remaining_x = float(next_x) - runtime["current_x"]
-        remaining_y = float(next_y) - runtime["current_y"]
+        remaining_x = float(next_target["future_x"]) - runtime["current_x"]
+        remaining_y = float(next_target["future_y"]) - runtime["current_y"]
         if math.hypot(remaining_x, remaining_y) <= CONTINUOUS_MIN_REPLAN_DISTANCE:
             return False
         next_target["locked_at"] = time.time()
@@ -812,8 +762,8 @@ def _initialise_runtime():
 
     coreml_ok = agc.coreml_available()
     standard_candidates = [
-        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
-        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
+        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", "Standard"),
+        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
     ]
     if not coreml_ok:
         standard_candidates.reverse()
@@ -832,7 +782,7 @@ def _initialise_runtime():
             f"No usable token AI model was found after attempting to download it. "
             f"Checked Standard models in {MODEL_DIR}.{detail}"
         )
-    token_path, token_model_kind, token_labels, token_model_label, token_input_width, token_input_height = token_candidates[0]
+    token_path, token_model_kind, token_model_label = token_candidates[0]
     if token_model_kind == "coreml":
         agc.require_coreml_or_raise()
 
@@ -840,27 +790,8 @@ def _initialise_runtime():
 
     capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
     token_crop_info = agc.token_crop_for_capture(capture)
-    token_left, token_top, token_width, token_height = token_crop_info["rect"]
-    token_monitor = None
-    token_bbox = None
-    if capture["backend"] == "mss":
-        monitor = capture["monitor"]
-        token_monitor = {
-            "left": int(monitor["left"] + token_left),
-            "top": int(monitor["top"] + token_top),
-            "width": int(token_width),
-            "height": int(token_height),
-        }
-    elif capture["backend"] == "pil":
-        left, top, _right, _bottom = capture["bbox"]
-        token_bbox = (
-            int(left + token_left),
-            int(top + token_top),
-            int(left + token_left + token_width),
-            int(top + token_top + token_height),
-        )
     _debug_log(
-        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_monitor or token_bbox or token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
+        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
     )
 
     homography = agc.compute_homography(capture["width"], capture["height"])
@@ -869,7 +800,7 @@ def _initialise_runtime():
 
     token_load_errors = []
     token_session = token_input = token_output = None
-    for candidate_path, candidate_kind, candidate_labels, candidate_label, candidate_width, candidate_height in token_candidates:
+    for candidate_path, candidate_kind, candidate_label in token_candidates:
         try:
             if candidate_kind == "opencv_onnx":
                 token_session, token_input, token_output = agc.load_onnx_model(candidate_path)
@@ -877,11 +808,7 @@ def _initialise_runtime():
                 token_session, token_input, token_output = agc.load_coreml_model(candidate_path)
             token_path = candidate_path
             token_model_kind = candidate_kind
-            token_labels = candidate_labels
             token_model_label = candidate_label
-            token_input_width = candidate_width
-            token_input_height = candidate_height
-            globals()["LABELS_TOKENS"] = dict(token_labels)
             break
         except Exception as exc:
             error_message = f"{candidate_label} ({candidate_path.name}): {exc}"
@@ -904,16 +831,12 @@ def _initialise_runtime():
     return {
         "capture": capture,
         "token_crop": token_crop_info["rect"],
-        "token_frame_is_crop": token_monitor is not None or token_bbox is not None,
         "token_session": token_session,
         "token_input": token_input,
         "token_output": token_output,
         "token_model_kind": token_model_kind,
         "token_model_label": token_model_label,
         "token_model_path": str(token_path),
-        "token_labels": dict(token_labels),
-        "token_input_width": token_input_width,
-        "token_input_height": token_input_height,
         "sprinkler_session": sprinkler_session,
         "sprinkler_input": sprinkler_input,
         "sprinkler_output": sprinkler_output,
@@ -927,7 +850,6 @@ def _initialise_runtime():
         "last_no_target_sweep_time": time.time(),
         "sweep_index": 0,
         "idle_square_index": 0,
-        "initialised_at": time.time(),
         "video_writer": None,
         "video_path": "",
         "detection_fps": None,

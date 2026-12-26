@@ -195,8 +195,18 @@ class ViciousMixin:
         if not self.goToField(field, "north"):
             return False
         result = self.viciousFight()
-        self.logger.webhook("Vicious Bee", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
+        self.viciousReportFight("Vicious Bee", result)
+        return result
+
+    def viciousReportFight(self, title, result):
+        self.logger.webhook(title, "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
         self.viciousNoteFight(result)
+
+    def viciousApproach(self, approach):
+        self.viciousActivateChat()
+        self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
+        result = self.runPath(approach)
+        self.viciousReportFight("Vic Hop", result)
         return result
 
     def viciousNoteFight(self, result):
@@ -261,12 +271,7 @@ class ViciousMixin:
                 return None
             self.recordVicStat("sightings")
             self.logger.webhook("Vic Hop", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath(approach)
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach(approach)
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
@@ -283,17 +288,13 @@ class ViciousMixin:
         # Detect before rotating toward the next field.
         enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
         found = enabled and self.detectViciousBee()
-        self.viciousRotate("right", 1)
+        self.keyboard.press(".")
+        sleep(0.05)
         if found:
             self.recordVicStat("sightings")
             self.viciousField = "mountain top"
             self.logger.webhook("Vic Hop", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath("vic/kill_vic/mountain top")
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach("vic/kill_vic/mountain top")
         self.logger.webhook("Vic Hop", "Mountain Top: no Vicious Bee detected", "dark brown", "screen")
         self.runPath("vic/travel/mountain_top_to_edge")
         self.runPath("vic/travel/edge_to_spider")
@@ -320,14 +321,6 @@ class ViciousMixin:
             self.disableShiftLock()
             self.logger.webhook("Vic Hop", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
         return result or False
-
-
-    def viciousRotate(self, direction, amount):
-        """Rotate the camera in discrete steps separated by 50 ms."""
-        key = {"left": ",", "right": ".", "up": "pageup", "down": "pagedown"}[direction]
-        for _ in range(amount):
-            self.keyboard.press(key)
-            sleep(0.05)
 
 
     def viciousJump(self):
@@ -442,9 +435,7 @@ class ViciousMixin:
                 self.viciousWalk("d", 1.5)
                 if self.viciousBitmapPosition("redcannon", region, 2) is None:
                     continue
-                for correction in range(1, 11):
-                    if correction == 10:
-                        break
+                for _ in range(9):
                     sleep(0.5)
                     if self.viciousBitmapPosition("redcannon", region, 2) is not None:
                         sleep(1)
@@ -545,8 +536,6 @@ class ViciousMixin:
         return counts
 
     def viciousNotification(self, name, frame=None):
-        if name not in ("vicsummon", "vicdead"):
-            raise ValueError("Unknown Vicious notification")
         counts = self._viciousAnnouncementCounts(frame, includePopup=name == "vicsummon")
         count = counts[name]
         if name == "vicsummon":
@@ -576,7 +565,6 @@ class ViciousMixin:
     def _loadViciousModel(self):
         from modules.misc import ort_backend
         from modules.misc.modelManager import MODEL_DIR, VICIOUS_MODEL, ensure_missing_models
-        import os
 
         if not hasattr(self, "_viciousModel"):
             result = ensure_missing_models((VICIOUS_MODEL,))

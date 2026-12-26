@@ -71,17 +71,6 @@ def readTimes(text):
     return sorted(times), unread
 
 
-def clockTimes(text):
-    return readTimes(text)[0]
-
-
-def formatDuration(seconds):
-    '''H:MM:SS that keeps counting past a day'''
-    minutes, secs = divmod(int(max(0, seconds)), 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
-
-
 def nextClockTime(times, after):
     '''The first of these local times of day at or after a wall time'''
     day = datetime.datetime.fromtimestamp(after).date()
@@ -129,7 +118,7 @@ def scheduledHarvest(setdat, slot, placedAt=None):
     setKey = _setKey(setdat, slot)
     forgotten = schedule.pop(setKey, None)
     if kind == "clock":
-        times = clockTimes(setdat.get(f"planter_slot{slot+1}_times", ""))
+        times = readTimes(setdat.get(f"planter_slot{slot+1}_times", ""))[0]
         when = nextClockTime(times, now + MIN_GROW_SECONDS) if times else None
         if when is not None:
             # the time of day this planter is for, so holding can't move it (see keepSetTimes)

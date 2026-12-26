@@ -194,7 +194,7 @@ class SenseFight:
         self.seen, self.planned, self.walked = (0, None), 0, 0
         self.plan, self.planFrame, self.avoid, self.targetAt = [], 0, [], 0
         self.noHit = self.getHit = 0
-        self.fog, self.lastFog, self.fixTime = 0, None, None
+        self.fog, self.lastFog = 0, None
         self.getting = self.collecting = False
         self.octos = self.idx = self.tokenSeq = self.collectSeq = self.missed = 0
         self.token = (1, 1)
@@ -391,7 +391,7 @@ class SenseFight:
         sleep(0.9)
         self.greenUntil = time.monotonic() + GREEN_SECONDS
         self.macro.placeSprinkler()
-        self.offset, self.fixTime = [0.0, 0.0], time.monotonic()
+        self.offset = [0.0, 0.0]
 
     def step(self):
         self.refresh()
@@ -435,13 +435,14 @@ class SenseFight:
             sleep(1 / 60)
         if not found:
             found = self.sprinklerSearch()
-        if not found:
+        if found:
+            self.missed = 0
+        else:
             self.hold()
             self.missed += 1
             if self.missed > 2:
                 if self.field not in NO_JUMP:
                     self.setSpace(True)
-                self.fixTime = None
                 self.fieldAlign()
         return found
 
@@ -509,7 +510,6 @@ class SenseFight:
             if fog == self.fog:
                 fx, fy = px_to_flowers(sx, sy + shift, w, h)
                 self.offset = list(rotate(-fx, -fy, -self.yaw))
-                self.fixTime = time.monotonic()
             if self.lastFog == fog:
                 self.fog = fog
             self.lastFog = fog

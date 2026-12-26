@@ -20,9 +20,6 @@ from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 
 class AutoGiftedBasicBeeRunner:
-    ROYAL_JELLY_B64 = (
-        "iVBORw0KGgoAAAANSUhEUgAAAGwAAAAcCAMAAACzmqo+AAAB+FBMVEUbKjUcKzYdLDceLDceLTgfLjkgLzohMDoiMDsjMTwkMj0kMz0lND4mND8nNUAoNkApN0EpOEIqOEMrOUMsOkQtO0UuPEYvPEYvPUcwPkgyQEkzQUo0QUs1Qkw1Q0w3RU44RU85Rk86SFE7SVI8SVM+S1Q/TFVDUFlEUVlFUVpGUltGU1xIVV1KVl9LV19MWWFPW2NWYWlXYmpXY2tbZm5cZ29daG9daXBga3JibXRibnVlcHdpdHttd35weoFxe4FyfIJzfYN0foR1f4V2gIZ3gYd4god5goh6hIp7hYt8hot+h41/iI6Aio+BipCCi5GFjpSFjpOGj5SHkJWIkZaJkpeKk5iKk5eLlJmMlZqNlpqPl5yQmJ2QmZ2Rmp6Sm5+UnKCVnaGaoqabo6ecpKigp6ujq66kq6+lrLCor7Ots7avtrmwt7mxt7qyuLu1vL62vL+3vcC5wMK6wMO8wsS9w8W/xcfAxsjDyMrDycvEyszGzM3HzM7Jzs/K0NHL0NLN0tPO09TP1NXQ1dbR1tfS19jT2NjV2drV2tvW29zX3NzY3N3a39/b4ODc4OHd4eLe4uLf4+Pg5OTg5eXi5ubj5+fk6Ojm6enm6urn6+vo7Ovp7ezq7e3r7u7r7+7s8O/t8fDu8fHv8vHw8/Lx9fTy9fTz9vX09/a7z3nGAAACf0lEQVR42u3W+VOMcQDH8Y9KVkUUkXQqJEqH0OWokHLlzplyRSgJFZWjnEmOtqhWx77/TbNPzHeenbZtZk3GjPcPO7O73/m8dvZ5fnjEPKb/2L+IpcqTI+sBc6s9d2RuR8xBb0wKaWEuXZe+Y69Beul9ZPrVJ6Z1bvBf7eyYOVI7M7YHGMiROucLo0tqwmdtRfEL4/YN/insmfQC+FyW4EiqGIRT1nvr81LeBk//0c5ZMFd1UujaiiEbZlsx2NBOpQMD8fKU8pX3QaoEqJSeQlni0frt0knf2FSOPKW7bJhtReYGWfwEKFdks6txsY5AtmImYDJWGcDYBEwlKds3Vqfo5pGWKF2yYbYVgwV1A1NLdBo4qFVwU7oF96Q64HXB8pA1S5XpG9ugGqBamXbMrJhr1ig1Ax+kx1jfDeNapm1QqLBh6IuR1Raf2NgCTRdhx8yKwcajVAR0Sr1Ah/QK9iq43+lQMVCu5K4fvSm+sZ4B/W7ChpkVg7Fb4SPwUWoDmqxz7VJNvfQI2KR6IMMbw9kHcE3qH5XOznjrmxWDtUo3wB3965rFA6xXSqbSsJhzM2CTu8K2TgIlWuEmWXnAuB2zrRjMHa9s4LAi7rpuO6Z/5UVJugxQqpUPnVcWeWHsl3b0OOtCVAXHteDqWGtsXpsXZlYMxiEF9YMzTZ7SRwA+hUihXwDezXyDuApktXkURjfKU+Rzb8ysGKxbugAMVyU7Uo+NYpUvFYKlFa92ZJXkHrBjuBuyYxelnrCOD1cmhMYVv8EbMytits5L9wkks+IfS1eimwAyK/6xDukMgWRW/GMlCu4ngMyKf+xbuPIJJLPiH6uT7hBAZuVvPMr9BDBOM9MqS26gAAAAAElFTkSuQmCC"
-    )
     GIFTED_STAR_B64 = (
         "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAgMAAAC5YVYYAAAACVBMVEX9rDT+rDT/rDOj6H2ZAAAAFElEQVR42mNYtYoBgVYyrFoBYQMAf4AKnlh184sAAAAASUVORK5CYII="
     )
@@ -186,20 +183,12 @@ class AutoGiftedBasicBeeRunner:
 
     def _prepare_templates(self):
         self._templates = {
-            "royal_jelly_pil": self._decode_template(self.ROYAL_JELLY_B64),
             "gifted_star_pil": self._decode_template(self.GIFTED_STAR_B64),
         }
-        self._templates["royal_jelly_cv2"] = cv2.cvtColor(
-            self._as_np(self._templates["royal_jelly_pil"]),
-            cv2.COLOR_RGBA2BGR,
-        )
         self._templates["gifted_star_cv2"] = cv2.cvtColor(
-            self._as_np(self._templates["gifted_star_pil"]),
+            np.array(self._templates["gifted_star_pil"]),
             cv2.COLOR_RGBA2BGR,
         )
-
-    def _as_np(self, img):
-        return np.array(img)
 
     def _activate_roblox(self):
         if not appManager.isAppOpen("Roblox"):
@@ -244,12 +233,9 @@ class AutoGiftedBasicBeeRunner:
         self._move_mouse_to_default()
         time.sleep(0.3)
 
-    def _focus_inventory_scroll_area(self, click=False):
+    def _focus_inventory_scroll_area(self):
         mouse.moveTo(self._roblox_window.mx + 150, self._roblox_window.my + 300)
         time.sleep(0.03)
-        if click:
-            mouse.click()
-            time.sleep(0.05)
 
     def _scroll_inventory_to_top(self):
         previous_hash = None
@@ -295,13 +281,6 @@ class AutoGiftedBasicBeeRunner:
                 return True
         return False
 
-    def _contains_fuzzy_name(self, tokens, names, threshold=0.82):
-        for token in tokens:
-            for name in names:
-                if token == name or self._similar(token, name) >= threshold:
-                    return True
-        return False
-
     def _coordinate_scale(self):
         """OCR boxes are in screenshot pixels, which are twice the screen points the window
         bounds and the mouse use on Retina, so bbox coordinates must be divided by this."""
@@ -328,7 +307,6 @@ class AutoGiftedBasicBeeRunner:
     def _find_item_in_visible_inventory(self, item_name):
         import modules.screen.ocr as ocr
 
-        target_text = "basicegg" if item_name == "basicegg" else "royaljelly"
         crop_x, crop_y, crop_w, crop_h = self._get_inventory_search_region()
         inventory_image = mssScreenshot(crop_x, crop_y, crop_w, crop_h)
         for entry in ocr.ocrRead(inventory_image):
@@ -339,7 +317,7 @@ class AutoGiftedBasicBeeRunner:
             _, normalized = self._normalize_text(text)
             if not normalized:
                 continue
-            if target_text in normalized or self._similar(normalized, target_text) > 0.78:
+            if item_name in normalized or self._similar(normalized, item_name) > 0.78:
                 return self._inventory_icon_point_from_bbox(bbox, crop_x, crop_y)
         return None
 
@@ -381,6 +359,7 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.12)
 
         previous_hash = None
+        unchanged = 0
 
         for _ in range(180):
             self._raise_if_stopped()
@@ -395,7 +374,9 @@ class AutoGiftedBasicBeeRunner:
                 cv2.COLOR_BGRA2RGB,
             )
             current_hash = average_hash(Image.fromarray(scan))
-            if previous_hash is not None and previous_hash == current_hash:
+            # One lagged frame looks like the end of the list, so wait for three.
+            unchanged = unchanged + 1 if current_hash == previous_hash else 0
+            if unchanged >= 3:
                 break
             previous_hash = current_hash
         return None
@@ -535,7 +516,7 @@ class AutoGiftedBasicBeeRunner:
         has_gifted_star = self._match_template_on_image(result_image, self._templates["gifted_star_cv2"], 0.84)
         has_gifted_word = "gifted" in lowered or "gifted" in collapsed or self._contains_fuzzy_token(tokens, "gifted", 0.8)
         has_bee_word = "bee" in lowered or collapsed.endswith("bee") or self._contains_fuzzy_token(tokens, "bee", 0.72)
-        has_known_bee_name = self._contains_fuzzy_name(tokens, self.KNOWN_BEE_NAMES, 0.82)
+        has_known_bee_name = any(self._contains_fuzzy_token(tokens, name, 0.82) for name in self.KNOWN_BEE_NAMES)
         is_gifted = has_gifted_word and (has_bee_word or has_known_bee_name or has_gifted_star)
         is_basic = "basicbee" in collapsed or ("basic" in lowered and "bee" in lowered)
         is_mythic = "mythic" in lowered or any(name in collapsed for name in self.MYTHIC_NAMES)
@@ -546,7 +527,6 @@ class AutoGiftedBasicBeeRunner:
             "next_item": "basicegg",
             "result_code": "other",
             "message": "",
-            "is_gifted": is_gifted,
         }
 
         if is_gifted and is_basic:
