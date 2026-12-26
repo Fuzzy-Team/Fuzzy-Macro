@@ -16,7 +16,7 @@ from modules.controls import sleep as sleepModule
 from modules.controls.sleep import is_paused
 from modules.misc import settingsManager
 from modules.misc.macro_profile import readFile, replaceFile
-from modules.screen import screenshot
+from modules.screen import screenshot, virtual_display
 
 FILENAME = "walk_check.json"
 VERSION = 2
@@ -90,6 +90,7 @@ class WalkCheck:
         self._ended = threading.Event()
         self._view = None
         self._step = None
+        self._stalls = virtual_display.stall_count()
         self._lookedAt = None
         self._still = 0.0  #time stood still since the held keys last changed
         self._stuckFor = None
@@ -188,8 +189,14 @@ class WalkCheck:
                 self._restart()
             return
         view = self._look()
+        stalls = virtual_display.stall_count()
         with self._lock:
             last, self._view = self._view, view
+            #while Fuzzy Display stalls, the look waits and the walk lets go of its keys
+            if stalls != self._stalls:
+                self._stalls = stalls
+                self._restart()
+                return
             #between steps no movement key is held
             if self._step is None or last is None or not MOVE_KEYS.intersection(keyboardModule._held):
                 self._restart()

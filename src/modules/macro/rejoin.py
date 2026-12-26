@@ -30,6 +30,19 @@ HIVE_CLAIM_MISS_LIMIT = 5
 HIVE_CLAIM_BACKOFF_SECS = 300
 
 
+def _noWindowWhileJoining():
+    """True while Fuzzy Display has no Roblox window for a join. A Roblox that closed mid-join fails that
+    attempt, which reopens it, even if the helper kept an error from reading the closing window."""
+    if not virtual_display.active():
+        return False
+    try:
+        return not virtual_display.state().get("window_ready")
+    except virtual_display.DisplayError:
+        if not virtual_display.roblox_closed():
+            raise
+        return True
+
+
 class RejoinMixin:
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
 
@@ -504,12 +517,13 @@ class RejoinMixin:
                     try:
                         self.setRobloxWindowInfo(setYOffset=False)
                     except virtual_display.DisplayError:
-                        raise
+                        if not virtual_display.roblox_closed():
+                            raise
                     except Exception:
                         pass
                 else:
                     robloxOpenTime = 0
-                if virtual_display.active() and not virtual_display.state().get("window_ready"):
+                if _noWindowWhileJoining():
                     time.sleep(0.25)
                     continue
                 if (
@@ -589,7 +603,7 @@ class RejoinMixin:
                     # Fuzzy Display drops window_ready for a moment while Roblox
                     # recreates its window during a deeplink. state() without
                     # allow_error still raises real helper errors.
-                    if virtual_display.active() and not virtual_display.state().get("window_ready"):
+                    if _noWindowWhileJoining():
                         time.sleep(0.25)
                         continue
                     raise

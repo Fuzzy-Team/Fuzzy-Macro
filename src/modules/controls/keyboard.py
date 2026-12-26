@@ -43,6 +43,17 @@ else:
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
 
+#Shift presses that reached the game, so a cleanup after Stop knows whether there is one to undo
+_shiftPresses = 0
+
+def shiftPresses():
+    return _shiftPresses
+
+def _sendDown(k, pause):
+    global _shiftPresses
+    keys.keyDown(k, _pause=pause)
+    _shiftPresses += k == "shift"
+
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
 #the movespeed thread stops once no walk has asked for the speed for this long
@@ -64,12 +75,11 @@ def _pausePoint(beforeResume=None):
     for k in held:
         keys.keyUp(k, _pause=False)
     if not wait_while_paused():
-        if virtual_display.active(): virtual_display.state(require_window=True)
         if beforeResume: beforeResume()
         # Stop can arrive during window validation on resume.
-        if not is_stopped():
-            for k in held:
-                keys.keyDown(k, _pause=False)
+        if virtual_display.input_allowed("key") and not is_stopped():
+            for k in list(_held): # as it is now, not as it was before the wait
+                _sendDown(k, False)
     return time.perf_counter() - start
 
 
@@ -82,7 +92,7 @@ def _holdFor(duration, until=None):
         stopped, paused = check_run_state()
         if stopped:
             return
-        if paused:
+        if paused or virtual_display.stalled():
             end += _pausePoint()
             continue  # Stop may have been requested while waiting; don't run until().
         raise_if_walk_blocked()
@@ -144,7 +154,7 @@ class keyboard:
             stopped, paused = check_run_state()
             if stopped:
                 return False
-            if paused:
+            if paused or virtual_display.stalled():
                 #a long pause ends the movespeed thread, so the next read waits on the screen: do that with the keys up
                 last += _pausePoint(self.currentSpeed)
                 if on_progress:
@@ -202,18 +212,21 @@ class keyboard:
     @staticmethod
     # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
     def pagPress(k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        keys.press(k)
+        if virtual_display.input_allowed("key"):
+            keys.press(k)
     @staticmethod
-    def keyDown(k, pause = True):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+    def keyDown(k, pause = True, kind = "key"):
+        if not virtual_display.input_allowed(kind):
+            if is_paused() and k not in _held:
+                _held.append(k) #resume presses it with the other held keys
+            return
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
             _noteKeyChange(k)
-        keys.keyDown(k, _pause = pause)
+        _sendDown(k, pause)
 
     @staticmethod
     def keyUp(k, pause = True):
@@ -222,18 +235,19 @@ class keyboard:
             _noteKeyChange(k)
         keys.keyUp(k, _pause = pause)
 
-    def press(self,key, delay = 0.02):
+    def press(self,key, delay = 0.02, cleanup = False):
         try:
-            keyboard.keyDown(key, False)
+            keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
             _holdFor(delay)
         finally:
             keyboard.keyUp(key, False)
 
     def write(self, text, interval = 0.1):
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        pag.typewrite(text, interval)
+        if virtual_display.input_allowed("key"):
+            pag.typewrite(text, interval)
     def slowPress(self,k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+        if not virtual_display.input_allowed("key"):
+            return
         keys.keyDown(k)
         time.sleep(0.08)
         keys.keyUp(k)
@@ -257,7 +271,7 @@ class keyboard:
             stopped, paused = check_run_state()
             if stopped:
                 break
-            if paused:
+            if paused or virtual_display.stalled():
                 elapsed = _pausePoint()
                 st += elapsed
                 prevTime += elapsed

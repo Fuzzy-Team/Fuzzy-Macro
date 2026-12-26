@@ -14,6 +14,7 @@ from modules.controls import keyboard as keyboardModule
 from modules.controls import sleep as sleepModule
 from modules.misc import settingsManager
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
+from modules.screen import virtual_display
 from modules.submacros import walk_check
 from modules.submacros.walk_check import WalkBlocked, WalkCheck
 
@@ -175,6 +176,26 @@ def test_a_pause_is_not_standing_still(monkeypatch):
         check.look(60)
         check.look(61)
         check.check()
+
+
+def test_a_display_stall_is_not_standing_still(monkeypatch):
+    learn(2)
+    monkeypatch.setattr(virtual_display, "_stalls", 0)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        check.begin(88)
+        check._look = lambda: STILL
+        for i in range(12):
+            check.look(i * 0.25)
+
+        def look():
+            virtual_display._stalls += 1  # this look only came back once the display recovered
+            return STILL
+        check._look = look
+        check.look(3)
+        check._look = lambda: STILL
+        for i in range(12):
+            check.look(13 + i * 0.25)
+            check.check()
 
 
 def test_only_the_walking_thread_is_stopped():

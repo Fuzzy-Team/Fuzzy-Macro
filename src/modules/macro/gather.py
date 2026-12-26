@@ -207,6 +207,16 @@ class GatherMixin:
         self.logger.webhook("Pattern Sync", f"No go from the main after {patternSync.ALT_WAIT_LIMIT}s, starting anyway", "orange", route_category="gathering")
         return True
 
+    def holdGatherClick(self):
+        """Hold the gather click. False when the virtual display refused it."""
+        if mouse.mouseDown() is not False:
+            return True
+        if self.checkPauseAndWait(): # a pause refuses the press too
+            return True
+        # The user's pointer can still be on their own screen after a pause.
+        self.moveMouseToDefault()
+        return mouse.mouseDown() is not False or is_stopped()
+
     def waitForBees(self):
         if self.alreadyConverted:
             return
@@ -818,11 +828,12 @@ class GatherMixin:
                         if fieldSetting["shift_lock"]:
                             self.enableShiftLock()
                         else:
-                            self.keyboard.press("shift")
+                            self.releaseShiftLock()
                         self._gatherShiftLockEnabled = bool(fieldSetting["shift_lock"])
                     self.isGathering = True
             finally:
                 self._inventoryInteractionLock.release()
+            clickWarned = False
             if focusWatcher:
                 focusWatcher.start()
             while keepGathering:
@@ -859,9 +870,13 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
-                    mouse.mouseDown()
+                    held = self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()
+                if not held and not clickWarned:
+                    clickWarned = True
+                    self.logger.webhook("Gathering", "Could not hold the mouse button in the game, so this gather may not collect pollen.",
+                                        "red", "screen", route_category="gathering")
 
                 try:
                     pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
