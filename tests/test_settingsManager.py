@@ -178,6 +178,25 @@ def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
     assert settings_file.read_bytes() == original
 
 
+@pytest.mark.parametrize("shape, installed", [
+    ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("BLOOMS_AI", "blooms_ai"),
+])
+def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):
+    patterns = profiles / "patterns"
+    patterns.mkdir()
+    (patterns / f"{installed}.py").write_text("")
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "roundtrip")
+    settingsManager.initializeMacroProfile("roundtrip")
+
+    result = settingsManager.importFieldSettings("pine tree", json.dumps({"shape": shape}), 0)
+
+    assert result["success"] and not result["missing_patterns"]
+    assert settingsManager.loadGatherEntry(0)["shape"] == installed
+
+
 def import_profile(**sections):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
