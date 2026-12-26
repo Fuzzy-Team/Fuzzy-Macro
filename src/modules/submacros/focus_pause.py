@@ -96,7 +96,7 @@ class FocusPauseWatcher:
                 if self._inFront() is not False:
                     self._setRun(PAUSED, RUNNING)
                     return
-                if time.monotonic() >= bringAt:
+                if time.monotonic() >= bringAt and self.run.value == PAUSED: #Stop can arrive while the windows are read
                     bringAt = time.monotonic() + BRING_SECONDS
                     self._bringBack()
             except Exception as error:

@@ -172,6 +172,30 @@ def test_which_window_is_in_front_on_macos(monkeypatch, front, running, answer):
     assert appManager.robloxInFrontMac() is answer
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads the macOS window list")
+def test_a_failed_window_list_keeps_the_pause(watch, monkeypatch):
+    import Quartz
+    from modules.misc import appManager
+    monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *args: None)
+    leave(watch)
+    watch.watcher._inFront = appManager.robloxInFrontMac
+    with pytest.raises(OSError):  # the watching thread prints it and looks again
+        watch.watcher.check(2)
+    assert watch.run.value == PAUSED
+
+
+def test_stop_during_the_last_look_does_not_bring_roblox_back(watch, monkeypatch):
+    leave(watch)
+
+    def inFront():
+        watch.run.value = 0
+        return False
+    watch.watcher._inFront = inFront
+    monkeypatch.setattr(focus_pause, "time", SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 700.0))
+    watch.watcher.stop()
+    assert watch.brought == [] and watch.run.value == 0
+
+
 def test_no_limit_waits():
     rule = FocusPause(0)
     rule.update(False, RUNNING, 0)
