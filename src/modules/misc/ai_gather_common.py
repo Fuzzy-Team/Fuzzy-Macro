@@ -12,9 +12,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 import cv2
-import mss
 import numpy as np
-from PIL import Image, ImageGrab  # noqa: F401  (patterns read agc.Image)
 
 from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
@@ -22,6 +20,18 @@ from modules.misc.modelManager import CoreMLModel, import_coreml
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
 # Pattern files installed by older releases read agc.ct, so keep the name.
 ct = import_coreml()
+
+# Optional: the ONNX tests on Windows run without either.
+try:
+    import mss
+except Exception:
+    mss = None
+
+try:
+    from PIL import Image, ImageGrab  # noqa: F401  (patterns read agc.Image)
+except Exception:
+    Image = None
+    ImageGrab = None
 
 
 ROBLOX_VIEWPORT_WIDTH = 1364
