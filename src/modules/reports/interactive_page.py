@@ -184,7 +184,7 @@ canvas.st-act { height: 170px; }
       <button type="button" role="tab" id="tab-compare" data-kind="compare" aria-selected="false">Compare</button>
       <button type="button" role="tab" id="tab-statistics" data-kind="statistics" aria-selected="false">Statistics</button>
     </div>
-    <div class="tools" role="group" aria-label="Zoom" id="zoom">
+    <div class="tools" role="group" aria-label="Zoom" id="zoom" hidden>
       <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
       <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button type="button" id="zreset" hidden>Reset Zoom</button>
@@ -766,7 +766,7 @@ function refresh() {
   const r = rep();
   $("#compare").hidden = !comparing;
   $("#stats").hidden = !stats;
-  $("#zoom").hidden = stats;
+  $("#zoom").hidden = stats || (!comparing && !r);
   $("#empty").hidden = comparing || stats || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
@@ -1560,6 +1560,7 @@ function track(canvas) {
   });
 }
 function setZoom(z) {
+  if (kind !== "compare" && !rep()) return;
   const full = fullRange();
   if (z) {
     const a = Math.max(full[0], z[0]), b = Math.min(full[1], z[1]);
@@ -1568,6 +1569,7 @@ function setZoom(z) {
   zoom = z; refresh();
 }
 function zoomBy(factor) {
+  if (kind !== "compare" && !rep()) return;
   const [v0, v1] = view(), mid = hover !== null && hover >= v0 && hover <= v1 ? hover : (v0 + v1) / 2;
   const span = (v1 - v0) * factor, f = (mid - v0) / (v1 - v0);
   setZoom([mid - span * f, mid + span * (1 - f)]);
