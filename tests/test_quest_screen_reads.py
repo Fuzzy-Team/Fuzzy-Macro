@@ -85,9 +85,9 @@ def test_onnx_and_easyocr_reads_run_one_at_a_time(monkeypatch):
 
 
 # lines as read from a 1920x1080 game window showing Black Bear's choice, relative to the capture
-GIVE = [[[99, 234], [352, 234], [352, 260], [99, 260]], ("• Give Present to Black Bear.", 1.0)]
-TALK = [[[97, 281], [281, 281], [281, 301], [97, 301]], ("• Talk to Black Bear.", 1.0)]
-TALK_LINE = (660 + (97 + 281) // 2, 540 + (281 + 301) // 2)
+GIVE = [[[119, 234], [372, 234], [372, 260], [119, 260]], ("• Give Present to Black Bear.", 1.0)]
+TALK = [[[117, 281], [301, 281], [301, 301], [117, 301]], ("• Talk to Black Bear.", 1.0)]
+TALK_LINE = (640 + (117 + 301) // 2, 540 + (281 + 301) // 2)
 
 
 def dialogMacro(monkeypatch, screens, multi=1):
@@ -120,7 +120,20 @@ def test_the_present_choice_is_answered_with_talk_to(monkeypatch, multi):
     macro, clicks = dialogMacro(monkeypatch, [[GIVE, TALK], []], multi)
     macro.clickdialog()
     assert clicks[0] == TALK_LINE
-    assert all(spot == (960, clicks[-1][1]) for spot in clicks[1:])
+    assert clicks[1:] and all(spot == (960, clicks[-1][1]) for spot in clicks[1:])
+
+
+def test_a_talk_to_click_that_does_not_take_is_tried_again_before_anything_else(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, TALK], [GIVE, TALK], []])
+    macro.clickdialog()
+    assert clicks[:2] == [TALK_LINE, TALK_LINE]
+
+
+def test_a_bullet_read_as_a_letter_is_still_the_choice(monkeypatch):
+    lines = [[box, (text.replace("•", "o"), 1.0)] for box, (text, _) in (GIVE, TALK)]
+    macro, clicks = dialogMacro(monkeypatch, [lines, []])
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
 
 
 def test_the_present_choice_is_left_alone_when_talk_to_cannot_be_read(monkeypatch):

@@ -1717,19 +1717,23 @@ class QuestMixin:
         """Look for the "Give Present" / "Talk to" choice a quest giver can open. Returns where to
         click "Talk to", False if the choice is up but that line can't be read, or None without one.
         "Give Present" uses up the player's item, so it is never clicked."""
-        w, h = 600, self.robloxWindow.mh // 2
+        # wider on big screens, never wider than the window
+        w, h = min(self.robloxWindow.mw, max(600, self.robloxWindow.mw // 3)), self.robloxWindow.mh // 2
         x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - w // 2
         y = self.robloxWindow.my + self.robloxWindow.mh // 2
         img = mssScreenshot(x, y, w, h)
-        give, talk = False, None
+        give, talks = None, []
         for box, (text, _) in ocr.ocrRead(img):
             line = re.sub("[^a-z]", "", text.lower())
-            if line.startswith("givepresent"):
-                give = True
-            elif line.startswith("talkto"):
-                talk = box
+            # some readers turn the bullet into a letter or two
+            if re.match(".{0,2}givepresent", line):
+                give = box
+            elif re.match(".{0,2}talkto", line):
+                talks.append(box)
         if not give:
             return None
+        # "Talk to" is the button under "Give Present"
+        talk = next((box for box in talks if box[0][1] > give[0][1]), None)
         if talk is None:
             return False
         scale = w / img.width  # retina captures have two pixels per point
@@ -1805,6 +1809,7 @@ class QuestMixin:
                     self._clickYesAt(*talk, clickOnce=True)
                     time.sleep(1)
                     baseline = startClicking()
+                    checkChoice = True  # still open if the click didn't take
                     continue
             mouse.click()
             time.sleep(0.12)
