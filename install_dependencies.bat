@@ -103,7 +103,10 @@ if errorlevel 1 echo Could not download the text models. The macro will try agai
 popd
 
 :: Install the tunnel binary alongside Python so no separate install is needed.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($env:VENV_PATH + '\Scripts\cloudflared.exe.download'); Move-Item -Force ($env:VENV_PATH + '\Scripts\cloudflared.exe.download') ($env:VENV_PATH + '\Scripts\cloudflared.exe') } catch { Write-Error $_; exit 1 }"
+:: Skip the 56 MB download when the latest version is already there. If that can't be checked, download it.
+:: PowerShell's progress bar makes downloads many times slower, so every download here turns it off.
+echo Checking the remote access tool (cloudflared)...
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; try { $request = [Net.WebRequest]::Create('https://github.com/cloudflare/cloudflared/releases/latest'); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $response = $request.GetResponse(); $latest = ($response.Headers['Location'] -split '/')[-1]; $response.Close(); if ($latest -and ((& $exe --version) -like ('*version ' + $latest + ' *'))) { exit 0 } } catch { }; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($exe + '.download'); Move-Item -Force ($exe + '.download') $exe } catch { Write-Error $_; exit 1 }"
 if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
@@ -119,7 +122,7 @@ exit /b %errorlevel%
 :install_python
 set "PY_INSTALLER=%TEMP%\python-3.12.10-amd64.exe"
 echo Python 3.9 to 3.12 not found. Downloading Python 3.12.10...
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
 if errorlevel 1 exit /b 0
 echo Installing Python 3.12.10...
 start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
@@ -130,7 +133,7 @@ exit /b 0
 :install_vc_runtime
 set "VC_INSTALLER=%TEMP%\vc_redist.x64.exe"
 echo Installing the Microsoft Visual C++ runtime. Choose Yes if Windows asks for permission.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
 if errorlevel 1 exit /b 0
 start /wait "" "%VC_INSTALLER%" /install /quiet /norestart
 del "%VC_INSTALLER%" >nul 2>&1
