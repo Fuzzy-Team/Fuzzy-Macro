@@ -465,7 +465,7 @@ async function saveSetting(ele, type) {
     // Discord can only ping an ID. A pasted mention such as <@123> holds one too.
     valueToSave = String(value).trim().replace(/^<@!?(\d+)>$/, "$1");
     if (valueToSave && !/^\d{17,20}$/.test(valueToSave)) {
-      await rejectSettingChange(id, "enter your numeric Discord user ID (17 to 20 digits), not your username. In Discord, turn on Developer Mode in the settings, then right-click your name and choose Copy User ID.");
+      await rejectSettingChange(id, "enter your numeric Discord user ID (17 to 20 digits), not your username. To get it, use /id in the Fuzzy Macro Discord server. Or turn on Developer Mode in Discord's settings, then right-click your name and choose Copy User ID.");
       return false;
     }
     ele.value = valueToSave;
