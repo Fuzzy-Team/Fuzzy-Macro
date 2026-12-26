@@ -103,7 +103,7 @@ def objectiveLabel(action):
     if action == "petaltotal":
         return "Bloom Petals (any field)"
     if action.startswith("gatherpetal_"):
-        field = action.removeprefix("gatherpetal_").replace("_", " ")
+        field = action[len("gatherpetal_"):].replace("_", " ")
         if field:
             return f"Gather Petals in {field.title()} Field"
     return action
