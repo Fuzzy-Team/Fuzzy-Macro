@@ -1,6 +1,8 @@
+import ast
 import json
 import random
 import types
+from pathlib import Path
 
 import pytest
 
@@ -112,7 +114,7 @@ class Macro:
         self.setdat, self.logger = {}, types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
         self.getBackpack = lambda: bag
         reads = iter(honey)
-        self.getSettledHoney = lambda agreedOnly=False: next(reads)
+        self.getAgreedHoney = lambda: next(reads)
         self.ran, self.pattern, self.converts = None, pattern, converts
 
     def gather(self, field, settings):
@@ -132,10 +134,85 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
 
 
 @pytest.mark.parametrize("problem", [
-    {"bag": 40}, {"honey": (0, 1600)}, {"honey": (1000, 0)}, {"honey": (1000, 900)}, {"pattern": "e_lol"}, {"converts": False}])
+    {"bag": 40}, {"bag": 5}, {"honey": (None, 1600)}, {"honey": (1000, None)}, {"honey": (1000, 0)}, {"honey": (1000, 900)}, {"pattern": "e_lol"}, {"converts": False}])
 def test_other_trips_do_not_count(monkeypatch, problem):
     Macro(monkeypatch, **problem).compare(ENTRY)
     assert pattern_trips.results("pine tree") == []
+
+
+def test_a_trip_that_starts_with_no_honey_counts(monkeypatch):
+    Macro(monkeypatch, honey=(0, 600)).compare(ENTRY)
+    assert pattern_trips.results("pine tree")[0]["honey_per_minute"] == 300
+
+
+@pytest.mark.parametrize("reads, honey", [
+    ([0, 0], 0), ([None, 0, 0], 0), ([0, None, 0, None], None), ([700, 700], 700), ([70, 700, 700], 700), ([1, 20, 300, 4000], None)])
+def test_honey_of_zero_is_told_apart_from_an_unreadable_one(reads, honey):
+    pytest.importorskip("mss")
+    from modules.macro.reports import ReportMixin
+    reads = iter(reads)
+    assert ReportMixin.getAgreedHoney(types.SimpleNamespace(readHoney=lambda: next(reads))) == honey
+
+
+@pytest.mark.parametrize("texts, honey", [(("Honey 0", ""), 0), (("", "Honey 0"), 0), (("", ""), None), (("", "1,200"), 1200)])
+def test_a_displayed_zero_is_read(monkeypatch, texts, honey):
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height > 36], 1)]])
+    host = reports.ReportMixin()
+    host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    assert host.readHoney() == honey
+    assert host.getHoney() == (honey or 0)
+
+
+@pytest.mark.parametrize("ending, counted", [("limit", True), ("balloon", False), ("wreath", False)])
+def test_only_a_gather_that_ran_to_its_own_limit_counts(monkeypatch, ending, counted):
+    """Runs the real end of gather(): the check that ends it and what it hands to the comparison."""
+    pytest.importorskip("mss")
+    pytest.importorskip("pyautogui")
+    import modules.macro.gather as gather
+    from modules.macro.hive import HiveMixin
+    tree = ast.parse(Path(gather.__file__).read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "gather")
+    ifs = [node for node in ast.walk(function) if isinstance(node, ast.If)]
+    checks = next(node for node in ifs if ast.unparse(node.test) == "self.died")
+    ended = next(node for node in ifs if ast.unparse(node.test) == "keepGathering")
+    function.args = ast.parse("def f(self): pass").body[0].args
+    function.body = [ast.parse(f"{name} = False").body[0] for name in ("endedForBalloon", "honeyWreathPending", "honeyWreathWaitLogged")]
+    once = ast.parse("for _ in range(1): pass").body[0] #the checks leave gather's loop with break
+    once.body = [checks]
+    function.body += [ast.parse("keepGathering = True").body[0], once, ended]
+
+    class Host(HiveMixin):
+        died, finishedPattern = False, None
+        setdat = {"convert_balloon": "every", "convert_balloon_every": 30}
+        logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+        hasRespawned = staticmethod(lambda name, cooldown: ending == "balloon" and (name, cooldown) == ("convert_balloon", 1800))
+        getBackpack = staticmethod(lambda: 100)
+
+    env = {**vars(gather), "isSproutGather": False, "infiniteGather": False, "stopWhen": None, "isHiveHubField": False,
+           "getGatherTime": lambda: 60 if ending == "balloon" else 601, "maxGatherTime": 600, "gatherTime": "", "returnType": "walk",
+           "honeyWreathReturnEnabled": ending == "wreath", "fieldSetting": {"backpack": 95}, "isHoneyWreathReady": lambda: True, "isHoneyWreathBackpackReady": lambda bag: True,
+           "stopGather": lambda: None, "patternRunner": types.SimpleNamespace(active_pattern="skillet")}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), "gather", "exec"), env)
+    host = Host.__new__(Host)
+    env["gather"](host)
+    assert host.finishedPattern == ("skillet" if counted else None)
+
+
+def test_a_file_that_cannot_be_opened_is_not_replaced(tripsFile, monkeypatch):
+    pattern_trips.record("rose", ENTRY, 100, 60)
+    before = tripsFile.read_text()
+
+    def refuse(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(pattern_trips, "readFile", refuse)
+    with pytest.raises(PermissionError):
+        pattern_trips.record("rose", ENTRY, 200, 60)
+    assert tripsFile.read_text() == before
 
 
 def test_pick_the_best_uses_the_tools_patterns(monkeypatch):
@@ -156,12 +233,14 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
     def stop():
         raise NotCompared
 
+    compared = []
     tool = {"compare_patterns": True}
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: dict(tool))
-    macro = types.SimpleNamespace(setdat={}, gatherForComparison=lambda field, settings, tool: "compared",
+    macro = types.SimpleNamespace(setdat={}, gatherForComparison=lambda field, settings, tool: compared.append(field),
                                   robloxWindow=types.SimpleNamespace(), closeQuestMenu=stop)
     run = lambda settings, listed=True: gather.GatherMixin.gather(macro, "rose", settings, fromGatherList=listed)
-    assert run(ENTRY) == "compared"
+    run(ENTRY)
+    assert compared == ["rose"]
     for args in ((ENTRY, False), ({**ENTRY, "infinite_gather": True},)):
         with pytest.raises(NotCompared):
             run(*args)
@@ -169,7 +248,8 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
     with pytest.raises(NotCompared):
         run(ENTRY)
     tool["compare_patterns"] = True
-    assert run(ENTRY) == "compared"
+    run(ENTRY)
+    assert compared == ["rose", "rose"]
     macro.setdat["macro_mode"] = "alt"
     with pytest.raises(NotCompared):
         run(ENTRY)

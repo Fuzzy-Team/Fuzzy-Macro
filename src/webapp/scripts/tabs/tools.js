@@ -1238,6 +1238,7 @@ async function stopServerHopTool() {
 }
 
 let patternResultsKey = "";
+let patternResultsRequest = 0;
 let comparePatternList = [];
 
 async function initializeComparePatterns() {
@@ -1278,10 +1279,12 @@ async function saveComparePatternsMode(element) {
 
 async function refreshPatternResults() {
   const field = getInputValue("compare-patterns-field");
+  const request = ++patternResultsRequest;
   const rows = (await eel.getPatternResults(field)()) || [];
-  //another field was selected while this one loaded
-  if (field !== getInputValue("compare-patterns-field")) return;
-  const key = JSON.stringify([field, rows, comparePatternList.length]);
+  //a newer request, or another field, replaced this one while it loaded
+  if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+  const labels = new Map(comparePatternList.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
+  const key = JSON.stringify([field, rows, [...labels]]);
   if (key === patternResultsKey) return;
   patternResultsKey = key;
   const box = document.getElementById("pattern-results");
@@ -1290,7 +1293,6 @@ async function refreshPatternResults() {
       <p>No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey.</p>`;
     return;
   }
-  const labels = new Map(comparePatternList.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
   box.innerHTML = `
     <div class="bond-calc-table-wrap">
       <table class="bond-calc-table">

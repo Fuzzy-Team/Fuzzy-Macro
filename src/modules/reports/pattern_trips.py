@@ -45,12 +45,14 @@ def _isTrip(trip):
 
 
 def _load():
-    """Saved trips. ValueError when a newer version wrote the file, so it is left alone."""
+    """Saved trips. Raises when the file can't be opened or a newer version wrote it, so it is left alone."""
     try:
-        data = json.loads(readFile(_path()).decode("utf-8"))
-        version, trips = data["version"], data["trips"]
+        content = readFile(_path())
     except FileNotFoundError:
         return []
+    try:
+        data = json.loads(content.decode("utf-8"))
+        version, trips = data["version"], data["trips"]
     except Exception as error:
         print(f"Could not read {FILENAME}, starting over: {error}")
         return []
