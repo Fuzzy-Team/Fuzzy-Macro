@@ -9,6 +9,8 @@ import pytest
 
 from modules.macro.core import macro as Macro
 from modules.macro.gather import GatherMixin
+from modules.macro.shift_lock import ShiftLockMixin
+from modules.macro import vicious
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.screen.virtual_display as virtual_display
 
@@ -251,6 +253,66 @@ def test_stop_ends_the_wait_before_a_placement_command(monkeypatch, session, inp
     with pytest.raises(virtual_display.DisplayWaitStopped):
         virtual_display.prepare_window()
     assert not (session / "command.json").exists()
+
+
+def shiftLocked(inputs):
+    macro = ShiftLockMixin()
+    macro.keyboard = inputs.keyboard.keyboard(16, False, None)
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    return macro
+
+
+@pytest.mark.parametrize("front", [True, False])
+def test_shift_lock_is_turned_off_after_stop_only_with_roblox_in_front(session, inputs, front):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    macro = shiftLocked(inputs)
+    macro.enableShiftLock()
+    inputs.run.value, inputs.inFront = 0, front
+    inputs.sent.clear()
+    macro.releaseShiftLock()
+    macro.releaseShiftLock()  # a second cleanup must not turn it back on
+    macro.keyboard.press("e")
+    assert [event for event in inputs.sent if event.startswith("down ")] == ["down shift"] * front
+
+
+def test_a_shift_lock_that_never_reached_the_game_is_not_toggled_after_stop(session, inputs):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    macro = shiftLocked(inputs)
+    inputs.run.value = 0
+    macro.enableShiftLock()
+    macro.releaseShiftLock()
+    assert [event for event in inputs.sent if event.startswith("down ")] == []
+
+
+def test_the_stop_cleanup_does_not_wait_out_a_stall(monkeypatch, session, inputs):
+    write(session, age=5, content=AREA)
+    inputs.run.value = 0
+    whileWaiting(monkeypatch, lambda: pytest.fail("waited after Stop"))
+    assert virtual_display.input_allowed("cleanup") is False
+
+
+def test_a_camera_turn_refused_by_a_pause_is_made_after_the_resume(monkeypatch, session, inputs):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    drags, pauses = [], [6]
+    monkeypatch.setattr(vicious, "raw_time", SimpleNamespace(
+        sleep=lambda seconds: setattr(inputs.run, "value", pauses.pop()) if pauses else None))
+    monkeypatch.setattr(vicious, "wait_while_paused", lambda: setattr(inputs.run, "value", 2))
+    drag = inputs.mouse.rightDragBy
+
+    def recordDrag(x, y):
+        if inputs.run.value == 2:
+            drags.append((x, y))
+            return True
+        return drag(x, y)
+
+    monkeypatch.setattr(inputs.mouse, "rightDragBy", recordDrag)
+    macro = vicious.ViciousMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    macro.viciousRotateCamera("left", 90, 1)
+    assert drags == [(-90, 0)]
 
 
 def test_a_walk_lets_go_of_its_keys_during_a_stall(monkeypatch, session, inputs):

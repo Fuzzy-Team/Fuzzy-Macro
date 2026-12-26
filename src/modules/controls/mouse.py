@@ -90,7 +90,7 @@ def moveBy(x = 0,y = 0, pause=True):
 def rightDragBy(x, y):
     """Send relative camera motion while the caller holds the right button."""
     if not virtual_display.input_allowed("drag"):
-        return
+        return False
     if IS_WINDOWS:
         #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)

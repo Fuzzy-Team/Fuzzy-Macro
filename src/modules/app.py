@@ -1143,7 +1143,8 @@ def runApp(macroTarget):
                     if closed != [True]:
                         logger.webhook("Virtual Display Error", displayError, "red")
                         run.value = 0
-                    elif run.value == 2:
+                    # A rejoin reopens Roblox itself, so its failed attempts don't count as restarts.
+                    elif run.value == 2 and (statusBeforePause if status.value == "paused" else status.value) != "rejoining":
                         rejoinAfterRobloxClosed()
         else:
             displayError = None
@@ -1283,9 +1284,9 @@ def runApp(macroTarget):
                     robloxWindowMisses += 1
                     if robloxWindowMisses >= 2:
                         robloxWindowSeenBy = None
-                        # On macOS the process is gone, so there is nothing to close. On Windows a
-                        # client without a window can still be running.
-                        if sys.platform == "darwin":
+                        # On the virtual display an exited macOS process has nothing to close, and its restarts
+                        # are limited. Elsewhere it is an ordinary disconnect.
+                        if sys.platform == "darwin" and virtual_display.active():
                             robloxExited = True
                         else:
                             disconnected = True

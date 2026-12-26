@@ -42,6 +42,17 @@ else:
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
 
+#Shift presses that reached the game, so a cleanup after Stop knows whether there is one to undo
+_shiftPresses = 0
+
+def shiftPresses():
+    return _shiftPresses
+
+def _sendDown(k, pause):
+    global _shiftPresses
+    keys.keyDown(k, _pause=pause)
+    _shiftPresses += k == "shift"
+
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
 #the movespeed thread stops once no walk has asked for the speed for this long
@@ -61,7 +72,7 @@ def _pausePoint(beforeResume=None):
         # Stop can arrive during window validation on resume.
         if virtual_display.input_allowed("key") and not is_stopped():
             for k in list(_held): # as it is now, not as it was before the wait
-                keys.keyDown(k, _pause=False)
+                _sendDown(k, False)
     return time.perf_counter() - start
 
 
@@ -193,8 +204,8 @@ class keyboard:
         if virtual_display.input_allowed("key"):
             keys.press(k)
     @staticmethod
-    def keyDown(k, pause = True):
-        if not virtual_display.input_allowed("key"):
+    def keyDown(k, pause = True, kind = "key"):
+        if not virtual_display.input_allowed(kind):
             if is_paused() and k not in _held:
                 _held.append(k) #resume presses it with the other held keys
             return
@@ -203,7 +214,7 @@ class keyboard:
             keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
-        keys.keyDown(k, _pause = pause)
+        _sendDown(k, pause)
 
     @staticmethod
     def keyUp(k, pause = True):
@@ -211,9 +222,9 @@ class keyboard:
             _held.remove(k)
         keys.keyUp(k, _pause = pause)
 
-    def press(self,key, delay = 0.02):
+    def press(self,key, delay = 0.02, cleanup = False):
         try:
-            keyboard.keyDown(key, False)
+            keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
             _holdFor(delay)
         finally:
             keyboard.keyUp(key, False)

@@ -793,7 +793,7 @@ class GatherMixin:
                         if fieldSetting["shift_lock"]:
                             self.enableShiftLock()
                         else:
-                            self.keyboard.press("shift")
+                            self.releaseShiftLock()
                         self._gatherShiftLockEnabled = bool(fieldSetting["shift_lock"])
                     self.isGathering = True
             finally:

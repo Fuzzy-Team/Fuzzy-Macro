@@ -418,6 +418,10 @@ def test_a_roblox_that_exited_is_not_closed_again_after_it_is_reopened(runPlan, 
         return running[0]
 
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
+    onTheFuzzyDisplay(monkeypatch, [])
+    import modules.screen.virtual_display as virtual_display
+    monkeypatch.setattr(virtual_display, "prepare_window", lambda: None)
+    monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
 
     def finished(run, left):
         if len(left) != 1:
@@ -498,3 +502,49 @@ def test_a_pause_hides_the_preview_once_the_other_command_ends(runPlan, monkeypa
     runPlan(["play"], finished)
     sent = [action for action, was in calls if was]
     assert sent == (["show"] if resume else ["hide"])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS checks for the Roblox process")
+@pytest.mark.parametrize("virtualDisplay", [False, True])
+def test_only_the_virtual_display_limits_restarts_for_a_roblox_that_exits(runPlan, monkeypatch, virtualDisplay):
+    from modules import app
+    plan = Path(os.environ[PLAN])
+    seen = {}
+
+    def isRunning():
+        """Each macro process gets a Roblox window, which then exits."""
+        left = plan.read_text()
+        seen[left] = seen.get(left, 0) + 1
+        return seen[left] == 1
+
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
+    if virtualDisplay:
+        onTheFuzzyDisplay(monkeypatch, [])
+
+    titles, closed = runPlan(["play"] * 7 + ["spare"], lambda run, left: run.value == 3 or left == [])
+    if virtualDisplay:
+        assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+        assert "closed 6 times in a row" in titles[-1]
+        assert closed == 0
+    else:
+        assert titles == ["Macro Started"] + ["Disconnected"] * 7
+        assert closed == 7
+
+
+def test_a_roblox_that_closes_during_a_rejoin_is_left_to_the_rejoin(runPlan, monkeypatch):
+    """An outage: the join attempts keep failing, and Roblox quits in one of them."""
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    failures, ticks = [], []
+
+    def finished(run, left):
+        if left:
+            return False
+        if not ticks:
+            failures.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")], closed=True))
+        ticks.append(None)
+        return len(ticks) == 30
+
+    titles, closed = runPlan(["rejoining"], finished)
+    assert failures == [[]]
+    assert titles == ["Macro Started"] and closed == 0

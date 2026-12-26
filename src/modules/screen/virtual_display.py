@@ -171,9 +171,20 @@ def input_allowed(kind):
 
     kind is "key", "move" for a move to a game point, "pointer" for input that acts where the pointer is, or
     "drag" for the same while a button is held: it never waits, since a Stop then would leave the button down.
+    "cleanup" is a key that also goes after Stop, without waiting, if Roblox is confirmed in front.
     """
     if not active():
         return True
+    if kind == "cleanup":
+        if not check_run_state()[0]:
+            kind = "key"
+        else:
+            try:
+                state(require_window=True, wait=False)
+            except DisplayError:
+                return False
+            from modules.misc.appManager import isRobloxPlayerFocusedMac
+            return isRobloxPlayerFocusedMac(assumeOnFailure=False)
     try:
         result = state(require_window=True, wait=kind != "drag")
     except DisplayStalled:

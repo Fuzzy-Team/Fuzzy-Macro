@@ -325,7 +325,7 @@ class macro(
         with self._gatherInputLock:
             # A gather stopped during pause must defer its Shift toggle until resume.
             if not self.isGathering and self._gatherShiftLockEnabled:
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self._gatherShiftLockEnabled = False
         self.setRobloxWindowInfo(setYOffset=True)
 
