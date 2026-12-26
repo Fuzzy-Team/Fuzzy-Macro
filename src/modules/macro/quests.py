@@ -704,7 +704,7 @@ class QuestMixin:
                 edgeScore > 0.015
             )
 
-        def detectObjectivePanels(scanScreen):
+        def detectObjectivePanels(scanScreen, minPanelHeight=max(18, int(28*self.robloxWindow.multi))):
             """Find objective rows by their red/green background panels."""
             if scanScreen is None or scanScreen.size == 0:
                 return []
@@ -717,7 +717,6 @@ class QuestMixin:
             redFractions = np.mean(redMask, axis=1)
 
             panelRows = (greenFractions > 0.30) | (redFractions > 0.30)
-            minPanelHeight = max(18, int(28*self.robloxWindow.multi))
             maxGap = 1
 
             runs = []
@@ -1329,21 +1328,38 @@ class QuestMixin:
                 endIndex = i
                 break
         
+        # Found with the title still on: a title at the bottom edge leaves only the game world after it.
+        screen = screen[:findLogEnd(screen), :]
         if endIndex:
             screen = screen[endIndex:, :]
+        # A title bar that runs right to the bottom of the screen has no end to find.
+        titleCutOff = screen.shape[0] <= 3*self.robloxWindow.multi or (startIndex is not None and not endIndex)
         sectionEnd = findQuestSectionEnd(screen, 60*self.robloxWindow.multi)
         if sectionEnd:
             screen = screen[:sectionEnd, :]
-        screen = screen[:findLogEnd(screen), :]
         screen = screen[:min(screen.shape[0], maxObjectiveScanHeight), :]
         # Rows touching the bottom edge may be cut off, unless that edge is where the quest ends.
         bottomIsQuestEnd = bool(sectionEnd) or screen.shape[0] >= maxObjectiveScanHeight
 
         objectivePanels = detectObjectivePanels(screen)
+        # Where a row cut off by the bottom edge starts, however little of it shows. It is read whole
+        # from the next screen.
+        cutOffTop = None
+        lastPanel = detectObjectivePanels(screen, 1)[-1:]
+        if lastPanel and not bottomIsQuestEnd and lastPanel[0]["y"] + lastPanel[0]["bbox"][3] >= screen.shape[0] - 3*self.robloxWindow.multi:
+            cutOffTop = lastPanel[0]["y"]
         observedStatuses = ["unknown"] * len(objectives)
         observedRemaining = [None] * len(objectives)
 
         titleScreenRows = set()  # objective rows already drawn on the title's screen
+
+        def itemsLeft(text):
+            """How many a row still asks for, from its "49/50", or None."""
+            progress = re.search(r"(\d[\d,.]*)\s*/\s*(\d[\d,.]*)", text)
+            if not progress:
+                return None
+            done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
+            return max(0, total - done)
 
         def observeRow(index, text, status, fullRow=True):
             """Record a row's status and return the objective it belongs to, or None when it could not be told."""
@@ -1368,10 +1384,9 @@ class QuestMixin:
             else:
                 return None
             observedStatuses[row] = status
-            progress = re.search(r"(\d[\d,.]*)\s*/\s*(\d[\d,.]*)", text)
-            if progress:
-                done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
-                observedRemaining[row] = max(0, total - done)
+            left = itemsLeft(text)
+            if left is not None:
+                observedRemaining[row] = left
             if index is not None:
                 # A call carrying the panel's position comes from the title's screen;
                 # rows read below it pass index=None.
@@ -1398,14 +1413,15 @@ class QuestMixin:
                 self.questMenuStep += 1
                 yield scrolledScreen
 
-        def notchHeight(before, after):
-            """How far one scroll notch moved the list: the offset that lines the two screens up."""
+        def notchHeight(before, after, titleY):
+            """How far one scroll notch moved the list: the offset that lines the two screens up.
+            titleY is where the title was on the screen before, or None once it has scrolled off."""
             # The title moves up by exactly the notch, when it is still on screen.
             a = cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2GRAY).astype(np.int16)
             b = cv2.cvtColor(np.array(after), cv2.COLOR_RGBA2GRAY).astype(np.int16)
-            titleNow = ocrQuestTitleFromScreen(after)
-            if titleNow and 0 < questTitleYPos - titleNow[2] < a.shape[0] // 2:
-                return questTitleYPos - titleNow[2]
+            titleNow = ocrQuestTitleFromScreen(after) if titleY is not None else None
+            if titleNow and 0 < titleY - titleNow[2] < a.shape[0] // 2:
+                return titleY - titleNow[2]
             # Only the rows of the log count: the game world under it moves on its own.
             logEnd = findLogEnd(cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2BGR)) or a.shape[0]
             def mismatch(offset):
@@ -1416,33 +1432,80 @@ class QuestMixin:
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
         unidentifiedPanels = 0
         cardEndSeen = bottomIsQuestEnd
+        wholeTitle = None  # the title from the next screen, when the bottom edge cuts it off on its own
+        # Every whole row of the quest from the top down, by how far it is below the title. Some rows
+        # ("Catch 50 Green Bloom Petals") name no field, so only their place tells which they are.
+        cardRows = []
+
+        def addCardRow(position, height, row, status, text, pixels):
+            """Returns whether this is the quest's next row, not one that was already read."""
+            if cardRows:
+                last = cardRows[-1]
+                if position < last["position"] + last["height"] / 2:
+                    return False
+            cardRows.append({"position": position, "height": height, "row": row, "status": status,
+                             "left": itemsLeft(text), "pixels": pixels})
+            return True
+
+        def placeRowsByOrder():
+            """Tell rows whose text names no objective by their place, when every row of the quest was read."""
+            if isPetalPool(objectives) or len(cardRows) != len(objectives):
+                return
+            if any(card["row"] not in (None, place) for place, card in enumerate(cardRows)):
+                return
+            # Only rows right under each other count by place: a gap is a missed row or the next
+            # quest's title, and an overlap is one row read twice.
+            multi = self.robloxWindow.multi
+            if cardRows[0]["position"] > 60*multi:
+                return
+            for above, card in zip(cardRows, cardRows[1:]):
+                if not -5*multi <= card["position"] - above["position"] - above["height"] <= 25*multi:
+                    return
+            for place, card in enumerate(cardRows):
+                if card["row"] is None and observedStatuses[place] == "unknown":
+                    observedStatuses[place] = card["status"]
+                    observedRemaining[place] = card["left"]
+                    if card["pixels"] is None:
+                        titleScreenRows.add(place)
+                    else:
+                        rowsRead[place] = (card["pixels"], card["status"])
 
         def readRowsBelow():
             """A long quest runs past the bottom of the screen: scroll on and read the rows below by their text."""
-            nonlocal cardEndSeen, unidentifiedPanels
+            nonlocal cardEndSeen, unidentifiedPanels, wholeTitle
             seen = set()
             rowsTop = questTitleYPos + endIndex  # where the quest's rows start on the title's screen
-            notch = None
+            previousScreen, titleY = titleScreenFull, questTitleYPos
             screensWithoutNewRows = 0
             for nextScreen in screensBelowTitle():
-                if notch is None:
-                    notch = notchHeight(titleScreenFull, nextScreen)
+                notch = notchHeight(previousScreen, nextScreen, titleY)
+                previousScreen = nextScreen
+                titleY = titleY - notch if titleY is not None and titleY > notch else None
                 rowsTop -= notch
+                if wholeTitle is None and titleY is not None and titleCutOff:
+                    titleBar = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)[titleY:]
+                    firstRow = detectObjectivePanels(titleBar, 1)[:1]
+                    wholeTitle = titleBar[:firstRow[0]["y"]] if firstRow else None
                 below = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)
+                # Under the log is the game world, which can look like rows or like the card's end.
+                logTop = max(rowsTop, 0)
+                below = below[:logTop + (findLogEnd(below[logTop:]) or 0), :]
                 # Above the rows are the quests before this one, and below them the next quest.
                 end = findQuestSectionEnd(below, rowsTop + int(60*self.robloxWindow.multi) if rowsTop > 0 else 0)
                 if end is not None:
                     cardEndSeen = True
-                logTop = max(rowsTop, 0)
-                logEnd = findLogEnd(below[logTop:])
-                below = below[:logTop + logEnd, :] if logEnd else below
                 addedRow = False
                 for panel in detectObjectivePanels(below):
                     x, y, w, h = panel["bbox"]
                     # Rows cut off by the screen's edge are read whole on a neighbouring screen.
                     cutOff = y == 0 or (y + h >= below.shape[0] if end is None else y >= end)
-                    if cutOff or y < rowsTop - 2:
+                    if cutOff or y < rowsTop - 2*self.robloxWindow.multi:
                         continue
+                    if not cardRows and y - rowsTop > 60*self.robloxWindow.multi:
+                        break  # the first row sits right under the title, so this is another quest
+                    if cardRows and y - rowsTop > cardRows[-1]["position"] + 2.5*cardRows[-1]["height"]:
+                        # Rows sit right under each other; past a gap this wide is another quest.
+                        break
                     panelPixels = below[y:y+h, x:x+w]
                     rowKey = panelPixels.tobytes()
                     if rowKey in seen:
@@ -1456,19 +1519,22 @@ class QuestMixin:
                     if objectiveTextShowsIncompleteProgress(''.join(lines)):
                         status = "incomplete"
                     row = observeRow(None, text, status)
+                    if addCardRow(y - rowsTop, h, row, status, text, panelPixels):
+                        addedRow = True
                     if row is None:
                         unidentifiedPanels += 1
                     if row is not None:
                         if row not in rowsRead:
                             addedRow = True
                         rowsRead[row] = (panelPixels, status)
-                if end is not None or "unknown" not in observedStatuses:
+                if end is not None or "unknown" not in observedStatuses or len(cardRows) > len(objectives):
                     return
                 # A quest's rows are contiguous and its card ends right after them. Two
                 # screens past the title that add no row mean the card has ended even when
                 # the divider was not read; without this the scan scrolls every following
                 # quest in the list looking for rows that belong to this one.
-                screensWithoutNewRows = 0 if addedRow else screensWithoutNewRows + 1
+                # A title at the bottom of the screen takes a few notches to show its first row.
+                screensWithoutNewRows = 0 if addedRow or (not cardRows and rowsTop > 0) else screensWithoutNewRows + 1
                 if screensWithoutNewRows >= 2:
                     return
 
@@ -1515,9 +1581,11 @@ class QuestMixin:
                 if objectiveTextShowsIncompleteProgress(textChunk):
                     panel["status"] = "incomplete"
 
-                fullRow = bottomIsQuestEnd or y + h < screen.shape[0]
-                observedRow = observeRow(i, completionText, panel["status"], fullRow)
-                if observedRow is None and fullRow:
+                if cutOffTop is not None and y >= cutOffTop:
+                    continue
+                observedRow = observeRow(i, completionText, panel["status"], bottomIsQuestEnd or y + h < screen.shape[0])
+                addCardRow(y, h, observedRow, panel["status"], completionText, None)
+                if observedRow is None:
                     unidentifiedPanels += 1
                 label = objectives[observedRow] if observedRow is not None else completionText
                 color = (0, 255, 0) if panel["status"] == "complete" else (0, 0, 255)
@@ -1525,7 +1593,7 @@ class QuestMixin:
                 drawY = y+endIndex
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
-        else:
+        elif not titleCutOff:
             screenGray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
             img = cv2.inRange(screenGray, 0, 50)
             img = cv2.GaussianBlur(img, (5, 5), 0)
@@ -1567,6 +1635,8 @@ class QuestMixin:
             for x, y, w, h, completionText, textChunk in contourReadings:
                 if completionText is None:
                     cv2.rectangle(screen, (x, y), (x+w, y+h), (0, 255, 255), 1)
+                    continue
+                if cutOffTop is not None and y >= cutOffTop:
                     continue
                 if logDetection:
                     print(textChunk)
@@ -1621,6 +1691,7 @@ class QuestMixin:
         # before deciding that an unread catalog row is not on the card at all.
         if not bottomIsQuestEnd and "unknown" in observedStatuses:
             readRowsBelow()
+            placeRowsByOrder()
 
         # Only Bucko/Riley -petals lists a pool of candidate fields while the card shows
         # a subset; every other quest has mandatory rows that must never be absented.
@@ -1644,9 +1715,12 @@ class QuestMixin:
 
         questImgPath = "latest-quest.png"
         if logDetection:
-            if rowsRead:
-                # Only the quest log of the title's screen, then each row read below it once, in order.
-                screenOriginal = screenOriginal[:findLogEnd(screenOriginal) or screenOriginal.shape[0]]
+            # Only the quest log of the title's screen, then each row read below it once, in order.
+            screenOriginal = screenOriginal[:findLogEnd(screenOriginal) or screenOriginal.shape[0]]
+            if wholeTitle is not None:
+                screenOriginal = wholeTitle
+            elif rowsRead and cutOffTop is not None:
+                screenOriginal = screenOriginal[:endIndex + cutOffTop]
             for objectiveRow, (pixels, status) in sorted(rowsRead.items()):
                 if objectiveRow in titleScreenRows:
                     # Already drawn on the title's screen: stacking the scrolled copy
