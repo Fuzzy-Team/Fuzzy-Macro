@@ -15,18 +15,19 @@ def test_the_scan_reads_ahead_and_leaves_unstarted_screens_to_whoever_asks(monke
         return screen
 
     # the list ends after three screens
-    listEnd = SimpleNamespace(ended=True, moved=lambda screen: screen[0] != "end")
+    listEnd = SimpleNamespace(ended=True, shift=50, moved=lambda screen: screen[0] != "end")
     shots = iter([["top"], ["first"], ["second"], ["third"], ["end"]])
     monkeypatch.setattr(quests, "ListEnd", lambda: listEnd)
     monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: next(shots))
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
     monkeypatch.setattr(quests.mouse, "scroll", lambda *args: started.wait(10) if reads else None)
-    monkeypatch.setattr(quests.ocr, "ocrRead", slowRead)
     engineLoads = []
     monkeypatch.setattr(quests.ocr, "loadOcrEngine", lambda: engineLoads.append(threading.get_ident()))
     macro = quests.QuestMixin()
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600)
+    macro.readQuestTitles = slowRead
+    macro.questScrollStep = lambda screen: 1
     macro.toggleInventory = lambda state: None
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
 
