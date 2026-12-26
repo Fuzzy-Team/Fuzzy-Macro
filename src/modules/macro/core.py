@@ -219,6 +219,7 @@ class macro(
         self.questMenuStep = None
         self.questGiverSteps = {}
         self.converting = False
+        self.convertingBalloon = False #the bag is empty and the bees are on the balloon
         self.alreadyConverted = False
         self.cannonFromHive = False
         self._inactiveHoneyResetResumeBlockUntil = 0.0
@@ -581,6 +582,8 @@ class macro(
         elif slotUseWhen == "boost" and not self.hotbarBoostDue(i):
             return False
         elif slotUseWhen == "converting" and not self.status.value == "converting":
+            return False
+        elif slotUseWhen == "converting_balloon" and not (self.status.value == "converting" and self.convertingBalloon):
             return False
         elif slotUseWhen == "attacking" and not self.status.value == "attacking":
             return False
