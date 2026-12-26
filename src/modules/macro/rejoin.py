@@ -219,10 +219,13 @@ class RejoinMixin:
         errors = {
             "279": ("connection failure", "retry"),
             "524": ("permission denied", "fallback"),
-            "267": ("banned from this experience", "abort"),
+            "267": ("kicked or banned by the game", "abort"),
             "256": ("server data failure or active ban", "retry"),
             "429": ("too many requests", "cooldown"),
         }
+        if code == "267" and "stillsaving" in text.replace(" ", ""):
+            # Every kick is 267. This one only means the last server has not finished saving.
+            return {"code": code, "reason": "your game still saving on the last server", "action": "saving"}
         if code in errors:
             reason, action = errors[code]
             return {"code": code, "reason": reason, "action": action}
@@ -298,6 +301,8 @@ class RejoinMixin:
             nextStep = "trying the next configured server"
         elif action == "cooldown":
             nextStep = "waiting 30 seconds before retrying"
+        elif action == "saving":
+            nextStep = "waiting 2 minutes before retrying"
         elif action == "abort":
             nextStep = "stopping rejoin attempts"
         else:
@@ -316,8 +321,8 @@ class RejoinMixin:
                 finishMessages()
                 self.run.value = 0
             return True
-        if action == "cooldown":
-            time.sleep(30)
+        if action in ("cooldown", "saving"):
+            time.sleep(30 if action == "cooldown" else 120)
             if is_stopped():
                 return True
         return False

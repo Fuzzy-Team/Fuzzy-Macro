@@ -30,3 +30,25 @@ def test_the_rejoin_status_says_at_the_hive_once_the_hive_is_claimed(monkeypatch
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
     assert shown[-2:] == [("rejoining", "At the hive"), "convert"]
+
+
+# what the text reader made of a real kick after rejoining within 30 seconds
+STILL_SAVING = ("Disconnected You have been kicked by this experience or its moderators. Moderation message: "
+                "This file is still saving on the previous server. Please rejoin in a few minutes. (Error Code: 267) Leave")
+
+
+def test_a_kick_while_the_last_server_saves_waits_and_rejoins(monkeypatch):
+    waits = []
+    monkeypatch.setattr(rejoin, "time", SimpleNamespace(sleep=waits.append))
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: False)
+    for name in ("mouse", "keyboard"):
+        monkeypatch.setattr(rejoin, name, MagicMock())
+    macro = MagicMock(run=SimpleNamespace(value=2))
+    joinError = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    assert rejoin.RejoinMixin._applyJoinError(macro, joinError, False, "", set()) is False
+    assert macro.run.value == 2 and waits == [120]
+
+
+def test_any_other_kick_still_stops_the_macro():
+    kicked = STILL_SAVING.replace("This file is still saving on the previous server. Please rejoin in a few minutes.", "Goodbye")
+    assert rejoin.RejoinMixin._joinErrorFromText(kicked)["action"] == "abort"
