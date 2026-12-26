@@ -13,6 +13,7 @@ import shutil
 import sys
 import time
 import traceback
+from modules.logging import terminal_log
 from modules.logging.app_log import startedByLauncher
 
 INFO, WARN, ERROR = "", "WARN", "ERROR"
@@ -88,6 +89,12 @@ def debug(message, source=None):
         _emit(INFO, message, source)
 
 
+def appLog(entry):
+    """What the app's log just showed the user, unless activity() has printed the same text."""
+    if entry.get("onlyInApp"):
+        info(" - ".join(part for part in (entry["title"], entry["desc"]) if part), "app log")
+
+
 def activity(title, desc, color):
     """A message that also goes to the app's log and Discord. Its color there says how serious it is."""
     try:
@@ -130,16 +137,16 @@ def progress(done, total, message, source=None, step=None):
     try:
         step = step or message
         stream = sys.stdout
-        if stream is None:
-            return
-        if not stream.isatty():
+        if stream is None or not stream.isatty():
             if step != _progress:
                 _emit(INFO, message, source)
                 _progress = step
             return
         filled = 24 * done // total if total else 24
         columns = max(20, shutil.get_terminal_size().columns - 1)  # a line that wraps can't be redrawn
-        line = f"{_prefix(INFO, source)}[{'#' * filled}{'-' * (24 - filled)}] {_redact(message)}"[:columns]
+        line = f"{_prefix(INFO, source)}[{'#' * filled}{'-' * (24 - filled)}] {redact(message)}"[:columns]
+        if step != _progress:
+            terminal_log.record(f"{_prefix(INFO, source)}{redact(message)}")
         _progress = step
         _write("\r" + line.ljust(columns), end="")
     except Exception:
@@ -192,7 +199,7 @@ def _problem(level, message, source, key, every, where, details=""):
         pass
 
 
-def _redact(text):
+def redact(text):
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
     return text
@@ -204,10 +211,17 @@ def _prefix(level, source):
 
 def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
     try:
-        lines = _redact(str(message)).strip().splitlines() or [""]
+        lines = redact(str(message)).strip().splitlines() or [""]
         if where:
             lines[0] += f" ({where})"
         prefix = _prefix(level, source)
+        between, stack = "\n" + " " * MESSAGE_COLUMN, ""
+        if details.strip():
+            stack = ["    " + line for line in redact(details.replace(PROJECT_ROOT, "")).rstrip().splitlines()]
+            # The launcher's "Errors only" takes the first line that isn't indented as the end of a traceback.
+            stack[-1] = stack[-1].strip()
+            stack = "\n" + "\n".join(stack)
+        terminal_log.record(prefix + between.join(lines) + stack)
         if _hasColor(sys.stdout):
             stamp, name = prefix[:10], prefix[17:]
             label = f"\033[{LABEL_STYLES[level]}m{level}\033[0m{' ' * (5 - len(level))}" if level else " " * 5
@@ -215,14 +229,8 @@ def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
             bold = len(lines[0]) if level else min(bold, len(lines[0]))
             if bold:
                 lines[0] = f"\033[{BOLD if level else style}m{lines[0][:bold]}\033[0m{lines[0][bold:]}"
-        text = prefix + ("\n" + " " * MESSAGE_COLUMN).join(lines)
-        if details.strip():
-            stack = ["    " + line for line in _redact(details.replace(PROJECT_ROOT, "")).rstrip().splitlines()]
-            # The launcher's "Errors only" takes the first line that isn't indented as the end of a traceback.
-            stack[-1] = stack[-1].strip()
-            text += "\n" + "\n".join(stack)
         endProgress()
-        _write(text)
+        _write(prefix + between.join(lines) + stack)
     except Exception:
         pass
 
@@ -255,6 +263,8 @@ def _takesColor(stream):
 def _write(text, end="\n"):
     # One write per message, so lines from the app, macro and bot processes don't run into each other.
     stream = sys.stdout  # None when started with pythonw
+    if isinstance(stream, terminal_log.Copied):
+        stream = stream.original  # the caller has recorded the message
     if stream is None:
         return
     text += end

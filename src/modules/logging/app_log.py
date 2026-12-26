@@ -1,7 +1,7 @@
 """Puts messages in the log on the Home tab, which tells the user what the macro is doing in plain words.
 
 logger.webhook() already adds its messages there. Use tell() for what the user should know but Discord
-shouldn't get. Technical details go to the terminal through terminal.py.
+shouldn't get. Technical details go to the terminal through terminal.py. The app also prints there what it shows here.
 """
 import os
 import time
@@ -17,7 +17,7 @@ def setQueue(queue):
 def tell(title, desc, color="light blue", every=0):
     """every: leave the message out if the same one was shown within this many seconds."""
     from modules.logging.log import colors  # log.py imports this module
-    put({"type": "app", "time": time.strftime("%H:%M:%S"), "title": title, "desc": desc,
+    put({"type": "app", "onlyInApp": True, "time": time.strftime("%H:%M:%S"), "title": title, "desc": desc,
          "color": colors.get(color, colors["light blue"]), "every": every})
 
 

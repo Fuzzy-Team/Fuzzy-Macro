@@ -11,7 +11,7 @@ import tempfile
 import queue
 from collections import deque
 from datetime import datetime
-from modules.logging import app_log, terminal
+from modules.logging import app_log, terminal, terminal_log
 import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
@@ -270,7 +270,7 @@ def resolve_bot_route(route_settings, category, legacy_route=""):
 
 
 def getLogDir():
-    """Hidden folder holding errors.log; the Config tab's Open Log Folder button opens it."""
+    """Hidden folder holding errors.log and the terminal's logs; the Config tab's Open Log Folder button opens it."""
     path = settingsManager.getUserDataPath(".logs")
     os.makedirs(path, exist_ok=True)
     return path
@@ -325,6 +325,7 @@ def runLogged(target, *args, stoppingPid=None):
     global _stoppingPid
     _stoppingPid = stoppingPid
     terminal.setSource("macro")
+    terminal_log.join()
     installCrashLog()
     if sys.platform == "win32":
         # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
@@ -717,7 +718,8 @@ class log:
             "time": time,
             "title": appTitle,
             "desc": appDesc,
-            "color": colors.get(color, colors["light blue"])
+            "color": colors.get(color, colors["light blue"]),
+            "onlyInApp": appLog is not None
         }
         app_log.put(logData)
 

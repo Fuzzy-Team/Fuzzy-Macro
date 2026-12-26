@@ -15,7 +15,7 @@ from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
-from modules.logging import app_log, terminal
+from modules.logging import app_log, terminal, terminal_log
 from modules.misc import messageBox
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
@@ -122,6 +122,7 @@ def runApp(macroTarget):
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
 
+    terminal_log.start(logModule.getLogDir())
     terminal.startup(settingsManager.getMacroVersion())
     logModule.installCrashLog()
 
@@ -1174,6 +1175,7 @@ def runApp(macroTarget):
                 continue
             recentLogs.append({key: logData[key] for key in ("time", "title", "desc", "color")})
             gui.log(logData["time"], f"{logData['title']}<br>{logData['desc']}", logData["color"])
+            terminal.appLog(logData)
         # keep only the last 100 entries for the discord bot
         if len(recentLogs) > 100:
             try:
