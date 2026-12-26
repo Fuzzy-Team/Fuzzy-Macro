@@ -723,3 +723,25 @@ def test_a_timeout_is_not_resent(monkeypatch, tmp_path):
     sent = []
     _runBotMessage(monkeypatch, asyncio.TimeoutError(), tmp_path / "gone.png", lambda *args: sent.append(args))
     assert sent == []
+
+
+def test_macromode_refreshes_the_app(monkeypatch):
+    """The command called a web UI function from the bot's own process, where no page is connected."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from modules.discord_bot import discordBot
+
+    bots, saved = [], []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda self, _token: bots.append(self))
+    monkeypatch.setattr(discordBot, "update_setting", lambda key, value: saved.append((key, value)) or (True, "ok"))
+    updateGUI = SimpleNamespace(value=0)
+    discordBot.discordBot("token", None, None, None, updateGUI=updateGUI)
+    interaction = MagicMock()
+    interaction.response.send_message = AsyncMock()
+
+    asyncio.run(bots[0].tree.get_command("macromode").callback(interaction, "field"))
+
+    assert saved == [("macro_mode", "field")]
+    assert updateGUI.value == 1

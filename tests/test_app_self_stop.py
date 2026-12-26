@@ -150,27 +150,32 @@ def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
     assert closed == 0
 
 
-def test_starting_again_after_a_self_stop_still_rejoins_on_a_disconnect(runPlan):
-    def finished(run, left):
-        if run.value == 3 and len(left) == 2:
-            run.value = 1  # the user presses Start
-        return not left
+def startAgain(run, left):
+    """Press Start once the first macro has stopped itself. Finished when every step has run."""
+    if run.value == 3 and len(left) == 2:
+        # The old pop-up is gone, or the app could act on it before a slow new process shows its own
+        sys.modules["gui"].remoteStatus.value = "closed"
+        run.value = 1
+    return not left
 
-    titles, closed = runPlan(["join error", "disconnect", "play"], finished)
+
+def test_starting_again_after_a_self_stop_still_rejoins_on_a_disconnect(runPlan):
+    titles, closed = runPlan(["join error", "disconnect", "play"], startAgain)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
     assert closed == 1
 
 
 def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
-    monkeypatch.setitem(globals(), "SPEED", 4)  # so the 2 minute pause lasts 30 real seconds
+    from modules import app
+    monkeypatch.setitem(globals(), "SPEED", 4)
 
-    def finished(run, left):
+    def startAgainInRealTime(run, left):
+        # Without the speed-up, the 2 minute pause outlasts runUntil's 60 second limit
         if run.value == 3 and len(left) == 2:
-            run.value = 1  # the user presses Start
-        return not left
+            now, started = app.time.time(), time.monotonic()
+            app.time.time = lambda: now + time.monotonic() - started
+        return startAgain(run, left)
 
-    started = time.monotonic()
-    titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], finished)
+    titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], startAgainInRealTime)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
     assert closed == 1
-    assert time.monotonic() - started < 25, "the rejoin waited for the old pause to run out"
