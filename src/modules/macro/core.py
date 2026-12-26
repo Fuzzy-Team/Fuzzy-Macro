@@ -179,10 +179,6 @@ class macro(
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
-        self.planterCooldowns = {}
-
-        #memory match
-        self.latestMM = "normal"
         self.questItemUses = {}
         self.questItemShort = {}
         self.questCollectBackoff = {}
@@ -234,7 +230,6 @@ class macro(
         self.cAFBglitter = False
         self.cAFBDice = False
         self.afb = False
-        self.stop = False
 
         self.hiveSlotTiles = 9.75 #distance between hive slots (in tiles)
 
@@ -303,7 +298,6 @@ class macro(
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
-            self.hourlyReport.timeFormat = self.setdat.get("hourly_report_time_format", 24)
             self._applySettingsState()
             if profileChanged:
                 self.logger.webhook(
