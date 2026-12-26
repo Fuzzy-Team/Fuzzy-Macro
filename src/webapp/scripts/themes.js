@@ -144,7 +144,18 @@ function applyFontScale(value) {
   const percent = Number(value);
   const scale = percent >= 80 && percent <= 150 ? percent / 100 : 1;
   document.documentElement.style.setProperty("--font-scale", scale);
+  markNarrow();
 }
+
+// Media queries ignore the text size, so the top bar goes by the window's width in rem.
+function markNarrow() {
+  const root = document.documentElement;
+  const width = innerWidth / parseFloat(getComputedStyle(root).fontSize);
+  root.classList.toggle("narrow", width < 75);
+  root.classList.toggle("very-narrow", width < 56);
+}
+addEventListener("resize", markNarrow);
+addEventListener("load", markNarrow);
 
 function applyFont(value) {
   if (value) localStorage.setItem("gui_font", value);

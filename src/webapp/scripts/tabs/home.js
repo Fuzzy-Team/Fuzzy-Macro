@@ -1,64 +1,41 @@
-//show the start/stop button for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
+//set a run button's words, touching the page only when they change
+function setRunButton(button, label, key) {
+  const labelEl = button.querySelector(".run-label");
+  const keyEl = button.querySelector(".run-key");
+  if (labelEl.textContent !== label) labelEl.textContent = label;
+  if (keyEl.textContent !== key) keyEl.textContent = key;
+  button.title = key ? `${label} [${key}]` : label;
+}
+
+//show the start/stop and pause buttons for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
-  const startKey = settings.start_keybind || "F1";
-  const pauseKey = settings.pause_keybind || "F2";
-  const stopKey = settings.stop_keybind || "F3";
   const startBtn = document.getElementById("start-btn");
   const stopBtn = document.getElementById("stop-btn");
+  const pauseBtn = document.getElementById("pause-btn");
+  // Starting and reconnecting still belong to a session, so Stop stays available through both.
+  const active = [0, 1, 2, 4, 6].includes(runState);
 
-  if (runState === 2) {
-    // Running: show Stop button
-    if (startBtn) startBtn.classList.add("d-none");
-    if (stopBtn) {
-      stopBtn.classList.remove("d-none");
-      stopBtn.disabled = false;
-      stopBtn.textContent = `Stop [${stopKey}]`;
-    }
-  } else if (runState === 0) {
-    // Stopping: keep controls disabled until backend cleanup finishes
-    if (startBtn) startBtn.classList.add("d-none");
-    if (stopBtn) {
-      stopBtn.classList.remove("d-none");
-      stopBtn.disabled = true;
-      stopBtn.textContent = "Stopping...";
-    }
-  } else if (runState === 1) {
-    // Start requested: the backend is still opening Roblox and setting up, so
-    // keep Start hidden and Stop available instead of reverting to Start.
-    if (startBtn) startBtn.classList.add("d-none");
-    if (stopBtn) {
-      stopBtn.classList.remove("d-none");
-      stopBtn.disabled = false;
-      stopBtn.textContent = `Starting... Stop [${stopKey}]`;
-    }
-  } else if (runState === 4) {
-    // Reconnecting: the supervisor still owns the session, so Start must stay
-    // hidden and Stop must remain available until the macro is running again.
-    if (startBtn) startBtn.classList.add("d-none");
-    if (stopBtn) {
-      stopBtn.classList.remove("d-none");
-      stopBtn.disabled = false;
-      stopBtn.textContent = `Reconnecting... Stop [${stopKey}]`;
-    }
-  } else if (runState === 6) {
-    // Paused: show Unpause button
-    if (startBtn) {
-      startBtn.classList.remove("d-none");
-      startBtn.classList.remove("active");
-      startBtn.disabled = false;
-      startBtn.textContent = `Unpause [${pauseKey}]`;
-    }
-    if (stopBtn) stopBtn.classList.add("d-none");
-  } else {
-    // Stopped: show Start button only
-    if (startBtn) {
-      startBtn.classList.remove("d-none");
-      startBtn.classList.remove("active");
-      startBtn.disabled = false;
-      startBtn.textContent = `Start [${startKey}]`;
-    }
-    if (stopBtn) stopBtn.classList.add("d-none");
+  startBtn.classList.toggle("d-none", active);
+  stopBtn.classList.toggle("d-none", !active);
+  // Stopping: keep the button disabled until backend cleanup finishes
+  stopBtn.disabled = runState === 0;
+  setRunButton(startBtn, "Start", settings.start_keybind || "F1");
+  if (runState === 0) setRunButton(stopBtn, "Stopping...", "");
+  else {
+    setRunButton(stopBtn, "Stop", settings.stop_keybind || "F3");
   }
+  // hidden on narrow windows, so the tooltip says it too
+  const state = { 1: "Starting... ", 4: "Reconnecting... " }[runState] || "";
+  const stateEl = stopBtn.querySelector(".run-state");
+  if (stateEl.textContent !== state) stateEl.textContent = state;
+  stopBtn.title = state + stopBtn.title;
+
+  const paused = runState === 6;
+  const pauseName = `${paused ? "Unpause" : "Pause"} [${settings.pause_keybind || "F2"}]`;
+  pauseBtn.disabled = runState !== 2 && !paused;
+  pauseBtn.classList.toggle("paused", paused);
+  pauseBtn.title = pauseName;
+  pauseBtn.setAttribute("aria-label", pauseName);
 }
 
 //update the button text with current keybinds and state
@@ -89,27 +66,29 @@ const MAX_LOG_ENTRIES = 100;
 const DOCS_LINK = /https:\/\/www\.fuzzymacro\.com\/docs\/([a-z0-9/-]+)/;
 
 function createLogEntry(time = "", msg = "", color = "") {
-  let timeText = "";
-  if (time) timeText = `[${time}]`;
-
   const logEntry = document.createElement("div");
   logEntry.className = "log-msg";
   logEntry.innerHTML = `<span style="background-color: #${color}; align-self: start"></span>`;
+  const timeEl = document.createElement("span");
+  timeEl.className = "log-time";
+  timeEl.textContent = time;
+  const text = document.createElement("span");
   // Python joins title and description with <br>; everything else is plain text.
-  logEntry.append(`${timeText} `);
   msg.split("<br>").forEach((part, i) => {
-    if (i) logEntry.append(document.createElement("br"));
+    if (i) text.append(document.createElement("br"));
     // Only our own docs links become buttons; the rest stays plain text.
     part.split(DOCS_LINK).forEach((piece, index) => {
-      if (index % 2 === 0) return logEntry.append(piece);
+      if (index % 2 === 0) return text.append(piece);
       const link = document.createElement("button");
       link.type = "button";
       link.className = "log-docs-link";
       link.dataset.docs = piece;
       link.textContent = `fuzzymacro.com/docs/${piece}`;
-      logEntry.append(link);
+      text.append(link);
     });
   });
+  if (time) logEntry.append(timeEl, " ");
+  logEntry.append(text);
   return logEntry;
 }
 
@@ -171,22 +150,21 @@ function filterLogs() {
 //returns a html string for the task
 //taskId: its id in the task priority order; rows without one can't be moved or disabled
 //entry: which gather list entry the row is, when a field can have several
-function taskHTML(title, desc = "", taskId = "", entry = "") {
+//icon: the task id whose icon to show, for rows that can't be moved
+function taskHTML(title, desc = "", taskId = "", entry = "", icon = taskId) {
   const name = escapeHtml(toTitleCase(taskId.replace(/^(gather|collect|kill|quest|badge)_/, "").replaceAll("_", " ")));
   const controls = `
         <div class="home-task-controls">
             <span class="home-task-grip" role="button" tabindex="0" title="Drag to reorder" aria-label="Move ${name}. Use the up and down arrow keys.">⋮⋮</span>
             <button type="button" class="home-task-remove" title="Disable ${name}" aria-label="Disable ${name}">&times;</button>
         </div>`;
-  const html = `
+  return `
     <div class="home-task"${taskId ? ` data-task-id="${escapeHtml(taskId)}" data-entry="${entry}" draggable="true"` : ""}>
-        <div style="font-size: 1.1rem;">${title}</div>
-        <div style="font-size: 0.9rem; color: #ADB5BD; display:flex; align-items:center;">${desc.includes("<img") ? desc : toTitleCase(desc)
-    }</div>
-        <div style="background-color: #949393; height: 1px; width: 95%; margin-top: 0.4rem;"></div>${taskId ? controls : ""}
+        ${icon ? itemIcon(TASK_ICONS, icon, desc) : ""}
+        <span class="home-task-name">${toTitleCase(desc)}</span>
+        <span class="home-task-type">${title}</span>${taskId ? controls : ""}
     </div>
     `;
-  return html;
 }
 
 function secondsToMinsAndHours(time) {
@@ -391,7 +369,7 @@ async function renderTasksOnce(setdat) {
   }
 
   if (setdat.macro_mode === "field") {
-    out += taskHTML("Field Only Mode", "🌾 Gathering in fields only");
+    out += taskHTML("Field Only Mode", "Gathering in fields only");
 
     // Get priority order and filter to only include gather tasks for enabled fields
     const priorityOrder = setdat.task_priority_order || [];
@@ -424,7 +402,7 @@ async function renderTasksOnce(setdat) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
       out += taskHTML(
         `Gather ${gatherIndex}`,
-        `${fieldEmojis[fieldName.replaceAll(" ", "_")]} ${escapeHtml(fieldName)}`,
+        escapeHtml(fieldName),
         taskId
       );
       gatherIndex++;
@@ -435,21 +413,21 @@ async function renderTasksOnce(setdat) {
   }
 
   if (setdat.macro_mode === "quest") {
-    out += taskHTML("Quest Mode", "📜 Doing quests only");
+    out += taskHTML("Quest Mode", "Doing quests only");
 
     // Add quest tasks that are enabled
     const questTasks = [
-      { key: "honey_bee_quest", name: "Honey Bee Quest", emoji: "🐝" },
-      { key: "bucko_bee_quest", name: "Bucko Bee Quest", emoji: "🏴‍☠️" },
-      { key: "riley_bee_quest", name: "Riley Bee Quest", emoji: "🎸" },
-      { key: "panda_bear_quest", name: "Panda Bear Quest", emoji: "🐻" },
-      { key: "science_bear_quest", name: "Science Bear Quest", emoji: "🐻" },
-      { key: "mother_bear_quest", name: "Mother Bear Quest", emoji: "🐻" },
-      { key: "onett_quest", name: "Onett Quest", emoji: "🐻" },
-      { key: "spirit_bear_quest", name: "Spirit Bear Quest", emoji: "🐻" },
-      { key: "polar_bear_quest", name: "Polar Bear Quest", emoji: "🐻" },
-      { key: "brown_bear_quest", name: "Brown Bear Quest", emoji: "🐻" },
-      { key: "black_bear_quest", name: "Black Bear Quest", emoji: "🐻" },
+      { key: "honey_bee_quest", name: "Honey Bee Quest" },
+      { key: "bucko_bee_quest", name: "Bucko Bee Quest" },
+      { key: "riley_bee_quest", name: "Riley Bee Quest" },
+      { key: "panda_bear_quest", name: "Panda Bear Quest" },
+      { key: "science_bear_quest", name: "Science Bear Quest" },
+      { key: "mother_bear_quest", name: "Mother Bear Quest" },
+      { key: "onett_quest", name: "Onett Quest" },
+      { key: "spirit_bear_quest", name: "Spirit Bear Quest" },
+      { key: "polar_bear_quest", name: "Polar Bear Quest" },
+      { key: "brown_bear_quest", name: "Brown Bear Quest" },
+      { key: "black_bear_quest", name: "Black Bear Quest" },
     ];
 
     // Quest givers run in priority order
@@ -463,7 +441,7 @@ async function renderTasksOnce(setdat) {
 
     for (const quest of questTasks) {
       if (setdat[quest.key]) {
-        out += taskHTML(quest.name, `${quest.emoji} ${quest.name}`, quest.id);
+        out += taskHTML("Quest", quest.name.replace(" Quest", ""), quest.id);
       }
     }
 
@@ -486,13 +464,22 @@ async function renderTasksOnce(setdat) {
       id.startsWith("kill_") || id.startsWith("collect_") || ["ant_challenge", "stinger_hunt", "mondo_buff"].includes(id),
   }[setdat.macro_mode];
   if (setdat.macro_mode === "boost") {
-    out += taskHTML("Boost Mode", "🚀 Boosters, boost buffs and gathering only");
+    out += taskHTML("Boost Mode", "Boosters, boost buffs and gathering only");
   } else if (setdat.macro_mode === "resources") {
-    out += taskHTML("Resources Mode", "📦 Kills and collects only");
+    out += taskHTML("Resources Mode", "Kills and collects only");
   }
 
   // Get priority order from settings, or use default order if not set
   const priorityOrder = (setdat.task_priority_order || []).filter((id) => !modeRunsTask || modeRunsTask(id));
+
+  function blenderItems() {
+    const items = new Set();
+    for (let i = 1; i <= setdat.blender_slots; i++) {
+      const item = setdat[`blender_item_${i}`];
+      if (item && item !== "none") items.add(escapeHtml(item.replaceAll("_", " ")));
+    }
+    return [...items].join(", ") || "Blender";
+  }
 
   function getTaskDisplayInfo(taskId) {
     if (taskId.startsWith("collect_") && !boosters.includes(taskId)) {
@@ -504,7 +491,7 @@ async function renderTasksOnce(setdat) {
         return {
           enabled: true,
           title: "Boost",
-          desc: toImgArray(stickerStackIcon).join("<br>"),
+          desc: "Sticker Stack",
         };
       }
 
@@ -513,7 +500,7 @@ async function renderTasksOnce(setdat) {
         return {
           enabled: true,
           title: "Collect",
-          desc: `🌱 Sprouts`,
+          desc: "Sprouts",
         };
       }
 
@@ -522,17 +509,16 @@ async function renderTasksOnce(setdat) {
         return {
           enabled: true,
           title: "Collect",
-          desc: `🌱 Sticker Sprout`,
+          desc: "Sticker Sprout",
         };
       }
 
       // Regular collect items
       if (!setdat[collectName]) return { enabled: false };
-      const emoji = collectEmojis[collectName] || "";
       return {
         enabled: true,
         title: "Collect",
-        desc: `${emoji} ${toTitleCase(collectName.replaceAll("_", " "))}`,
+        desc: toTitleCase(collectName.replaceAll("_", " ")),
       };
     }
 
@@ -541,11 +527,10 @@ async function renderTasksOnce(setdat) {
       // Check if this mob is enabled
       if (!setdat[mob]) return { enabled: false };
       const displayName = mob === "rhinobeetle" ? "rhino beetle" : mob;
-      const emoji = killEmojis[mob] || "";
       return {
         enabled: true,
         title: "Kill",
-        desc: `${emoji} ${toTitleCase(displayName.replaceAll("_", " "))}`,
+        desc: toTitleCase(displayName.replaceAll("_", " ")),
       };
     }
 
@@ -553,11 +538,10 @@ async function renderTasksOnce(setdat) {
       const questName = taskId.replace("quest_", "");
       const questKey = `${questName}_quest`;
       if (!setdat[questKey]) return { enabled: false };
-      const emoji = questGiverEmojis[questKey] || "";
       return {
         enabled: true,
         title: "Quest",
-        desc: `${emoji} ${toTitleCase(questName.replaceAll("_", " "))}`,
+        desc: toTitleCase(questName.replaceAll("_", " ")),
       };
     }
 
@@ -567,25 +551,17 @@ async function renderTasksOnce(setdat) {
       return {
         enabled: true,
         title: "Badge",
-        desc: `🏅 ${toTitleCase(badgeName.replaceAll("_", " "))}`,
+        desc: toTitleCase(badgeName.replaceAll("_", " ")),
       };
     }
 
     // Special tasks
     if (taskId === "blender") {
       if (!setdat.blender_enable) return { enabled: false };
-      const selectedBlenderItems = {};
-      const blenderItemSlots = setdat.blender_slots;
-      for (let i = 1; i <= blenderItemSlots; i++) {
-        const item = setdat[`blender_item_${i}`]?.replaceAll(" ", "_");
-        if (item == "none" || !item) continue;
-        selectedBlenderItems[toTitleCase(item.replaceAll("_", " "))] =
-          blenderIcons[item];
-      }
       return {
         enabled: true,
         title: "Blender",
-        desc: toImgArray(selectedBlenderItems).join("<br>"),
+        desc: blenderItems(),
       };
     }
 
@@ -594,8 +570,8 @@ async function renderTasksOnce(setdat) {
       const type = setdat.planters_mode == 1 ? "Manual" : "Auto";
       return {
         enabled: true,
-        title: "Planters",
-        desc: type,
+        title: type,
+        desc: "Planters",
       };
     }
 
@@ -604,7 +580,7 @@ async function renderTasksOnce(setdat) {
       return {
         enabled: true,
         title: "Kill",
-        desc: `${collectEmojis.mondo_buff || ""} ${toTitleCase("mondo")}`,
+        desc: "Mondo",
       };
     }
 
@@ -613,7 +589,7 @@ async function renderTasksOnce(setdat) {
       return {
         enabled: true,
         title: "Kill",
-        desc: `${killEmojis.stinger_hunt || ""} ${toTitleCase("stinger hunt")}`,
+        desc: "Stinger Hunt",
       };
     }
 
@@ -622,9 +598,7 @@ async function renderTasksOnce(setdat) {
       return {
         enabled: true,
         title: "Boost",
-        desc: `${collectEmojis.Auto_Field_Boost || ""} ${toTitleCase(
-          "auto field boost"
-        )}`,
+        desc: "Auto Field Boost",
       };
     }
 
@@ -633,9 +607,7 @@ async function renderTasksOnce(setdat) {
       return {
         enabled: true,
         title: "Collect",
-        desc: `${killEmojis.ant_challenge || ""} ${toTitleCase(
-          "ant challenge"
-        )}`,
+        desc: "Ant Challenge",
       };
     }
 
@@ -643,11 +615,10 @@ async function renderTasksOnce(setdat) {
     if (boosters.includes(taskId)) {
       const boosterName = taskId.replace("collect_", "");
       if (!setdat[boosterName]) return { enabled: false };
-      const emoji = fieldBoosterEmojis[boosterName] || "";
       return {
         enabled: true,
         title: "Boost",
-        desc: `${emoji} ${toTitleCase(boosterName.replaceAll("_", " "))}`,
+        desc: toTitleCase(boosterName.replaceAll("_", " ")),
       };
     }
 
@@ -655,7 +626,7 @@ async function renderTasksOnce(setdat) {
   }
 
   if (setdat.macro_mode === "bug") {
-    out += taskHTML("Bug Run Mode", "🐞 Doing bug runs only (including bosses)");
+    out += taskHTML("Bug Run Mode", "Doing bug runs only (including bosses)");
     for (const taskId of priorityOrder) {
       if (!(taskId.startsWith("kill_") || taskId === "ant_challenge" || taskId === "stinger_hunt")) continue;
       const taskInfo = getTaskDisplayInfo(taskId);
@@ -677,7 +648,7 @@ async function renderTasksOnce(setdat) {
             const field = setdat.fields[i];
             out += taskHTML(
               `Gather ${i + 1}`,
-              `${fieldEmojis[field.replaceAll(" ", "_")]} ${escapeHtml(field)}`,
+              escapeHtml(field),
               taskId,
               i
             );
@@ -694,56 +665,57 @@ async function renderTasksOnce(setdat) {
   } else if (!modeRunsTask) {
     // No saved priority order (and no Boost/Resources filter): list tasks in the old fixed order, gather tasks last
     //load quest givers
-    for (const [k, v] of Object.entries(questGiverEmojis)) {
+    for (const k of Object.keys(questGiverEmojis)) {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Quest",
-        `${v} ${toTitleCase(k.replaceAll("quest", "").replaceAll("_", " "))}`
+        toTitleCase(k.replace("_quest", "").replaceAll("_", " ")),
+        "",
+        "",
+        `quest_${k.replace("_quest", "")}`
       );
     }
 
     //load collect
-    for (const [k, v] of Object.entries(collectEmojis)) {
+    for (const k of Object.keys(collectEmojis)) {
       if (!setdat[k]) continue;
-      out += taskHTML("Collect", `${v} ${toTitleCase(k.replaceAll("_", " "))}`);
+      out += taskHTML("Collect", toTitleCase(k.replaceAll("_", " ")), "", "", TASK_ICONS[k.toLowerCase()] ? k.toLowerCase() : `collect_${k}`);
     }
     //blender
     if (setdat["blender_enable"]) {
-      const selectedBlenderItems = {};
-      const blenderItemSlots = setdat.blender_slots;
-      for (let i = 1; i <= blenderItemSlots; i++) {
-        const item = setdat[`blender_item_${i}`]?.replaceAll(" ", "_");
-        if (item == "none" || !item) continue;
-        selectedBlenderItems[toTitleCase(item.replaceAll("_", " "))] =
-          blenderIcons[item];
-      }
-      out += taskHTML("Blender", toImgArray(selectedBlenderItems).join("<br>"));
+      out += taskHTML("Blender", blenderItems(), "", "", "blender");
     }
     //planters
     if (setdat["planters_mode"]) {
       const type = setdat["planters_mode"] == 1 ? "Manual" : "Auto";
-      out += taskHTML("Planters", type);
+      out += taskHTML(type, "Planters", "", "", "planters");
     }
     //load kill
-    for (let [k, v] of Object.entries(killEmojis)) {
+    for (const k of Object.keys(killEmojis)) {
       if (!setdat[k]) continue;
-      if (k == "rhinobeetle") k = "rhino beetle";
-      out += taskHTML("Kill", `${v} ${toTitleCase(k.replaceAll("_", " "))}`);
+      const name = k === "rhinobeetle" ? "rhino beetle" : k.replaceAll("_", " ");
+      out += taskHTML("Kill", toTitleCase(name), "", "", TASK_ICONS[k] ? k : `kill_${k}`);
     }
     //load field boosters
-    for (const [k, v] of Object.entries(fieldBoosterEmojis)) {
+    for (const k of Object.keys(fieldBoosterEmojis)) {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Collect Buff",
-        `${v} ${toTitleCase(k.replaceAll("_", " "))}`
+        toTitleCase(k.replaceAll("_", " ")),
+        "",
+        "",
+        `collect_${k}`
       );
     }
     //load sticker stack
-    for (const [k, v] of Object.entries(stickerStackIcon)) {
+    for (const k of Object.keys(stickerStackIcon)) {
       if (!setdat[k]) continue;
       out += taskHTML(
         "Collect Buff",
-        toImgArray(stickerStackIcon).join("<br>")
+        "Sticker Stack",
+        "",
+        "",
+        "collect_sticker_stack"
       );
     }
 
@@ -751,15 +723,14 @@ async function renderTasksOnce(setdat) {
     for (let i = 0; i < setdat.fields_enabled.length; i++) {
       if (setdat.fields_enabled[i]) {
         const field = setdat.fields[i];
-        const emoji = fieldEmojis[field.replaceAll(" ", "_")] || "";
-        out += taskHTML(`Gather ${i + 1}`, `${emoji} ${escapeHtml(field)}`);
+        out += taskHTML(`Gather ${i + 1}`, escapeHtml(field), "", "", `gather_${field.replaceAll(" ", "_")}`);
       }
     }
   }
 
   setTaskListHTML(out);
 
-  function getPlanterHTML(planter, field, harvestTime, index) {
+  function getPlanterHTML(planter, field, harvestTime, index, placedTime = 0) {
     const timeRemaining = secondsToMinsAndHours(planterSecondsLeft(harvestTime));
     // Normalize field to fieldNectarIcons key format (lowercase, spaces -> underscores)
     const fieldKey = (field || "").toLowerCase().replace(/\s+/g, "_");
@@ -774,12 +745,12 @@ async function renderTasksOnce(setdat) {
       "_"
     )}_planter.png">${nectarIcon}
                 </div>
-                <div class="field-row">
-                    <span>${toTitleCase(field)}</span>
+                <div class="planter-info">
+                    <span class="planter-field">${toTitleCase(field)}</span>
+                    <span data-harvest-time="${Number(harvestTime)}" data-placed-time="${Number(placedTime) || 0}" data-slot="${index}" class="time ${timeRemaining == "Ready!" ? "ready" : ""}">${timeRemaining}</span>
+                    ${placedTime > 0 ? `<div class="planter-bar"><div style="width: ${planterProgress(placedTime, harvestTime)}%"></div></div>` : ""}
                 </div>
-                <span data-harvest-time="${Number(harvestTime)}" data-slot="${index}" class="time ${timeRemaining == "Ready!" ? "ready" : ""
-      }">${timeRemaining}</span>
-                <button class="purple-button reset-planter-btn" data-index="${index}" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;">Reset</button>
+                <button class="bar-button reset-planter-btn" data-index="${index}">Reset</button>
             </div> 
         `;
   }
@@ -814,7 +785,8 @@ async function renderTasksOnce(setdat) {
             planter.planter,
             planter.field,
             due[i] ?? planter.harvest_time,
-            i
+            i,
+            planter.placed_time
           );
         }
       }
@@ -834,11 +806,10 @@ function planterPlaceholderHTML() {
                 <div class="planter-img-wrap">
                     <img class="planter-img" src="./assets/icons/plastic_planter.png" alt="">
                 </div>
-                <div class="field-row">
-                    <span>Empty</span>
+                <div class="planter-info">
+                    <span class="planter-field">Empty</span>
                 </div>
-                <span class="time">--h --m</span>
-                <button class="purple-button" style="margin-top: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.75rem;" disabled>Reset</button>
+                <button class="bar-button" disabled>Reset</button>
             </div>
         `;
 }
@@ -861,6 +832,13 @@ function planterSecondsLeft(harvestTime) {
   return harvestTime - (Date.now() / 1000 - planterHeldSeconds);
 }
 
+// How far a planter has grown, in percent
+function planterProgress(placedTime, harvestTime) {
+  const total = harvestTime - placedTime;
+  if (total <= 0) return 100;
+  return Math.max(0, Math.min(100, 100 - (100 * planterSecondsLeft(harvestTime)) / total));
+}
+
 // The backend need not send new task data just because another minute elapsed.
 async function refreshPlanterCountdowns() {
   if (!homeIsVisible()) return;
@@ -872,7 +850,10 @@ async function refreshPlanterCountdowns() {
   const due = await eel.getPlanterDueTimes()();
   for (const timer of timers) {
     if (due[timer.dataset.slot] > 0) timer.dataset.harvestTime = due[timer.dataset.slot];
-    const text = secondsToMinsAndHours(planterSecondsLeft(Number(timer.dataset.harvestTime)));
+    const harvestTime = Number(timer.dataset.harvestTime);
+    const bar = timer.parentElement.querySelector(".planter-bar > div");
+    if (bar) bar.style.width = `${planterProgress(Number(timer.dataset.placedTime), harvestTime)}%`;
+    const text = secondsToMinsAndHours(planterSecondsLeft(harvestTime));
     if (timer.textContent === text) continue;
     timer.textContent = text;
     timer.classList.toggle("ready", text === "Ready!");
@@ -1081,22 +1062,14 @@ $("#home-placeholder")
     }
   });
 
-//start/stop and the mode picker are on the Home tab with the sidebar, or in the top bar
+//the run controls are in the bar
 $(document)
   .on("click", "#start-btn", async (event) => {
     const settings = await loadAllSettings();
-    const runState = await eel.getRunState()();
-
-    if (runState === 6) {
-      // Paused -> resume
-      await eel.resume()();
-    } else {
-      // Stopped -> start
-      const result = await eel.start()();
-      if (result && result.ok === false) {
-        alert(result.message);
-        return;
-      }
+    const result = await eel.start()();
+    if (result && result.ok === false) {
+      alert(result.message);
+      return;
     }
     // Update button state optimistically (show stop button immediately)
     renderRunButtons(2, settings);
@@ -1105,6 +1078,11 @@ $(document)
     //stop button - stops the macro completely
     renderRunButtons(0, {});
     await eel.stop()();
+  })
+  .on("click", "#pause-btn", async (event) => {
+    if (event.currentTarget.classList.contains("paused")) await eel.resume()();
+    else await eel.pause()();
+    await checkAndUpdateButtonState();
   })
   .on("change", "#macro_mode", async (event) => {
     // Set flag to prevent updates during user interaction

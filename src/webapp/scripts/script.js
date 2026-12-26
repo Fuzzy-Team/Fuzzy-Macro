@@ -3,14 +3,20 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+// The update button is an icon, so its state is in its name.
+function setUpdateButton(updating) {
+  const updateBtn = document.getElementById("update-btn");
+  if (!updateBtn) return;
+  const name = updating ? "Updating" : "Check for Updates";
+  updateBtn.classList.toggle("active", updating);
+  updateBtn.disabled = updating;
+  updateBtn.title = name;
+  updateBtn.setAttribute("aria-label", name);
+}
+
 // Expose a function to reset the update button from Python
 window.updateButtonReset = function () {
-  const updateBtn = document.getElementById("update-btn");
-  if (updateBtn) {
-    updateBtn.classList.remove("active");
-    updateBtn.disabled = false;
-    updateBtn.innerText = "Check for Updates";
-  }
+  setUpdateButton(false);
   const progress = document.getElementById("update-progress");
   if (progress) progress.classList.add("d-none");
 };
@@ -21,18 +27,13 @@ window.updateProgress = function (percent, message) {
   const bar = document.getElementById("update-progress-bar");
   const label = document.getElementById("update-progress-label");
   const percentLabel = document.getElementById("update-progress-percent");
-  const updateBtn = document.getElementById("update-btn");
 
   const value = Math.max(0, Math.min(100, Number(percent) || 0));
   if (progress) progress.classList.remove("d-none");
   if (bar) bar.style.width = `${value}%`;
   if (label) label.textContent = message || "Updating";
   if (percentLabel) percentLabel.textContent = `${Math.round(value)}%`;
-  if (updateBtn) {
-    updateBtn.classList.add("active");
-    updateBtn.disabled = true;
-    updateBtn.innerText = "Updating";
-  }
+  setUpdateButton(true);
 };
 eel.expose(window.updateProgress, "updateProgress");
 
