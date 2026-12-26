@@ -1,6 +1,8 @@
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from modules.macro import quests
 
 
@@ -80,3 +82,48 @@ def test_onnx_and_easyocr_reads_run_one_at_a_time(monkeypatch):
         thread.join(10)
 
     assert state["worst"] == 1
+
+
+# lines as read from a 1920x1080 game window showing Black Bear's choice, relative to the capture
+GIVE = [[[99, 234], [352, 234], [352, 260], [99, 260]], ("• Give Present to Black Bear.", 1.0)]
+TALK = [[[97, 281], [281, 281], [281, 301], [97, 301]], ("• Talk to Black Bear.", 1.0)]
+TALK_LINE = (660 + (97 + 281) // 2, 540 + (281 + 301) // 2)
+
+
+def dialogMacro(monkeypatch, screens, multi=1):
+    """A macro whose dialog area reads as screens[0], moving to the next screen on each click."""
+    clicks, position = [], [(0, 0)]
+
+    def click():
+        clicks.append(position[0])
+        if len(screens) > 1:
+            screens.pop(0)
+
+    monkeypatch.setattr(quests, "mssScreenshot", lambda x, y, w, h: SimpleNamespace(width=w * multi))
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda img: [
+        [[[px * multi, py * multi] for px, py in box], text] for box, text in screens[0]])
+    monkeypatch.setattr(quests, "average_hash", lambda img: 0 if screens[0] else 100)
+    monkeypatch.setattr(quests, "locateImageOnScreen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
+    monkeypatch.setattr(quests.mouse, "moveTo", lambda x, y: position.__setitem__(0, (x, y)))
+    monkeypatch.setattr(quests.mouse, "click", click)
+    macro = quests.QuestMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=multi)
+    macro.adjustImage = lambda *args: None
+    macro._clickYesAt = lambda x, y, clickOnce=False: (position.__setitem__(0, (x, y)), click())
+    return macro, clicks
+
+
+@pytest.mark.parametrize("multi", [1, 2])
+def test_the_present_choice_is_answered_with_talk_to(monkeypatch, multi):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, TALK], []], multi)
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
+    assert all(spot == (960, clicks[-1][1]) for spot in clicks[1:])
+
+
+def test_the_present_choice_is_left_alone_when_talk_to_cannot_be_read(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE]])
+    macro.clickdialog()
+    assert clicks == []
