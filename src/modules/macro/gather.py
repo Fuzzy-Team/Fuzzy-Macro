@@ -11,7 +11,9 @@ from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.screen import virtual_display
 from modules.submacros import patternSync
+from modules.submacros.focus_pause import FocusPauseWatcher
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
@@ -704,11 +706,22 @@ class GatherMixin:
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
+        #the virtual display keeps Roblox apart from the windows you use, so nothing can get in front of it
+        focusWatcher = None
+        if self.setdat.get("pause_when_unfocused", False) and self.run is not None and not virtual_display.active():
+            try:
+                focusPauseLimit = max(0.0, float(self.setdat.get("pause_when_unfocused_limit", 10) or 0))
+            except (TypeError, ValueError):
+                focusPauseLimit = 10.0
+            focusWatcher = FocusPauseWatcher(self.run, focusPauseLimit,
+                lambda text: self.logger.webhook("Gathering", text, "orange", route_category="gathering"))
         def stopGather():
             nonlocal gooTimerActive, inactiveHoneyTimerActive, questMenuKeptOpen, badgeMenuKeptOpen, gatherStopped
             if gatherStopped:
                 return
             gatherStopped = True
+            if focusWatcher:
+                focusWatcher.stop() #first, so a pause it made has ended before the input state is put back
             gooTimerActive = False  # Stop the goo timer thread
             inactiveHoneyTimerActive = False
             try:
@@ -764,6 +777,8 @@ class GatherMixin:
                     self.isGathering = True
             finally:
                 self._inventoryInteractionLock.release()
+            if focusWatcher:
+                focusWatcher.start()
             while keepGathering:
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
