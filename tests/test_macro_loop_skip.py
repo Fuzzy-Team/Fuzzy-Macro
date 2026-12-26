@@ -36,11 +36,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.collectCooldowns = {"blue_booster": 0, "red_booster": 0, "mountain_booster": 0}
             self.location = "field"
             self.night = False
-            self.AFBLIMIT = True
-            self.AFBglitter = False
-            self.cAFBglitter = False
-            self.cAFBDice = False
-            self.failed = False
             self.mondoHopped = False
             self.questObservations = {}
             self.questGatherInterruptMobs = {}
@@ -48,7 +43,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.deferredQuestObjectives = set()
             self.completedQuestWatchTasks = set()
             self.completedQuestWatchObjectives = set()
-            self.manualQuestNotices = {}
             self.keyboard = mock.Mock()
             self.logger = mock.Mock()
             self.logger.webhook.side_effect = lambda title, desc="", *_a, **_k: webhooks.append((title, desc))
@@ -70,9 +64,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def reset(self, convert=True):
             calls.append(("reset", convert))
-            if "reset" in task_hooks:
-                return task_hooks["reset"](self, skip_task, clock, calls)
-            return None
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -111,9 +102,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def pineTapDue(self, *_args, **_kwargs):
             return False
 
-        def hasMondoRespawned(self):
-            return False
-
         def stumpTapDue(self):
             return False
 
@@ -125,9 +113,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def closeQuestMenu(self):
             pass
-
-        def finishQuestTaskWatch(self, *_args, **_kwargs):
-            return False
 
         def startQuestTaskWatch(self, *_args, **_kwargs):
             return None

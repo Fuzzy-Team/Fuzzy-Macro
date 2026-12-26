@@ -97,8 +97,6 @@ def in_time_window(rules, minute_of_day):
     midnight; equal ends mean all day."""
     start = _minute_of_day(rules.get("from", ""))
     end = _minute_of_day(rules.get("to", ""))
-    if start is None and end is None:
-        return True
     start = 0 if start is None else start
     end = 0 if end is None else end
     if start == end:

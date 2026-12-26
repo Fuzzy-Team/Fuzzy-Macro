@@ -1,5 +1,6 @@
 from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, hang_watchdog_started
 from modules.screen.screenshot import mssScreenshot, mw, mh
+from modules.screen.vision_process import VisionProcess, run_with_limit
 import numpy as np
 import platform
 import threading
@@ -195,12 +196,16 @@ def probeVision():
         raise RuntimeError("Vision self-test ended without a result")
     return outcome["result"]
 
-def accurateVisionWorks():
-    """On some Macs Vision's accurate mode fails (a Neural Engine error) and ocrmac hides it by
-    returning no text, so every read comes back empty. Fast mode still works there."""
+def visionTestImage():
     from PIL import Image, ImageDraw, ImageFont
     img = Image.new("RGB", (240, 80), "white")
     ImageDraw.Draw(img).text((10, 10), "Claim Hive", fill="black", font=ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 40))
+    return img
+
+def accurateVisionWorks():
+    """On some Macs Vision's accurate mode fails (a Neural Engine error) and ocrmac hides it by
+    returning no text, so every read comes back empty. Fast mode still works there."""
+    img = visionTestImage()
     try:
         return bool(ocrmac.OCR(img, recognition_level="accurate").recognize())
     except InterruptRequested:
@@ -208,11 +213,30 @@ def accurateVisionWorks():
     except Exception:
         return False
 
+# A read takes well under a second once Vision has loaded, and up to 2 seconds next to the AI gather
+# models. Vision reloading its text model can take about 30.
+VISION_READ_TIMEOUT = 45
+# Set once a read has hung in the macro process. Vision may stay stuck there, so later reads use it too.
+visionProcess = None
+
 def readVision(img):
+    global visionProcess
+    options = {"recognition_level": visionLevel}
+    if useLangPref:
+        options["language_preference"] = ["en-US"]
     try:
-        if useLangPref:
-            return ocrmac.OCR(img,language_preference=['en-US'],recognition_level=visionLevel).recognize(px=True)
-        return ocrmac.OCR(img,recognition_level=visionLevel).recognize(px=True)
+        if not hang_watchdog_started():
+            return ocrmac.OCR(img, **options).recognize(px=True)
+        if visionProcess is None:
+            finished, result = run_with_limit(lambda: ocrmac.OCR(img, **options).recognize(px=True), VISION_READ_TIMEOUT)
+            if finished:
+                return result
+            print(f"Text reading did not answer in {VISION_READ_TIMEOUT} seconds, moving it to its own process")
+            visionProcess = VisionProcess()
+        heartbeat()
+        return visionProcess.read(img, options)
+    except TimeoutError as error:
+        hang_exit(f"Text reading froze: {error}")
     except InterruptRequested:
         raise
     except Exception:
@@ -231,7 +255,8 @@ def ocrMac_(img):
     # are normal when no text is on screen, so test it again on an empty read, at most once per 5
     # seconds after a probe that returns. A probe that raises does not stamp lastVisionCheck.
     if not result and visionLevel == "accurate" and time.monotonic() - lastVisionCheck > 5:
-        works = probeVision()
+        # readVision's shorter limit, unlike the probe's, leaves time to recover before the lock wait ends.
+        works = bool(readVision(visionTestImage())) if hang_watchdog_started() else probeVision()
         lastVisionCheck = time.monotonic()
         if not works:
             visionLevel = "fast"
@@ -277,14 +302,20 @@ def ocrRead(img):
 ocrLock = threading.Lock()
 
 def lockedOcrMac(img):
-    """Call Vision from one thread at a time within this process.
-
-    A read is refused while an abandoned probe worker is alive, both before and after waiting for
-    the lock. If the lock stays held, hang_exit ends a process that has the hang watchdog; any
-    other process then waits for the lock with no timeout.
-    """
+    """Within one process, Vision is called from one thread at a time while the engine is accurate,
+    and can hang from any thread; the GUI, the Discord bot and the macro process each have their
+    own lock. A read is refused at once while a worker abandoned by a timed-out probe in this
+    process is still running, before waiting for the lock and again once it holds it (see
+    _abandonedProbe); only a process without the hang watchdog ever sets that, so the macro process
+    never raises here. After a probe timeout in the macro process an abandoned accurate call may
+    still be inside Vision when the first fast read starts, so that read can be the second Vision
+    call in flight; see probeVision. In the macro process readVision moves a hung read to a new
+    process. If the lock is still held after VISION_PROBE_TIMEOUT plus a margin, the next read
+    gives up waiting and calls hang_exit (controls/sleep.py), which exits the
+    process only where the hang watchdog was started; where it was not, the read waits for the
+    lock with no timeout."""
     _refuseAbandonedProbe()
-    # This wait is longer than VISION_PROBE_TIMEOUT, the longest a probe's join can last.
+    # Longer than a probe's join can last, and than VISION_READ_TIMEOUT plus VisionProcess.TOTAL_TIMEOUT.
     lockWait = VISION_PROBE_TIMEOUT + 30
     if not ocrLock.acquire(timeout=lockWait):
         hang_exit(f"Text reading froze: another read held the lock for {lockWait} seconds")

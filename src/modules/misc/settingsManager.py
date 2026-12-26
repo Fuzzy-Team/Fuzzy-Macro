@@ -8,7 +8,16 @@ import threading
 from datetime import datetime
 import re
 
-from .macro_profile import MacroProfileError, MacroProfileStore, MacroProfileValidationError, readFile, replaceFile
+from .macro_profile import (
+    MacroProfileError,
+    MacroProfileStore,
+    MacroProfileValidationError,
+    format_settings,
+    readFile,
+    replaceFile,
+    setting_problem,
+    _parse_setting,
+)
 
 from modules.misc import hive_colors
 from .settings_defaults import (
@@ -910,9 +919,9 @@ def _parseSettingValue(value):
     try:
         return ast.literal_eval(value)
     except Exception:
-        if value.isdigit():
+        if value.isdecimal():  # isdigit() also accepts "²", which int() can't read
             return int(value)
-        if value.replace(".", "", 1).isdigit():
+        if value.replace(".", "", 1).isdecimal():
             return float(value)
         return value
 
@@ -930,7 +939,7 @@ def _coerceNestedValues(value):
     return _coerceScalarValue(value)
 
 def saveDict(path, data):
-    out = "\n".join([f"{k}={v}" for k,v in data.items()])
+    out = format_settings(data)
     # Ensure file ends with a newline to avoid accidental concatenation
     if not out.endswith("\n"):
         out = out + "\n"
@@ -1394,7 +1403,7 @@ def isSensitiveSetting(key, value):
         key in ("discord_bot_token", "webhook_link", "field_alt_webhook", "pattern_sync_webhook")
         or (key.startswith("tad_alt_") and key.endswith("_webhook"))
         or "private_server_link" in key
-        or (key.startswith("route_") and str(value).startswith("https://"))
+        or (key.startswith("route_") and str(value).strip().startswith("https://"))
     )
 
 def exportProfile(profile_name):
@@ -1470,6 +1479,50 @@ def importNatroConfig(ini_content, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import the Natro settings: {str(e)}"
 
+def _hidesSettingSplit(value):
+    """Whether max_convert_time= (where the reader starts a new line) surfaces once nested text is decoded."""
+    for _ in range(10):
+        if "max_convert_time=" in str(value):
+            return True
+        decoded = _coerceNestedValues(value)
+        # text that decodes to a list or object prints the same but still has to be looked into
+        if type(decoded) is type(value) and str(decoded) == str(value):
+            return False
+        value = decoded
+    return True
+
+def _importedSettingProblem(key, value):
+    """(problem, private) for an imported entry, judged in every form it can be read back as.
+
+    Each rewrite of the file can strip another layer of quoting, so one parse is not enough."""
+    default = DEFAULT_GENERAL_SETTINGS.get(key, DEFAULT_PROFILE_SETTINGS.get(key))
+    if _hidesSettingSplit(value):
+        return "value cannot contain another setting", False
+    for _ in range(10):
+        problem = setting_problem(key, value)
+        if not problem and isinstance(value, str) and value.splitlines() not in ([], [value]):
+            problem = "value cannot contain line breaks"
+        if problem:
+            return problem, False
+        if isSensitiveSetting(key, value):
+            return None, True
+        parsed = _parse_setting(str(value).strip(), default)[0]
+        if str(parsed) == str(value):
+            return None, False
+        value = parsed
+    return "value is wrapped too many times", False
+
+def _checkImportedSettings(entries, skipped):
+    """The entries an imported profile may set. Unusable ones are added to skipped."""
+    accepted = {}
+    for key, value in entries.items():
+        problem, private = _importedSettingProblem(key, value)
+        if problem:
+            skipped.append(repr(key)[:40])
+        elif not private:
+            accepted[key] = value
+    return accepted
+
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""
     try:
@@ -1499,27 +1552,44 @@ def _importProfileData(import_data, new_profile_name=None):
             return False, f"Profile '{new_profile_name}' already exists"
 
         # Imported files never set webhooks, tokens, or server links; defaults fill them in
-        settings_data, generalsettings_data = (
-            {k: v for k, v in import_data[key].items() if not isSensitiveSetting(k, v)}
-            for key in ("settings", "generalsettings")
-        )
+        skipped = []
+        settings_data = _checkImportedSettings(import_data["settings"], skipped)
+        generalsettings_data = _checkImportedSettings(import_data["generalsettings"], skipped)
+        # field settings are copied into settings.txt, so they must survive being written there
+        fields_data = import_data["fields"]
+        if not isinstance(fields_data, dict):
+            skipped.append("'fields'")
+            fields_data = {}
+        bad = [name for name, value in fields_data.items() if _hidesSettingSplit({name: value})]
+        skipped.extend(repr(name)[:40] for name in bad)
+        fields_data = {name: value for name, value in fields_data.items() if name not in bad}
 
         # Write into a hidden temp folder, then rename it into place so a
         # failure never leaves a partial profile behind.
         temp_path = tempfile.mkdtemp(prefix=".import_", dir=getProfilesDir())
         try:
-            saveDict(os.path.join(temp_path, "settings.txt"), settings_data)
-            _writeAtomic(os.path.join(temp_path, "fields.txt"), str(import_data["fields"]))
-            saveDict(os.path.join(temp_path, "generalsettings.txt"), generalsettings_data)
+            # the store writes UTF-8, which is how it reads; the Windows default encoding is not
+            store = _getMacroProfileStore()
+            store._write_file(os.path.join(temp_path, "settings.txt"), settings_data)
+            store._write_file(os.path.join(temp_path, "fields.txt"), fields_data, fields=True)
+            store._write_file(os.path.join(temp_path, "generalsettings.txt"), generalsettings_data)
             os.rename(temp_path, new_profile_path)
         except Exception:
             shutil.rmtree(temp_path, ignore_errors=True)
             raise
 
         # the export may come from an older version, so migrate it now like an installed profile
-        _getMacroProfileStore().initialize(new_profile_name)
+        try:
+            _getMacroProfileStore().initialize(new_profile_name)
+        except Exception:
+            shutil.rmtree(new_profile_path, ignore_errors=True)  # or the name stays taken
+            raise
 
-        return True, f"Profile imported successfully as '{new_profile_name}'"
+        message = f"Profile imported successfully as '{new_profile_name}'"
+        if skipped:
+            more = f" and {len(skipped) - 5} more" if len(skipped) > 5 else ""
+            message += f". Left out invalid settings: {', '.join(skipped[:5])}{more}"
+        return True, message
 
     except Exception as e:
         return False, f"Failed to import profile: {str(e)}"

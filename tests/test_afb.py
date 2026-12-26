@@ -1,5 +1,6 @@
 from unittest import mock
 
+import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.macro.afb import AFBMixin
@@ -31,30 +32,19 @@ def test_boost_field_extraction_never_crashes(text):
     assert set(result) <= set(startLocationDimensions.keys())
 
 
-def test_missing_glitter_goes_back_to_dice(monkeypatch):
-    """Glitter that ran out was reported as used, or kept interrupting every gather."""
+@pytest.mark.parametrize("converting", [False, True])
+def test_missing_glitter_goes_back_to_dice(monkeypatch, converting):
+    """Glitter that ran out was reported as used, or kept interrupting every gather.
+    When it runs out during convert(), return to the hive so convert() resumes there."""
     monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=False)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=converting)
     host.findItemInInventory.return_value = None
     host.useItemInInventory.return_value = False
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
     assert host.AFBglitter is False
     assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
-    host.reset.assert_called_once_with(convert=True)
-
-
-def test_missing_glitter_during_convert_returns_to_hive_without_nested_convert(monkeypatch):
-    """When Glitter runs out during convert(), return to the hive so convert() resumes there."""
-    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=True)
-    host.findItemInInventory.return_value = None
-    host.useItemInInventory.return_value = False
-    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
-    assert host.AFBglitter is False
-    assert host.cAFBglitter is False
-    host.saveAFB.assert_not_called()
-    host.reset.assert_called_once_with(convert=False)
+    host.reset.assert_called_once_with(convert=not converting)
 
 
 def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):

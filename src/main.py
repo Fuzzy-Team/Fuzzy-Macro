@@ -52,7 +52,6 @@ if __name__ == "__main__":
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
-        from modules.misc.ColorProfile import DisplayColorProfile  # noqa: F401
         from modules.app import runApp
         from modules.macro_loop import macro
         import gui  # noqa: F401
@@ -89,11 +88,8 @@ if __name__ == "__main__":
         except Exception as exc:
             print(f"[models] Could not download missing models: {exc}")
 
-    try:
-        import threading
-        from modules.misc.modelManager import ensure_missing_supported_models
-        threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
-    except Exception:
-        pass
+    import threading
+    from modules.misc.modelManager import ensure_missing_supported_models
+    threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 
     runApp(macro)

@@ -817,6 +817,7 @@ def _raise_walk_error(error):
 _PRECOMPRESSED_EXTENSIONS = frozenset({
     ".7z", ".bz2", ".gif", ".gz", ".jpeg", ".jpg", ".mov", ".mp4",
     ".png", ".webm", ".webp", ".whl", ".xz", ".zip",
+    ".bin", ".onnx", ".pt",  # AI model weights, which barely shrink
 })
 
 
