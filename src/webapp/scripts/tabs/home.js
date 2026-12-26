@@ -1,9 +1,3 @@
-/*
-=============================================
-Home Tab
-=============================================
-*/
-
 //show the start/stop button for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
   const startKey = settings.start_keybind || "F1";
@@ -378,7 +372,6 @@ async function renderTasksOnce(setdat) {
   const plantersVisible = (setdat.macro_mode || "normal") === "normal" && Number(setdat["planters_mode"]) > 0;
   if (planterTimerContainer && !plantersVisible) planterTimerContainer.classList.remove("show");
 
-  // Update macro mode dropdown to match current settings (only if user is not actively changing it)
   const macroModeDropdown = document.getElementById("macro_mode");
   if (macroModeDropdown && !isUserChangingMode) {
     const currentValue = setdat.macro_mode || "normal";
@@ -397,7 +390,6 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
-  // Check if field-only mode is enabled
   if (setdat.macro_mode === "field") {
     out += taskHTML("Field Only Mode", "🌾 Gathering in fields only");
 
@@ -427,7 +419,6 @@ async function renderTasksOnce(setdat) {
       }
     }
 
-    // Display gather tasks in priority order
     let gatherIndex = 1;
     for (const taskId of fieldOnlyTasks) {
       const fieldName = taskId.replace("gather_", "").replace("_", " ");
@@ -443,7 +434,6 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
-  // Check if quest mode is enabled
   if (setdat.macro_mode === "quest") {
     out += taskHTML("Quest Mode", "📜 Doing quests only");
 
@@ -488,45 +478,6 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
-  if (setdat.macro_mode === "bug") {
-    out += taskHTML("Bug Run Mode", "🐞 Doing bug runs only (including bosses)");
-
-    // Get priority order and filter to only include enabled kill tasks
-    const priorityOrder = setdat.task_priority_order || [];
-    const bugOnlyTasks = [];
-
-    for (const taskId of priorityOrder) {
-      if (taskId === "ant_challenge") {
-        if (setdat["ant_challenge"]) bugOnlyTasks.push(taskId);
-      } else if (taskId === "stinger_hunt") {
-        if (setdat["stinger_hunt"]) bugOnlyTasks.push(taskId);
-      } else if (taskId.startsWith("kill_")) {
-        const mob = taskId.replace("kill_", "");
-        if (setdat[mob]) {
-          bugOnlyTasks.push(taskId);
-        }
-      }
-    }
-
-    for (const taskId of bugOnlyTasks) {
-      if (taskId === "ant_challenge") {
-        const emoji = killEmojis["ant_challenge"] || "";
-        out += taskHTML("Collect", `${emoji} Ant Challenge`, taskId);
-      } else if (taskId === "stinger_hunt") {
-        const emoji = killEmojis["stinger_hunt"] || "";
-        out += taskHTML("Kill", `${emoji} Stinger Hunt`, taskId);
-      } else {
-        const mob = taskId.replace("kill_", "");
-        const displayName = mob === "rhinobeetle" ? "rhino beetle" : mob;
-        const emoji = killEmojis[mob] || "";
-        out += taskHTML("Kill", `${emoji} ${toTitleCase(displayName.replaceAll("_", " ") )}`, taskId);
-      }
-    }
-
-    setTaskListHTML(out);
-    return;
-  }
-
   // Boost and Resources modes show only their own task types (same rule as the macro loop)
   const boosters = ["collect_blue_booster", "collect_red_booster", "collect_mountain_booster"];
   const modeRunsTask = {
@@ -543,38 +494,11 @@ async function renderTasksOnce(setdat) {
   // Get priority order from settings, or use default order if not set
   const priorityOrder = (setdat.task_priority_order || []).filter((id) => !modeRunsTask || modeRunsTask(id));
 
-  // Helper function to check if a task is enabled and get its display info
   function getTaskDisplayInfo(taskId) {
-    if (taskId.startsWith("gather_")) {
-      const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      for (let i = 0; i < setdat.fields_enabled.length; i++) {
-        if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
-          const emoji = fieldEmojis[fieldName.replaceAll(" ", "_")] || "";
-          return {
-            enabled: true,
-            title: `Gather ${i + 1}`,
-            desc: `${emoji} ${escapeHtml(fieldName)}`,
-          };
-        }
-      }
-      return { enabled: false };
-    }
-
     if (taskId.startsWith("collect_") && !boosters.includes(taskId)) {
       const collectName = taskId.replace("collect_", "");
 
       // Handle special cases
-      if (collectName === "sticker_printer") {
-        if (!setdat.sticker_printer) return { enabled: false };
-        return {
-          enabled: true,
-          title: "Collect",
-          desc: `${collectEmojis.sticker_printer || ""} ${toTitleCase(
-            "sticker printer"
-          )}`,
-        };
-      }
-
       if (collectName === "sticker_stack") {
         if (!setdat.sticker_stack) return { enabled: false };
         return {
@@ -716,11 +640,7 @@ async function renderTasksOnce(setdat) {
     }
 
     // Field boosters (blue_booster, red_booster, mountain_booster)
-    if (
-      taskId === "collect_blue_booster" ||
-      taskId === "collect_red_booster" ||
-      taskId === "collect_mountain_booster"
-    ) {
+    if (boosters.includes(taskId)) {
       const boosterName = taskId.replace("collect_", "");
       if (!setdat[boosterName]) return { enabled: false };
       const emoji = fieldBoosterEmojis[boosterName] || "";
@@ -732,6 +652,17 @@ async function renderTasksOnce(setdat) {
     }
 
     return { enabled: false };
+  }
+
+  if (setdat.macro_mode === "bug") {
+    out += taskHTML("Bug Run Mode", "🐞 Doing bug runs only (including bosses)");
+    for (const taskId of priorityOrder) {
+      if (!(taskId.startsWith("kill_") || taskId === "ant_challenge" || taskId === "stinger_hunt")) continue;
+      const taskInfo = getTaskDisplayInfo(taskId);
+      if (taskInfo.enabled) out += taskHTML(taskInfo.title, taskInfo.desc, taskId);
+    }
+    setTaskListHTML(out);
+    return;
   }
 
   // Show all tasks in priority order, but expand gather tasks to show all instances from fields array
@@ -828,8 +759,6 @@ async function renderTasksOnce(setdat) {
 
   setTaskListHTML(out);
 
-  //planter timers
-
   function getPlanterHTML(planter, field, harvestTime, index) {
     const timeRemaining = secondsToMinsAndHours(planterSecondsLeft(harvestTime));
     // Normalize field to fieldNectarIcons key format (lowercase, spaces -> underscores)
@@ -893,8 +822,6 @@ async function renderTasksOnce(setdat) {
     const placed = (planterTimersOut.match(/class="planter"/g) || []).length;
     planterTimersOut += planterPlaceholderHTML().repeat(Math.max(0, PLANTER_SLOTS - placed));
     if (!loadTasksPending) planterContainer.innerHTML = planterTimersOut;
-  } else {
-    planterTimerContainer?.classList.remove("show");
   }
 }
 
@@ -980,7 +907,6 @@ async function checkAndUpdateButtonState() {
   }
 }
 
-// Start polling for button state updates
 let buttonStateInterval;
 
 $("#home-placeholder")
@@ -988,7 +914,6 @@ $("#home-placeholder")
     await loadTasks();
     await updateStartButtonText(cachedSettings);
 
-    // Load recent logs from backend
     try {
       const recentLogs = await eel.getRecentLogs()();
       if (recentLogs && recentLogs.length > 0) {
@@ -1008,7 +933,6 @@ $("#home-placeholder")
     // loadTasks already set the dropdown; log replay can outlast a mode change.
     refreshVicHopStats();
 
-    // Start checking button state every 500ms
     if (!buttonStateInterval) {
       buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
       document.addEventListener("visibilitychange", () => {
@@ -1161,21 +1085,11 @@ $("#home-placeholder")
 $(document)
   .on("click", "#start-btn", async (event) => {
     const settings = await loadAllSettings();
-    const stopKey = settings.stop_keybind || "F3";
     const runState = await eel.getRunState()();
-    const startBtn = document.getElementById("start-btn");
-    const stopBtn = document.getElementById("stop-btn");
 
     if (runState === 6) {
       // Paused -> resume
       await eel.resume()();
-      // Update button state optimistically (show stop button immediately)
-      if (startBtn) startBtn.classList.add("d-none");
-      if (stopBtn) {
-        stopBtn.classList.remove("d-none");
-        stopBtn.disabled = false;
-        stopBtn.textContent = `Stop [${stopKey}]`;
-      }
     } else {
       // Stopped -> start
       const result = await eel.start()();
@@ -1183,25 +1097,13 @@ $(document)
         alert(result.message);
         return;
       }
-      // Update button state optimistically (show stop button immediately)
-      if (startBtn) startBtn.classList.add("d-none");
-      if (stopBtn) {
-        stopBtn.classList.remove("d-none");
-        stopBtn.disabled = false;
-        stopBtn.textContent = `Stop [${stopKey}]`;
-      }
     }
+    // Update button state optimistically (show stop button immediately)
+    renderRunButtons(2, settings);
   })
   .on("click", "#stop-btn", async (event) => {
     //stop button - stops the macro completely
-    const startBtn = document.getElementById("start-btn");
-    const stopBtn = document.getElementById("stop-btn");
-    if (startBtn) startBtn.classList.add("d-none");
-    if (stopBtn) {
-      stopBtn.classList.remove("d-none");
-      stopBtn.disabled = true;
-      stopBtn.textContent = "Stopping...";
-    }
+    renderRunButtons(0, {});
     await eel.stop()();
   })
   .on("change", "#macro_mode", async (event) => {
@@ -1213,7 +1115,6 @@ $(document)
 
       await eel.saveGeneralSetting("macro_mode", selectedValue)();
 
-      // Reload tasks to reflect the change
       await loadTasks();
       await refreshVicHopStats();
     } finally {

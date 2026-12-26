@@ -19,13 +19,7 @@ SAMPLE_SECONDS = 2.0
 MAX_PROCESS_LABELS = 20
 BROWSER_NAMES = ("google chrome", "chrome", "chromium", "msedge", "microsoft edge", "brave", "vivaldi", "opera", "ardia", "arc helper")
 BROWSER_LABEL = "window (browser)"
-BACKEND_NAMES = {
-    "screenshot": "screenshot",
-    "screen stream": "screen stream",
-    "screencapture": "screencapture",
-    "no-banner": "banner-free",
-    "pillow": "pillow",
-}
+BACKEND_NAMES = {"no-banner": "banner-free"}
 
 _labels = {}  # pid -> what the app started it as
 _labelCreated = {}  # pid -> that process's create time, so a reused pid gets a fresh label

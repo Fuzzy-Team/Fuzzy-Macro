@@ -58,10 +58,7 @@ class NavigationMixin:
         # Accept a string or a list/tuple of tokens/words and normalize to a
         # single field name (e.g. ["blue", "flower"] -> "blue flower").
         if isinstance(field, (list, tuple)):
-            try:
-                field = " ".join([str(f) for f in field])
-            except Exception:
-                field = str(field)
+            field = " ".join([str(f) for f in field])
 
         # Normalize field name to handle both space and underscore formats
         normalized_field = str(field).replace('_', ' ').strip()

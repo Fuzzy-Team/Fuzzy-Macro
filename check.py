@@ -47,16 +47,6 @@ def check_js_syntax(script):
     return subprocess.run(["node", "--check", script], cwd=ROOT, capture_output=True)
 
 
-def write_output(stream, data):
-    # Preserve Node's UTF-8 diagnostics even when the Windows locale isn't UTF-8.
-    if isinstance(data, bytes):
-        if hasattr(stream, "buffer"):
-            stream.buffer.write(data)
-            return
-        data = data.decode("utf-8", errors="replace")
-    stream.write(data)
-
-
 def parallel_options():
     """Split the full suite over two to four processes, fewer when the machine is already busy."""
     if find_spec("xdist") is None:
@@ -80,10 +70,11 @@ def lint():
                 sys.exit("Could not find node. Follow the setup steps in CONTRIBUTING.md.")
         failed_code = 0
         for result in results:
+            # Node writes UTF-8, which the Windows locale may not be, so pass its bytes through unchanged.
             if result.stdout:
-                write_output(sys.stdout, result.stdout)
+                sys.stdout.buffer.write(result.stdout)
             if result.stderr:
-                write_output(sys.stderr, result.stderr)
+                sys.stderr.buffer.write(result.stderr)
             if result.returncode != 0 and failed_code == 0:
                 failed_code = result.returncode
         if failed_code:

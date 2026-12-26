@@ -12,14 +12,9 @@ from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.screen import virtual_display
 from modules.screen.virtual_display import DisplayError
-try:
-    from mss.exception import ScreenShotError
-except ImportError:
-    ScreenShotError = None
+from mss.exception import ScreenShotError
 
-_PROMPT_CAPTURE_ERRORS = (cv2.error, OSError, RuntimeError, ValueError) + (
-    (ScreenShotError,) if ScreenShotError is not None else ()
-)
+_PROMPT_CAPTURE_ERRORS = (cv2.error, OSError, RuntimeError, ValueError, ScreenShotError)
 
 
 def formatHoney(n):
@@ -106,8 +101,6 @@ class HiveMixin:
             return None
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
-        #start convert
-        #check that the game has started converting
         for _ in range(3):  #must always be an odd number
             self.keyboard.press("e")
             time.sleep(1)
@@ -142,7 +135,6 @@ class HiveMixin:
                 liveGatherReport = self.createLiveGatherReport("conversion_events")
                 liveGatherReport.start("converting", "", lambda: time.time() - st, activity="Converting")
 
-            #check if convert balloon
             conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
             convertBalloon = (conv_setting == "always") or \
                     self.isBalloonEveryDue() or \
@@ -174,16 +166,10 @@ class HiveMixin:
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
                     self.clear_task_status()
-                    if liveGatherReport:
-                        liveGatherReport.stop()
-                        liveGatherReport = None
-                    self.converting = False
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     return False
             
-                #check if the macro is done converting/not converting
                 text = self.getTextBesideE()
-                #done converting
                 doneConverting = False
                 if not "stop" in text and not "making" in text:
                     for i in ["pollen", "flower", "field"]:
@@ -192,7 +178,6 @@ class HiveMixin:
                             break
                 if doneConverting:
                     break
-                #not converting
                 if "make" in text and not "stop" in text:
                     self.keyboard.press("e")
                     time.sleep(2)
@@ -244,7 +229,6 @@ class HiveMixin:
                         return self.convert(forced_convert_balloon=forced_convert_balloon)
                     return self.reset(convert=True, forced_convert_balloon=forced_convert_balloon)
 
-                #check if backpack is done
                 if not convertedBackpack:
                     backpack = 0
                     for _ in range(4):
@@ -287,7 +271,6 @@ class HiveMixin:
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
 
-                # Check for conversion timeout
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
@@ -301,18 +284,12 @@ class HiveMixin:
                         finally:
                             # the rejoin left the hive and reset the camera, so skip the finish steps.
                             self.clear_task_status()
-                            if liveGatherReport:
-                                liveGatherReport.stop()
-                                liveGatherReport = None
-                            self.converting = False
                             self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                             if not rejoined or is_stopped():
                                 self.alreadyConverted = False
                         # True stops callers from retrying the convert after a successful rejoin.
                         if rejoined and not is_stopped():
                             self.alreadyConverted = True
-                            if hasattr(self, "convertFailCount"):
-                                self.convertFailCount = 0
                             return True
                         return False
 
@@ -320,11 +297,9 @@ class HiveMixin:
                     timedOut = True
                     break
 
-                #check for afb
                 if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
                     #glitter is not up, but dice is
                     if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed:
-                        self.stop = True
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
                         time.sleep(1)
@@ -334,7 +309,6 @@ class HiveMixin:
                     #glitter is up, g
                     elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
                         self.clear_task_status()
-                        self.stop = True
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
                         time.sleep(1)
@@ -440,7 +414,7 @@ class HiveMixin:
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8, prescreen=True):
                 if is_stopped():
                     return _finish_reset(False)
-                # latestMM can be another board's type; close the popup instead of
+                # The board's type isn't known here; close the popup instead of
                 # solving it with the wrong reward list. The reset keys below use ESC too.
                 self.keyboard.press("esc")
                 time.sleep(0.3)
@@ -676,15 +650,6 @@ class HiveMixin:
 
     def walkStudsAsyncThen(self, async_key, async_studs, sync_key, sync_studs):
         """Walk two keys at once for the shorter leg, then finish the longer leg alone."""
-        async_studs = max(0.0, float(async_studs or 0))
-        sync_studs = max(0.0, float(sync_studs or 0))
-        if not async_key or async_studs <= 0:
-            self.walkStuds(sync_key, sync_studs)
-            return
-        if not sync_key or sync_studs <= 0:
-            self.walkStuds(async_key, async_studs)
-            return
-
         overlap = min(async_studs, sync_studs)
         try:
             self.keyboard.keyDown(async_key, False)
@@ -708,21 +673,16 @@ class HiveMixin:
 
     def walkSpawnToHiveSlot(self, slot):
         """Walk from spawn to the given hive pad using _HIVE_SPAWN_PATHS."""
-        path = self._HIVE_SPAWN_PATHS.get(int(slot))
-        if not path:
-            return False
+        path = self._HIVE_SPAWN_PATHS[int(slot)]
         async_key, async_studs, sync_key, sync_studs, _, _ = path
         if async_key:
             self.walkStudsAsyncThen(async_key, async_studs, sync_key, sync_studs)
         else:
             self.walkStuds(sync_key, sync_studs)
         time.sleep(0.3)
-        return True
 
     def nudgeHiveCheckpoint(self, slot):
-        path = self._HIVE_SPAWN_PATHS.get(int(slot))
-        if not path:
-            return
+        path = self._HIVE_SPAWN_PATHS[int(slot)]
         _, _, _, _, nudge_key, nudge_studs = path
         self.walkStuds(nudge_key, nudge_studs)
         time.sleep(0.25)
@@ -786,11 +746,9 @@ class HiveMixin:
             self.keyboard.releaseMovement()
         return bool(self.isBesideE(["send", "trad", "trade"], ["claim"], log=True))
 
-    def anyHivePromptVisible(self, walking=False, *, share_capture=True):
-        if not share_capture:
-            claim, _ = self._claimHivePromptVisibleState(walking, share_capture=False)
-            return claim or self.occupiedHivePromptVisible(walking, share_capture=False)
-        return bool(self.hivePromptKind(walking))
+    def anyHivePromptVisible(self, walking=False):
+        claim, _ = self._claimHivePromptVisibleState(walking, share_capture=False)
+        return claim or self.occupiedHivePromptVisible(walking, share_capture=False)
 
     def hivePromptKind(self, walking=False):
         """Return the currently observed hive-prompt type, if any."""
@@ -852,7 +810,7 @@ class HiveMixin:
                 if self._hiveAcquisitionControlStatus() == "stopped":
                     return 0
                 # Sharing frames can exhaust the poll cap while still on the same pad.
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True, share_capture=False):
+                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
                     break
                 if sys.platform == "win32":
                     self.keyboard.keyDown(direction, False)  # a text read stops the walk
