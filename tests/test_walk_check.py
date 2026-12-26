@@ -25,6 +25,9 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(walk_check, "POLL_SECONDS", 1000)  # the tests look by hand
     monkeypatch.setattr(walk_check, "is_paused", lambda: False)
+    # no test may press a real key
+    monkeypatch.setattr(keyboardModule, "keys", types.SimpleNamespace(
+        PAUSE=0, keyDown=lambda key, _pause=True: None, keyUp=lambda key, _pause=True: None))
     monkeypatch.setattr(keyboardModule, "_held", ["w"])
     monkeypatch.setattr(sleepModule, "walkCheck", None)
     return tmp_path / walk_check.FILENAME
