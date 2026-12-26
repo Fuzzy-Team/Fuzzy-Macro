@@ -266,9 +266,11 @@ class ScreenMixin:
             return True
         text = self._readYesBox()
         # Single words, so line order does not matter. A box that reads as nothing is not safe either.
-        # Any part of "<bear> will take these ... to complete the quest" is enough, as a read can miss lines.
-        # Not "bear" alone: Sticker Stack asks about stickers with Bear in their name
-        return not text or any(word in text for word in ("quest", "complete", "will take", "take these"))
+        # Any part of "<bear> will take these ... to complete the quest" is enough, as a read can miss lines
+        if not text or any(word in text for word in ("quest", "complete", "will take", "take these")):
+            return True
+        # A bear's name alone counts too, except in Sticker Stack's "Add <name> Sticker?", as some names have Bear in them
+        return "bear" in text and not ("add " in text and any(word in text for word in ("sticker", "skin", "voucher")))
 
     def acceptHandIn(self, questGiver):
         """Press Yes on this giver's own "will take these ... to complete the quest" box, and nothing else."""
