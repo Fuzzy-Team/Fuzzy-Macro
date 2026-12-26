@@ -88,7 +88,7 @@ class InventoryMixin:
                         if active and detection and detection.get("state") is not None:
                             self._gatherShiftLockEnabled = bool(detection["state"])
                             if self._gatherShiftLockEnabled:
-                                self.keyboard.press("shift")
+                                self.releaseShiftLock()
                                 self._gatherShiftLockEnabled = False
                                 restoreShiftLock = True
                     if restoreShiftLock:

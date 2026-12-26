@@ -21,6 +21,10 @@ def runAppleScript(code):
     os.system(cmd)
 
 def isAppOpenMac(app="roblox"):
+    #Roblox's background copy isn't an open Roblox: "open -a" on it brings up the home page, which then
+    #looks like a game and keeps the macro from rejoining
+    if app.lower() == "roblox":
+        return isRobloxPlayerRunningMac()
     #only this macOS account's processes: another account can have its own Roblox open
     tmp = os.popen("ps -xf").read()
     return app.lower() in tmp.lower()
@@ -178,8 +182,64 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
-def isRobloxPlayerFocusedMac():
-    """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
+def isRobloxPlayerRunningMac():
+    """True while this macOS account has the Roblox player open; Roblox Studio and Roblox's menu bar helper do not match.
+    After a quit, Roblox starts itself again in the background as "RobloxPlayer -launchToTray". The game itself can
+    carry that argument too, so such a player only counts if it has a game window."""
+    trayPids = set()
+    try:
+        listing = subprocess.run(["ps", "-xo", "pid=,comm="], capture_output=True, text=True, check=True, timeout=10).stdout
+        for line in listing.splitlines():
+            pid, _, path = line.strip().partition(" ")
+            if path.rsplit("/", 1)[-1] != "RobloxPlayer":
+                continue
+            args = subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True, timeout=10).stdout.split()
+            if not args:
+                continue  # it exited in the meantime
+            if "-launchToTray" not in args:
+                return True
+            trayPids.add(int(pid))
+    except (OSError, subprocess.SubprocessError):
+        return True  # keep the old "still open" answer when the process list cannot be read
+    return bool(trayPids) and ownsGameWindowMac(trayPids)
+
+def ownsGameWindowMac(pids):
+    """Whether one of these processes has a game window, also minimized or on another Space. True if macOS won't say."""
+    try:
+        import Quartz
+        windows = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+    except Exception:
+        return True
+    if windows is None:
+        return True
+    return any(window.get("kCGWindowOwnerPID") in pids and _isAppWindowMac(window) for window in windows)
+
+def _isAppWindowMac(window):
+    """An ordinary window, not a menu bar item, an overlay or a tiny helper window."""
+    bounds = window.get("kCGWindowBounds", {})
+    return bool(window.get("kCGWindowLayer") == 0 and window.get("kCGWindowAlpha", 1)
+                and min(bounds.get("Width", 0), bounds.get("Height", 0)) >= 50)
+
+def robloxInFrontMac():
+    """Whether Roblox owns the front window. None when it is closed. Raises when macOS won't list the windows.
+    isAppFocusedMac can't follow changes in the macro process: NSWorkspace only updates on a run loop."""
+    import Quartz
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+    if windows is None:
+        raise OSError("macOS did not list the open windows")
+    for window in windows:
+        if not _isAppWindowMac(window):
+            continue
+        if window.get("kCGWindowOwnerName") == "Roblox":
+            return True
+        break
+    #Roblox on another Space or minimized isn't in this list, so ask for its process
+    return False if isRobloxPlayerRunningMac() else None
+
+def isRobloxPlayerFocusedMac(assumeOnFailure=True):
+    """Whether the Roblox player is in front. A failed query counts as yes by default, so the idle keepalive keeps working."""
     # NSWorkspace keeps returning an old front app in the macro's child process, so ask lsappinfo each time.
     try:
         front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, check=True, timeout=2).stdout.strip()
@@ -187,10 +247,10 @@ def isRobloxPlayerFocusedMac():
         front = re.sub(r"-(?=[0-9a-fA-F]+:$)", "-0x", front)
         info = subprocess.run(["lsappinfo", "info", "-only", "bundleid", front], capture_output=True, text=True, check=True, timeout=2).stdout
     except Exception:
-        return True
+        return assumeOnFailure
     # macOS 27 prints bundleID, older versions "CFBundleIdentifier". An app without one prints [ NULL ].
     bundle = re.search(r'(?:bundleID|"CFBundleIdentifier")=("[^"]*"|\[ NULL \])', info)
-    return bundle is None or bundle[1] == '"com.roblox.RobloxPlayer"'
+    return assumeOnFailure if bundle is None else bundle[1] == '"com.roblox.RobloxPlayer"'
 
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
@@ -421,6 +481,13 @@ def isAppFocusedWin(app="Roblox"):
         return False
     return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
+def robloxInFrontWin():
+    """Whether Roblox is the foreground window. None when it is closed. The lock screen, a permission prompt and
+    Alt+Tab can leave no foreground window, which counts as not in front."""
+    if isAppFocusedWin():
+        return True
+    return False if hasRobloxWindow() else None
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:
@@ -489,6 +556,7 @@ if IS_WINDOWS:
     openApp = openAppWin
     isAppOpen = isAppOpenWin
     isAppFocused = isAppFocusedWin
+    robloxInFront = robloxInFrontWin
     isRobloxPlayerFocused = isAppFocusedWin
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
@@ -499,4 +567,5 @@ else:
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac
+    robloxInFront = robloxInFrontMac
     isRobloxPlayerFocused = isRobloxPlayerFocusedMac
