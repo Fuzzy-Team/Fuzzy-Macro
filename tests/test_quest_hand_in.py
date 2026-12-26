@@ -53,6 +53,8 @@ def test_a_normal_hand_in_gets_the_next_quest(monkeypatch):
     (["quest. Continue?", "Mother Bear will take these"], False),
     ([""], False),
     (["Are you sure you want to use 1 Silver Egg?"], True),
+    (["Add Gingerbread Bear Sticker?"], True),
+    (["Use Glue?"], True),
 ])
 def test_yes_is_never_pressed_on_a_hand_in(monkeypatch, lines, clicked):
     macro, clicks = yesBox(monkeypatch, lines)
