@@ -356,6 +356,15 @@ function switchHTML(id, name, triggerFunction = saveProfileTriggerFunction) {
             </label>`;
 }
 
+// one slot of the in-game hotbar on Boost and Hotbar Buff; drawGameSlot fills it in
+function gameSlotHTML(id, className, slot, onclick) {
+  return `<button type="button" id="${id}" class="game-hotbar-slot ${className}" onclick="${onclick}">
+            <span class="game-slot-frame"><span class="game-slot-item"></span><b>${slot}</b><i></i></span>
+            <span class="game-slot-name"></span>
+            <small></small>
+          </button>`;
+}
+
 // a task's row: its picture, name, description and on/off switch. Tasks with settings of their own get a heading.
 function taskRowHTML({ id, title, desc, type }, heading) {
   const special = {

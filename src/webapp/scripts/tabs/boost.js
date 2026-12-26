@@ -194,6 +194,22 @@ function isHotbarSlotLinked(slot, item) {
     }))
 }
 
+//item: its entry in boostHotbarItems, if one is set. timer: the text in the slot's corner
+function drawGameSlot(button, slot, item, name, text, timer, off) {
+    const picture = button.querySelector(".game-slot-item")
+    const icon = item ? item.icon : ""
+    if (picture.dataset.icon !== icon) {
+        picture.innerHTML = icon && `<img src="${icon}" alt="" draggable="false">`
+        picture.dataset.icon = icon
+    }
+    button.classList.toggle("off", off)
+    button.querySelector("i").textContent = timer
+    button.querySelector(".game-slot-name").textContent = name
+    button.querySelector("small").textContent = text
+    button.title = `Slot ${slot}: ${name}${text ? ` (${text})` : ""}`
+    button.setAttribute("aria-label", button.title)
+}
+
 //draw the hotbar the way the game does, and say on the cards what is set
 function updateBoostHotbarIcons() {
     let used = 0
@@ -214,34 +230,17 @@ function updateBoostHotbarIcons() {
         const whenText = !never ? when.querySelector(".select-area").children[0].textContent.trim() : linked ? "Item slot" : item ? "Never" : ""
         const every = document.getElementById(`hotbar${slot}_use_every_value`).value
         const unit = getDropdownValue(document.getElementById(`hotbar${slot}_use_every_format`)).charAt(0)
-        const picture = button.querySelector(".game-slot-item")
-        if (picture.dataset.item !== itemValue) {
-            picture.innerHTML = item ? `<img src="${item.icon}" alt="" draggable="false">` : ""
-            picture.dataset.item = itemValue
-        }
-        button.classList.toggle("off", never && !linked)
-        button.querySelector("i").textContent = never || whenValue === "boost" ? "" : `${every}${unit}`
-        button.querySelector(".game-slot-name").textContent = name
-        button.querySelector("small").textContent = whenText
-        button.title = `Slot ${slot}: ${name}${whenText ? ` (${whenText})` : ""}`
-        button.setAttribute("aria-label", button.title)
+        drawGameSlot(button, slot, item, name, whenText, never || whenValue === "boost" ? "" : `${every}${unit}`, never && !linked)
 
         //the Field row only matters for In Field, and From Inventory needs an item that can be searched for by name
         document.getElementById(`hotbar${slot}_field`).closest("form").style.display = whenValue === "field" ? "" : "none"
         fromInventory.closest("form").style.display = hasNoInventoryName(itemValue) ? "none" : ""
     }
     const role = document.getElementById("account_role")
-    describeBoostCard("boost-hotbar", `${used} of 7 slots used`)
-    describeBoostCard("boost-item-slots", "Sprinkler, goo, glitter")
-    if (role) describeBoostCard("boost-account-role", role.querySelector(".select-area").children[0].textContent.trim())
-}
-
-function describeBoostCard(id, text) {
-    const card = document.getElementById(id)
-    if (!card) return
-    card.querySelector("small").textContent = text
-    card.title = `${card.querySelector(".tab-name").textContent} (${text})`
-    card.setAttribute("aria-label", card.title)
+    describeCard("boost-hotbar", `${used} of 7 slots used`)
+    describeCard("boost-item-slots", "Sprinkler, goo, glitter")
+    if (typeof updateHotbarBuffSlots === "function") updateHotbarBuffSlots()
+    if (role) describeCard("boost-account-role", role.querySelector(".select-area").children[0].textContent.trim())
 }
 
 function hasNoInventoryName(itemValue) {
@@ -283,15 +282,14 @@ async function toggleHotbarInventory(checkbox) {
 }
 
 function switchBoostHotbarSlot(slot) {
-    switchHotbarSlot("game-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
-    document.querySelectorAll(".game-hotbar-slot").forEach((x) => x.setAttribute("aria-current", String(x.classList.contains("active"))))
+    switchHotbarSlot("boost-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
     document.querySelector("#boost-hotbar-tab .split-settings").scrollTo(0, 0)
 }
 
 async function loadBoost(){
     openSplitPage("boost", document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
-    const activeSlot = document.querySelector(".game-hotbar-slot.active")
+    const activeSlot = document.querySelector(".boost-hotbar-slot.active")
     switchBoostHotbarSlot(activeSlot ? Number(activeSlot.id.replace("boost-slot-", "")) : 1)
     //the sticker chips must exist before loadInputs ticks the saved ones
     await buildStickerKeepList();

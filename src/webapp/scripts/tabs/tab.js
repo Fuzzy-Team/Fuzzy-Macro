@@ -112,10 +112,17 @@ function refreshTaskCards() {
         const on = tasks.filter((input) => input.checked).length
         const state = tasks.length === 1 ? (on ? "On" : "Off") : `${on} of ${tasks.length} on`
         if (task) card.classList.toggle("off", !on)
-        card.querySelector("small").textContent = state
-        card.title = `${card.querySelector(".tab-name").textContent} (${state})`
-        card.setAttribute("aria-label", card.title)
+        describeCard(card.id, state)
     })
+}
+
+//the line under a card's name
+function describeCard(id, text) {
+    const card = document.getElementById(id)
+    if (!card) return
+    card.querySelector("small").textContent = text
+    card.title = `${card.querySelector(".tab-name").textContent} (${text})`
+    card.setAttribute("aria-label", card.title)
 }
 
 //highlight a hotbar slot button and show its panel
@@ -129,6 +136,7 @@ function switchHotbarSlot(prefix, buttonId, panelId) {
 
     button.classList.add("active")
     panel.classList.add("active")
+    document.querySelectorAll(`.${prefix}-slot`).forEach((x) => x.setAttribute("aria-current", String(x === button)))
 }
 
 //briefly mark a reset button active (ignoring clicks meanwhile) and run fn

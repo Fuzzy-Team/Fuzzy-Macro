@@ -58,10 +58,9 @@ function searchSettings(query) {
     const title = label.textContent.trim();
     const next = label.nextElementSibling;
     const hasDescription = next?.tagName === "P";
-    const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
     const allowedForm = label.closest("#auto-allowed-fields") && label.closest("form");
     const calculatorField = label.closest(".bond-calc-input-group");
-    if (!title || (!hasDescription && !nextIsControl && !allowedForm && !calculatorField)) continue;
+    if (!title || (!hasDescription && !allowedForm && !calculatorField)) continue;
     const row =
       hasDescription
         ? label.closest("form") || label.parentElement.parentElement

@@ -606,8 +606,7 @@ select:focus {
   align-items: center;
 }
 
-.sub-nav-bar .config-tab-item,
-.sub-nav-bar .tools-tab-item {
+.sub-nav-bar .config-tab-item {
   padding: 0.45rem 0.75rem;
   border-radius: 8px;
   background: transparent;
@@ -618,15 +617,13 @@ select:focus {
   border: 1px solid transparent;
 }
 
-.sub-nav-bar .config-tab-item:hover,
-.sub-nav-bar .tools-tab-item:hover {
+.sub-nav-bar .config-tab-item:hover {
   background-color: var(--surface-hover);
   color: var(--text-main);
   border-color: var(--border);
 }
 
-.sub-nav-bar .config-tab-item.active,
-.sub-nav-bar .tools-tab-item.active {
+.sub-nav-bar .config-tab-item.active {
   background: rgba(var(--primary-rgb), 0.12);
   color: var(--primary);
   border-color: rgba(var(--primary-rgb), 0.15);
@@ -658,13 +655,14 @@ select:focus {
   margin-bottom: 0;
 }
 
-/* Gather, Collect, Kill, Boost, Planters and Quests fill the window like Home: a list of cards on the left, the open one's settings beside it */
+/* Gather, Collect, Kill, Boost, Planters, Quests and Tools fill the window like Home: a list of cards on the left, the open one's settings beside it */
 #gather-placeholder,
 #collect-placeholder,
 #kill-placeholder,
 #boost-placeholder,
 #planters-placeholder,
-#quests-placeholder {
+#quests-placeholder,
+#tools-placeholder {
   flex: 1;
   min-height: 0;
 }
@@ -1182,138 +1180,6 @@ select:focus {
   font-size: 0.75rem;
 }
 
-.boost-hotbar-strip {
-  display: flex;
-  gap: 0.75rem;
-  margin: 0.25rem 0 1.5rem;
-  flex-wrap: wrap;
-}
-
-.boost-hotbar-slot {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.2rem;
-}
-
-.boost-hotbar-slot-number {
-  font-size: 0.8rem;
-  line-height: 1;
-  color: var(--text-dim);
-  font-weight: 700;
-}
-
-.boost-hotbar-slot-frame {
-  width: 4rem;
-  height: 4rem;
-  border-radius: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04));
-  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.2), 0 8px 20px rgba(0, 0, 0, 0.18);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
-}
-
-.boost-hotbar-slot-frame img {
-  width: 2.4rem;
-  height: 2.4rem;
-  object-fit: contain;
-}
-
-.boost-hotbar-slot-empty {
-  width: 2rem;
-  height: 2rem;
-  border: 2px dashed rgba(255, 255, 255, 0.28);
-  border-radius: 10px;
-  display: block;
-  position: relative;
-}
-
-.boost-hotbar-slot-empty::before,
-.boost-hotbar-slot-empty::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0.85rem;
-  height: 2px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.28);
-  transform: translate(-50%, -50%);
-}
-
-.boost-hotbar-slot-empty::after {
-  transform: translate(-50%, -50%) rotate(90deg);
-}
-
-.boost-hotbar-slot:hover .boost-hotbar-slot-frame,
-.boost-hotbar-slot.active .boost-hotbar-slot-frame {
-  border-color: rgba(var(--primary-rgb), 0.5);
-  box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.24), 0 10px 24px rgba(var(--primary-rgb), 0.18);
-  transform: translateY(-1px);
-}
-
-.boost-hotbar-slot.active .boost-hotbar-slot-number {
-  color: var(--primary);
-}
-
-.boost-hotbar-panels {
-  display: block;
-}
-
-.boost-hotbar-panel {
-  display: none;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.03);
-  padding: 1.2rem 1.25rem;
-}
-
-.boost-hotbar-panel.active {
-  display: block;
-}
-
-.boost-hotbar-panel-header {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.boost-hotbar-panel-header p {
-  margin: 0.25rem 0 0;
-  color: var(--text-dim);
-}
-
-.boost-hotbar-panel-icon {
-  width: 3.25rem;
-  height: 3.25rem;
-  border-radius: 14px;
-  background: rgba(var(--primary-rgb), 0.08);
-  border: 1px solid rgba(var(--primary-rgb), 0.18);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.boost-hotbar-panel-icon img {
-  width: 2rem;
-  height: 2rem;
-  object-fit: contain;
-}
-
-.boost-hotbar-panel-icon-empty {
-  background: rgba(255, 255, 255, 0.02);
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
 .boost-hotbar-form-row {
   display: flex;
   align-items: flex-start;
@@ -1358,7 +1224,7 @@ select:focus {
   }
 }
 
-/* Boost's hotbar looks like the one in the game, so its greys stay the same in every theme */
+/* The hotbar on Boost and Hotbar Buff looks like the one in the game, so its greys stay the same in every theme */
 .game-hotbar {
   display: flex;
   gap: 0.25rem;
@@ -1967,6 +1833,7 @@ select:focus {
 }
 
 .bond-calc-grid {
+  align-items: end;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.75rem;
@@ -1979,17 +1846,12 @@ select:focus {
   gap: 0.4rem;
 }
 
-.bond-calc-select {
-  margin-top: 0;
-  height: 2.2rem;
-}
-
 .bond-calc-warning,
 .gather-pattern-notice {
   margin-top: 0.8rem;
   border: 1px solid #a94545;
   background: rgba(169, 69, 69, 0.15);
-  color: #ffb3b3;
+  color: var(--text-main);
   border-radius: 8px;
   padding: 0.55rem 0.75rem;
   font-size: 0.85rem;
@@ -2077,7 +1939,7 @@ select:focus {
 }
 
 .ticket-calc-grid {
-  grid-template-columns: minmax(220px, 320px) minmax(180px, 220px) minmax(220px, 320px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .ticket-calc-price-row {
@@ -2089,8 +1951,8 @@ select:focus {
   min-width: 0;
 }
 
-.ticket-calc-unit {
-  flex: 0 0 5.5rem;
+.ticket-calc-price-row .tool-select {
+  flex: 0 0 4.75rem;
 }
 
 @media (max-width: 720px) {
@@ -5342,44 +5204,370 @@ select:focus {
   display: none;
 }
 
-/* Server Hop tool */
-.server-hop-actions,
-.server-list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
+/* Tools: a divider between groups of cards, and a bar with a tool's status and its Start and Stop */
+.split-group {
+  flex-shrink: 0;
+  margin: 0.5rem 0 0.1rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
-.server-list-toolbar .purple-button {
+.split-group:first-child {
   margin-top: 0;
 }
 
-.server-hop-actions .purple-button:disabled,
-.server-list-toolbar .purple-button:disabled {
+.very-narrow .split-group {
+  box-sizing: border-box;
+  width: 100%;
+  height: 1px;
+  margin: 0.25rem 0;
+  overflow: hidden;
+  background-color: var(--border);
+  color: transparent;
+}
+
+.very-narrow .split-group:first-child {
+  display: none;
+}
+
+#tools-placeholder .split-settings form {
+  display: flex;
+  justify-content: space-between;
+}
+
+.tools-tab-item.split-card {
+  min-height: 3.1rem;
+}
+
+.tools-tab-item .item-icon {
+  width: 2.4rem;
+  height: 2.4rem;
+}
+
+.tools-tab-item small {
+  display: block;
+}
+
+.tools-tab-item.live small {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.tool-beta {
+  margin-left: 0.5rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 3.8rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.tool-status {
+  flex: 1;
+  min-width: 0;
+  margin-right: 0.5rem;
+  color: var(--text-main);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.tool-state {
+  margin-right: 0.35rem;
+  font-weight: 600;
+}
+
+.tool-state:empty {
+  display: none;
+}
+
+.tool-status small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* a whole misread screen can end up in here; the hover text has all of it */
+.tool-status small + small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-bar .purple-button,
+.tool-bar .bar-button {
+  flex-shrink: 0;
+  gap: 0.6rem;
+  box-sizing: border-box;
+  min-width: 6rem;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0 0.875rem;
+  border-radius: 8px;
+}
+
+.tool-select {
+  height: 2.25rem;
+  padding-right: 1.75rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: right 1rem center, right 0.7rem center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.tool-select option {
+  background-color: var(--surface);
+  color: var(--text-main);
+}
+
+.tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.tool-chip {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+
+.tool-chip input {
+  position: absolute;
+  opacity: 0;
+}
+
+.tool-chip span {
+  display: block;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.tool-chip:hover span {
+  border-color: var(--border);
+}
+
+.tool-chip input:checked + span {
+  border-color: var(--primary);
+  background-color: rgba(var(--primary-rgb), 0.16);
+  color: var(--text-main);
+}
+
+.tool-chip input:focus-visible + span {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tool-chip input:disabled + span {
+  border-color: transparent;
+  opacity: 0.45;
+  cursor: default;
+}
+
+#ssa-stat-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+
+#ssa-stat-rows > div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#ssa-stat-rows .tool-select {
+  flex: 1;
+  min-width: 0;
+}
+
+#ssa-stat-rows input {
+  box-sizing: border-box;
+  width: 5.5rem;
+  font-size: 0.8rem;
+}
+
+.narrow #ssa-stat-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#alarm-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.alarm-row {
+  padding: 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.alarm-row.active {
+  border-color: var(--primary);
+}
+
+.alarm-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.alarm-row > div + div {
+  gap: 0.6rem 0.75rem;
+  margin-top: 0.6rem;
+}
+
+.alarm-row .textbox {
+  box-sizing: border-box;
+  height: 2.25rem;
+  background-color: var(--surface);
+}
+
+.alarm-name {
+  flex: 1;
+  min-width: 8rem;
+  font-weight: 500;
+}
+
+.narrow .alarm-name {
+  min-width: 5rem;
+}
+
+.narrow .alarm-row .bar-button {
+  padding: 0 0.5rem;
+}
+
+.alarm-time {
+  min-width: 5rem;
+  padding: 0 0.25rem;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.alarm-row .purple-button,
+.alarm-row .bar-button {
+  box-sizing: border-box;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0 0.875rem;
+}
+
+.alarm-row .bar-button:hover {
+  background-color: var(--border);
+}
+
+.alarm-hotkey .purple-button {
+  background-color: transparent;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.alarm-toggle {
+  min-width: 4.75rem;
+}
+
+.alarm-row .alarm-delete {
+  padding: 0;
+}
+
+.alarm-duration {
+  width: 5rem;
+}
+
+.alarm-row .tool-select {
+  width: 5.5rem;
+}
+
+.alarm-option,
+.alarm-hotkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.alarm-hotkey > div {
+  margin: 0 !important;
+}
+
+.alarm-hotkey .keybind-input {
+  border: 1px solid var(--border) !important;
+  background-color: var(--surface) !important;
+  font-size: 0.8rem;
+}
+
+.alarm-add {
+  width: 100%;
+  margin: 0.5rem 0 0;
+  background: none;
+  font-family: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+/* Server Hop tool */
+.server-hop-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.server-hop-actions .purple-button {
+  margin: 0;
+  padding: 0.6rem 0.5rem;
+}
+
+.server-hop-actions .purple-button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.standard-container .server-hop-message {
-  margin-top: 0.75rem;
-}
-
-.standard-container .server-hop-option {
+.server-list-toolbar {
   display: flex;
-  gap: 0.75rem;
-  align-items: flex-start;
-  margin-top: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.6rem;
 }
 
-.server-hop-option input[type="number"] {
-  width: 4.5rem;
+.server-list-toolbar p {
+  margin-left: 0.25rem !important;
 }
 
-.server-hop-option small {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--text-dim);
+#server-list-more {
+  margin-top: 0.6rem;
 }
 
 .server-list {
@@ -5393,10 +5581,12 @@ select:focus {
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.9rem;
+  margin-top: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
   color: var(--text-main);
+  font-size: 0.85rem;
 }
 
 /* one hexagon per hive in the server, filled when taken */

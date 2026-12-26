@@ -57,14 +57,9 @@
       const useEveryOptions = ["Secs", "Mins"];
 
       for (const slot of slotArray) {
-        hotbarStrip.insertAdjacentHTML("beforeend", `
-          <button type="button" id="boost-slot-${slot}" class="game-hotbar-slot" onclick="switchBoostHotbarSlot(${slot})">
-            <span class="game-slot-frame"><span class="game-slot-item"></span><b>${slot}</b><i></i></span>
-            <span class="game-slot-name"></span>
-            <small></small>
-          </button>`);
+        hotbarStrip.insertAdjacentHTML("beforeend", gameSlotHTML(`boost-slot-${slot}`, "boost-hotbar-slot", slot, `switchBoostHotbarSlot(${slot})`));
         hotbarParent.insertAdjacentHTML("beforeend", `
-          <div id="boost-hotbar-slot-${slot}-panel" class="standard-container game-hotbar-panel">
+          <div id="boost-hotbar-slot-${slot}-panel" class="standard-container game-hotbar-panel boost-hotbar-panel">
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
                 <label>Item</label>
