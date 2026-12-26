@@ -5,6 +5,7 @@ Settings search
 Searches the setting rows that are on the page right now, so it never has its own list to keep in step with the tabs.
 A row is a <label> (the title) with the <p> after it (the description) and a control in the same form,
 which is what buildStandardContainer and the hand-written rows all use.
+The bond and ticket calculators have a label and a control but no description, and are searched too.
 Rows the macro has hidden because they don't apply (like a return option that is off) are left out.
 */
 
@@ -58,7 +59,8 @@ function searchSettings(query) {
     const hasDescription = next?.tagName === "P";
     const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
     const allowedForm = label.closest("#auto-allowed-fields") && label.closest("form");
-    if (!title || (!hasDescription && !nextIsControl && !allowedForm)) continue;
+    const calculatorField = label.closest(".bond-calc-input-group");
+    if (!title || (!hasDescription && !nextIsControl && !allowedForm && !calculatorField)) continue;
     const row =
       hasDescription
         ? label.closest("form") || label.parentElement.parentElement
