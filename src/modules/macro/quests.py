@@ -1808,7 +1808,14 @@ class QuestMixin:
                     break
                 if talk:
                     print("Give Present choice: picking Talk to")
-                    self._clickYesAt(*talk, clickOnce=True)
+                    # not a Yes click, which can be refused while a quest giver is talking
+                    mouse.moveTo(*talk)
+                    time.sleep(0.2)
+                    mouse.moveBy(2, 2)
+                    time.sleep(0.1)
+                    if is_stopped():
+                        break
+                    mouse.click()
                     time.sleep(1)
                     baseline = startClicking()
                     checkChoice = True  # still open if the click didn't take

@@ -107,11 +107,13 @@ def dialogMacro(monkeypatch, screens, multi=1):
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
     monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
     monkeypatch.setattr(quests.mouse, "moveTo", lambda x, y: position.__setitem__(0, (x, y)))
+    monkeypatch.setattr(quests.mouse, "moveBy", lambda *args: None)
     monkeypatch.setattr(quests.mouse, "click", click)
     macro = quests.QuestMixin()
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=multi)
     macro.adjustImage = lambda *args: None
-    macro._clickYesAt = lambda x, y, clickOnce=False: (position.__setitem__(0, (x, y)), click())
+    # Yes clicks can be refused during a quest visit, so the choice can't rely on them
+    macro._clickYesAt = lambda *args, **kwargs: None
     return macro, clicks
 
 
