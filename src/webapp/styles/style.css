@@ -606,7 +606,6 @@ select:focus {
   align-items: center;
 }
 
-.sub-nav-bar .quests-tab-item,
 .sub-nav-bar .config-tab-item,
 .sub-nav-bar .tools-tab-item {
   padding: 0.45rem 0.75rem;
@@ -619,7 +618,6 @@ select:focus {
   border: 1px solid transparent;
 }
 
-.sub-nav-bar .quests-tab-item:hover,
 .sub-nav-bar .config-tab-item:hover,
 .sub-nav-bar .tools-tab-item:hover {
   background-color: var(--surface-hover);
@@ -627,7 +625,6 @@ select:focus {
   border-color: var(--border);
 }
 
-.sub-nav-bar .quests-tab-item.active,
 .sub-nav-bar .config-tab-item.active,
 .sub-nav-bar .tools-tab-item.active {
   background: rgba(var(--primary-rgb), 0.12);
@@ -661,12 +658,13 @@ select:focus {
   margin-bottom: 0;
 }
 
-/* Gather, Collect, Kill, Boost and Planters fill the window like Home: a list of cards on the left, the open one's settings beside it */
+/* Gather, Collect, Kill, Boost, Planters and Quests fill the window like Home: a list of cards on the left, the open one's settings beside it */
 #gather-placeholder,
 #collect-placeholder,
 #kill-placeholder,
 #boost-placeholder,
-#planters-placeholder {
+#planters-placeholder,
+#quests-placeholder {
   flex: 1;
   min-height: 0;
 }
@@ -1026,7 +1024,7 @@ select:focus {
   border-top: 1px solid var(--border);
 }
 
-/* Collect, Kill and Boost tasks: side by side when they are only on or off, a heading when settings follow */
+/* Collect, Kill, Boost and Quests tasks: side by side when they are only on or off, a heading when settings follow */
 .task-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2832,6 +2830,184 @@ select:focus {
   width: 18px;
   height: 18px;
   margin-right: 0.4rem;
+}
+
+/* Quests: a tile per giver with both of its settings, and a tile per objective */
+.quest-givers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.quest-giver {
+  padding: 0.5rem 0.875rem 0.5rem 0.5rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+}
+
+.quest-giver form {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0 !important;
+}
+
+.quest-giver .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.quest-giver small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.quest-giver form + form {
+  margin-top: 0.5rem !important;
+  padding: 0.5rem 0 0 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.quest-giver form + form label {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.quest-giver form + form .checkbox-container {
+  margin: 0 !important;
+}
+
+/* settings search reads this; on the page it is the hover text */
+.quest-giver [hidden] {
+  display: none !important;
+}
+
+/* the empty box, visible on a tile */
+.quest-giver form + form input:not(:checked) ~ .checkmark {
+  border-color: var(--text-dim);
+  background-color: var(--surface);
+}
+
+.quest-giver .off .item-icon,
+.quest-giver .off + form {
+  opacity: 0.5;
+}
+
+#quest-objective-groups {
+  flex-wrap: wrap;
+  margin: 0.75rem 0 0 -0.5rem;
+}
+
+.quest-objective {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.55rem 0.2rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.quest-objective:hover {
+  border-color: var(--border);
+}
+
+.quest-objective[aria-pressed="true"] {
+  border-color: var(--primary);
+  background-color: rgba(var(--primary-rgb), 0.16);
+}
+
+.quest-objective:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.quest-objective .item-icon {
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* a dot; the word is for screen readers */
+.quest-changed {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background-color: var(--primary);
+  font-size: 0;
+}
+
+/* long choices, such as Optimize Quest Completion */
+#quests-placeholder .split-settings form > .custom-select,
+#quests-placeholder .split-settings form > .textbox,
+#quests-placeholder .split-settings form > .purple-button {
+  width: 15.5rem !important;
+}
+
+.narrow #quests-placeholder .split-settings form > .custom-select,
+.narrow #quests-placeholder .split-settings form > .textbox,
+.narrow #quests-placeholder .split-settings form > .purple-button {
+  width: 12.75rem !important;
+}
+
+/* the modes take a few lines to explain, so the choice goes below them */
+.narrow #quests-scheduling-tab .split-settings form {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.narrow #quests-scheduling-tab .split-settings form > div:first-child {
+  flex-basis: 100%;
+}
+
+.narrow #quests-placeholder .select-area .value {
+  font-size: 0.8rem;
+}
+
+/* the game's pollen colors, the same in every theme */
+.quest-objective .quest-color {
+  box-sizing: border-box;
+  width: 1.8rem;
+  height: 1.8rem;
+  margin: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.quest-color.red {
+  background: #e5484d;
+}
+
+.quest-color.blue {
+  background: #3b82f6;
+}
+
+.quest-color.white {
+  background: #f3f4f6;
+}
+
+.quest-color.any {
+  background: conic-gradient(#e5484d 0 33.3%, #3b82f6 0 66.6%, #f3f4f6 0);
 }
 
 /* Planters: the mode sits above the cards, and every page is drawn from its inputs (planters.js) */

@@ -20,6 +20,11 @@ function settingCheckbox(id, title, desc, triggerFunction = saveProfileTriggerFu
   return { id, title, desc, type: { name: "checkbox", triggerFunction } };
 }
 
+// on/off drawn as a switch, for a setting that turns the rest of its page on
+function settingSwitch(id, title, desc, triggerFunction = saveProfileTriggerFunction) {
+  return { id, title, desc, type: { name: "switch", label: title, triggerFunction } };
+}
+
 function settingTextbox(id, title, desc, inputType = "int", inputLimit, triggerFunction = saveProfileTriggerFunction, extra) {
   const type = { name: "textbox", inputType, triggerFunction };
   if (inputLimit) type.inputLimit = inputLimit;
@@ -133,7 +138,9 @@ function toggleMultiCheckOption(option, event) {
 }
 
 function buildInput(id, type) {
-  if (type.name == "checkbox") {
+  if (type.name == "switch") {
+    return switchHTML(id, type.label, type.triggerFunction);
+  } else if (type.name == "checkbox") {
     return `<label class="checkbox-container" style="margin-top: 0.6rem;">
                     <input type="checkbox" id = ${id} onchange="${type.triggerFunction}">
                     <span class="checkmark"></span>
@@ -266,7 +273,6 @@ function buildInput(id, type) {
 // Sections with a matching docs page get a Guide button in their heading.
 const SECTION_GUIDES = {
   "Gather Field": "using-the-macro/gathering-and-converting",
-  "Quest Scheduling": "using-the-macro/quests",
   "Converting": "using-the-macro/gathering-and-converting",
   "AI Models": "using-the-macro/ai-gathering",
   "Joining": "troubleshooting/rejoining",
