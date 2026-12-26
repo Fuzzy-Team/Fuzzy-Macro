@@ -9,16 +9,8 @@
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
     <script>
       const hotbarParent = document.getElementById("boost-hotbar-tab");
-      const boostHotbarSlots = [
-        { slot: 1 },
-        { slot: 2 },
-        { slot: 3 },
-        { slot: 4 },
-        { slot: 5 },
-        { slot: 6 },
-        { slot: 7 },
-      ];
       const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
+      // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
 
@@ -26,7 +18,6 @@
         <div class="poppins-medium standard-container boost-hotbar-shell">
           <h2 id="hotbar">Hotbar</h2>
           <p style="font-weight:500; font-size:1rem;">Choose a slot from the bar and configure when it should activate.</p>
-          <div class="seperator"></div>
           <div class="boost-hotbar-strip" id="boost-hotbar-strip"></div>
           <div class="boost-hotbar-panels" id="boost-hotbar-panels"></div>
         </div>
@@ -35,7 +26,7 @@
       const strip = document.getElementById("boost-hotbar-strip");
       const panels = document.getElementById("boost-hotbar-panels");
 
-      boostHotbarSlots.forEach(({ slot }) => {
+      for (let slot = 1; slot <= 7; slot++) {
         strip.innerHTML += `
           <button type="button" id="boost-slot-${slot}" class="boost-hotbar-slot" onclick="switchBoostHotbarSlot(${slot})" title="Slot ${slot}">
             <span class="boost-hotbar-slot-number">[${slot}]</span>
@@ -131,7 +122,7 @@
             ${buildHotbarBuffConditionsRow(`hotbar${slot}_buff_conditions`)}
           </div>
         `;
-      });
+      }
 
       if (topNav) buildStandardContainer(hotbarParent, "Hotbar Item Slots", "", hotbarItemSettings());
     </script>
@@ -197,8 +188,6 @@
   <div id="boost-tad-alt-sync-tab" class="sub-tab-panel">
     <script>
       const tadAltSyncParent = document.getElementById("boost-tad-alt-sync-tab");
-      // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
-      const tadAltFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       buildStandardContainer(tadAltSyncParent, "Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
         settingCheckbox("tad_alt_sync_enabled", "Enable Alt Sync", "Move enabled alts to the field detected after collecting a booster."),
         settingCheckbox("tad_alt_1_enabled", "Alt 1", "Enable the first alt."),
@@ -207,7 +196,7 @@
         settingTextbox("tad_alt_2_webhook", "Alt 2 Remote-Control Webhook", "A webhook in a channel visible to the second alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
         settingCheckbox("tad_alt_3_enabled", "Alt 3", "Enable the third alt."),
         settingTextbox("tad_alt_3_webhook", "Alt 3 Remote-Control Webhook", "A webhook in a channel visible to the third alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
-        settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", tadAltFields, saveProfileTriggerFunction, 13),
+        settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", hotbarFields, saveProfileTriggerFunction, 13),
         {
           id: "tad_alt_copy_field_settings",
           title: "Use My Field Settings For This Field",
@@ -216,7 +205,7 @@
         },
       ]);
       buildStandardContainer(tadAltSyncParent, "Send To Field", "Move an alt right now. It stays in that field until the next boost, and the restore after the current boost skips it. Alts cannot reply over a webhook, so the status only shows what the host last sent.", [
-        settingDropdown("tad_alt_send_field", "Field", "Field to send the alt to.", tadAltFields, "", 13),
+        settingDropdown("tad_alt_send_field", "Field", "Field to send the alt to.", hotbarFields, "", 13),
         {
           id: "tad_alt_1_send",
           title: "Alt 1",
@@ -268,7 +257,7 @@
           id: "tad_alt_glitter_fields",
           title: "Glitter Fields",
           desc: "Only extend boosts in these fields. Leave empty to extend a boost in any field.",
-          type: { name: "multicheck", data: tadAltFields, triggerFunction: saveProfileTriggerFunction },
+          type: { name: "multicheck", data: hotbarFields, triggerFunction: saveProfileTriggerFunction },
         },
       ]);
     </script>

@@ -3,10 +3,6 @@ import cv2
 from modules.screen.screenData import getScreenData
 from functools import lru_cache
 
-def _read_image(path):
-    # read image preserving alpha if present
-    return cv2.imread(path, cv2.IMREAD_UNCHANGED)
-
 def load_template_for_display(path_without_ext, display_type=None):
     # Callers that load several templates for one search pass the display type they read.
     if display_type is None:
@@ -40,7 +36,7 @@ def _load_template_for_display(path_without_ext, display_type):
     if chosen is None:
         raise FileNotFoundError(f"No template found for {path_without_ext} (tried {retina_path} and {base_path})")
 
-    img = _read_image(chosen)
+    img = cv2.imread(chosen, cv2.IMREAD_UNCHANGED)
     if img is None:
         raise IOError(f"Failed to read image {chosen}")
 
@@ -55,8 +51,6 @@ def _load_template_for_display(path_without_ext, display_type):
         h, w = img.shape[:2]
         new_w = max(1, int(round(w * multi)))
         new_h = max(1, int(round(h * multi)))
-        interp = cv2.INTER_LINEAR if multi > 1 else cv2.INTER_AREA
-        resized = cv2.resize(img, (new_w, new_h), interpolation=interp)
-        return resized
+        return cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
 
     return img

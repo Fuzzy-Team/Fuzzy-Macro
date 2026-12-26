@@ -1,4 +1,5 @@
 import cv2
+import re
 import numpy as np
 from difflib import SequenceMatcher
 from PIL import Image
@@ -50,12 +51,7 @@ class ScreenMixin:
         return False
 
     def convertCyrillic(self, original):
-        out = ""
-        for x in original:
-            if x in cyrillicToLatin:
-                x = cyrillicToLatin[x]
-            out += x
-        return out 
+        return "".join(cyrillicToLatin.get(x, x) for x in original)
 
     def getTextBesideE(self):
         img = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140)
@@ -97,9 +93,6 @@ class ScreenMixin:
                 best = (aligned, (start, start + len(needle)))
         return best[1] if best else None
 
-    def _containsNearWord(self, haystack, needle):
-        return self._findNearWord(haystack, needle) is not None
-
     def _ambiguousWithAnotherPlanter(self, candidate, target):
         '''True when a one-typo candidate is also a one-typo match for a different planter name,
         e.g. "tickerplanter" is one character from both "ticket" and "sticker".'''
@@ -120,8 +113,8 @@ class ScreenMixin:
         if not compactPrompt:
             return False
         if not compactPlanter:
-            return (self._containsNearWord(compactPrompt, "harvest")
-                    and self._containsNearWord(compactPrompt, "planter"))
+            return (self._findNearWord(compactPrompt, "harvest") is not None
+                    and self._findNearWord(compactPrompt, "planter") is not None)
         target = compactPlanter if "planter" in compactPlanter else f"{compactPlanter}planter"
         harvest = self._findNearWord(compactPrompt, "harvest")
         if not harvest:
@@ -157,20 +150,13 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None, handIn=False):
+    def _clickYesByColor(self, screen, detectOnly=False, clickOnce=False, handIn=False):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
         Yes is always the left green button; No is red on the right.
         """
         x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270
         y = self.robloxWindow.my + self.robloxWindow.mh // 2 - 60
-        w, h = 580, 265
-        if screen is None:
-            screen = mssScreenshotNP(x, y, w, h)
-        if screen is None:
-            return False
-        if screen.ndim == 3 and screen.shape[2] == 4:
-            screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
         hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
         # BSS Yes button greens (covers both bright and darker confirmation shades)
         mask = cv2.inRange(hsv, (35, 60, 35), (95, 255, 255))
@@ -202,8 +188,9 @@ class ScreenMixin:
 
     def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2), handIn=False):
         # handIn: the player allows it and the quest visit itself is answering its own box
+        # None, not False: the button is there and was left alone, which callers must not read as "no box"
         if not handIn and self._isQuestHandInBox():
-            return False
+            return None
         # Standalone commands have no run to stop, so only honor stop during a macro run
         if self.run is not None and is_stopped():
             return False
@@ -215,7 +202,7 @@ class ScreenMixin:
         time.sleep(0.1)
         # A timer can click Yes while a quest visit is under way on another thread
         if not handIn and getattr(self, "talkingToQuestGiver", False):
-            return False
+            return None
         if self.run is not None and is_stopped():
             return False
         for _ in range(1 if clickOnce else 2):
@@ -227,6 +214,7 @@ class ScreenMixin:
     #click the yes popup
     #if detect is set to true, the macro will check if the yes button is there
     #if detectOnly is set to true, the macro will not click
+    #returns None when Yes is showing but was not pressed, since it might hand in the player's items
     def clickYes(self, detect = False, detectOnly = False, clickOnce=False):
         yesImg = self.adjustImage("./images/menu", "yes")
         x = self.robloxWindow.mx+self.robloxWindow.mw//2-270
@@ -280,15 +268,30 @@ class ScreenMixin:
         # Single words, so line order does not matter. A box that reads as nothing is not safe either.
         return not text or "quest" in text or "complete" in text
 
-    def acceptHandIn(self):
-        """Press Yes on the box asking to take items for a quest. False when the box does not read as that."""
+    def acceptHandIn(self, questGiver):
+        """Press Yes on this giver's own "will take these ... to complete the quest" box, and nothing else."""
         # A giver's ordinary dialogue says "quest" too, and only a Yes/No box has a No
         if not self._noButton():
             return False
-        text = self._readYesBox()
-        if "quest" not in text and "complete" not in text:
-            return False
-        return self._clickYesByColor(clickOnce=True, handIn=True)
+        multi = self.robloxWindow.multi
+        name = questGiver.replace(" ", "")
+        for _ in range(3):
+            # The question is read from the same frame the button is taken from
+            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270,
+                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 580, 385)
+            frame = cv2.cvtColor(shot, cv2.COLOR_BGRA2BGR)
+            try:
+                image = Image.fromarray(cv2.cvtColor(frame[:, 70 * multi:470 * multi], cv2.COLOR_BGR2RGB))
+                lines = sorted(ocr.ocrRead(image), key=lambda line: (line[0][0][1], line[0][0][0]))
+                text = re.sub("[^a-z]", "", "".join(line[1][0] for line in lines).lower())
+            except InterruptRequested:
+                raise
+            except Exception:
+                text = ""
+            if f"{name}willtake" in text and "tocompletethequest" in text:
+                return bool(self._clickYesByColor(frame[120 * multi:], clickOnce=True, handIn=True))
+            time.sleep(0.3)
+        return False
 
     def _noButton(self):
         """Screen position of the red No of a Yes/No box, or None when no box is showing."""

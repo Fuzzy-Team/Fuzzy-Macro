@@ -1,7 +1,6 @@
 # Python 3.9 has no wheel of the newest gevent and pyobjc 12.0, and pip would compile them.
 --prefer-binary
 -r requirements.txt
-numpy<2
 pyautogui
 pillow
 discord-webhook
@@ -10,13 +9,10 @@ fuzzywuzzy
 python-Levenshtein
 gevent
 eel
-requests
 pynput
-psutil
 discord.py
 aiohttp==3.10.5
 mss==9.0.1
-opencv-python-headless<4.11
 ocrmac
 pyobjc-framework-CoreML
 pyobjc-framework-ScreenCaptureKit

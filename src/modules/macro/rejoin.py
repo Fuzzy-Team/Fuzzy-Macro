@@ -249,22 +249,8 @@ class RejoinMixin:
         this crop, so only lines whose box centre is near the middle - where a
         Roblox error dialog draws - count, and a match needs a real error code.
         """
-        try:
-            lines = ocr.ocrRead(dialog)
-        except (virtual_display.DisplayError, InterruptRequested):
-            raise
-        except Exception:
-            return None
-        try:
-            width, height = dialog.size
-        except (AttributeError, TypeError):
-            # numpy captures report size as a pixel count, so use their shape.
-            shape = getattr(dialog, "shape", ())
-            if len(shape) < 2:
-                return None
-            height, width = shape[0], shape[1]
-        if not width or not height:
-            return None
+        lines = ocr.ocrRead(dialog)
+        width, height = dialog.size
         kept = []
         for line in lines or []:
             try:
@@ -373,9 +359,6 @@ class RejoinMixin:
         ocr.loadOcrEngine()
         if is_stopped():
             return self._finish_rejoin(False)
-
-        # Roblox stays open: the deeplink below teleports the running client, or launches Roblox
-        # when it is closed.
 
         # Retry each configured private server in failover order, then use a
         # public server. Skipping one link invalidates only that link, allowing
@@ -826,6 +809,8 @@ class RejoinMixin:
             self.logger.webhook("", f"Claimed hive {newHiveNumber}", "bright green", "screen", ping_category="ping_critical_errors")
             self.setdat["hive_number"] = newHiveNumber
             settingsManager.saveGeneralSetting("hive_number", newHiveNumber)
+            # The status stays "rejoining" until the convert or reset below, but the player has arrived
+            self.set_task_status("rejoining", activity="rejoining", state="At the hive", details="Joined the server")
             if is_stopped():
                 return self._finish_rejoin(False)
             for _ in range(8):

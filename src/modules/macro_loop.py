@@ -3,7 +3,9 @@ import json
 import time
 from collections import Counter
 import modules.controls.mouse as mouse
+import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.screen import virtual_display
 import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
@@ -842,10 +844,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return [], []
             if objectives == HAND_IN_DECLINED:
                 # The quest stays complete, so going back would only bring the same question.
+                # Carry on with no objectives, which drops everything watched for this giver.
                 skippedQuestGivers.add(questGiver)
-                questCache.pop(questGiver, None)
-                return [], []
-            if submitting:
+                macro.questObservations[questGiver] = None
+                objectives = []
+            elif submitting:
                 macro.hourlyReport.addHourlyStat("quests_completed", 1)
             # A fixed list of quests ended: the giver was reached and has nothing more to hand out.
             # Off in the profile after the last quest of its list. Three hand-ins in a row that brought nothing
@@ -1370,10 +1373,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
             return False
 
-    def clickWhileIdle():
+    def clickWhileIdle(requireFocus=False):
         """Keep Roblox active during long cooldowns without reopening the quest menu."""
         nonlocal lastIdleClick
         if time.time() - lastIdleClick >= 60:
+            if requireFocus and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
+                return
+            # Stop or Pause can arrive while the focus query is running.
+            if requireFocus and run.value in (0, 6):
+                return
             mouse.click()
             lastIdleClick = time.time()
 
@@ -1550,7 +1558,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
-                clickWhileIdle()
+                clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)
             continue
 
@@ -2946,35 +2954,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         allGatheredFields = runQuestGathers()
 
-        # Handle planter gather fields (if not already gathered)
+        # Only an unreadable planter file is skipped. An error while gathering must reach macro().
+        planterFields = []
         if planterDataRaw:
             try:
-                planterGatherFields = [x for x in normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"] if x]
-                for field in planterGatherFields:
-                    if field not in allGatheredFields:
-                        runBeforeGather()
-                        runTask(macro.gather, args=(field,), resetAfter=False)
-                        allGatheredFields.append(field)
+                planterFields += normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"]
             except Exception:
                 pass
         # Auto-planters: if global gather flag enabled, gather each cycle for any planted fields
-        try:
-            # Only auto-gather when planters mode is auto and the auto-planter gather toggle is on
-            if macro.setdat.get("planters_mode") == 2 and not ruleBlocked("planters"):
+        if macro.setdat.get("planters_mode") == 2 and not ruleBlocked("planters"):
+            try:
                 with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
                     auto_data = json.load(f)
-                auto_planters = auto_data.get("planters", [])
-                auto_gather = auto_data.get("gather", False)
-                if auto_gather:
-                    for p in auto_planters:
-                        field = p.get("field", "")
-                        if field and field not in allGatheredFields:
-                            runBeforeGather()
-                            runTask(macro.gather, args=(field,), resetAfter=False)
-                            allGatheredFields.append(field)
-        except Exception:
-            pass
-        
+                if auto_data.get("gather", False):
+                    planterFields += [p.get("field", "") for p in auto_data.get("planters", [])]
+            except Exception:
+                pass
+        for field in planterFields:
+            if field and field not in allGatheredFields:
+                runBeforeGather()
+                runTask(macro.gather, args=(field,), resetAfter=False)
+                allGatheredFields.append(field)
+
         if taskCompleted:
             mouse.click()
         waitForReadyTask()

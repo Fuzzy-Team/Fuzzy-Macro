@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from modules.macro import quests, screen
+from modules.macro import collectibles, quests, screen
 
 
 def giver(monkeypatch, popupAfterDialog):
@@ -67,7 +67,7 @@ def test_no_thread_presses_yes_during_a_quest_visit(monkeypatch):
 
 def yesBox(monkeypatch, lines):
     clicks = []
-    monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: [[None, (line, 1)] for line in lines])
+    monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: [[[[0, row]], (line, 1)] for row, line in enumerate(lines)])
     monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: np.zeros((h, w, 4), np.uint8))
     monkeypatch.setattr(screen, "locateImageInScreen", lambda *args: (1, (10, 10)))
     monkeypatch.setattr(screen.time, "sleep", lambda seconds: None)
@@ -83,26 +83,38 @@ def yesBox(monkeypatch, lines):
 
 @pytest.mark.parametrize("lines, clicked", [
     (["Mother Bear will take these", "stickers to complete the quest.", "Continue?"], True),
+    (["Mother Bear will take these", "blueberries to complete the", "quest. Continue?"], True),
+    (["Black Bear will take these", "stickers to complete the quest."], False),
+    (["Abandon this quest?"], False),
+    (["Use a ticket to complete the quest?"], False),
+    (["Mother Bear will take your hive slot. Complete?"], False),
     (["Are you sure you want to use 1 Silver Egg?"], False),
     ([""], False),
 ])
-def test_allowing_items_presses_yes_only_on_a_hand_in(monkeypatch, lines, clicked):
+def test_allowing_items_presses_yes_only_on_that_givers_hand_in(monkeypatch, lines, clicked):
     macro, clicks = yesBox(monkeypatch, lines)
-    button = np.zeros((265, 580, 3), np.uint8)
-    button[150:200, 60:200] = (60, 160, 40)
-    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h:
-                        np.dstack([button, button[:, :, 0]]) if h == 265 else np.zeros((h, w, 4), np.uint8))
+    button = np.zeros((385, 580, 4), np.uint8)
+    button[270:320, 60:200, :3] = (60, 160, 40)
+    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: button)
     macro.talkingToQuestGiver = True
     macro._noButton = lambda: (500, 300)
-    assert macro.acceptHandIn() is clicked
+    assert macro.acceptHandIn("mother bear") is clicked
     assert bool(clicks) is clicked
+
+
+@pytest.mark.parametrize("giverName", ["onett", "honey bee", "bucko bee", "riley bee"])
+def test_only_bears_are_ever_given_items(monkeypatch, giverName):
+    macro, events = giver(monkeypatch, 1)
+    macro.setdat = {"quest_give_items": True}
+    macro.acceptHandIn = lambda name: pytest.fail("asked to press Yes")
+    assert macro.getNewQuest(giverName, True) == quests.HAND_IN_DECLINED
 
 
 @pytest.mark.parametrize("allowed", [True, False])
 def test_the_toggle_decides_what_a_hand_in_answers(monkeypatch, allowed):
     macro, events = giver(monkeypatch, 1)
     macro.setdat = {"quest_give_items": allowed}
-    macro.acceptHandIn = lambda: events.count("dialog") == 1 and "yes" not in events and not events.append("yes")
+    macro.acceptHandIn = lambda name: events.count("dialog") == 1 and "yes" not in events and not events.append("yes")
     macro.clickdialog = lambda mustFindDialog=False: events.append("after yes" if mustFindDialog else "dialog")
     result = macro.getNewQuest("mother bear", True)
     assert (result == quests.HAND_IN_DECLINED) is not allowed
@@ -112,7 +124,7 @@ def test_the_toggle_decides_what_a_hand_in_answers(monkeypatch, allowed):
 def test_dialogue_without_a_box_is_never_answered_yes(monkeypatch):
     macro, clicks = yesBox(monkeypatch, ["Come back when the quest is complete."])
     macro._noButton = lambda: None
-    assert not macro.acceptHandIn()
+    assert not macro.acceptHandIn("mother bear")
     assert not clicks
 
 
@@ -121,3 +133,58 @@ def test_one_missed_read_does_not_block_yes(monkeypatch):
     reads = [[], [[None, ("Use 1 Silver Egg?", 1)]]]
     monkeypatch.setattr(screen.ocr, "ocrRead", lambda img: reads.pop(0))
     assert not macro._isQuestHandInBox()
+
+
+def collectible(monkeypatch, lines, **setdat):
+    """A collectible facing a real Yes button and a box that reads as `lines`."""
+    macro, clicks = yesBox(monkeypatch, lines)
+    saved, events = [], []
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *args, **kwargs: (1, (0, 0)))
+    monkeypatch.setattr(collectibles.mouse, "moveTo", lambda *args: None)
+    monkeypatch.setattr(collectibles.mouse, "moveBy", lambda *args: None)
+    monkeypatch.setattr(collectibles.mouse, "click", lambda: None)
+    monkeypatch.setattr(collectibles.settingsManager, "saveProfileSetting", lambda *args: saved.append(args))
+
+    class Macro(screen.ScreenMixin, collectibles.CollectiblesMixin):
+        pass
+
+    macro.__class__ = Macro
+    macro.setdat = setdat
+    macro.clickNo = lambda: events.append("no")
+    macro.keyboard = SimpleNamespace(press=lambda key: None, walk=lambda *args: None)
+    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: events.append(text))
+    macro.updateGUI = SimpleNamespace(value=0)
+    macro.saveTiming = lambda name: events.append("retry later")
+    return macro, saved, events, clicks
+
+
+def runPrinter(macro, monkeypatch):
+    monkeypatch.setattr(collectibles.mouse, "click", lambda: None)
+    macro.set_task_status = lambda *args, **kwargs: None
+    macro.travelViaCannon = lambda name: True
+    macro.runPath = lambda path: None
+    macro.isBesideE = lambda words: True
+    macro.collectStickerPrinter()
+
+
+def runStack(macro, monkeypatch):
+    monkeypatch.setattr(collectibles, "mssScreenshot", lambda *args: None)
+    assert macro.claimStickerStack() is False
+
+
+@pytest.mark.parametrize("run, setting, extra", [
+    (runPrinter, "sticker_printer", {"sticker_printer_egg": "silver"}),
+    (runStack, "sticker_stack", {"sticker_stack_item": "ticket"}),
+])
+@pytest.mark.parametrize("showing", [True, False])
+def test_only_a_missing_yes_button_switches_a_collectible_off(monkeypatch, run, setting, extra, showing):
+    macro, saved, events, _ = collectible(monkeypatch, [""], **{setting: True}, **extra)
+    if not showing:
+        monkeypatch.setattr(screen, "locateImageInScreen", lambda *args: None)
+        monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: np.zeros((h, w, 4), np.uint8))
+    run(macro, monkeypatch)
+    assert saved == ([] if showing else [(setting, False)])
+    assert ("no" in events) is showing
+    assert not any("Claimed" in str(event) or "Activated" in str(event) for event in events)
