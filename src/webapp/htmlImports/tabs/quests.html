@@ -125,10 +125,8 @@
   <div id="quests-quests-tab" class="sub-tab-panel active">
     <script>
       const questsQuestsParent = document.getElementById("quests-quests-tab");
-      const questsContainer = document.createElement("div");
-      questsQuestsParent.appendChild(questsContainer);
 
-      buildStandardContainer(questsContainer, "Quests", "", [
+      buildStandardContainer(questsQuestsParent, "Quests", "", [
         settingCheckbox("polar_bear_quest", "Polar Bear", "Complete Polar Bear's Quests"),
         settingCheckbox("brown_bear_quest", "Brown Bear", "Complete Brown Bear's Quests"),
         settingCheckbox("black_bear_quest", "Black Bear", "Complete Black Bear's Quests"),

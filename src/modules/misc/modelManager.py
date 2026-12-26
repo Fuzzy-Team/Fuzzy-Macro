@@ -7,6 +7,7 @@ import sys
 from contextlib import ExitStack, contextmanager
 import tempfile
 import threading
+import time
 import zipfile
 
 import requests
@@ -200,9 +201,11 @@ class CoreMLModel:
 
 def onnx_text_reading():
     """True where text is read with TEXT_MODELS: onnxruntime is installed and Apple Vision (ocrmac)
-    isn't. Checked without importing either."""
+    can't be used. Checked without importing either."""
     import importlib.util
-    if importlib.util.find_spec("ocrmac") is not None:
+    # ocr.py only uses ocrmac from macOS 11 (10.16 to Python 3.8), so a copy left on 10.15 doesn't count
+    macVersion = tuple(int(part) for part in platform.mac_ver()[0].split(".")[:2] if part.isdigit())
+    if macVersion >= (10, 16) and importlib.util.find_spec("ocrmac") is not None:
         return False
     return importlib.util.find_spec("onnxruntime") is not None
 
@@ -359,14 +362,49 @@ def _local_matches_remote(local_root, remote_files, remote_root_path):
     return True
 
 
+# Tries in a row that add nothing before a download gives up. They are 1, 2, 4 and 8 seconds apart.
+DOWNLOAD_TRIES = 5
+
+
 def _download_file(url, destination):
+    """Download url to destination. A dropped connection continues from the bytes already saved."""
     os.makedirs(os.path.dirname(destination), exist_ok=True)
-    with requests.get(url, timeout=60, stream=True) as response:
+    furthest = failures = 0
+    with open(destination, "wb") as fh:
+        while True:
+            try:
+                _continue_download(url, fh)
+                return
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+                if fh.tell() > furthest:
+                    furthest = fh.tell()
+                    failures = 0
+                else:
+                    failures += 1
+                if failures == DOWNLOAD_TRIES:
+                    raise
+                time.sleep(2 ** max(failures - 1, 0))
+
+
+def _continue_download(url, fh):
+    # Uncompressed, so the saved size is also the position in the remote file.
+    headers = {"Accept-Encoding": "identity"}
+    if fh.tell():
+        headers["Range"] = f"bytes={fh.tell()}-"
+    with requests.get(url, timeout=60, stream=True, headers=headers) as response:
         response.raise_for_status()
-        with open(destination, "wb") as fh:
-            for chunk in response.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    fh.write(chunk)
+        if response.status_code != 206:
+            # The whole file is coming, not the rest of it.
+            fh.seek(0)
+            fh.truncate()
+        size = response.headers.get("Content-Length")
+        end = fh.tell() + int(size) if size else None
+        # A connection that drops loses the chunk it was in, so keep them small.
+        for chunk in response.iter_content(chunk_size=1024 * 16):
+            fh.write(chunk)
+    if end is not None and fh.tell() < end:
+        # Older urllib3 versions end a cut-off download without an error.
+        raise requests.ConnectionError(f"The connection closed after {fh.tell()} of {end} bytes")
 
 
 def _download_remote_tree(remote_files, remote_root_path, destination_root):

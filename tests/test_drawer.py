@@ -60,6 +60,7 @@ def test_uptime_samples_never_exceed_the_buff_stack_cap():
     report = HourlyReport.__new__(HourlyReport)  # recording a sample only needs these
     report.uptimeBuffsValues, report.sessionUptimeBuffsValues = {}, {}
     report.sessionUptimeSampleCount, report.sessionUptimeStride = 0, 1
+    report.buffGatherIntervals, report.sessionBuffGatherIntervals = [0] * 600, []
     report.recordUptimeSample(0, {"haste": 1000, "inspire": 37, "blue_boost": 31},
                               monitoredBuffs=["haste", "inspire", "blue_boost"])
     recorded = {key: values[0] for key, values in report.sessionUptimeBuffsValues.items()}

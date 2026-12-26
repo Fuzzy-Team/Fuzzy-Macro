@@ -135,6 +135,29 @@ def _parse_setting(value, default):
     return parsed, invalid
 
 
+def setting_problem(key, value):
+    """Why key=value would not read back as this one setting, or None."""
+    if not isinstance(key, str) or not key or key != key.strip() or "=" in key or key.splitlines() != [key]:
+        return "invalid setting name"
+    line = f"{key}={value}"
+    if line.splitlines() != [line]:  # every break the reader splits on, not only \n and \r
+        return "value cannot contain line breaks"
+    if line.find("max_convert_time=", 1) != -1:  # the reader starts a new line there
+        return "value cannot contain another setting"
+    return None
+
+
+def format_settings(data):
+    """The key=value lines of a settings file. Every settings writer goes through this."""
+    lines = []
+    for key, value in data.items():
+        problem = setting_problem(key, value)
+        if problem:
+            raise MacroProfileValidationError(repr(key)[:60], problem)
+        lines.append(f"{key}={value}")
+    return "\n".join(lines)
+
+
 def _as_int(value, default):
     try:
         return int(value)
@@ -780,10 +803,7 @@ class MacroProfileStore:
         if fields:
             content = str(data)
         else:
-            for key, value in data.items():
-                if "\n" in str(value) or "\r" in str(value):
-                    raise MacroProfileValidationError(str(key), "value cannot contain line breaks")
-            content = "\n".join(f"{key}={value}" for key, value in data.items())
+            content = format_settings(data)
         if content and not content.endswith("\n"):
             content += "\n"
         stamp = self._atomic_write(path, content.encode("utf-8"))
@@ -810,8 +830,6 @@ class MacroProfileStore:
             for key, value in data.items():
                 if key in parsing:
                     text = str(value)
-                    if "\n" in text or "\r" in text:
-                        raise ValueError("line break in value")
                     default = defaults.get(key)
                     value, invalid = _parse_setting(text, default)
                     if invalid:

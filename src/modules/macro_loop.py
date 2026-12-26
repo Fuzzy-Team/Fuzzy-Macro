@@ -3,7 +3,9 @@ import json
 import time
 from collections import Counter
 import modules.controls.mouse as mouse
+import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.screen import virtual_display
 import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
@@ -1359,10 +1361,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
             return False
 
-    def clickWhileIdle():
+    def clickWhileIdle(requireFocus=False):
         """Keep Roblox active during long cooldowns without reopening the quest menu."""
         nonlocal lastIdleClick
         if time.time() - lastIdleClick >= 60:
+            if requireFocus and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
+                return
+            # Stop or Pause can arrive while the focus query is running.
+            if requireFocus and run.value in (0, 6):
+                return
             mouse.click()
             lastIdleClick = time.time()
 
@@ -1539,7 +1546,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
-                clickWhileIdle()
+                clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)
             continue
 

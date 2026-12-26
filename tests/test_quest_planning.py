@@ -39,8 +39,6 @@ def test_feed_row_matches_plural_item_text(item, n, verb):
     """A feed row never matched OCR text that pluralised the item (e.g. 'strawberries')."""
     plural = {"blueberry": "blueberries", "strawberry": "strawberries"}.get(item, item.replace("_", " ") + "s")
     text = f"{verb} {n} {plural} to a bee"
-    if "_" in item:
-        text = f"{verb} {n} {item.replace('_', ' ')}s to a bee"
     assert objective_matches_text(f"feed_{n}_{item}", text)
 
 
