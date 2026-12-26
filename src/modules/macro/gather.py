@@ -265,6 +265,29 @@ class GatherMixin:
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
+    def killReadyQuestMobs(self, readyMobs):
+        """Kill the (mob, field) pairs that interrupted a gather, then reread the quests they count toward."""
+        fought = False
+        for mob, mobField in readyMobs:
+            if is_stopped():
+                return
+            # Recheck because another field run can update shared mob timings.
+            if self.hasMobRespawned(mob, mobField):
+                fought = True
+                self.killMob(mob, mobField)
+        # A finished kill objective stops interrupting later gathers.
+        killedMobs = {mob for mob, _ in readyMobs}
+        for questGiver, mobs in self.questGatherInterruptMobs.items():
+            if not (mobs & killedMobs) or is_stopped():
+                continue
+            remaining = self.findQuest(questGiver, logDetection=False)
+            if remaining is not None:
+                mobs &= {kill_objective_mob(action) for action in remaining}
+        # The next gather walks to the cannon without resetting, so it has to start at the hive.
+        # A failed trip to a mob can end anywhere with the location still "spawn".
+        if fought and not is_stopped():
+            self.reset(convert=False)
+
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
@@ -537,6 +560,7 @@ class GatherMixin:
                 gatherSession.add_cleanup(restoreCamera)
         gatherSession.start()
         keepGathering = True
+        readyQuestMobs = [] #(mob, field) pairs that ended this gather; fought once back at the hive
         self.died = False
         #time to gather
         gatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
@@ -973,24 +997,12 @@ class GatherMixin:
                         for mobField in regularMobTypesInFields
                         if mob in regularMobTypesInFields[mobField] and self.hasMobRespawned(mob, mobField)
                     ]
-                    if respawnedQuestMobs:
-                        stopGather()
+                    # A death resets first, and the mobs are fought after that
+                    if respawnedQuestMobs and not self.died:
                         mobNames = ", ".join(sorted({mob.replace("_", " ").title() for mob, _ in respawnedQuestMobs}))
-                        self.logger.webhook("Gathering: interrupted", f"Quest mobs ready: {mobNames}", "orange")
-                        self.reset(convert=False)
-                        for mob, mobField in respawnedQuestMobs:
-                            # Recheck because another field run can update shared mob timings.
-                            if self.hasMobRespawned(mob, mobField):
-                                self.killMob(mob, mobField)
-                        # Reread the quests these kills counted toward so a finished
-                        # kill objective stops interrupting later gathers.
-                        killedMobs = {mob for mob, _ in respawnedQuestMobs}
-                        for questGiver, mobs in questMobsByGiver.items():
-                            if not (mobs & killedMobs) or is_stopped():
-                                continue
-                            remaining = self.findQuest(questGiver, logDetection=False)
-                            if remaining is not None:
-                                mobs &= {kill_objective_mob(action) for action in remaining}
+                        self.logger.webhook("Gathering: interrupted", f"Quest mobs ready: {mobNames} - Return: {returnType.title()}", "orange")
+                        readyQuestMobs = respawnedQuestMobs
+                        keepGathering = False
                         break
                 if self.died:
                     self.clear_task_status()
@@ -1190,50 +1202,58 @@ class GatherMixin:
                 self.reset(forced_convert_balloon=True)
             return False
 
-        #the conversion rules can send a gather that isn't full enough back to the hive without converting
-        #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
-        balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
-        balloonDecides = balloonSetting in ("every_gather", "balloon_blessing") or endedForBalloon or self.isBalloonEveryDue()
-        if not (is_stopped() or honeyWreathPending or balloonDecides or endedForFullBag or isHiveHubField or isSproutGather):
-            minutesSinceConvert = (time.time() - self.lastConvertTime) / 60
-            due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
-            if not due:
-                # an unreadable backpack reads as 0, so read it once more before skipping the conversion
-                time.sleep(0.3)
+        def goHome():
+            """True once back at the hive."""
+            #the conversion rules can send a gather that isn't full enough back to the hive without converting
+            #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
+            balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+            balloonDecides = balloonSetting in ("every_gather", "balloon_blessing") or endedForBalloon or self.isBalloonEveryDue()
+            if not (is_stopped() or honeyWreathPending or balloonDecides or endedForFullBag or isHiveHubField or isSproutGather):
+                minutesSinceConvert = (time.time() - self.lastConvertTime) / 60
                 due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
-            if not due:
-                self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
-                if returnType == "walk":
-                    #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
-                    if walkToHive(convertAtHive=False):
-                        self.location = "spawn"
-                        self.clear_task_status()
-                else:
-                    self.reset(convert=False)
-                return
+                if not due:
+                    # an unreadable backpack reads as 0, so read it once more before skipping the conversion
+                    time.sleep(0.3)
+                    due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
+                if not due:
+                    self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
+                    if returnType == "walk":
+                        #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
+                        if walkToHive(convertAtHive=False):
+                            self.location = "spawn"
+                            self.clear_task_status()
+                            return True
+                        return False
+                    return self.reset(convert=False)
 
-        if honeyWreathPending:
-            if walkToHive(convertAtHive=False):
-                self.logger.webhook("", "Claiming Honey Wreath before converting", "dark brown", "screen")
-                # Already at the hive. Without this the trip resets first, which empties the backpack.
-                self.location = "spawn"
-                self.collect("wreath")
-                getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
-                self.reset(convert=True)
-            return
+            if honeyWreathPending:
+                if walkToHive(convertAtHive=False):
+                    self.logger.webhook("", "Claiming Honey Wreath before converting", "dark brown", "screen")
+                    # Already at the hive. Without this the trip resets first, which empties the backpack.
+                    self.location = "spawn"
+                    self.collect("wreath")
+                    getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
+                    return self.reset(convert=True)
+                return False
 
-        if returnType == "reset":
-            self.reset()
-        elif returnType == "rejoin":
-            self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
-        elif returnType == "whirligig":
-            whirligigUsed = self.useItemInInventory("whirligig")
-            time.sleep(1)
-            converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
-            if converted is None:
-                self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
-                walkToHive(returnToSprinkler=not whirligigUsed)
-            elif converted:
-                self.reset(convert=False)
-        elif returnType == "walk":
-            walkToHive()
+            if returnType == "reset":
+                return self.reset()
+            elif returnType == "rejoin":
+                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
+            elif returnType == "whirligig":
+                whirligigUsed = self.useItemInInventory("whirligig")
+                time.sleep(1)
+                converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
+                if converted is None:
+                    self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
+                    return walkToHive(returnToSprinkler=not whirligigUsed)
+                return converted and self.reset(convert=False)
+            elif returnType == "walk":
+                return walkToHive()
+
+        server, conversions = self.serverGeneration, self.conversions
+        if goHome() and readyQuestMobs and not is_stopped():
+            #rejoin() ignores a conversion that times out and loses the server again, so a trip that rejoined must have converted
+            if self.serverGeneration == server or self.conversions > conversions:
+                self.killReadyQuestMobs(readyQuestMobs)
+        #after a failed trip home the main loop fights them on its next pass
