@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from modules.misc.formatting import millify
 from modules.misc.settingsManager import getCurrentProfile, getMacroVersion
-from modules.reports.buffs import BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_HOURLY_BUFFS, HOURLY_BUFF_ASSETS, MAX_HOURLY_BUFF_OPTIONS, normalizeHourlyBuffSelection
+from modules.reports.buffs import BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_HOURLY_BUFFS, HOURLY_BUFF_ASSETS, MAX_HOURLY_BUFF_OPTIONS, normalizeHourlyBuffSelection, uptimeChartMax
 
 # Everything is laid out in units on a 1920-wide page and drawn SCALE pixels per unit.
 SCALE = 3
@@ -379,8 +379,9 @@ class CardLayoutMixin:
         self._drawTimeAxis(gx, gw, gy + gh + 28, labels[::2])
 
     def _drawBuffCard(self, key, x, y, values, gather, labels, points):
-        chartType, maxY, colorInfo, asset = BUFF_RENDER_CONFIG[key]
+        chartType, _, colorInfo, asset = BUFF_RENDER_CONFIG[key]
         layers = [(values.get(k) or [], c) for k, c in colorInfo] if chartType == "multi" else [(values.get(key) or [], colorInfo)]
+        maxY = uptimeChartMax(key, [series for series, _ in layers])
         length = max((len(s) for s, _ in layers), default=0)
         combined = [max((s[i] if i < len(s) else 0) or 0 for s, _ in layers) for i in range(length)]
         up = sum(1 for v in combined if v > 0) / max(length, 1)
@@ -411,7 +412,7 @@ class CardLayoutMixin:
                          planterData, uptimeBuffsValues, configuredHourlyBuffs):
         """(height, draw(y)) pairs for the sidebar, top to bottom."""
         x = SIDE_X
-        currentHoney = onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0
+        currentHoney = hourlyReportStats.get("current_honey", onlyValidHourlyHoney[-1] if onlyValidHourlyHoney else 0)
         avgPerHour = max(0, sessionHoney / (max(sessionTime, 1) / 3600)) if sessionTime > 0 else 0
         peak = max(honeyPerSec or [0])
         stats = [

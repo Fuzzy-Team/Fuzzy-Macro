@@ -1,14 +1,7 @@
-/*
-=============================================
-Planters Tab
-=============================================
-*/
-
 //when the planter slider changes
 function changePlanterMode(save = true){
     const ele = document.getElementById("planters_mode")
     if (save) saveSetting(ele, 'profile')
-    //show the corresponding tab
     const planterMode = {
         0: "off",
         1: "manual",
@@ -17,6 +10,8 @@ function changePlanterMode(save = true){
     Array.from(document.getElementsByClassName("planter-tab")).forEach(x => x.style.display="none")
     
     document.getElementById(`planters-${planterMode[ele.value]}`).style.display = "block"
+    document.getElementById("planters-plan").style.display = ele.value == 0 ? "none" : "block"
+    refreshPlanterForecast()
 }
 
 const planters = Object.keys(planterIcons)
@@ -26,27 +21,11 @@ const fieldNectarArray = toImgArray(fieldNectarIcons, true)
 const nectars = Object.keys(nectarIcons)
 const nectarArray = toImgArray(nectarIcons)
 
-function fieldDropDownHTML(id){
+function planterDropDownHTML(id, data, triggerFunction = "saveSetting(this, 'profile')"){
     return buildInput(id,{
         name: "dropdown",
-        data: fieldNectarArray,
-        triggerFunction: "saveSetting(this, 'profile')",
-        length: 11.5    
-    })
-}
-function planterDropDownHTML(id){
-    return buildInput(id,{
-        name: "dropdown",
-        data: planterArray,
-        triggerFunction: "savePlanterSettingAndRefresh(this)",
-        length: 11.5
-    })
-}
-function nectarDropDownHTML(id){
-    return buildInput(id,{
-        name: "dropdown",
-        data: nectarArray,
-        triggerFunction: "saveSetting(this, 'profile')",
+        data,
+        triggerFunction,
         length: 11.5
     })
 }
@@ -131,10 +110,9 @@ async function savePlanterSettingAndRefresh(ele){
     loadInputsWithDuplicateSelects(settings)
 }
 
-async function saveAutoPlanterEnabledAndRefresh(ele, planter){
+async function saveAutoPlanterEnabledAndRefresh(ele){
     await saveSetting(ele, 'profile')
     updatePlanterRestrictionSummaries()
-    togglePlanterEnabledStyle(planter)
     const settings = await loadAllSettings()
     loadPlanterHotbarSections(settings)
     loadInputsWithDuplicateSelects(settings)
@@ -177,36 +155,158 @@ async function savePlanterDropSetting(ele){
     updatePlanterDropToggles(await loadAllSettings())
 }
 
+async function savePlanterPlanSetting(ele){
+    await saveSetting(ele, 'profile')
+    updatePlanterScheduleInputs()
+    refreshPlanterForecast()
+}
+
+//show only the input the slot's schedule uses
+function updatePlanterScheduleInputs(){
+    for (let slot = 1; slot <= 3; slot++){
+        const kind = document.getElementById(`planter_slot${slot}_schedule`).value
+        document.getElementById(`planter_slot${slot}_hours`).hidden = kind !== "timer"
+        document.getElementById(`planter_slot${slot}_times`).hidden = kind !== "clock"
+        updatePlanterTimesNote(slot, kind === "clock")
+    }
+}
+
+//say which set times were understood, as the macro reads them
+async function updatePlanterTimesNote(slot, shown){
+    const note = document.getElementById(`planter_slot${slot}_times_note`)
+    note.hidden = !shown
+    if (!shown) return
+    const input = document.getElementById(`planter_slot${slot}_times`)
+    const text = input.value
+    const {times, unread} = await eel.readPlanterTimes(text)()
+    if (input.value !== text) return
+    const parts = []
+    if (times.length) parts.push(`Harvests at ${times.join(", ")}.`)
+    if (unread.length) parts.push(`Couldn't read "${unread.join('", "')}".`)
+    if (!times.length) parts.push("No time is set, so this slot uses the harvest settings.")
+    note.textContent = parts.join(" ")
+}
+
+function formatForecastTime(seconds){
+    if (seconds <= 0) return "Ready now"
+    const minutes = Math.ceil(seconds / 60)
+    const hours = Math.floor(minutes / 60)
+    return hours ? `In ${hours}h ${minutes % 60}m` : `In ${minutes}m`
+}
+
+async function refreshPlanterForecast(){
+    const box = document.getElementById("planter-forecast")
+    if (!box || document.getElementById("planters_mode").value == 0) return
+    const data = await eel.getPlanterForecast()()
+    if (!data){
+        box.innerHTML = "<p>No nectar reading yet. The macro takes one while it runs planters.</p>"
+        return
+    }
+    const title = text => text.replace(/_/g, " ").replace(/\b\w/g, letter => letter.toUpperCase())
+    const heads = data.steps.map(step =>
+        `<th scope="col">After ${title(step.planter)}<small>${title(step.field)}<br>${formatForecastTime(step.seconds)}</small></th>`).join("")
+    const rows = Object.keys(data.now).map(nectar => `<tr>
+        <th scope="row">${nectarArray[nectars.indexOf(nectar)] || title(nectar)}</th>
+        <td>${Math.round(data.now[nectar])}%</td>
+        ${data.steps.map(step => `<td>${Math.round(step.nectar[nectar])}%</td>`).join("")}
+    </tr>`).join("")
+    const minutesAgo = Math.floor(data.readAgo / 60)
+    box.innerHTML = `<table class="planter-forecast-table">
+            <tr><th></th><th scope="col">Now</th>${heads}</tr>${rows}
+        </table>
+        <p>Estimated from the nectar the macro read ${minutesAgo < 1 ? "just now" : `${minutesAgo} min ago`}. It assumes each planter is harvested on time.</p>`
+}
+setInterval(() => {
+    if (document.getElementById("planter-forecast")?.offsetParent) refreshPlanterForecast()
+}, 60000)
+
+let planterDrops = []
+let planterDropOrder = []
+//the order last known to be on disk
+let savedPlanterDropOrder = []
+//false while another profile's ranking may still be on screen
+let planterDropsReady = false
+
+function renderPlanterDropRanking(){
+    const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
+    planterDropOrder = planterDropOrder.filter(id => names[id])
+    document.getElementById("planter-drop-hint").textContent = planterDropOrder.length
+        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first."
+        : "Bonus Loot and Monthly Waxes plant for every drop they cover, ordered by the nectar you need. Add drops to choose and rank them."
+    document.getElementById("planter-drop-ranking").innerHTML = planterDropOrder.map((id, i) => `<li>
+        <span>${names[id]}</span>
+        <button type="button" aria-label="Move ${names[id]} up" onclick="movePlanterDrop(${i}, -1)" ${i ? "" : "disabled"}>&#8593;</button>
+        <button type="button" aria-label="Move ${names[id]} down" onclick="movePlanterDrop(${i}, 1)" ${i < planterDropOrder.length - 1 ? "" : "disabled"}>&#8595;</button>
+        <button type="button" aria-label="Remove ${names[id]}" onclick="removePlanterDrop(${i})">Remove</button>
+    </li>`).join("")
+    document.getElementById("planter-drop-add").innerHTML = `<option value="">Add a drop</option>` + planterDrops
+        .filter(drop => !planterDropOrder.includes(drop.id))
+        .map(drop => `<option value="${drop.id}">${drop.name}</option>`).join("")
+}
+
+async function savePlanterDropOrder(){
+    renderPlanterDropRanking()
+    const order = [...planterDropOrder]
+    const version = planterLoadVersion
+    const saved = await saveSettingValue("profile", "planter_drop_order", order)
+    if (version !== planterLoadVersion) return
+    if (saved) savedPlanterDropOrder = order
+    else {
+        planterDropOrder = [...savedPlanterDropOrder]
+        renderPlanterDropRanking()
+    }
+}
+
+function addPlanterDrop(id){
+    if (!id || !planterDropsReady) return
+    planterDropOrder.push(id)
+    savePlanterDropOrder()
+}
+
+function movePlanterDrop(index, step){
+    if (!planterDropsReady) return
+    const [id] = planterDropOrder.splice(index, 1)
+    planterDropOrder.splice(index + step, 0, id)
+    savePlanterDropOrder()
+}
+
+function removePlanterDrop(index){
+    if (!planterDropsReady) return
+    planterDropOrder.splice(index, 1)
+    savePlanterDropOrder()
+}
+
+async function loadPlanterDropRanking(settings, version){
+    const drops = await eel.getPlanterDrops()()
+    if (version !== planterLoadVersion) return
+    planterDrops = drops
+    planterDropOrder = Array.isArray(settings.planter_drop_order) ? [...settings.planter_drop_order] : []
+    savedPlanterDropOrder = [...planterDropOrder]
+    renderPlanterDropRanking()
+    planterDropsReady = true
+}
+
 function loadInputsWithDuplicateSelects(settings){
     loadInputs(settings)
     refreshPlanterHotbarSlotSelects(settings)
 }
 
 
-let planterRestrictionInputsByPlanter = null
+function planterCycleRowHTML(cellHTML){
+    return [1, 2, 3].map(slot => `<td>${cellHTML(slot)}</td>`).join("")
+}
 
-function getPlanterRestrictionInputsByPlanter(){
-    if (planterRestrictionInputsByPlanter) return planterRestrictionInputsByPlanter
-    const grouped = new Map()
-    const inputs = document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')
-    inputs.forEach(inp => {
-        const match = inp.id.match(/^auto_planter_(.+)_field_.+$/)
-        if (!match) return
-        const planter = match[1]
-        let list = grouped.get(planter)
-        if (!list){
-            list = []
-            grouped.set(planter, list)
-        }
-        list.push(inp)
-    })
-    planterRestrictionInputsByPlanter = grouped
-    return grouped
+function planterCycleCheckboxHTML(id, marginTop){
+    return `<label class="checkbox-container" style="margin-top:${marginTop}">
+                    <input type="checkbox" id = "${id}" onchange="saveSetting(this, 'profile')">
+                    <span class="checkmark"></span>
+                </label>`
 }
 
 let planterLoadVersion = 0
 async function loadPlanters({ saveDefaults = true } = {}){
     const version = ++planterLoadVersion
+    planterDropsReady = false
     const cycleElement = document.getElementById("manual-planters-cycles")
     const cycleParts = [`
             <h2>Planter Cycles</h2>
@@ -219,52 +319,26 @@ async function loadPlanters({ saveDefaults = true } = {}){
         <table style="margin-top: 1rem; row-gap: 1rem;">
             <tr>
                 <td><h4 class="poppins-regular">Planters:</h4></td>
-                <td>${planterDropDownHTML(`cycle${i}_1_planter`)}</td>
-                <td>${planterDropDownHTML(`cycle${i}_2_planter`)}</td>
-                <td>${planterDropDownHTML(`cycle${i}_3_planter`)}</td>
+                ${planterCycleRowHTML(slot => planterDropDownHTML(`cycle${i}_${slot}_planter`, planterArray, "savePlanterSettingAndRefresh(this)"))}
             </tr>
             <tr>
                 <td><h4 class="poppins-regular">Fields:</h4></td>
-                <td>${fieldDropDownHTML(`cycle${i}_1_field`)}</td>
-                <td>${fieldDropDownHTML(`cycle${i}_2_field`)}</td>
-                <td>${fieldDropDownHTML(`cycle${i}_3_field`)}</td>
+                ${planterCycleRowHTML(slot => planterDropDownHTML(`cycle${i}_${slot}_field`, fieldNectarArray))}
             </tr>
             <tr>
                 <td>
                     <h4 class="poppins-regular">Gather in Planter Field:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match<br>those in the gather tab</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match <br>those in the gather tab</div>
                 </td>
                 
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_1_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_2_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_3_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
+                ${planterCycleRowHTML(slot => planterCycleCheckboxHTML(`cycle${i}_${slot}_gather`, "-0.6rem"))}
             </tr>
             <tr>
                 <td>
                     <h4 class="poppins-regular">Glitter:</h4>
-                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when the placing a planter.<br>Speeds up planter growth by 25%</div>
+                    <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when placing a planter. <br>Speeds up planter growth by 25%</div>
                 </td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_1_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_2_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_3_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
+                ${planterCycleRowHTML(slot => planterCycleCheckboxHTML(`cycle${i}_${slot}_glitter`, "-1.2rem"))}
             </tr>
         </table>
         `)
@@ -276,7 +350,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
     for(let i = 0; i < nectars.length; i++){
         nectarParts.push(`
         <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem" ;="">
-            ${nectarDropDownHTML(`auto_priority_${i}_nectar`)}
+            ${planterDropDownHTML(`auto_priority_${i}_nectar`, nectarArray)}
             <input type="text" id="auto_priority_${i}_min" style="width: 10rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="int" data-input-limit="3" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
         </form>
         `)
@@ -310,7 +384,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <summary title="Click to expand and view allowed fields" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:0.6rem;">
                     <label class="checkbox-container" style="margin:0;">
-                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this, '${planters[i]}')">
+                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this)">
                         <span class="checkmark"></span>
                     </label>
                     <div>${planterArray[i]}</div>
@@ -324,7 +398,6 @@ async function loadPlanters({ saveDefaults = true } = {}){
         `)
     }
     planterFieldRestrictionsElement.innerHTML = restrictionParts.join("")
-    planterRestrictionInputsByPlanter = null
 
     const allowedFieldsElement = document.getElementById("auto-allowed-fields")
     const allowedFieldParts = []
@@ -344,21 +417,20 @@ async function loadPlanters({ saveDefaults = true } = {}){
     }
     allowedFieldsElement.innerHTML = allowedFieldParts.join("")
 
-    //load inputs
     const settings = await loadAllSettings()
     if (version !== planterLoadVersion) return
     loadPlanterHotbarSections(settings)
     loadInputsWithDuplicateSelects(settings)
     updatePlanterDropToggles(settings)
+    updatePlanterScheduleInputs()
+    loadPlanterDropRanking(settings, version)
     // Missing per-planter field settings default to allowed. Persist them together
     // without holding up the panel or retaining detached checkboxes across an await.
     const missingDefaults = {}
-    for (const inputs of getPlanterRestrictionInputsByPlanter().values()){
-        for (const inp of inputs){
-            if (!Object.prototype.hasOwnProperty.call(settings, inp.id)){
-                inp.checked = true
-                missingDefaults[inp.id] = true
-            }
+    for (const inp of document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')){
+        if (!Object.prototype.hasOwnProperty.call(settings, inp.id)){
+            inp.checked = true
+            missingDefaults[inp.id] = true
         }
     }
     updatePlanterRestrictionSummaries()
@@ -376,7 +448,6 @@ async function loadPlanters({ saveDefaults = true } = {}){
     }catch(e){
         console.warn('Failed to load auto-planter data for gather flag', e)
     }
-    //show the planter tab
     if (version === planterLoadVersion) changePlanterMode(false)
 }
 
@@ -399,10 +470,9 @@ function resetAutoPlantersTimersAll(){
 
 // Update the displayed "Allowed fields: X" summary for each planter
 function updatePlanterRestrictionSummaries(){
-    const byPlanter = getPlanterRestrictionInputsByPlanter()
     for(let i = 0; i < planters.length; i++){
         if (planters[i] == "none") continue
-        const inputs = byPlanter.get(planters[i]) || []
+        const inputs = document.querySelectorAll(`input[id^="auto_planter_${planters[i]}_field_"]`)
         let count = 0
         for (let j = 0; j < inputs.length; j++){
             if (inputs[j].checked) count++
@@ -410,9 +480,7 @@ function updatePlanterRestrictionSummaries(){
         const summary = document.getElementById(`planter_restriction_summary_${planters[i]}`)
         if (summary) summary.innerText = `Allowed fields: ${count}`
         // Update visual style for enabled state
-        try{
-            togglePlanterEnabledStyle(planters[i])
-        }catch(e){ }
+        togglePlanterEnabledStyle(planters[i])
     }
 }
 
@@ -435,95 +503,65 @@ function togglePlanterEnabledStyle(planterName){
 }
 
 function changePreset(ele){
+    const presetMins = {
+        auto_priority_0_min: 70,
+        auto_priority_1_min: 80,
+        auto_priority_2_min: 80,
+        auto_priority_3_min: 80,
+        auto_priority_4_min: 40,
+    };
+    const presetFields = {
+        auto_field_sunflower: true,
+        auto_field_dandelion: true,
+        auto_field_mushroom: false,
+        auto_field_blue_flower: true,
+        auto_field_clover: true,
+        auto_field_strawberry: true,
+        auto_field_spider: true,
+        auto_field_pineapple: true,
+        auto_field_stump: false,
+        auto_field_cactus: true,
+        auto_field_pine_tree: true,
+        auto_field_rose: true,
+        auto_field_mountain_top: false,
+        auto_field_pepper: true,
+        auto_field_coconut: false,
+    };
     const presetData = {
-        "blue": {
-            "auto_priority_0_nectar": "comforting",
-            "auto_priority_1_nectar": "motivating",
-            "auto_priority_2_nectar": "satisfying",
-            "auto_priority_3_nectar": "refreshing",
-            "auto_priority_4_nectar": "invigorating",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": false,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": false,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
+        blue: {
+            auto_priority_0_nectar: "comforting",
+            auto_priority_1_nectar: "motivating",
+            auto_priority_2_nectar: "satisfying",
+            auto_priority_3_nectar: "refreshing",
+            auto_priority_4_nectar: "invigorating",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: false,
+            auto_field_pumpkin: false,
         },
-        "red": {
-            "auto_priority_0_nectar": "invigorating",
-            "auto_priority_1_nectar": "refreshing",
-            "auto_priority_2_nectar": "motivating",
-            "auto_priority_3_nectar": "satisfying",
-            "auto_priority_4_nectar": "comforting",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": true,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": true,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
+        red: {
+            auto_priority_0_nectar: "invigorating",
+            auto_priority_1_nectar: "refreshing",
+            auto_priority_2_nectar: "motivating",
+            auto_priority_3_nectar: "satisfying",
+            auto_priority_4_nectar: "comforting",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: true,
+            auto_field_pumpkin: true,
         },
-        "white": {
-            "auto_priority_0_nectar": "satisfying",
-            "auto_priority_1_nectar": "motivating",
-            "auto_priority_2_nectar": "refreshing",
-            "auto_priority_3_nectar": "comforting",
-            "auto_priority_4_nectar": "invigorating",
-            "auto_priority_0_min": 70,
-            "auto_priority_1_min": 80,
-            "auto_priority_2_min": 80,
-            "auto_priority_3_min": 80,
-            "auto_priority_4_min": 40,
-            "auto_field_sunflower": true,
-            "auto_field_dandelion": true,
-            "auto_field_mushroom": false,
-            "auto_field_blue_flower": true,
-            "auto_field_clover": true,
-            "auto_field_strawberry": true,
-            "auto_field_spider": true,
-            "auto_field_bamboo": true,
-            "auto_field_pineapple": true,
-            "auto_field_stump": false,
-            "auto_field_cactus": true,
-            "auto_field_pumpkin": false,
-            "auto_field_pine_tree": true,
-            "auto_field_rose": true,
-            "auto_field_mountain_top": false,
-            "auto_field_pepper": true,
-            "auto_field_coconut": false,
-        }
-    }
+        white: {
+            auto_priority_0_nectar: "satisfying",
+            auto_priority_1_nectar: "motivating",
+            auto_priority_2_nectar: "refreshing",
+            auto_priority_3_nectar: "comforting",
+            auto_priority_4_nectar: "invigorating",
+            ...presetMins,
+            ...presetFields,
+            auto_field_bamboo: true,
+            auto_field_pumpkin: false,
+        },
+    };
     saveSetting(ele, "profile")
     const preset = getInputValue(ele.id)
     if (preset in presetData){
@@ -541,11 +579,7 @@ $("#planters-placeholder")
         const jsonSettings = await eel.exportPlanterSettings()()
 
         if (jsonSettings){
-            let metadata = {}
-            try{
-                const parsedData = JSON.parse(jsonSettings)
-                metadata = parsedData.metadata || {}
-            }catch(e){}
+            const metadata = JSON.parse(jsonSettings).metadata || {}
 
             await navigator.clipboard.writeText(jsonSettings)
 

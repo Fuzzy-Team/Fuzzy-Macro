@@ -21,13 +21,10 @@ class ShiftLockMixin:
             return
 
         if detection["state"]:
-            message = "Shift Lock detected, turning it off"
-            if reason:
-                message = f"Shift Lock detected during {reason}, turning it off"
+            message = f"Shift Lock detected{f' during {reason}' if reason else ''}, turning it off"
             self.logger.webhook("", message, "dark brown")
             self.keyboard.press("shift")
             time.sleep(0.35)
-            return True
 
     def enableShiftLock(self):
         # Enabling Shift Lock snaps the cursor to the window centre. Since Roblox 0.741 that

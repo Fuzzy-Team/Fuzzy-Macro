@@ -1,6 +1,12 @@
 import os
 import subprocess
 import sys
+
+# numpy's OpenBLAS starts a thread per core that busy-waits after loading, in every process. The macro
+# does no large linear algebra, so one thread is enough. Set before anything imports numpy; spawned
+# children inherit it, and a value the user has set wins.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 from modules.misc import messageBox
 
 # Windows scales coordinates on high DPI displays unless the process opts out. This file's top level
@@ -46,7 +52,6 @@ if __name__ == "__main__":
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
-        from modules.misc.ColorProfile import DisplayColorProfile  # noqa: F401
         from modules.app import runApp
         from modules.macro_loop import macro
         import gui  # noqa: F401
@@ -83,11 +88,8 @@ if __name__ == "__main__":
         except Exception as exc:
             print(f"[models] Could not download missing models: {exc}")
 
-    try:
-        import threading
-        from modules.misc.modelManager import ensure_missing_supported_models
-        threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
-    except Exception:
-        pass
+    import threading
+    from modules.misc.modelManager import ensure_missing_supported_models
+    threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 
     runApp(macro)

@@ -11,7 +11,7 @@ from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
 from modules.reports import statistics
-from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS
+from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
 # The 70px field icons are about 38px on the buff bar. In a real buff bar the Pine Tree tile scored 0.03 against its icon, the other two icons scored 0.12 or more.
@@ -28,12 +28,12 @@ class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
             (logModule.delivery_uses_webhook(self.setdat) or logModule.delivery_uses_bot_messages(self.setdat))
-            and self.setdat.get("live_gather_report", self.setdat.get("live_honey_report", False))
+            and self.setdat.get("live_gather_report", False)
             and not self.setdat.get("only_send_hourly_report", False)
         )
 
-    def createLiveGatherReport(self, route_category="gathering"):
-        return LiveGatherReport(
+    def _live_report_args(self, route_category):
+        return (
             logModule.get_default_delivery_route(self.setdat),
             self.robloxWindow,
             self.setdat.get("live_gather_report_interval", 10),
@@ -45,31 +45,18 @@ class ReportMixin:
             route_category,
         )
 
+    def createLiveGatherReport(self, route_category="gathering"):
+        return LiveGatherReport(*self._live_report_args(route_category))
+
     def createLiveQuestProgressReport(self):
         return LiveQuestProgressReport(
-            logModule.get_default_delivery_route(self.setdat),
-            self.robloxWindow,
-            self.setdat.get("live_gather_report_interval", 10),
-            self.setdat.get("webhook_time_format", 24),
-            logModule.build_route_settings(self.setdat),
-            self.setdat.get("discord_bot_token", ""),
-            None,
-            logModule.get_delivery_mode(self.setdat),
-            "quests",
+            *self._live_report_args("quests"),
             capture_quest_screen=self.captureQuestWatchScreen,
         )
 
     def createLiveBadgeProgressReport(self):
         return LiveBadgeProgressReport(
-            logModule.get_default_delivery_route(self.setdat),
-            self.robloxWindow,
-            self.setdat.get("live_gather_report_interval", 10),
-            self.setdat.get("webhook_time_format", 24),
-            logModule.build_route_settings(self.setdat),
-            self.setdat.get("discord_bot_token", ""),
-            None,
-            logModule.get_delivery_mode(self.setdat),
-            "badges",
+            *self._live_report_args("badges"),
             capture_badge_screen=self.captureBadgeWatchScreen,
         )
 
@@ -77,6 +64,13 @@ class ReportMixin:
         # the bar starts about 270 points left of centre and the Pollen bar begins to the right of centre;
         # a 14-digit number is ~145 points wide in the new font, so a narrow crop cuts off the leading digits
         cap = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-275), self.robloxWindow.my+self.robloxWindow.yOffset+5, 245, 36)
+        # the same picture at another size usually reads right
+        return self._readHoneyNumber(cap) or self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+
+    @staticmethod
+    def _readHoneyNumber(cap):
+        """The honey number in the picture, or 0 when it can't be read or a comma group is short of digits.
+        macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
         ocrres = ocr.ocrFunc(cap)
         honeyText = ""
         try:
@@ -86,13 +80,30 @@ class ReportMixin:
             for i in result:
                 if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
                     break
-                elif i.isdigit():
+                elif i.isdigit() or (i == "," and honeyText):
                     honeyText += i
-            if honeyText:
-                return int(honeyText)
+            # some text readers miss commas, so a group can also hold six or more digits
+            if honeyText and all(group and len(group) % 3 == 0 for group in honeyText.split(",")[1:]):
+                return int(honeyText.replace(",", ""))
         except Exception:
             pass
         return 0
+
+    def getSettledHoney(self, agreedOnly=False):
+        """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
+        four reads it is the last one that worked. Two failed reads in a row or a stopped macro end it early.
+        With agreedOnly it is 0 when no two reads agreed."""
+        last = 0
+        failed = False
+        for _ in range(4):
+            honey = self.getHoney()
+            if honey and abs(honey - last) <= honey * 0.005:
+                return honey
+            if is_stopped() or (failed and not honey):
+                return 0 if agreedOnly else honey or last
+            failed = not honey
+            last = honey or last
+        return 0 if agreedOnly else last
 
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display
@@ -161,7 +172,7 @@ class ReportMixin:
             if self.status.value != "rejoining":
                 #instead of using time.sleep, we want to run the code at the start of the min
                 if currMin != self.prevMin:
-                    honey = self.getHoney()
+                    honey = self.getSettledHoney()
                     print(honey)
                     backpack = self.getBackpack()
 
@@ -207,7 +218,11 @@ class ReportMixin:
                 if buffBand is None:
                     rawScreen = self.buffDetector.screenshotBuffArea()
                     screen = cv2.cvtColor(rawScreen, cv2.COLOR_BGRA2BGR)
-                height, width = screen.shape[:2]
+                # The hive and the field behind the bar have the same colours as some buffs
+                barWidth = self.buffDetector.buffBarWidth(screen)
+                rawScreen, screen = rawScreen.copy(), screen.copy()
+                rawScreen[:, barWidth:] = 0
+                screen[:, barWidth:] = 0
 
                 sampleValues = {}
                 def parseOcrBuffValue(value, default=1):
@@ -235,8 +250,10 @@ class ReportMixin:
                         if value:
                             sampleValues[j] = min(BUFF_RENDER_CONFIG[j][1], value)
 
-                for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS}]:
+                for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
                     res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
+                    if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
+                        continue
                     if res:
                         chartType = BUFF_RENDER_CONFIG.get(j, ("binary",))[0]
                         if chartType == "binary":
@@ -249,6 +266,15 @@ class ReportMixin:
                             sampleValues[j] = parseOcrBuffValue(
                                 self.buffDetector.getBuffQuantityFromDetectedRect(screen, res, buff=j)
                             )
+
+                for j in [key for key in selectedUptimeRows if key in TILE_FILL_COLORS]:
+                    if BUFF_RENDER_CONFIG[j][0] == "binary":
+                        if self.buffDetector.findFillTile(screen, j):
+                            sampleValues[j] = 1
+                    else:
+                        value = parseOcrBuffValue(self.buffDetector.getFillTileStacks(screen, j), default=0)
+                        if value:
+                            sampleValues[j] = value
 
                 if "haste" in monitoredBuffs or "melody" in monitoredBuffs:
                     x = 0

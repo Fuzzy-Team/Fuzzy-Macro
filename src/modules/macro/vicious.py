@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 import json
 import os
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.logging.log import finishMessages
 from modules.macro.game_data import MAIN_GAME_PLACE_ID
 from modules.macro.vicious_sense import SenseFight
 from modules.server_list import HopHistory, ServerList, ServerListError
@@ -154,13 +156,23 @@ class ViciousMixin:
     def detectViciousAnnouncement(self, text, now):
         """Remember a live attack notification, never old chat history."""
         import re
-        match = re.search(r"\bvicious bee is attacking\s+[^:]+?\s+in the\s+(pepper|mountain top|spider|cactus|rose|clover)\s+(?:field|patch)\b", text.lower())
-        announcement = match.group(0) if match else None
-        if announcement is not None and announcement != getattr(self, "_viciousLastAttack", None):
-            field = match.group(1)
+        # The popup can wrap between any two words and the lines are joined with no space. The Windows reader
+        # also often takes the final "!" for a letter, so nothing is required after "field". Numbers floating in
+        # the field can land between the lines. Player names have up to 20 letters, so a longer gap or the start of
+        # another message means the popup's field was misread, and the field further on belongs to that message.
+        # Only whole phrases count as another message, because a player can be called WindyBee123.
+        match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        if match is None:
+            self._viciousLastAttack = None
+            return
+        player = re.sub(r"[\s\d]+", "", match.group(1))
+        field = "mountain top" if match.group(2).startswith("mountain") else match.group(2)
+        # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
+        last = getattr(self, "_viciousLastAttack", None)
+        if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
             if self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields):
                 self._viciousAttackTarget = (field, now)
-        self._viciousLastAttack = announcement
+        self._viciousLastAttack = (player, field)
 
     def viciousFightAnnouncedField(self):
         target = getattr(self, "_viciousAttackTarget", None)
@@ -197,7 +209,20 @@ class ViciousMixin:
         if not self.goToField(field, "north"):
             return None
         result = self.viciousFight()
-        self.logger.webhook("Vicious Bee", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
+        # the caller decides whether a loss holds the next hop: a linked fight doesn't
+        self.viciousReportFight("Vicious Bee", result, note=False)
+        return result
+
+    def viciousReportFight(self, title, result, note=True):
+        self.logger.webhook(title, "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
+        if note:
+            self.viciousNoteFight(result)
+
+    def viciousApproach(self, approach):
+        self.viciousActivateChat()
+        self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
+        result = self.runPath(approach)
+        self.viciousReportFight("Vic Hop", result)
         return result
 
     def viciousNoteFight(self, result):
@@ -266,12 +291,7 @@ class ViciousMixin:
             if self.linkHandOff("vicious", self.viciousField):
                 return True
             self.logger.webhook("Vic Hop", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath(approach)
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach(approach)
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
@@ -288,19 +308,15 @@ class ViciousMixin:
         # Detect before rotating toward the next field.
         enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
         found = enabled and self.detectViciousBee()
-        self.viciousRotate("right", 1)
+        self.keyboard.press(".")
+        sleep(0.05)
         if found:
             self.recordVicStat("sightings")
             self.viciousField = "mountain top"
             if self.linkHandOff("vicious", self.viciousField):
                 return True
             self.logger.webhook("Vic Hop", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath("vic/kill_vic/mountain top")
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach("vic/kill_vic/mountain top")
         self.logger.webhook("Vic Hop", "Mountain Top: no Vicious Bee detected", "dark brown", "screen")
         self.runPath("vic/travel/mountain_top_to_edge")
         self.runPath("vic/travel/edge_to_spider")
@@ -327,14 +343,6 @@ class ViciousMixin:
             self.disableShiftLock()
             self.logger.webhook("Vic Hop", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
         return result or False
-
-
-    def viciousRotate(self, direction, amount):
-        """Rotate the camera in discrete steps separated by 50 ms."""
-        key = {"left": ",", "right": ".", "up": "pageup", "down": "pagedown"}[direction]
-        for _ in range(amount):
-            self.keyboard.press(key)
-            sleep(0.05)
 
 
     def viciousJump(self):
@@ -449,9 +457,7 @@ class ViciousMixin:
                 self.viciousWalk("d", 1.5)
                 if self.viciousBitmapPosition("redcannon", region, 2) is None:
                     continue
-                for correction in range(1, 11):
-                    if correction == 10:
-                        break
+                for _ in range(9):
                     sleep(0.5)
                     if self.viciousBitmapPosition("redcannon", region, 2) is not None:
                         sleep(1)
@@ -464,8 +470,8 @@ class ViciousMixin:
         return False
 
 
-    def _viciousAnnouncementCounts(self, frame=None):
-        """Count system announcements so old chat cannot confirm a new fight."""
+    def _viciousAnnouncementCounts(self, frame=None, includePopup=False):
+        """Count system announcements so old chat cannot confirm a new fight. includePopup also counts the attack popup."""
         import cv2
         import re
         from PIL import Image
@@ -474,10 +480,11 @@ class ViciousMixin:
         if frame is None:
             win = self.robloxWindow
             half_w = win.mw // 2
-            half_h = win.mh // 2
-            region = mssScreenshotNP(win.mx + half_w, win.my, win.mw - half_w, half_h)
-            # Resizing just the quadrant preserves the full-frame grid only at integral scale.
-            size = (half_h, win.mw - half_w)
+            # The popup sits at the right edge, between 48% and 67% of the window height.
+            readH = win.mh * 7 // 10 if includePopup else win.mh // 2
+            region = mssScreenshotNP(win.mx + half_w, win.my, win.mw - half_w, readH)
+            # Resizing just this region preserves the full-frame grid only at integral scale.
+            size = (readH, win.mw - half_w)
             if region.shape[:2] in (size, (2 * size[0], 2 * size[1])):
                 region = cv2.resize(region, size[::-1], interpolation=cv2.INTER_AREA)[:, :, :3]
             else:
@@ -485,23 +492,56 @@ class ViciousMixin:
                 frame = cv2.resize(frame, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
         if frame is not None:
             height, width = frame.shape[:2]
-            region = frame[:height // 2, width // 2:, :3]
-        readable = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
+            region = frame[:height * 7 // 10 if includePopup else height // 2, width // 2:, :3]
+
+        def readLines(area):
+            readable = cv2.resize(area, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            image = Image.fromarray(cv2.cvtColor(readable, cv2.COLOR_BGR2RGB))
+            # An empty read comes back as a placeholder row with no box, so skip rows without text.
+            return sorted((item for item in ocrRead(image) if item[1][0]), key=lambda item: (min(point[1] for point in item[0]), min(point[0] for point in item[0])))
+
         counts = {"vicsummon": 0, "vicdead": 0}
         defeat_lines = reward_lines = 0
         reward_amount = 0
         kill_ys = []
         rewards = []
         field = getattr(self, "viciousField", None)
-        for item in ocrRead(image):
-            text = " ".join(item[1][0].lower().split())
-            # Warning icons can OCR as L, TA, or other short prefixes.
+
+        def isNextLine(box, other):
+            """Whether other is directly below box, so a timer or chat line nearby isn't taken for the rest of a wrapped line."""
+            (left, right), (top, bottom) = [(min(values), max(values)) for values in zip(*box)]
+            (otherLeft, otherRight), (otherTop, _) = [(min(values), max(values)) for values in zip(*other)]
+            return (top + bottom) / 2 < otherTop <= 2 * bottom - top and otherLeft < right and left < otherRight
+
+        def isAttack(items, index):
+            text = " ".join(items[index][1][0].lower().split())
+            # The attack popup wraps onto a second line holding the player and field, and a long name pushes the field onto a third.
+            box = items[index][0]
+            for _ in range(2):
+                if "vicious bee is attacking" not in text or re.search(r"in\s*the\b.*(?:field|patch)", text):
+                    break
+                nextLine = next((other for other in items[index + 1:] if isNextLine(box, other[0])), None)
+                if nextLine is None:
+                    break
+                box = nextLine[0]
+                text += " " + " ".join(nextLine[1][0].lower().split())
+            # Warning icons can OCR as L, TA, or other short prefixes, after the "[" that now opens system chat lines.
             # Colons identify player chat rather than a system announcement.
-            if re.match(r"^(?!.*:).{0,3}(?:gifted\s+)?vicious bee is attacking\b", text):
-                if field is None or re.search(r"\bin the " + re.escape(field) + r"\b", text):
-                    counts["vicsummon"] += 1
-            if re.match(r"^(?!.*:).{0,3}(?:gifted\s+)?vicious bee (?:has been )?defeated\b", text):
+            if not re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee is attacking", text):
+                return False
+            return field is None or bool(re.search(r"in\s*the\s*" + r"\s*".join(map(re.escape, field.split())), text))
+
+        if includePopup:
+            # Read on its own: Apple Vision often skips the popup's small text in a larger busy area.
+            readTop = win.mh if frame is None else height
+            popup = readLines(region[readTop * 45 // 100:, region.shape[1] // 2:])
+            counts["vicsummon"] += sum(isAttack(popup, index) for index in range(len(popup)))
+            region = region[:readTop // 2]
+        items = readLines(region)
+        for index, item in enumerate(items):
+            text = " ".join(item[1][0].lower().split())
+            counts["vicsummon"] += isAttack(items, index)
+            if re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee (?:has been )?defeated\b", text):
                 defeat_lines += 1
                 kill_ys.append(min(point[1] for point in item[0]))
             if re.match(r"^\W*\+\s*\d+\s+stingers?\s*\(from vicious bee\b", text):
@@ -518,9 +558,7 @@ class ViciousMixin:
         return counts
 
     def viciousNotification(self, name, frame=None):
-        if name not in ("vicsummon", "vicdead"):
-            raise ValueError("Unknown Vicious notification")
-        counts = self._viciousAnnouncementCounts(frame)
+        counts = self._viciousAnnouncementCounts(frame, includePopup=name == "vicsummon")
         count = counts[name]
         if name == "vicsummon":
             # The model has already found a bee; accept this field's attack
@@ -547,23 +585,24 @@ class ViciousMixin:
 
 
     def _loadViciousModel(self):
-        import cv2
+        from modules.misc import ort_backend
         from modules.misc.modelManager import MODEL_DIR, VICIOUS_MODEL, ensure_missing_models
-        import os
 
         if not hasattr(self, "_viciousModel"):
             result = ensure_missing_models((VICIOUS_MODEL,))
             if result["failures"]:
                 raise RuntimeError(f"Could not download Vicious Bee model: {result['failures']}")
-            self._viciousModel = cv2.dnn.readNetFromONNX(os.path.join(MODEL_DIR, VICIOUS_MODEL))
+            self._viciousModel = ort_backend.read_net(os.path.join(MODEL_DIR, VICIOUS_MODEL))
 
     def detectViciousBee(self, frame=None):
         """Detect Vicious Bee in a BGRA frame, or capture the Roblox client."""
         import cv2
         import numpy as np
+        from modules.misc import ort_backend
         from modules.screen.screenshot import mssScreenshotNP
         self._loadViciousModel()
         if frame is None:
+            ort_backend.wait_turn(self._viciousModel)
             win = self.robloxWindow
             frame = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         resized = cv2.resize(frame, (736, 736), interpolation=cv2.INTER_LINEAR)
@@ -602,6 +641,7 @@ class ViciousMixin:
                 for objective in self.pendingQuestObjectives("vicious"):
                     self.questItemShort[objective["id"]] = time.time()
             elif self.run is not None:
+                finishMessages()
                 self.run.value = 0
             return
         self._viciousAttackTarget = None
@@ -645,7 +685,7 @@ class ViciousMixin:
         if self.rejoin(rejoinMsg="Night Hop", usePrivateServer=False, nightOnly=True, claimHive=False):
             self.logger.webhook("Night Hop", "Found a night server", "bright green", "screen", ping_category="ping_night")
             # Stopping ends this process, so give the queued message time to send first.
-            self.logger.webhookQueue.wait(15)
+            finishMessages()
             if self.run is not None:
                 self.run.value = 0
 
@@ -665,7 +705,7 @@ class ViciousMixin:
             history.setProgress(options["run"], hops, message, done=True)
             self.logger.webhook("Server Hop", message, color, "screen", ping_category=ping)
             # Stopping ends this process, so give the queued message time to send first.
-            self.logger.webhookQueue.wait(15)
+            finishMessages()
             if self.run is not None:
                 self.run.value = 0
 

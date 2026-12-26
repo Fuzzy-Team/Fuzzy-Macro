@@ -15,6 +15,8 @@ import threading
 import time
 import webbrowser
 
+from modules.misc import settingsManager
+
 MINI_TITLE = "Fuzzy Macro Mini"
 # The main window shows the page title, except in Little Ardia, which shows the address (see set_main_url)
 _main_titles = ("Fuzzy Macro",)
@@ -23,12 +25,38 @@ WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and
 _mac_helper = None
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
+_last_fit = (None, 0.0)  # the last measurements acted on, and when
+
+def _position_file():
+    """Where the mini window's position is saved on Windows. 1.5.0 saved it relative to src/, the folder
+    the macro runs from, so a position left there is moved across."""
+    path = settingsManager.getUserDataPath("mini_window.json")
+    old = os.path.join(settingsManager.getProjectRoot(), "src", "src", "data", "user", "mini_window.json")
+    if os.path.exists(old):
+        try:
+            if not os.path.exists(path) or os.path.getmtime(old) > os.path.getmtime(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.replace(old, path)
+            else:
+                os.remove(old)
+            os.removedirs(os.path.dirname(old))  # only the folders that are now empty
+        except OSError:
+            pass  # a folder with something else in it stays
+    return path
+
 
 if sys.platform == "win32":
     import ctypes
     import ctypes.wintypes
 
-    _user32 = ctypes.windll.user32
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    # Without these, ctypes passes -1 as 32 bits and 64-bit Windows rejects HWND_TOPMOST as an invalid window.
+    _user32.SetWindowPos.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, ctypes.wintypes.UINT]
+    _user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+    if hasattr(_user32, "GetDpiForWindow"):  # Windows 10 1607 and later
+        _user32.GetDpiForWindow.argtypes = [ctypes.wintypes.HWND]
+        _user32.GetDpiForWindow.restype = ctypes.wintypes.UINT
     _HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
     _SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
     _SW_MINIMIZE, _SW_RESTORE = 6, 9
@@ -55,8 +83,9 @@ if sys.platform == "win32":
         return found
 
     def _set_topmost(hwnd, on_top):
-        _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
-                             _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE)
+        if not _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
+                                    _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE):
+            print(f"Could not change the mini window's Always on Top: {ctypes.WinError(ctypes.get_last_error())}")
 
     def _set_content_size(hwnd, width, height):
         """Size the window so its page area is width x height CSS pixels (None keeps the width)."""
@@ -71,12 +100,10 @@ if sys.platform == "win32":
         _user32.SetWindowPos(hwnd, 0, 0, 0, new_w, round(height * scale) + frame_h,
                              _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
-    _POSITION_FILE = os.path.join("src", "data", "user", "mini_window.json")
-
     def _saved_position():
         """Where the mini window was last left, or None if unknown or no longer on a screen."""
         try:
-            with open(_POSITION_FILE) as f:
+            with open(_position_file()) as f:
                 x, y = json.load(f)["position"]
             point = ctypes.wintypes.POINT(int(x) + 20, int(y) + 20)  # MONITOR_DEFAULTTONULL
             return (int(x), int(y)) if _user32.MonitorFromPoint(point, 0) else None
@@ -85,20 +112,29 @@ if sys.platform == "win32":
 
     def _remember_position(hwnd):
         """Save the window's position every second until it closes."""
-        last = None
+        last, path = None, _position_file()
         while _user32.IsWindow(hwnd):
             rect = ctypes.wintypes.RECT()
             if not _user32.IsIconic(hwnd) and _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
                 position = [rect.left, rect.top]
                 if position != last:
                     try:
-                        os.makedirs(os.path.dirname(_POSITION_FILE), exist_ok=True)
-                        with open(_POSITION_FILE, "w") as f:
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        with open(path, "w") as f:
                             json.dump({"position": position}, f)
                         last = position
                     except OSError:
                         pass  # not worth interrupting the macro; it tries again next second
             time.sleep(1)
+
+    def _resize_by(hwnd, delta, most):
+        """Make the window delta CSS pixels taller, up to most CSS pixels in all."""
+        scale = (_user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96) / 96
+        window = ctypes.wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(window))
+        height = min(window.bottom - window.top + round(delta * scale), round(most * scale))
+        _user32.SetWindowPos(hwnd, 0, 0, 0, window.right - window.left, height,
+                             _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
     def _fit_new_mini_window():
         # Chromium can hand the window to a browser that's already running, which ignores
@@ -201,15 +237,28 @@ def set_on_top(on_top):
             _set_topmost(hwnd, _on_top)
 
 
-def fit_height(height):
-    """Make the mini window as tall as its page content, height in CSS pixels."""
-    global _height
+def fit_height(height, viewport=None):
+    """Make the mini window as tall as its page content. height is the content's and viewport is how much
+    the window shows now, both in CSS pixels."""
+    global _height, _last_fit
     _height = max(120, min(900, int(height)))
     if sys.platform == "darwin":
         _send_mac_helper(f"height {_height}")
     elif sys.platform == "win32":
+        # The page can report the same thing twice before it sees the resize, which would grow the window twice
+        measured, now = (_height, viewport), time.monotonic()
+        if viewport is not None and measured == _last_fit[0] and now - _last_fit[1] < 0.5:
+            return
+        _last_fit = (measured, now)
         for hwnd in _find_windows(MINI_TITLE):
-            _set_content_size(hwnd, None, _height)
+            if _user32.IsIconic(hwnd):
+                continue  # a minimized window has no page height to go by
+            # A Chromium app window draws its title bar inside what Windows counts as the client
+            # area, so go by what the page can see rather than by the window's own measurements.
+            if viewport is None:
+                _set_content_size(hwnd, None, _height)
+            elif not 0 <= viewport - _height <= 1:  # 1 px is rounding at 125% and 150% scaling
+                _resize_by(hwnd, _height - viewport, _height + 200)
 
 
 def is_on_top():

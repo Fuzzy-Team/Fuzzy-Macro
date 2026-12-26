@@ -5,7 +5,7 @@ Config Tab
 */
 
 async function switchConfigTab(target) {
-  setActiveSubtab("activeConfigSubtab", target.id);
+  localStorage.setItem("activeConfigSubtab", target.id);
   Array.from(document.getElementsByClassName("config-tab-item")).forEach(
     (x) => {
       x.classList.remove("active");
@@ -16,9 +16,8 @@ async function switchConfigTab(target) {
   const showElement = document.getElementById(target.id.split("-")[1]);
   showElement.style.display = "block";
   showElement.scrollTo(0, 0);
-  if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
-    await loadProfiles();
-  }
+  if (target.id === "setting-taskrules") await loadTaskRules();
+  if (target.id === "setting-profiles") await loadProfiles();
 }
 
 async function loadConfig() {
@@ -30,22 +29,15 @@ async function loadConfig() {
   document.getElementById("gui_font").closest("form").style.display = fonts.length ? "flex" : "none";
   loadInputs(settings);
   updateDiscordUniversalRouteText();
+  const sessionLength = document.getElementById("diagnostics_minutes");
+  if (getDropdownValue(sessionLength) === "none") setDropdownValue(sessionLength, "");
+  refreshDiagnostics();
   await loadModelStatus();
   resumeModelDownload();
 
   // Restore active subtab
-  // a remembered sub-tab that no longer exists (the old Stream tab) opens the first one
-  switchConfigTab(
-    document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")) ||
-      document.getElementById("setting-bss")
-  );
-
-  // Initialize drag and drop for priority list
-  initializeDragAndDrop();
-
-  initializePrioritySearch();
-
-  initializeQuickActions();
+  // a remembered sub-tab that no longer exists (the old Stream or Task Priorities tab) opens the first one
+  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")));
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -122,10 +114,6 @@ const MODEL_PRESENTATION = {
 };
 const MODEL_GROUP_ORDER = ["Standard", "Small", "Mini", "Vicious Bee"];
 
-function getModelPresentation(model) {
-  return MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
-}
-
 function setModelDownloadStatus(message, isError = false) {
   const status = document.getElementById("model-download-status");
   if (!status) return;
@@ -148,7 +136,6 @@ function setModelDownloadButtonsDisabled(disabled) {
 
 async function loadModelStatus() {
   const list = document.getElementById("model-download-list");
-  if (!list || !window.eel || typeof eel.getModelStatus !== "function") return;
 
   try {
     const result = await eel.getModelStatus()();
@@ -164,7 +151,7 @@ async function loadModelStatus() {
     setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
-      const presentation = getModelPresentation(model);
+      const presentation = MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
       groups[presentation.group] ||= [];
       groups[presentation.group].push({ ...model, presentation });
       return groups;
@@ -220,7 +207,6 @@ async function loadModelStatus() {
 let modelDownloadInFlight = false;
 
 async function waitForModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
   while (true) {
     let status = null;
     try {
@@ -252,7 +238,6 @@ async function applyModelDownloadResult(result) {
 }
 
 async function downloadMissingModels(modelNames = null) {
-  if (!window.eel || typeof eel.downloadMissingModels !== "function") return;
   if (modelDownloadInFlight) return;
   modelDownloadInFlight = true;
   setModelDownloadButtonsDisabled(true);
@@ -278,7 +263,6 @@ async function downloadMissingModels(modelNames = null) {
 }
 
 async function resumeModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return;
   if (modelDownloadInFlight) return;
 
   modelDownloadInFlight = true;
@@ -352,207 +336,11 @@ $(document)
     if (event.target === this) closeFallbackPrivateServersPopup();
   });
 
-function initializeDragAndDrop() {
-  const dragContainers = document.querySelectorAll(".drag-list-container");
-
-  dragContainers.forEach((container) => {
-    if (container.dataset.dndInitialized === "true") return;
-    container.dataset.dndInitialized = "true";
-
-    let draggedElement = null;
-
-    container.addEventListener("dragstart", (e) => {
-      draggedElement = e.target.closest(".drag-item");
-      if (!draggedElement) {
-        e.preventDefault();
-        draggedElement = null;
-        return;
-      }
-      draggedElement.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/html", draggedElement.outerHTML);
-    });
-
-    container.addEventListener("dragend", (e) => {
-      if (draggedElement) {
-        draggedElement.classList.remove("dragging");
-        draggedElement = null;
-        saveDragOrder(container);
-      }
-    });
-
-    container.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-
-      const draggable = container.querySelector(".dragging");
-      if (!draggable) return;
-
-      const afterElement = getDragAfterElement(container, e.clientY);
-      if (afterElement == null) {
-        // Below every visible row: land right after the last visible
-        // one, so rows hidden by the search box keep their place below it.
-        const visible = getDragElements(container);
-        const last = visible[visible.length - 1];
-        if (last && last.nextSibling) {
-          container.insertBefore(draggable, last.nextSibling);
-        } else {
-          container.appendChild(draggable);
-        }
-      } else {
-        container.insertBefore(draggable, afterElement);
-      }
-    });
-
-    container.addEventListener("dragenter", (e) => {
-      e.preventDefault();
-    });
-
-    container.addEventListener("drop", (e) => {
-      e.preventDefault();
-    });
-  });
-}
-
-// Visible drag targets in DOM order.
-function getDragElements(container) {
-  return [...container.querySelectorAll(".drag-item:not(.dragging)")].filter(
-    (element) => element.style.display !== "none"
-  );
-}
-
-function getDragAfterElement(container, y) {
-  const draggableElements = getDragElements(container);
-
-  return draggableElements.reduce(
-    (closest, child) => {
-      const box = child.getBoundingClientRect();
-      const offset = y - box.top - box.height / 2;
-
-      if (offset < 0 && offset > closest.offset) {
-        return { offset: offset, element: child };
-      } else {
-        return closest;
-      }
-    },
-    { offset: Number.NEGATIVE_INFINITY }
-  ).element;
-}
-
-function saveDragOrder(container) {
-  const order =
-    typeof buildPriorityOrderFromContainer === "function"
-      ? buildPriorityOrderFromContainer(container)
-      : Array.from(container.querySelectorAll(".drag-item[data-id]")).map(
-          (item) => item.dataset.id
-        );
-
-  const data = { task_priority_order: order };
-  eel.saveDictProfileSettings(data);
-  updatePriorityMeta();
-}
-
-function initializePrioritySearch() {
-  const searchInput = document.getElementById("priority-search-input");
-  if (!searchInput) return;
-
-    // Remove any existing event listener to prevent duplicates
-    const newSearchInput = searchInput.cloneNode(true);
-    searchInput.parentNode.replaceChild(newSearchInput, searchInput);
-  
-    newSearchInput.addEventListener("input", (e) => {
-      const searchTerm = e.target.value.toLowerCase().trim();
-      const container = document.getElementById("task_priority_order-container");
-    if (!container) return;
-
-    const items = container.querySelectorAll(".drag-item");
-    items.forEach((item) => {
-      const text =
-        item.querySelector(".drag-text")?.textContent.toLowerCase() || "";
-      const chip =
-        item.querySelector(".category-badge")?.textContent.toLowerCase() || "";
-      if (
-        searchTerm === "" ||
-        text.includes(searchTerm) ||
-        chip.includes(searchTerm)
-      ) {
-          item.style.display = "";
-      } else {
-          item.style.display = "none";
-      }
-    });
-    const emptyNote = document.getElementById("priority-empty-filter");
-    if (emptyNote) {
-      emptyNote.hidden = items.length === 0 || searchTerm === "" || [...items].some((item) => item.style.display !== "none");
-    }
-  });
-}
-
-let priorityQuickActionsInitialized = false;
-
-function initializeQuickActions() {
-  if (priorityQuickActionsInitialized) return;
-  priorityQuickActionsInitialized = true;
-
-  document.addEventListener("click", (e) => {
-    if (e.target.classList.contains("move-to-top")) {
-      const item = e.target.closest(".drag-item");
-      const container = item?.parentElement;
-      if (!container || !item) {
-        return;
-      }
-      container.insertBefore(item, container.firstElementChild);
-      saveDragOrder(container);
-    }
-
-    if (e.target.classList.contains("move-to-bottom")) {
-      const item = e.target.closest(".drag-item");
-      const container = item?.parentElement;
-      if (!container || !item) {
-        return;
-      }
-      container.appendChild(item);
-      saveDragOrder(container);
-    }
-  });
-}
-
-async function resetTaskPriorities() {
-  const confirmReset = confirm(
-    "Are you sure you want to reset task priorities to default values? This action cannot be undone."
-  );
-  if (!confirmReset) return;
-
-  try {
-    const success = await eel.resetTaskPrioritiesToDefault()();
-    if (!success) {
-      alert("Failed to reset task priorities. Default order may be missing.");
-      return;
-    }
-
-    const settings = await loadAllSettings();
-    loadInputs(settings);
-    updateDiscordUniversalRouteText();
-    if (typeof loadTasks === "function") {
-      await loadTasks();
-    }
-    initializePrioritySearch();
-    alert("Successfully reset task priorities to defaults.");
-  } catch (error) {
-    console.error("Error resetting task priorities:", error);
-    alert("An error occurred while resetting task priorities.");
-  }
-}
-
 $("#config-placeholder")
   .load("../htmlImports/tabs/config.html", loadConfig) //load config tab
   .on("click", ".config-tab-item", (event) =>
     switchConfigTab(event.currentTarget)
-  ) //navigate between sub-tabs
-  .on("click", "#reset-task-priorities-button", (event) => {
-    event.preventDefault();
-    resetTaskPriorities();
-  });
+  ); //navigate between sub-tabs
 
 /*
 =============================================
@@ -967,9 +755,6 @@ async function refreshAllSettings(profile) {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
-    if (typeof restoreMutationRollingSettings === "function") {
-      await restoreMutationRollingSettings();
-    }
 
     console.log("All settings refreshed for new profile");
   } catch (error) {
@@ -1138,16 +923,8 @@ function openDuplicateModal(sourceName) {
 function hideDuplicateModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("duplicate-profile-modal");
-  const input = document.getElementById("duplicate-new-name");
-  const hint = document.getElementById("duplicate-name-hint");
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (input) {
-    input.value = "";
-    input.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("duplicate-modal-error");
   pendingDuplicateSource = "";
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
@@ -1185,11 +962,6 @@ async function confirmDuplicateProfile() {
 }
 
 async function exportProfile(profileName) {
-  if (!profileName) {
-    showProfileStatus("profile-status-banner", "Choose a profile to export.", "error");
-    return;
-  }
-
   try {
     const result = await eel.exportProfile(profileName)();
     const [success, contentOrMessage, filename] = result;
@@ -1221,7 +993,6 @@ function showImportModal(fileName) {
     const fileInput = document.getElementById("import-profile-file");
     if (fileInput) {
       fileInput.value = "";
-      delete fileInput.dataset.selectedFile;
     }
     return;
   }
@@ -1233,7 +1004,7 @@ function showImportModal(fileName) {
 
   if (!modal || !selectedFileSpan || !profileNameInput) return;
 
-  const baseName = fileName.replace(/\.json$/i, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+  const baseName = fileName.replace(/\.(json|ini)$/i, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
   selectedFileSpan.textContent = fileName;
   profileNameInput.value = baseName || "imported_profile";
   profileNameInput.classList.remove("is-invalid");
@@ -1251,21 +1022,13 @@ function showImportModal(fileName) {
 function hideImportModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("import-profile-modal");
-  const profileNameInput = document.getElementById("modal-profile-name");
   const fileInput = document.getElementById("import-profile-file");
-  const hint = document.getElementById("import-name-hint");
 
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (profileNameInput) {
-    profileNameInput.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("import-modal-error");
 
   if (fileInput) {
     fileInput.value = "";
-    delete fileInput.dataset.selectedFile;
   }
 
   if (restoreFocus && profileLastFocus?.isConnected) {
@@ -1295,12 +1058,19 @@ async function confirmImportProfile() {
   profileModalSubmitting = true;
 
   try {
-    const fileContent = await file.text();
-    const [success, message] = await eel.importProfileContent(fileContent, profileName)();
+    // Windows can save .ini files as UTF-16, which file.text() can't read
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8";
+    const fileContent = new TextDecoder(encoding).decode(bytes);
+    const fromNatro = file.name.toLowerCase().endsWith(".ini");
+    const importer = fromNatro ? eel.importNatroConfig : eel.importProfileContent;
+    const [success, message] = await importer(fileContent, profileName)();
 
     if (success) {
       hideImportModal(false);
-      showProfileStatus("profile-status-banner", message, "success");
+      // a Natro import lists what the player still has to set up, so it stays until the next message
+      const stay = fromNatro || message.includes("Left out invalid settings");
+      showProfileStatus("profile-status-banner", message, "success", stay);
       await loadProfileList();
       document.getElementById("new-profile-name")?.focus?.();
     } else {
@@ -1316,23 +1086,18 @@ async function confirmImportProfile() {
 // loadProfiles() runs on every visit to the Profiles subtab, so bind only once.
 function setupFileInputListener() {
   const importFileInput = document.getElementById("import-profile-file");
-  if (importFileInput && importFileInput.dataset.changeBound !== "true") {
+  if (importFileInput.dataset.changeBound !== "true") {
     importFileInput.dataset.changeBound = "true";
     importFileInput.addEventListener("change", function (e) {
       if (e.target.files && e.target.files.length > 0) {
         const fileName = e.target.files[0].name;
-        e.target.dataset.selectedFile = fileName;
         showImportModal(fileName);
-      } else {
-        delete e.target.dataset.selectedFile;
       }
     });
-  } else if (!importFileInput) {
-    console.error("Could not find import-profile-file element");
   }
 }
 
-function showProfileStatus(elementId, message, type) {
+function showProfileStatus(elementId, message, type, stay = false) {
   const statusElement = document.getElementById(elementId) || document.getElementById("profile-status-banner");
   if (!statusElement) return;
 
@@ -1349,6 +1114,7 @@ function showProfileStatus(elementId, message, type) {
   status.appendChild(text);
 
   statusElement.replaceChildren(status);
+  if (stay) return;
   profileStatusTimer = setTimeout(() => {
     statusElement.replaceChildren();
     profileStatusTimer = null;
@@ -1358,7 +1124,6 @@ function showProfileStatus(elementId, message, type) {
 // Trigger beta update from commit hash
 async function triggerBetaUpdate() {
   const el = document.getElementById("beta_commit_hash");
-  if (!el) return alert("Beta commit input not found.");
   const hash = el.value.trim();
   const isLatest = hash.toLowerCase() === "latest";
   if (!isLatest && !/^[0-9a-fA-F]{7}$/.test(hash)) {
@@ -1377,6 +1142,78 @@ async function triggerBetaUpdate() {
     console.error(e);
     alert("Error initiating update: " + e);
   }
+}
+
+let diagnosticsRunning = false;
+let diagnosticsTimer = null;
+
+function showDiagnostics(state) {
+  const button = document.getElementById("diagnostics_toggle");
+  if (!button || !state) return;
+  const status = document.getElementById("diagnostics_status");
+  const finished = diagnosticsRunning && !state.running;
+  diagnosticsRunning = state.running;
+  button.textContent = state.running ? "Stop Recording" : "Start Recording";
+  if (state.finishing) {
+    status.textContent = "Finishing the recording.";
+  } else if (state.running) {
+    const seconds = String(state.remaining % 60).padStart(2, "0");
+    status.textContent = `Recording, ${Math.floor(state.remaining / 60)}:${seconds} left.`;
+  } else if (finished) {
+    status.textContent = "Recording finished. The result is below.";
+  }
+  document.getElementById("diagnostics_result").style.display = state.report ? "block" : "none";
+  const report = document.getElementById("diagnostics_report");
+  if (report.value !== state.report) report.value = state.report;
+  clearTimeout(diagnosticsTimer);
+  if (state.running) diagnosticsTimer = setTimeout(refreshDiagnostics, 1000);
+}
+
+async function refreshDiagnostics() {
+  showDiagnostics(await eel.getDiagnostics()());
+}
+
+async function toggleDiagnostics() {
+  if (diagnosticsRunning) {
+    showDiagnostics(await eel.stopDiagnostics()());
+    return;
+  }
+  const minutes = Number(getDropdownValue(document.getElementById("diagnostics_minutes")));
+  const state = await eel.startDiagnostics(minutes, document.getElementById("diagnostics_capture").checked)();
+  showDiagnostics(state);
+  if (!state.running) {
+    document.getElementById("diagnostics_status").textContent = "Could not start recording. Check the terminal for the error.";
+  }
+}
+
+async function copyDiagnostics() {
+  const report = document.getElementById("diagnostics_report");
+  try {
+    await navigator.clipboard.writeText(report.value);
+  } catch (e) {
+    report.select();
+    document.execCommand("copy");
+  }
+  const button = document.getElementById("diagnostics_copy");
+  button.textContent = "Copied";
+  setTimeout(() => (button.textContent = "Copy"), 1500);
+}
+
+function saveDiagnostics() {
+  const text = document.getElementById("diagnostics_report").value;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = `fuzzy_diagnostics_${Math.floor(Date.now() / 1000)}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function clearDiagnostics() {
+  if (!confirm("Delete the saved diagnostics result?")) return;
+  const state = await eel.clearDiagnostics()();
+  showDiagnostics(state);
+  document.getElementById("diagnostics_status").textContent = state.report ? "Could not clear the saved result." : "Result cleared.";
 }
 
 function openLogFolder() {

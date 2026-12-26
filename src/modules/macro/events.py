@@ -65,7 +65,7 @@ def vicious_ground_is_night(bgr):
 
 
 from modules.controls.sleep import pause_aware_time as time
-from modules.macro.game_data import startLocationDimensions
+from modules.macro.game_data import BEESMAS_COLLECTS, startLocationDimensions
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
@@ -96,28 +96,68 @@ TAP_GATHER_WINDOW = 15 * 60
 PINE_TAP_INTERVAL = 14.98 * 60
 
 
+def readBeesmasFile():
+    """"true" or "false" from the file on GitHub. Raises when it can't be read."""
+    response = requests.get(BEESMAS_URL, timeout=5,
+                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+    response.raise_for_status()
+    answer = response.text.strip().lower()
+    if answer not in ("true", "false"):
+        raise ValueError("the answer was not true or false")
+    return answer
+
+
 # a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
-# GitHub each time the macro starts, so turning Beesmas on or off needs no macro update.
+# GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
 BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
+BEESMAS_RECHECK = 30 * 60  # seconds between checks while it is off, so a running macro notices it starting
+BEESMAS_RETRY = 60  # seconds before trying again after a check that got no answer
 
 
 class EventDetectionMixin:
     def checkBeesmas(self):
         """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
-        off when the file can't be read."""
+        off until the file can be read."""
+        self.beesmasCheckedAt = time.time()
         self.beesmas = bool(self.setdat.get("beesmas_override", False))
         if self.beesmas:
             return
         try:
-            response = requests.get(BEESMAS_URL, timeout=5,
-                                    headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
-            response.raise_for_status()
-            self.beesmas = response.text.strip().lower() == "true"
+            answer = readBeesmasFile()
+            self.beesmas = answer == "true"
+            self.beesmasKnownOff = answer == "false"
+            self.beesmasCheckFailed = False
         except Exception as error:
+            self.beesmasCheckFailed = not self.beesmasKnownOff
             print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
+        # a failed recheck keeps the last answer. /cooldowns runs in another process, so it reads this from a file
+        settingsManager.saveUserText("beesmas_off.txt", "off" if self.beesmasKnownOff else "")
 
-    #TODO:
-    # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering
+    def beesmasOn(self):
+        """Whether Beesmas is on. After a failed check this tries again in the background and
+        answers from what is known now, so it never waits for the network."""
+        if self.setdat.get("beesmas_override"):
+            return True
+        if self.beesmasCheckFailed and time.time() - self.beesmasCheckedAt >= BEESMAS_RETRY:
+            self.beesmasCheckedAt = time.time()
+            threading.Thread(target=self.checkBeesmas, daemon=True).start()
+        return self.beesmas
+
+    def beesmasSkips(self, item):
+        """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
+        if item not in BEESMAS_COLLECTS:
+            return False
+        # Force Beesmas On can be changed while the macro runs
+        overrideChanged = self.beesmas != bool(self.setdat.get("beesmas_override"))
+        if self.beesmasKnownOff and (overrideChanged or time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK):
+            self.checkBeesmas()
+        if self.beesmas or not self.beesmasKnownOff:
+            return False
+        if not self.beesmasSkipNoted:
+            self.beesmasSkipNoted = True
+            self.logger.webhook("", "Beesmas is off, so its collect tasks are skipped. Turn on Force Beesmas On in Config if it is running", "orange")
+        return True
+
     def detectNight(self):
 
         def isNightSky(bgr):
@@ -220,18 +260,21 @@ class EventDetectionMixin:
             self.logger.webhook("","Night detected","purple", "screen", ping_category="ping_night")
             self.nightEndsAt = time.time() + 200
 
-    def viciousSkyIsNight(self):
-        """Check the sky at spawn without resetting or claiming a hive."""
+    def _skyLooksNight(self):
         win = self.robloxWindow
-        self.ensure_shift_lock_off(reason="Vic Hop sky check")
-        # Check the sky with one PageDown and five zoom-out taps.
         self.keyboard.press("pagedown")
         for _ in range(5):
             self.keyboard.press("o")
             time.sleep(0.03)
         sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
         sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
-        isNight = vicious_bitmap_matches(sky, "nightvic", 25)
+        return vicious_bitmap_matches(sky, "nightvic", 25)
+
+    def viciousSkyIsNight(self):
+        """Check the sky at spawn without resetting or claiming a hive."""
+        self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        # Check the sky with one PageDown and five zoom-out taps.
+        isNight = self._skyLooksNight()
         if isNight:
             self.keyboard.press("pageup")
         return isNight
@@ -247,22 +290,16 @@ class EventDetectionMixin:
             time.sleep(0.025)
 
         win = self.robloxWindow
-        # Search the central 400 client pixels for ground bitmaps.
-        width = min(400, win.mw)
-        screen = mssScreenshotNP(win.mx + win.mw // 2 - width // 2,
-                                 win.my, width, win.mh)
+        screen = mssScreenshotNP(win.mx, win.my, win.mw, win.mh)
         bgr = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
-        bgr = cv2.resize(bgr, (width, win.mh), interpolation=cv2.INTER_AREA)
-        isNight = vicious_ground_is_night(bgr)
+        bgr = cv2.resize(bgr, (win.mw, win.mh), interpolation=cv2.INTER_AREA)
+        # A balloon over the hive can cover all of the floor in the central 400 client pixels, so
+        # search the whole width too. The middle goes first: something at the sides can't veto it.
+        left = max(0, win.mw // 2 - 200)
+        isNight = vicious_ground_is_night(bgr[:, left:left + 400]) or vicious_ground_is_night(bgr)
 
         if not isNight:
-            self.keyboard.press("pagedown")
-            for _ in range(5):
-                self.keyboard.press("o")
-                time.sleep(0.03)
-            sky = mssScreenshotNP(win.mx + win.mw // 2 - 15, win.my, 30, 20)
-            sky = cv2.resize(sky[:, :, :3], (30, 20), interpolation=cv2.INTER_AREA)
-            isNight = vicious_bitmap_matches(sky, "nightvic", 25)
+            isNight = self._skyLooksNight()
             self.keyboard.press("pageup")
 
         for _ in range(4):
@@ -298,7 +335,7 @@ class EventDetectionMixin:
             return
         self.lastBlueTextScan = now
 
-        text = self.readBlueText()
+        text = self.readBlueText(includePopups=True)
         if generation != self.serverGeneration:
             return
         for detect, _ in detectors:
@@ -496,8 +533,6 @@ class EventDetectionMixin:
             return
 
         rarity = rarity.title()
-        if not rarity:
-            return
 
         if now - self.unusualSproutLastAnnounced.get(rarity, 0) < 10 * 60:
             return
@@ -513,12 +548,14 @@ class EventDetectionMixin:
         )
 
     def detectWindyBeeAnnouncement(self, text, now):
-        match = re.search(r"\bfound\s+windy\s+bee\s+in\s+the\s+(.+?)\s+field\b", text)
-        if not match:
-            return
-
-        field = match.group(1).strip()
-        if field not in startLocationDimensions:
+        # The popup can wrap between any two words and the lines are joined with no space ("windy beein the").
+        # The Windows reader also often takes the final "!" for a letter, so nothing is required after "field".
+        # Numbers floating in the field can land between the lines.
+        # The popup and the corner message can both be in the text, so a misread field in one moves on to the other.
+        names = ["".join(name.split()) for name in re.findall(r"found\s*windy\s*bee[\s\d]*in[\s\d]*the[\s\d]*((?:(?!windy\s*bee).)+?)[\s\d]*(?:field|patch|forest)", text)]
+        knownFields = {known.replace(" ", ""): known for known in startLocationDimensions}
+        field = next((knownFields[name] for name in names if name in knownFields), None)
+        if field is None:
             return
         if now - self.windyBeeLastAnnounced.get(field, 0) < 10 * 60:
             return

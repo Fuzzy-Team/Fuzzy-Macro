@@ -57,7 +57,6 @@
   display: none !important;
 }
 
-/* New Modern Dark Theme for Fuzzy Macro */
 @font-face {
   font-family: "Poppins";
   font-weight: 400;
@@ -102,8 +101,6 @@
   --text-main: #E0E0E0;
   --text-dim: #A0A0A0;
   --border: #333333;
-  --active-text: #ffffff;
-  --active-img: none;
   --drag-item-bg: #262626;
   --textbox-bg: #2b2b2b;
   /* Config > App Settings > Appearance: the window font, and text size as a multiple (themes.js sets both) */
@@ -250,7 +247,6 @@ select:focus {
   outline: none;
 }
 
-/* Layout - defined in index.html structure */
 .app-container {
   display: flex;
   width: 100%;
@@ -305,7 +301,6 @@ select:focus {
 }
 
 .update-slot .app-version {
-  display: block;
   font-size: inherit;
   font-weight: inherit;
 }
@@ -624,12 +619,6 @@ select:focus {
   display: block;
 }
 
-.boost-hotbar-shell {
-  display: block;
-  justify-items: unset;
-  padding-top: 1rem;
-}
-
 .boost-hotbar-strip {
   display: flex;
   gap: 0.75rem;
@@ -734,10 +723,6 @@ select:focus {
   margin-bottom: 1rem;
 }
 
-.boost-hotbar-panel-header h3 {
-  margin: 0;
-}
-
 .boost-hotbar-panel-header p {
   margin: 0.25rem 0 0;
   color: var(--text-dim);
@@ -838,19 +823,17 @@ select:focus {
   display: block;
 }
 
-/* Icon filters for active state handling via CSS class if needed */
 .sidebar-item img {
   width: 20px;
   height: 20px;
   object-fit: contain;
-  filter: var(--icon-filter, none) grayscale(100%);
+  filter: var(--icon-filter, none);
   opacity: 0.7;
   transition: all 0.2s;
 }
 
 .sidebar-item:hover img,
 .sidebar-item.active img {
-  filter: var(--icon-filter, none);
   opacity: 1;
 }
 
@@ -909,6 +892,45 @@ select:focus {
   gap: 0.5rem;
 }
 
+.docs-link,
+.log-docs-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-underline-offset: 3px;
+}
+
+.docs-link {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.docs-link::after {
+  content: "Guide";
+}
+
+.log-docs-link {
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.docs-link:hover {
+  color: var(--text-main);
+  text-decoration: underline;
+}
+
+.docs-link:focus-visible,
+.log-docs-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .standard-container label,
 .standard-container h3 {
   margin-top: 0.5rem;
@@ -962,6 +984,20 @@ select:focus {
   color: var(--text-dim);
   font-size: 0.85rem;
   margin: -0.35rem 0 0.65rem;
+}
+
+.beesmas-status::before {
+  background: var(--text-dim);
+  border-radius: 50%;
+  content: "";
+  display: inline-block;
+  height: 0.6rem;
+  margin-right: 0.5rem;
+  width: 0.6rem;
+}
+
+.beesmas-status[data-on="true"]::before {
+  background: rgb(119, 198, 110);
 }
 
 .model-downloads {
@@ -1146,7 +1182,8 @@ select:focus {
   height: 2.2rem;
 }
 
-.bond-calc-warning {
+.bond-calc-warning,
+.gather-pattern-notice {
   margin-top: 0.8rem;
   border: 1px solid #a94545;
   background: rgba(169, 69, 69, 0.15);
@@ -1159,12 +1196,6 @@ select:focus {
 .gather-pattern-notice {
   display: none;
   margin: 0.5rem 0 1rem 0;
-  border: 1px solid #a94545;
-  background: rgba(169, 69, 69, 0.15);
-  color: #ffb3b3;
-  border-radius: 8px;
-  padding: 0.55rem 0.75rem;
-  font-size: 0.85rem;
 }
 
 .bond-calc-summary {
@@ -1268,7 +1299,6 @@ select:focus {
 
 .textbox {
   background-color: var(--textbox-bg);
-  /* Slightly lighter than surface */
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem;
@@ -1365,7 +1395,6 @@ select:focus {
 
 .custom-select .chevron {
   font-size: 0.8rem;
-  transition: transform 0.2s;
 }
 
 /* Modal (Import/Export) Styling */
@@ -1664,10 +1693,6 @@ select:focus {
   border-color: color-mix(in srgb, var(--primary) 70%, #ffffff 30%);
 }
 
-.multi-checklist-compact {
-  width: 100%;
-}
-
 /* Text-only multicheck: a wrapping row of short chips */
 .multi-checklist-chips {
   display: flex;
@@ -1715,6 +1740,40 @@ select:focus {
 }
 
 
+/* Hotbar slot timers by activity: a name, an interval and its unit on each line */
+.boost-hotbar-activity-row {
+  flex-direction: column;
+  gap: 0;
+}
+
+.boost-hotbar-activity-row .boost-hotbar-form-copy {
+  width: 100%;
+}
+
+.activity-timers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  column-gap: 2rem;
+  width: 100%;
+}
+
+.activity-timer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.activity-timer span {
+  flex: 1;
+  margin-top: 0.6rem;
+}
+
+.activity-timer .textbox {
+  width: 7rem;
+  min-width: 0;
+  margin-top: 0.6rem;
+}
+
 /* Sticker Stack keep list: chips in a scrolling box under a search field */
 .sticker-keep-toolbar {
   display: flex;
@@ -1759,103 +1818,12 @@ select:focus {
   display: none;
 }
 
-/* Drag List */
-.drag-list {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  margin-top: 1rem;
-}
-
-.drag-item {
-  background: var(--drag-item-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  margin: 0.5rem;
-  padding: 0.8rem;
-  display: flex;
-  align-items: center;
-  color: var(--text-main);
-}
-
-.drag-item.disabled {
-  background: var(--surface-dim);
-  color: var(--text-dim);
-  opacity: 0.6;
-}
-
-.drag-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-.drag-handle {
-  margin-right: 1rem;
-  cursor: grab;
-  color: var(--text-dim);
-}
-
-/* Category badges */
-.category-badge {
-  padding: 0.2rem 0.5rem;
-  border-radius: 3px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  margin-right: 0.5rem;
-  text-transform: uppercase;
-  color: #121212;
-}
-
-.drag-item[data-category="planters"] .category-badge {
-  background: #9b59b6;
-  color: #fff;
-}
-
-.drag-item[data-category="gather"] .category-badge {
-  background: #5865f2;
-  color: #fff;
-}
-
-.drag-item[data-category="collect"] .category-badge {
-  background: #57f287;
-}
-
-.drag-item[data-category="kill"] .category-badge {
-  background: #ed4245;
-  color: #fff;
-}
-
-.drag-item[data-category="quest"] .category-badge {
-  background: #00bcd4;
-}
-
-.drag-item[data-category="badge"] .category-badge {
-  background: #f0b232;
-  color: #121212;
-}
-
-.drag-item[data-category="special"] .category-badge {
-  background: #eb459e;
-  color: #fff;
-}
-
-.drag-item[data-category="boost"] .category-badge {
-  background: #a3e635;
-  color: #121212;
-}
-
-
 /* Specific Pages */
 #home-parent {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-}
-
-#home-parent > .flex-row:first-child {
-  align-items: stretch;
 }
 
 .home-control-bar h2 {
@@ -1869,8 +1837,6 @@ select:focus {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding-bottom: 0;
-  border-bottom: none;
 }
 
 .home-mode-header h2 {
@@ -1886,18 +1852,6 @@ select:focus {
   flex: 1;
   min-height: 0;
   gap: 1rem;
-}
-
-#log {
-  background-color: #000;
-  color: #eee;
-  font-family: "Consolas", monospace;
-  padding: 1rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  height: 300px;
-  overflow-y: auto;
-  font-size: 0.85rem;
 }
 
 /* Scrollbar */
@@ -1995,6 +1949,98 @@ select:focus {
   color: var(--text-main);
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+/* narrow windows scroll the tables instead of pushing them off the page */
+.planter-table-scroll,
+#planter-forecast {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.planter-plan-table {
+  min-width: 36rem;
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0.5rem 0.75rem;
+}
+
+.planter-plan-table th,
+.planter-forecast-table th {
+  text-align: left;
+  font-weight: 500;
+  vertical-align: top;
+}
+
+.planter-plan-table td {
+  vertical-align: top;
+}
+
+.planter-plan-input {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.planter-times-note {
+  margin: 0.35rem 0 0;
+  color: #6b7280;
+  overflow-wrap: anywhere;
+}
+
+.planter-plan-input[hidden] {
+  display: none;
+}
+
+.planter-forecast-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.planter-forecast-table th,
+.planter-forecast-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.planter-forecast-table small {
+  display: block;
+  color: var(--text-dim);
+}
+
+.planter-forecast-table img {
+  height: 1.25rem;
+  vertical-align: middle;
+}
+
+.planter-drop-ranking {
+  padding-left: 1.5rem;
+}
+
+.planter-drop-ranking li span {
+  display: inline-block;
+  min-width: 11rem;
+}
+
+.planter-drop-ranking button {
+  margin: 0.2rem 0 0.2rem 0.35rem;
+  padding: 0.2rem 0.6rem;
+  background: var(--surface-dim);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.planter-drop-ranking button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.planter-drop-add {
+  max-width: 14rem;
 }
 
 /* Planter timers */
@@ -2225,7 +2271,6 @@ select:focus {
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--border);
   border-radius: 6px;
-  outline: none;
   background: var(--textbox-bg);
   color: var(--text-main);
   font-family: inherit;
@@ -2254,36 +2299,7 @@ select:focus {
   display: none;
 }
 
-/* Drag Action Buttons */
-.drag-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-}
-
-.drag-action-btn {
-  background-color: var(--primary);
-  color: var(--on-primary);
-  border: none;
-  border-radius: 4px;
-  padding: 0.3rem 0.6rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.2s, transform 0.1s;
-  font-size: 0.75rem;
-  margin-left: 0.5rem;
-}
-
-.drag-action-btn:hover {
-  background-color: var(--primary-hover);
-}
-
-.drag-action-btn:active {
-  transform: scale(0.98);
-}
-
-/* Profile Management Styles (Task Priorities shares the layout) */
-.page > #priorities.sub-tab-panel,
+/* Profile Management Styles */
 .page > #profiles.sub-tab-panel {
   background: none;
   border: none;
@@ -2486,7 +2502,8 @@ select:focus {
   color: var(--on-primary);
 }
 
-.profile-row-btn {
+.profile-row-btn,
+.token-move {
   padding: 0.3rem 0.6rem;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2500,7 +2517,8 @@ select:focus {
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
 }
 
-.profile-row-btn:hover {
+.profile-row-btn:hover,
+.token-move:hover:not(:disabled) {
   background: var(--textbox-bg);
   border-color: var(--text-dim);
   color: var(--text-main);
@@ -2608,6 +2626,7 @@ select:focus {
 .profiles-import-btn:active,
 .profile-row-switch:active,
 .profile-row-btn:active,
+.token-move:active:not(:disabled),
 .profiles-delete-btn:active,
 .profiles-create-btn:active,
 .profiles-btn-danger-solid:active {
@@ -2617,6 +2636,7 @@ select:focus {
 .profiles-import-btn:focus-visible,
 .profile-row-switch:focus-visible,
 .profile-row-btn:focus-visible,
+.token-move:focus-visible,
 .profiles-delete-btn:focus-visible,
 .profiles-create-btn:focus-visible,
 .profiles-btn-danger-solid:focus-visible {
@@ -2645,7 +2665,6 @@ select:focus {
 .profiles-modal-dialog {
   outline: none;
   max-width: 26rem;
-  width: 92%;
   opacity: 1;
   scale: 1;
   transition: opacity 180ms ease-out, scale 180ms ease-out;
@@ -2689,23 +2708,6 @@ select:focus {
 
 .profiles-modal-error[hidden] {
   display: none;
-}
-
-/* Kept for shared modals (e.g. update prompt in script.js) */
-.profile-input {
-  background-color: var(--textbox-bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.6rem;
-  color: var(--text-main);
-  font-family: inherit;
-  transition: border-color 0.2s;
-  flex-grow: 1;
-}
-
-.profile-input:focus {
-  outline: none;
-  border-color: var(--primary);
 }
 
 .profile-btn {
@@ -2796,16 +2798,6 @@ select:focus {
     scale: 1 !important;
   }
 
-  .profiles-import-btn:active,
-  .profile-row-switch:active,
-  .profile-row-btn:active,
-  .profiles-delete-btn:active,
-  .profiles-create-btn:active,
-  .profiles-btn-danger-solid:active,
-  .profile-btn:active {
-    scale: 1;
-  }
-
   .profiles-container .textbox.is-invalid,
   .profiles-modal-dialog .textbox.is-invalid {
     animation: none;
@@ -2828,11 +2820,10 @@ select:focus {
   cursor: pointer;
 }
 
-/* AI token priority popups: same rows as Task Priorities */
+/* AI token priority popups */
 .token-dialog {
   display: flex;
   flex-direction: column;
-  width: 92%;
   max-width: 42rem;
   max-height: 85vh;
   overflow: hidden;
@@ -3007,38 +2998,9 @@ select:focus {
   overflow-wrap: anywhere;
 }
 
-.token-move {
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
-}
-
-.token-move:hover:not(:disabled) {
-  background: var(--textbox-bg);
-  border-color: var(--text-dim);
-  color: var(--text-main);
-}
-
-.token-move:active:not(:disabled) {
-  scale: 0.97;
-}
-
 .token-move:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.token-move:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 
 
@@ -3357,128 +3319,6 @@ select:focus {
   }
 }
 
-/* Task Priorities rows */
-#priorities .drag-list {
-  background: none;
-  border: 0;
-  border-radius: 0;
-  margin-top: 0;
-  overflow: visible;
-}
-
-#priorities .drag-list-container {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-#priorities .drag-item {
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0.5rem 0.85rem;
-  border-radius: 8px;
-  cursor: grab;
-  transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-#priorities .drag-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-#priorities .drag-item.disabled {
-  background: transparent;
-}
-
-#priorities .drag-item.dragging {
-  border-style: dashed;
-  border-color: var(--primary);
-}
-
-#priorities .drag-item::before {
-  content: attr(data-rank);
-  min-width: 1.6rem;
-  color: var(--text-dim);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-/* the handle sits before the number */
-#priorities .drag-handle {
-  order: -1;
-  margin-right: 0;
-}
-
-#priorities .category-badge {
-  --hue: 150, 150, 160;
-  min-width: 4.75rem;
-  margin: 0;
-  padding: 0.15rem 0.42rem;
-  border: 1px solid rgba(var(--hue), 0.5);
-  border-radius: 4px;
-  background: rgba(var(--hue), 0.16);
-  color: var(--text-main);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.1;
-  text-align: center;
-  box-sizing: border-box;
-}
-
-#priorities .drag-item[data-category="planters"] .category-badge { --hue: 155, 89, 182; }
-#priorities .drag-item[data-category="gather"] .category-badge { --hue: 88, 101, 242; }
-#priorities .drag-item[data-category="collect"] .category-badge { --hue: 87, 242, 135; }
-#priorities .drag-item[data-category="kill"] .category-badge { --hue: 237, 66, 69; }
-#priorities .drag-item[data-category="quest"] .category-badge { --hue: 0, 188, 212; }
-#priorities .drag-item[data-category="badge"] .category-badge { --hue: 240, 178, 50; }
-#priorities .drag-item[data-category="special"] .category-badge { --hue: 235, 69, 158; }
-#priorities .drag-item[data-category="boost"] .category-badge { --hue: 163, 230, 53; }
-
-#priorities .drag-text {
-  flex: 1 1 6rem;
-  min-width: 0;
-  font-size: 0.92rem;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-#priorities .drag-actions {
-  gap: 0.35rem;
-}
-
-#priorities .drag-action-btn {
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
-}
-
-#priorities .drag-action-btn:hover {
-  background: var(--textbox-bg);
-  border-color: var(--text-dim);
-  color: var(--text-main);
-}
-
-#priorities .drag-action-btn:active {
-  scale: 0.97;
-  transform: none;
-}
-
-#priorities .drag-action-btn:focus-visible,
-#reset-task-priorities-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
 /* Icons on task and token rows */
 .item-icon {
   flex: 0 0 auto;
@@ -3498,7 +3338,6 @@ select:focus {
   margin: 0;
 }
 
-.drag-item.disabled img.item-icon,
 .token-row.off img.item-icon {
   filter: grayscale(1);
 }

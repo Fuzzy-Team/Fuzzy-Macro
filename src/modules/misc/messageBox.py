@@ -5,7 +5,7 @@ from modules.controls.sleep import pause_hang_watchdog
 if sys.platform == "win32":
     import ctypes
     MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST = 0x0, 0x1, 0x10000, 0x40000
-    IDOK = 1
+    IDOK, IDCANCEL = 1, 2
 
     def _windowsBox(title, text, style):
         pause_hang_watchdog()
@@ -20,14 +20,14 @@ def msgBox(title, text):
         return
     # StandardAdditions can display the dialog from osascript without targeting
     # System Events, so it needs no Automation permission.
-    script = f'''display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}"'''
+    script = f'''display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}" buttons {{"OK"}} default button "OK"'''
     pause_hang_watchdog()
     subprocess.run(["osascript", "-e", script])
 
 def msgBoxOkCancel(title, text):
-    #OK/Cancel box; returns True when OK is pressed
+    #OK/Cancel box; returns True when OK is pressed, False on Cancel, or None if the dialog could not be shown
     if sys.platform == "win32":
-        return _windowsBox(title, text, MB_OKCANCEL) == IDOK
+        return {IDOK: True, IDCANCEL: False}.get(_windowsBox(title, text, MB_OKCANCEL))
     
     #appleScript
     script = f'''
@@ -47,5 +47,5 @@ def msgBoxOkCancel(title, text):
         
         return user_choice == "OK"
         
-    except subprocess.CalledProcessError:
-        return False
+    except (subprocess.CalledProcessError, OSError):
+        return None

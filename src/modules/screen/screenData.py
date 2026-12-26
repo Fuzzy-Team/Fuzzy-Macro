@@ -8,6 +8,7 @@ if sys.platform == "darwin":
     mss.darwin.IMAGE_OPTIONS = 0
 from ..misc import settingsManager
 from modules.screen import virtual_display
+from modules.screen.mss_session import new_mss
 
 BASE_SCREEN_WIDTH = 2880
 BASE_SCREEN_HEIGHT = 1800
@@ -25,16 +26,6 @@ def _get_reference_scale(screen_data=None):
         screen_width / BASE_SCREEN_WIDTH,
         screen_height / BASE_SCREEN_HEIGHT,
     )
-
-
-def scaleX(value, screen_data=None):
-    scale_x, _ = _get_reference_scale(screen_data)
-    return int(round(value * scale_x))
-
-
-def scaleY(value, screen_data=None):
-    _, scale_y = _get_reference_scale(screen_data)
-    return int(round(value * scale_y))
 
 
 def setScreenData():
@@ -58,15 +49,13 @@ def setScreenData():
     #for macs: check if its reina, set the screen width and height, set multipliers
     #grab 150x150 points; a 300 px wide result means retina
     region={'top':0,'left':0,'width':150,'height':150}
-    with mss.mss() as sct:
+    with new_mss() as sct:
         shot=sct.grab(region)
     sw = shot.width
     if sw == 300: #check if retina (screenshot size is twice)
-        screenData["screen_width"] *= 2
-        screenData["screen_height"] *= 2
         screenData["display_type"] = "retina"
     # Determine the true (physical) screen resolution using mss monitors
-    with mss.mss() as sct:
+    with new_mss() as sct:
         try:
             mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
             physical_w, physical_h = mon['width'], mon['height']
@@ -80,9 +69,6 @@ def setScreenData():
         screenData["screen_width"] = physical_w
         screenData["screen_height"] = physical_h
         screenData["display_type"] = "retina"
-    else:
-        screenData["screen_width"] = wwd
-        screenData["screen_height"] = whd
 
     screenData["x_scale"], screenData["y_scale"] = _get_reference_scale(screenData)
     screenData["x_multiplier"] = BASE_SCREEN_WIDTH / screenData["screen_width"]

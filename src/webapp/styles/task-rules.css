@@ -1,0 +1,85 @@
+/* Config > Task Rules */
+
+.task-rules ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-rules select,
+.task-rules input {
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--textbox-bg);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.task-rules select:focus-visible,
+.task-rules input:focus-visible,
+.task-rules button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.task-rules > select {
+  max-width: 24rem;
+}
+
+.task-rule {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.task-rule-head,
+.task-rule-actions,
+.task-rule-new-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.task-rule-text {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-rule-text strong {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.task-rule-text span {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.task-rule-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.standard-container .task-rule-field {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.task-rule-editor p,
+.task-rule-editor .task-rule-actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}

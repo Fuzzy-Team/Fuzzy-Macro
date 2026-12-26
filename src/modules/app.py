@@ -4,23 +4,25 @@ import eel
 import gevent
 import json
 import multiprocessing
-import pyautogui as pag
+import os
 import signal
 import subprocess
 import sys
 import time
 from threading import Thread
 import modules.controls.mouse as mouse
-from modules.controls.hotkeys import watch_for_hotkeys
+from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.misc import messageBox
+from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
+from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
 
 
@@ -29,6 +31,32 @@ CRASH_STARTUP_WINDOW_SECONDS = 600
 # The tunnel retries in the background, so the URL waiter outlasts the old fixed
 # 15 s window, but a cloudflared that hangs without a URL must still give up.
 STREAM_URL_WAIT_SECONDS = 60
+
+
+def convertAhkPatterns(patterns_dir):
+    """Convert the .ahk patterns in a folder. One that fails is reported and left out."""
+    if not os.path.exists(patterns_dir):
+        return
+    for pattern in os.listdir(patterns_dir):
+        if not pattern.endswith(".ahk"):
+            continue
+        pattern_path = os.path.join(patterns_dir, pattern)
+        patternName = pattern.rsplit(".", 1)[0].lower()
+        output_path = os.path.join(patterns_dir, f"{patternName}.py")
+        # keep a converted pattern that is newer than its source, it may have been edited by hand
+        if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
+            continue
+        try:
+            with open(pattern_path, "rb") as f:
+                data = f.read()
+            # Windows editors can save UTF-16 or an older encoding. Only comments use accents, so those can be lost.
+            encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+            python = ahkPatternToPython(data.decode(encoding, errors="replace").replace("\r\n", "\n"))
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(python)
+            print(f"Converted: {pattern}")
+        except Exception:
+            messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
 
 
 def getCrashRestartDelay(consecutiveCrashes):
@@ -56,6 +84,31 @@ def isRobloxPlayerRunningMac():
     return False
 
 
+def offerFastCapture():
+    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
+    from modules.misc import settingsManager
+    from modules.screen import screen_stream
+    if not screen_stream.package_missing():
+        return
+    print("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
+    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
+    # nobody may be there to answer when the launcher starts the macro
+    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
+        return
+    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
+    if choice is None:
+        return
+    if not choice:
+        with open(declined, "w") as file:
+            file.write("1")
+        return
+    error = screen_stream.install_package()
+    if error:
+        print(f"Could not install fast screen capture: {error}")
+        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+    else:
+        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+
 def runApp(macroTarget):
     print("Loading gui...")
     import gui
@@ -65,9 +118,8 @@ def runApp(macroTarget):
     import modules.logging.log as logModule
     import modules.misc.appManager as appManager
     import modules.misc.settingsManager as settingsManager
-    from modules.submacros.convertAhkPattern import ahkPatternToPython
+    import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
-    import os
 
     logModule.installCrashLog()
 
@@ -84,6 +136,7 @@ def runApp(macroTarget):
     from modules.controls.interrupt_slot import register_interrupt_slot
     register_interrupt_slot()
     manager = multiprocessing.Manager()
+    diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
     #value to control if macro main loop is running
     #0: stop (terminate process)
     #1: start (start process)
@@ -91,7 +144,10 @@ def runApp(macroTarget):
     #3: already stopped (do nothing)
     #4: disconnected (rejoin)
     #6: paused (resume with F2 or /resume)
-    run = manager.Value('i', 3)
+    # Shared memory, because walks read it every 10 ms. It has no lock, so killing a process can't strand one.
+    run = multiprocessing.Value('i', 3, lock=False)
+    # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
+    stoppingPid = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
@@ -128,30 +184,13 @@ def runApp(macroTarget):
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
     settingsManager.initializeMacroProfile()
+    try:
+        diagnostics.recover()
+    except Exception as error:
+        print(f"Could not close the last diagnostics session: {error}")
 
-    #convert ahk pattern
-    patterns_dir = settingsManager.getPatternsDir()
-    if os.path.exists(patterns_dir):
-        ahkPatterns = [x for x in os.listdir(patterns_dir) if x.endswith(".ahk")]
-        for pattern in ahkPatterns:
-            pattern_path = os.path.join(patterns_dir, pattern)
-            patternName = pattern.rsplit(".", 1)[0].lower()
-            output_path = os.path.join(patterns_dir, f"{patternName}.py")
-            # keep a converted pattern that is newer than its source, it may have been edited by hand
-            if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
-                continue
-            with open(pattern_path, "r") as f:
-                ahk = f.read()
-            f.close()
-            try:
-                python = ahkPatternToPython(ahk)
-                print(f"Converted: {pattern}")
-                with open(output_path, "w") as f:
-                    f.write(python)
-                f.close()
-            except:
-                messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
-    
+    convertAhkPatterns(settingsManager.getPatternsDir())
+
     stream = cloudflaredStream()
     gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
@@ -197,21 +236,12 @@ def runApp(macroTarget):
             standbyCaffeinateProc = None
             return False
 
-    def releaseInputsSafely():
-        try:
-            keyboardModule.releaseMovement()
-        except pag.FailSafeException:
-            print("PyAutoGUI fail-safe triggered while releasing movement during shutdown.")
-        except Exception as e:
-            print(f"Failed to release movement during shutdown: {e}")
-        try:
-            mouse.mouseUp()
-        except pag.FailSafeException:
-            print("PyAutoGUI fail-safe triggered while releasing mouse during shutdown.")
-        except Exception as e:
-            print(f"Failed to release mouse during shutdown: {e}")
-
     def onExit():
+        try:
+            # before the children go, so they can hand over their last capture totals
+            diagnostics.stop("app closed", wait=True)
+        except Exception as error:
+            print(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -250,17 +280,19 @@ def runApp(macroTarget):
         except NameError:
             pass
         
-    def stopApp(page= None, sockets = None, keepReport=False):
+    def stopApp(keepReport=False):
         nonlocal macroProc
-        releaseInputsSafely()
-        releaseInputsSafely()
+        release_inputs()
+        release_inputs()
+        if macroProc:
+            diagnostics.stop("macro stopped")
         if macroProc and macroProc.is_alive():
             # Give the macro process a chance to observe run.value == 0 and run
             # gather cleanup hooks, including AI gather video finalization.
             stop_wait_deadline = time.time() + 1
             while macroProc.is_alive() and time.time() < stop_wait_deadline:
-                releaseInputsSafely()
-                releaseInputsSafely()
+                release_inputs()
+                release_inputs()
                 macroProc.join(timeout=0.05)
         if macroProc and macroProc.is_alive():
             macroProc.terminate()
@@ -274,12 +306,17 @@ def runApp(macroTarget):
             stream.stopVideo()
         else:
             stream.stop()
-        releaseInputsSafely()
-        releaseInputsSafely()
+        release_inputs()
+        release_inputs()
     
     def startMacroProcess():
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), daemon=True)
+        nonlocal disconnectDetected
+        # both belong to the previous process
+        disconnectDetected = False
+        stoppingPid.value = 0
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
+        diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
             try:
                 # Watch the worker so Stop, crashes and forced termination release the assertion.
@@ -311,7 +348,6 @@ def runApp(macroTarget):
         # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
         signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
 
-    #setup and launch gui
     gui.run = run
     settingsManager.setAppRunState(run)
     gui.launch()
@@ -323,15 +359,9 @@ def runApp(macroTarget):
     
     # Start keyboard listener after GUI launch to ensure it's on the main thread (required on macOS)
     # This prevents TIS/TSM errors on macOS
-    if start_keyboard_listener_fn:
-        try:
-            start_keyboard_listener_fn()
-            print("Keyboard listener started successfully")
-        except Exception as e:
-            print(f"Failed to start keyboard listener after GUI launch: {e}")
+    start_keyboard_listener_fn()
+    print("Keyboard listener started successfully")
     
-    #use run.value to control the macro loop
-
     #color profile, screen recording and keyboard access only apply to macOS
     if sys.platform == "darwin":
         try:
@@ -349,7 +379,6 @@ def runApp(macroTarget):
         except Exception:
             pass  # An unavailable color profile must not prevent startup.
     
-        #check full keyboard access
         try:
             result = subprocess.run(
                 ["defaults", "read", "com.apple.universalaccess", "KeyboardAccessEnabled"],
@@ -362,6 +391,8 @@ def runApp(macroTarget):
                     \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
         except Exception as e:
             print("Error reading Full Keyboard Access:", e)
+
+        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -467,7 +498,7 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Visit https://fuzzy-team.gitbook.io/fuzzy-macro/discord-setup/stream-setup for installation instructions', title='Cloudflared not installed')
+        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
         return False
 
     def retireUnpublishedReport(launch):
@@ -622,11 +653,7 @@ def runApp(macroTarget):
         # 0; acknowledge it here so subsequent start requests are accepted.
         if standby_active and run.value == 0:
             run.value = 3
-            gui.setRunState(3)
-            try:
-                gui.toggleStartStop()
-            except Exception:
-                pass
+            showRunState(3)
 
         if standby_active and standbyState.deadline and current_time >= standbyState.deadline:
             stopStandbyKeepAwake()
@@ -660,7 +687,6 @@ def runApp(macroTarget):
         logger.routeSettings = logModule.build_route_settings(setdat)
         logger.sendScreenshots = setdat.get("send_screenshot", True)
         logger.hourlyReportOnly = setdat.get("only_send_hourly_report", False)
-        logger.enableDiscordPing = True
         logger.discordUserID = setdat.get("discord_user_id", "")
         logger.pingSettings = {
             key: value for key, value in setdat.items() if str(key).startswith("ping_")
@@ -705,6 +731,7 @@ def runApp(macroTarget):
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
+            diagnostics.labelProcess(discordBotProc.pid, "discord bot")
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
             print("Discord bot mode disabled, stopping bot process")
             discordBotProc.terminate()
@@ -723,21 +750,14 @@ def runApp(macroTarget):
             richPresenceManager.start()
             print("Discord Rich Presence started")
         elif richPresenceManager is not None:
-            # Update settings if they changed
             richPresenceManager.set_enabled(discord_rp_enabled)
-            
-            # Update status based on macro run state
             run_value = run.value
             if standby_active:
                 if status.value != "standby":
                     status.value = "standby"
             elif run_value in (0, 3):  # Stopped
                 # Clear any presence override and show "On main menu" when not running
-                try:
-                    if presence is not None:
-                        presence.value = ""
-                except Exception:
-                    pass
+                presence.value = ""
                 if status.value != "idle_main_menu":
                     status.value = "idle_main_menu"
             elif run_value == 6:  # Paused
@@ -798,21 +818,23 @@ def runApp(macroTarget):
                 names = " and ".join(missingPerms)
                 text = f"Terminal does not have the {names} permission. The macro cannot see or click anything without it.\n\nTo fix it, go to System Settings -> Privacy & Security -> {names}, add and enable Terminal in each, then restart Terminal and the macro."
                 if "Accessibility" in missingPerms:
-                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to At Any Time."
+                    text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
+                text += guide("setup/terminal-permissions")
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 showMessageBox(title="Missing Permission", text=text)
                 run.value = 3
                 showRunState(3)
                 continue
             try:
-                if setdat.get("use_1080p_virtual_display", False):
+                # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
+                if sys.platform == "darwin" and setdat.get("use_1080p_virtual_display", False):
                     displaySession.start(setdat.get("virtual_display_resolution", virtual_display.DEFAULT_SIZE))
                 else:
                     displaySession.close()
                 screenData.setScreenData()
                 screenInfo = screenData.getScreenData()
             except Exception as error:
-                releaseInputsSafely()
+                release_inputs()
                 logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
                 showMessageBox(title="Virtual Display Error", text=str(error))
                 run.value = 3
@@ -839,6 +861,11 @@ def runApp(macroTarget):
                                         Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
+            if sys.platform == "win32":
+                from modules.misc import roblox_launcher
+                appManager.noteOpenRoblox()
+                if roblox_launcher.performance_stats_visible():
+                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
@@ -896,6 +923,8 @@ def runApp(macroTarget):
             autoStopStartTime = time.time()
             autoStopHours = parseAutoStopHours(setdat)
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
+            # the last run's pop-up pause must not outlast it
+            disconnectPopupIgnoredUntil = 0
             # a Stop pressed while the warnings above were open is handled on the next tick
             if run.value == 1:
                 run.value = 2
@@ -958,7 +987,6 @@ def runApp(macroTarget):
             try:
                 print("Generating final report...")
                 from modules.reports.final import FinalReport
-                import os
                 
                 finalReportObj = FinalReport()
                 sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
@@ -969,7 +997,6 @@ def runApp(macroTarget):
                     print(f"Error sending Vic Hop session report: {exc}")
                 
                 if sessionStats and os.path.exists("finalReport.png"):
-                    # Format session summary for webhook
                     sessionTime = sessionStats.get("total_session_time", 0)
                     hours = int(sessionTime / 3600)
                     minutes = int((sessionTime % 3600) / 60)
@@ -1008,7 +1035,8 @@ def runApp(macroTarget):
                 print(f"Error generating final report: {e}")
                 import traceback
                 traceback.print_exc()
-        elif run_value == 4 or (run_value == 2 and disconnectDetected): #disconnected
+        # a macro that is already stopping itself is left to finish
+        elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():
                 killProcess(macroProc)
                 macroProc.join(timeout=2)
@@ -1058,7 +1086,7 @@ def runApp(macroTarget):
             try:
                 virtual_display.state()
             except virtual_display.DisplayError as error:
-                releaseInputsSafely()
+                release_inputs()
                 logger.webhook("Virtual Display Error", str(error), "red")
                 run.value = 0
                 continue
@@ -1094,7 +1122,7 @@ def runApp(macroTarget):
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
                 logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
                 macroProc.join()
-                releaseInputsSafely()
+                release_inputs()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:
@@ -1103,6 +1131,7 @@ def runApp(macroTarget):
                 if crashRestartCount > len(CRASH_RESTART_DELAYS):
                     print(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
                     logger.webhook("", f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.", "red", ping_category="ping_critical_errors")
+                    diagnostics.stop("macro stopped after repeated crashes")
                     macroProc = None
                     macroProcStartedAt = 0.0
                     nextRestartAt = 0.0
@@ -1164,7 +1193,7 @@ def runApp(macroTarget):
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
-                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7)
+                    disconnected = locateImageOnScreen(img, wmx+wmw/3, wmy+wmh/2.8, wmw/2.3, wmh/5, 0.7, prescreen=True)
                 except virtual_display.DisplayError:
                     # Roblox has no window on the virtual display yet (starting or rejoining).
                     # A failing display is stopped by the display check above.

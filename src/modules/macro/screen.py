@@ -12,11 +12,14 @@ from modules.submacros.backpack import bpc
 
 
 class ScreenMixin:
-    def readBlueText(self):
+    def readBlueText(self, includePopups=False):
         try:
-            text = ocr.readBlueText().lower()
+            text = ocr.readBlueText(includePopups).lower()
         except Exception:
             text = ""
+        if includePopups:
+            # blueSproutMessageInfo() reuses the last read, and a popup can name a player with "sprout" in their name.
+            return text
         self._lastBlueText = (time.monotonic(), getattr(self, "serverGeneration", 0), text)
         return text
 
@@ -46,12 +49,7 @@ class ScreenMixin:
         return False
 
     def convertCyrillic(self, original):
-        out = ""
-        for x in original:
-            if x in cyrillicToLatin:
-                x = cyrillicToLatin[x]
-            out += x
-        return out 
+        return "".join(cyrillicToLatin.get(x, x) for x in original)
 
     def getTextBesideE(self):
         img = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140)
@@ -93,9 +91,6 @@ class ScreenMixin:
                 best = (aligned, (start, start + len(needle)))
         return best[1] if best else None
 
-    def _containsNearWord(self, haystack, needle):
-        return self._findNearWord(haystack, needle) is not None
-
     def _ambiguousWithAnotherPlanter(self, candidate, target):
         '''True when a one-typo candidate is also a one-typo match for a different planter name,
         e.g. "tickerplanter" is one character from both "ticket" and "sticker".'''
@@ -116,8 +111,8 @@ class ScreenMixin:
         if not compactPrompt:
             return False
         if not compactPlanter:
-            return (self._containsNearWord(compactPrompt, "harvest")
-                    and self._containsNearWord(compactPrompt, "planter"))
+            return (self._findNearWord(compactPrompt, "harvest") is not None
+                    and self._findNearWord(compactPrompt, "planter") is not None)
         target = compactPlanter if "planter" in compactPlanter else f"{compactPlanter}planter"
         harvest = self._findNearWord(compactPrompt, "harvest")
         if not harvest:
@@ -153,20 +148,13 @@ class ScreenMixin:
         if log: print(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None):
+    def _clickYesByColor(self, screen, detectOnly=False, clickOnce=False):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
         Yes is always the left green button; No is red on the right.
         """
         x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270
         y = self.robloxWindow.my + self.robloxWindow.mh // 2 - 60
-        w, h = 580, 265
-        if screen is None:
-            screen = mssScreenshotNP(x, y, w, h)
-        if screen is None:
-            return False
-        if screen.ndim == 3 and screen.shape[2] == 4:
-            screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
         hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
         # BSS Yes button greens (covers both bright and darker confirmation shades)
         mask = cv2.inRange(hsv, (35, 60, 35), (95, 255, 255))
@@ -248,7 +236,7 @@ class ScreenMixin:
         noImg = self.adjustImage("./images/menu", "no")
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
-        res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8)
+        res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8, prescreen=True)
         if not res:
             return False
         x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
@@ -286,7 +274,7 @@ class ScreenMixin:
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = self.robloxWindow.my
-        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8, prescreen=True)
         if res:
             ix, iy = [j//self.robloxWindow.multi for j in res[1]]
             return x+ix+5, y+iy+5

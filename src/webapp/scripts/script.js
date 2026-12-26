@@ -14,7 +14,7 @@ window.updateButtonReset = function () {
   const progress = document.getElementById("update-progress");
   if (progress) progress.classList.add("d-none");
 };
-if (window.eel) eel.expose(window.updateButtonReset, 'updateButtonReset');
+eel.expose(window.updateButtonReset, 'updateButtonReset');
 
 window.updateProgress = function (percent, message) {
   const progress = document.getElementById("update-progress");
@@ -34,9 +34,8 @@ window.updateProgress = function (percent, message) {
     updateBtn.innerText = "Updating";
   }
 };
-if (window.eel) eel.expose(window.updateProgress, "updateProgress");
+eel.expose(window.updateProgress, "updateProgress");
 
-// Auto-update check functionality
 async function checkForUpdatesOnStartup() {
   try {
     const isDisabled = await eel.getAutoUpdateCheckDisabled()();
@@ -138,15 +137,10 @@ async function startUpdate() {
     modal.remove();
   }
 
-  // Trigger the existing update function
   const updateBtn = document.getElementById("update-btn");
   if (updateBtn && !updateBtn.classList.contains("active")) {
-    purpleButtonToggle(updateBtn, ["Update", "Updating"]);
-    updateBtn.disabled = true;
     window.updateProgress(0, "Starting update");
-    if (window.eel && typeof eel.update === "function") {
-      await eel.update();
-    }
+    await eel.update();
   }
 }
 
@@ -206,31 +200,15 @@ async function showModelDownloadProgress() {
 }
 
 document.addEventListener("DOMContentLoaded", function () {
-  if (window.eel) {
-    scheduleModelDownloadPoll(MODEL_DOWNLOAD_ACTIVE_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) scheduleModelDownloadPoll(0);
-    });
-  }
+  scheduleModelDownloadPoll(MODEL_DOWNLOAD_ACTIVE_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleModelDownloadPoll(0);
+  });
   // Check for updates on startup (with a small delay to ensure eel is ready)
   setTimeout(() => {
     checkForUpdatesOnStartup();
   }, 1000);
 });
-//change the styling of the purple buttons
-//element: the purple button element
-//label: the text labels of the button [not-active-label, active-label]
-function purpleButtonToggle(element, labels) {
-  if (element.classList.contains("active")) {
-    element.innerText = labels[0];
-    element.classList.remove("active");
-    return labels[1];
-  }
-
-  element.innerText = labels[1];
-  element.classList.add("active");
-  return labels[0];
-}
 
 //get the value of input elements like checkboxes, dropdown and textboxes
 function getInputValueFromElement(ele) {
@@ -254,6 +232,8 @@ function getInputValueFromElement(ele) {
     return String(value).toLowerCase();
   } else if (ele.tagName == "SELECT") {
     return ele.value;
+  } else if (ele.tagName == "DIV" && ele.className.includes("activity-timers")) {
+    return readActivityTimers(ele);
   } else if (ele.tagName == "DIV" && ele.className.includes("multi-checklist")) {
     const inverted = ele.dataset.inverted === "true";
     const values = Array.from(ele.querySelectorAll(`input[type='checkbox']${inverted ? ":not(:checked)" : ":checked"}`)).map((x) => x.value);
@@ -335,9 +315,6 @@ window.refreshCurrentTabContent = async function (profile) {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
-    if (typeof restoreMutationRollingSettings === "function") {
-      await restoreMutationRollingSettings();
-    }
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab
@@ -346,15 +323,17 @@ window.refreshCurrentTabContent = async function (profile) {
 
     // Refresh the visible tab first so the UI responds immediately; then refresh
     // hidden once-loaded tabs so opening one later does not show stale profile data.
+    const loadActiveGatherTab = async () => {
+      if (typeof switchGatherTab !== "function") return;
+      const gatherTab =
+        document.querySelector("#gather-placeholder .gather-tab-item.active") ||
+        document.getElementById("field-1");
+      if (gatherTab) await switchGatherTab(gatherTab);
+    };
+
     const refreshHiddenTabs = async () => {
       const hiddenTabs = {
-        gather: async () => {
-          if (typeof switchGatherTab !== "function") return;
-          const gatherTab =
-            document.querySelector("#gather-placeholder .gather-tab-item.active") ||
-            document.getElementById("field-1");
-          if (gatherTab) await switchGatherTab(gatherTab);
-        },
+        gather: loadActiveGatherTab,
         collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
         quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
         planters: () =>
@@ -372,57 +351,27 @@ window.refreshCurrentTabContent = async function (profile) {
       }
     };
 
-    let refreshed = false;
     try {
       if (activeMainTab === "home" && typeof loadTasks === "function") {
         await loadTasks();
-        refreshed = true;
       } else if (activeMainTab === "gather" && typeof switchGatherTab === "function") {
-        const activeGatherTab = document.querySelector("#gather-placeholder .gather-tab-item.active");
-        if (activeGatherTab) {
-          await switchGatherTab(activeGatherTab);
-        } else {
-          const defaultGatherTab = document.getElementById("field-1");
-          if (defaultGatherTab) await switchGatherTab(defaultGatherTab);
-        }
-        refreshed = true;
+        await loadActiveGatherTab();
       } else if (activeMainTab === "collect" && typeof loadCollect === "function") {
         await loadCollect();
-        refreshed = true;
       } else if (activeMainTab === "boost" && typeof loadBoost === "function") {
         await loadBoost();
-        refreshed = true;
       } else if (activeMainTab === "kill" && typeof loadKill === "function") {
         await loadKill();
-        refreshed = true;
       } else if (activeMainTab === "quests") {
-        if (typeof loadQuests === "function") {
-          await loadQuests();
-          refreshed = true;
-        } else if (typeof switchQuestsTab === "function") {
-          const activeQuestsTab = document.querySelector("#quests-placeholder .quests-tab-item.active");
-          if (activeQuestsTab) {
-            switchQuestsTab(activeQuestsTab);
-          } else {
-            const defaultQuestsTab = document.getElementById("quests-settings");
-            if (defaultQuestsTab) switchQuestsTab(defaultQuestsTab);
-          }
-          refreshed = true;
-        }
+        await loadQuests();
       } else if (activeMainTab === "planters" && typeof loadPlanters === "function") {
         await loadPlanters();
-        refreshed = true;
       } else if (activeMainTab === "config") {
-        if (typeof switchConfigTab === "function") {
-          const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
-          if (activeConfigTab) {
-            await switchConfigTab(activeConfigTab);
-            refreshed = true;
-          }
-        }
-        if (!refreshed && typeof loadConfig === "function") {
+        const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
+        if (activeConfigTab) {
+          await switchConfigTab(activeConfigTab);
+        } else {
           await loadConfig();
-          refreshed = true;
         }
       } else if (activeMainTab === "tools" && typeof switchToolsTab === "function") {
         const activeToolsTab = document.querySelector("#tools-placeholder .tools-tab-item.active");
@@ -432,24 +381,16 @@ window.refreshCurrentTabContent = async function (profile) {
           const defaultToolsTab = document.getElementById("tools-autoclicker");
           if (defaultToolsTab) switchToolsTab(defaultToolsTab);
         }
-        refreshed = true;
-      }
-
-      if (!refreshed && typeof loadTasks === "function") {
-        await loadTasks();
-        refreshed = true;
       }
     } finally {
       // Even if the visible tab fails, hidden tabs must not keep the old profile's values.
       await refreshHiddenTabs();
     }
-    return refreshed;
   } catch (error) {
     console.error("Error refreshing active tab content:", error);
-    return false;
   }
 };
-if (window.eel) eel.expose(window.refreshCurrentTabContent, "refreshCurrentTabContent");
+eel.expose(window.refreshCurrentTabContent, "refreshCurrentTabContent");
 //tell the user a setting wasn't saved and put the saved value back in its input,
 //so the GUI never shows a value the macro isn't using
 async function rejectSettingChange(id, reason) {
@@ -538,19 +479,6 @@ async function saveSetting(ele, type) {
     syncMemoryMatchBoardRewardTiles();
   }
 
-  if (type == "profile") {
-    // Refresh priority/drag-list highlights after profile setting changes
-    try {
-      loadAllSettings().then((settings) => {
-        if (typeof refreshPriorityHighlights === "function") {
-          refreshPriorityHighlights(settings);
-        }
-      });
-    } catch (e) {
-      // ignore
-    }
-  }
-
   if (ele.dataset && ele.dataset.settingId) {
     document.querySelectorAll(`[data-setting-id="${id}"]`).forEach(boundEle => {
       if (boundEle === ele) return;
@@ -564,49 +492,6 @@ async function saveSetting(ele, type) {
   return true;
 }
 
-function buildPriorityOrderFromContainer(container) {
-  if (!container) return [];
-  return [...container.querySelectorAll(".drag-item[data-id]")]
-    .map((item) => item.dataset.id)
-    .filter(Boolean);
-}
-
-// Number the task priority rows and show how many tasks are turned on.
-// Numbers are stored on the rows so filtering doesn't renumber them.
-function updatePriorityMeta() {
-  const items = document.querySelectorAll("#task_priority_order-container .drag-item");
-  let on = 0;
-  items.forEach((item, index) => {
-    item.dataset.rank = index + 1;
-    if (!item.classList.contains("disabled")) on++;
-  });
-  const count = document.getElementById("priority-count");
-  if (count) count.textContent = `${on} of ${items.length} on`;
-}
-
-// Update enabled/disabled state for all drag items based on settings
-function refreshPriorityHighlights(settings) {
-  if (!settings) return;
-  const items = document.querySelectorAll('.drag-item[data-id]');
-  items.forEach((item) => {
-    const taskId = item.dataset.id;
-    let enabled = true;
-    try {
-      if (typeof window._isTaskEnabledForSettings === 'function') {
-        enabled = window._isTaskEnabledForSettings(taskId, settings);
-      }
-    } catch (e) {
-      enabled = true;
-    }
-    if (enabled) {
-      item.classList.remove('disabled');
-    } else {
-      item.classList.add('disabled');
-    }
-  });
-  updatePriorityMeta();
-}
-
 //returns a object based on the settings
 //proprties: an array of property names
 //note: element corresponding to the property must have the same id as that property
@@ -618,295 +503,43 @@ function generateSettingObject(properties) {
   return out;
 }
 
-function loadDragListOrder(dragListElement, orderArray, settings) {
-  if (!orderArray || !Array.isArray(orderArray)) return;
+eel.expose(loadInputs);
+// Whether Beesmas is on, shown in the heading of the Beesmas sections in Config and Collect
+const BEESMAS_STATUS = `<span class="beesmas-status">Checking if Beesmas is on...</span>`;
+let beesmasOnline; // undefined until the first check answers, null when the last one failed
 
-  const container = dragListElement.querySelector(".drag-list-container");
-  if (!container) return;
-
-  // Reset priority search to avoid cached filters when reloading settings
-  if (dragListElement.id === "task_priority_order") {
-    const searchInput = document.getElementById("priority-search-input");
-    if (searchInput) searchInput.value = "";
-  }
-
-  container.innerHTML = "";
-
-  const renderOrder = orderArray.slice();
-
-  function isTaskEnabled(taskId, settings) {
-    if (taskId.startsWith("gather_")) {
-      const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      // Check if this field is enabled
-      if (settings.fields_enabled && settings.fields) {
-        for (let i = 0; i < settings.fields_enabled.length; i++) {
-          if (settings.fields_enabled[i] && settings.fields[i] === fieldName) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-
-    if (taskId.startsWith("collect_")) {
-      const collectName = taskId.replace("collect_", "");
-      // Handle special cases
-      if (collectName === "sprouts") {
-        return settings.sprouts_enable || false;
-      }
-      if (collectName === "sticker_sprout") {
-        return settings.sticker_sprout_watch || false;
-      }
-      if (collectName === "sticker_printer") {
-        return settings.sticker_printer || false;
-      }
-      if (collectName === "sticker_stack") {
-        return settings.sticker_stack || false;
-      }
-      // Regular collect items
-      return settings[collectName] || false;
-    }
-
-    if (taskId.startsWith("kill_")) {
-      const killName = taskId.replace("kill_", "");
-      return settings[killName] || false;
-    }
-
-    if (taskId.startsWith("quest_")) {
-      const questName = taskId.replace("quest_", "").replace("_", "_");
-      return settings[questName + "_quest"] || false;
-    }
-
-    if (taskId.startsWith("badge_")) {
-      return settings[`${taskId.replace("badge_", "")}_badge`] || false;
-    }
-
-    // Special tasks
-    if (taskId === "mondo_buff") {
-      return settings.mondo_buff || false;
-    }
-    if (taskId === "stinger_hunt") {
-      return settings.stinger_hunt || false;
-    }
-    if (taskId === "auto_field_boost") {
-      return settings.Auto_Field_Boost || settings.auto_field_boost || false;
-    }
-    if (taskId === "ant_challenge") {
-      return settings.ant_challenge || false;
-    }
-    if (taskId === "blender") {
-      return settings.blender_enable || settings.blender || false;
-    }
-    if (taskId === "planters") {
-      const mode = Number(settings.planters_mode);
-      return settings.planters || (Number.isFinite(mode) && mode > 0);
-    }
-
-    return false;
-  }
-
-  function getCategory(taskId) {
-    // Chip colour follows the chip word: config.html mirrors this mapping.
-    if (taskId === "planters") return "planters";
-    if (taskId === "mondo_buff") return "kill";
-    if (taskId === "ant_challenge") return "collect";
-    if (
-      taskId === "collect_blue_booster" ||
-      taskId === "collect_red_booster" ||
-      taskId === "collect_mountain_booster" ||
-      taskId === "collect_sticker_stack" ||
-      taskId === "auto_field_boost"
-    ) {
-      return "boost";
-    }
-    if (taskId.startsWith("gather_")) return "gather";
-    if (taskId.startsWith("collect_")) return "collect";
-    if (taskId.startsWith("kill_")) return "kill";
-    if (taskId.startsWith("quest_")) return "quest";
-    if (taskId.startsWith("badge_")) return "badge";
-    return "special";
-  }
-
-  function getCategoryBadge(category, taskId) {
-    const badges = {
-      gather: "GATHER",
-      collect: "COLLECT",
-      kill: "KILL",
-      quest: "QUEST",
-      badge: "BADGE",
-      special: "SPECIAL",
-      planters: "PLANTERS",
-    };
-    // For these tasks the chip text follows the settings tab they live under.
-    // getCategory() returns a matching category so the colour follows too.
-    const tabBadges = {
-      collect_blue_booster: "BOOST",
-      collect_red_booster: "BOOST",
-      collect_mountain_booster: "BOOST",
-      collect_sticker_stack: "BOOST",
-      auto_field_boost: "BOOST",
-      mondo_buff: "KILL",
-      ant_challenge: "COLLECT",
-    };
-    if (tabBadges[taskId]) return tabBadges[taskId];
-    return badges[category] || "";
-  }
-
-  // Exposed so other code can update enabled/disabled states
-  window._isTaskEnabledForSettings = (taskId, settingsObj) =>
-    Boolean(taskId) && isTaskEnabled(taskId, settingsObj);
-
-  // Create items in the specified order
-  let plantersRendered = false;
-  const fragment = document.createDocumentFragment();
-
-  renderOrder.forEach((taskId) => {
-    // A saved order can list planters more than once; render the row only once.
-    if (taskId === "planters") {
-      if (plantersRendered) return;
-      plantersRendered = true;
-    }
-
-    let taskName = taskId; // Default to taskId if not found in map
-
-    // Convert task ID to display name
-    const displayNames = {
-      gather_pine_tree: "Pine Tree",
-      gather_sunflower: "Sunflower",
-      gather_dandelion: "Dandelion",
-      gather_mushroom: "Mushroom",
-      gather_blue_flower: "Blue Flower",
-      gather_clover: "Clover",
-      gather_strawberry: "Strawberry",
-      gather_spider: "Spider",
-      gather_bamboo: "Bamboo",
-      gather_cactus: "Cactus",
-      gather_rose: "Rose",
-      gather_pineapple: "Pineapple",
-      gather_pumpkin: "Pumpkin",
-      gather_coconut: "Coconut",
-      gather_hive_hub: "Hive Hub",
-      gather_pepper: "Pepper",
-      gather_mountain_top: "Mountain Top",
-      gather_stump: "Stump",
-      collect_wealth_clock: "Wealth Clock",
-      collect_blueberry_dispenser: "Blueberry Dispenser",
-      collect_strawberry_dispenser: "Strawberry Dispenser",
-      collect_coconut_dispenser: "Coconut Dispenser",
-      collect_royal_jelly_dispenser: "Royal Jelly Dispenser",
-      collect_treat_dispenser: "Treat Dispenser",
-      collect_ant_pass_dispenser: "Ant Pass Dispenser",
-      collect_buy_ant_pass: "Buy Ant Pass",
-      collect_glue_dispenser: "Glue Dispenser",
-      collect_stockings: "Stockings",
-      collect_wreath: "Wreath",
-      collect_feast: "Feast",
-      collect_samovar: "Samovar",
-      collect_snow_machine: "Snow Machine",
-      collect_lid_art: "Lid Art",
-      collect_candles: "Candles",
-      collect_memory_match: "Memory Match",
-      collect_mega_memory_match: "Mega Memory Match",
-      collect_extreme_memory_match: "Extreme Memory Match",
-      collect_winter_memory_match: "Winter Memory Match",
-      collect_honeystorm: "Honeystorm",
-      collect_wind_shrine: "Wind Shrine",
-      collect_honey_dispenser: "Honey Dispenser",
-      collect_robo_pass_dispenser: "Robo Pass Dispenser",
-      collect_gummy_beacon: "Gummy Beacon",
-      collect_gingerbread: "Gingerbread House",
-      collect_blue_booster: "Blue Booster",
-      collect_red_booster: "Red Booster",
-      collect_mountain_booster: "Mountain Booster",
-      collect_sticker_stack: "Sticker Stack",
-      collect_sticker_printer: "Sticker Printer",
-      collect_sprouts: "Sprouts",
-      collect_sticker_sprout: "Sticker Sprout",
-      kill_stump_snail: "Stump Snail",
-      kill_ladybug: "Ladybug",
-      kill_rhinobeetle: "Rhino Beetle",
-      kill_scorpion: "Scorpion",
-      kill_mantis: "Mantis",
-      kill_spider: "Spider",
-      kill_werewolf: "Werewolf",
-      kill_coconut_crab: "Coconut Crab",
-      kill_king_beetle: "King Beetle",
-      kill_tunnel_bear: "Tunnel Bear",
-      mondo_buff: "Mondo",
-      stinger_hunt: "Stinger Hunt",
-      auto_field_boost: "Auto Field Boost",
-      ant_challenge: "Ant Challenge",
-      quest_polar_bear: "Polar Bear",
-      quest_brown_bear: "Brown Bear",
-      quest_black_bear: "Black Bear",
-      quest_honey_bee: "Honey Bee",
-      quest_bucko_bee: "Bucko Bee",
-      quest_riley_bee: "Riley Bee",
-      badge_sunflower: "Sunflower",
-      badge_dandelion: "Dandelion",
-      badge_mushroom: "Mushroom",
-      badge_blue_flower: "Blue Flower",
-      badge_clover: "Clover",
-      badge_spider: "Spider",
-      badge_strawberry: "Strawberry",
-      badge_bamboo: "Bamboo",
-      badge_pineapple: "Pineapple",
-      badge_pumpkin: "Pumpkin",
-      badge_cactus: "Cactus",
-      badge_rose: "Rose",
-      badge_pine_tree: "Pine Tree",
-      badge_stump: "Stump",
-      badge_coconut: "Coconut",
-      badge_pepper: "Pepper",
-      badge_hive_hub: "Hive Hub",
-      badge_mountain_top: "Mountain Top",
-      badge_goo: "Goo",
-      badge_honey: "Honey",
-      quest_panda_bear: "Panda Bear",
-      quest_science_bear: "Science Bear",
-      quest_mother_bear: "Mother Bear",
-      quest_onett: "Onett",
-      quest_spirit_bear: "Spirit Bear",
-      blender: "Blender",
-      planters: "Planters",
-    };
-
-    if (displayNames[taskId]) {
-      taskName = displayNames[taskId];
-    }
-
-    const category = getCategory(taskId);
-    const badge = getCategoryBadge(category, taskId);
-    const enabled = isTaskEnabled(taskId, settings);
-
-    const itemElement = document.createElement("div");
-    itemElement.className = `drag-item${enabled ? "" : " disabled"}`;
-    itemElement.setAttribute("data-id", taskId);
-    itemElement.setAttribute("data-category", category);
-    itemElement.setAttribute("draggable", "true");
-    itemElement.innerHTML = `
-      <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-      <span class="category-badge">${badge}</span>
-      ${taskIcon(taskId, taskName)}
-      <span class="drag-text">${escapeHtml(taskName)}</span>
-      <div class="drag-actions">
-        <button class="drag-action-btn move-to-top" title="Move to top">↑ Top</button>
-        <button class="drag-action-btn move-to-bottom" title="Move to bottom">↓ Bottom</button>
-      </div>
-    `;
-    fragment.appendChild(itemElement);
+function showBeesmasStatus() {
+  if (beesmasOnline === undefined) return;
+  const forced = document.getElementById("beesmas_override")?.checked;
+  let text;
+  if (beesmasOnline) text = "Beesmas is on. You don't need Force Beesmas On.";
+  else if (forced) text = beesmasOnline === null ? "Beesmas is forced on" : "Beesmas is off, but you forced it on";
+  else if (beesmasOnline === null) text = "Couldn't check if Beesmas is on. The macro will still try its collect tasks.";
+  else text = "Beesmas is off. The macro skips its collect tasks.";
+  document.querySelectorAll(".beesmas-status").forEach((ele) => {
+    ele.textContent = text;
+    ele.dataset.on = Boolean(beesmasOnline || forced);
   });
-  container.appendChild(fragment);
-
-  if (dragListElement.id === "task_priority_order") {
-    const emptyNote = document.getElementById("priority-empty-filter");
-    if (emptyNote) emptyNote.hidden = true;
-    updatePriorityMeta();
-  }
 }
 
-//load fields based on the obj data
-eel.expose(loadInputs);
+async function checkBeesmasOnline() {
+  try {
+    beesmasOnline = await eel.getBeesmasOnline()();
+  } catch (error) {
+    beesmasOnline = null;
+  }
+  showBeesmasStatus();
+  // every 30 minutes like the macro, sooner after a failed check
+  setTimeout(checkBeesmasOnline, beesmasOnline === null ? 60000 : 30 * 60000);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.eel) checkBeesmasOnline();
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id === "beesmas_override") showBeesmasStatus();
+});
+
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
     if (ele.type == "checkbox") {
@@ -920,8 +553,8 @@ function loadInputs(obj, save = "") {
       ele.dataset.keybind = keybind;
       const displayText = keybind ? keybindDisplayText(keybind) : "Click to record";
       ele.querySelector(".keybind-display").textContent = displayText;
-    } else if (ele.className.includes("drag-list")) {
-      loadDragListOrder(ele, v, obj);
+    } else if (ele.className.includes("activity-timers")) {
+      showActivityTimers(ele, v);
     } else if (ele.className.includes("multi-checklist")) {
       let selected = Array.isArray(v) ? v : [];
       if (!Array.isArray(v) && typeof v === "string") {
@@ -945,8 +578,7 @@ function loadInputs(obj, save = "") {
   const boundBySettingId = new Map();
   if (entries.length > 0) {
     document.querySelectorAll("[data-setting-id]").forEach((boundEle) => {
-      const settingId = boundEle.dataset?.settingId || boundEle.getAttribute?.("data-setting-id");
-      if (!settingId) return;
+      const settingId = boundEle.dataset.settingId;
       let list = boundBySettingId.get(settingId);
       if (!list) {
         list = [];
@@ -958,7 +590,6 @@ function loadInputs(obj, save = "") {
 
   runWithBatchedDependentFields(() => {
     for (const [k, v] of entries) {
-      // Specific logic for theme switching
       if (k === "gui_theme") {
         applyTheme(v);
       } else if (k === "font_scale") {
@@ -987,20 +618,16 @@ function loadInputs(obj, save = "") {
     }
   });
   syncMemoryMatchBoardRewardTiles();
+  showBeesmasStatus();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }
   loadCustomColors(obj);
-  // Update visibility of any dependent fields after loading inputs
   try { updateDependentFields(); } catch (e) { /* ignore */ }
 
   // Ensure the beta commit input is never pre-filled from saved settings
-  try {
-    const betaEl = document.getElementById("beta_commit_hash");
-    if (betaEl) betaEl.value = "";
-  } catch (e) {
-    // ignore
-  }
+  const betaEl = document.getElementById("beta_commit_hash");
+  if (betaEl) betaEl.value = "";
 }
 
 let dependentFieldsBatchDepth = 0;
@@ -1160,7 +787,6 @@ const keybindIds = [
   "hotbar_buff_start_keybind",
   "autoclicker_keybind",
   "auto_gifted_basic_bee_start_keybind",
-  "mutation_rolling_start_keybind",
 ];
 const keybindLabels = {
   start_keybind: "Start Macro",
@@ -1169,7 +795,6 @@ const keybindLabels = {
   hotbar_buff_start_keybind: "Start Hotbar Buff",
   autoclicker_keybind: "Start Auto Clicker",
   auto_gifted_basic_bee_start_keybind: "Start Auto Gifted Basic Bee",
-  mutation_rolling_start_keybind: "Start Mutation Rolling",
 };
 // These keys are generated by the macro while it runs. They cannot safely be
 // used as a hotkey's non-modifier key, even when combined with modifiers.
@@ -1192,25 +817,11 @@ function normalizeKeybindKey(key) {
     " ": "Space",
     Spacebar: "Space",
     Control: "Ctrl",
-    Ctrl: "Ctrl",
-    Alt: "Alt",
     Option: "Alt",
-    Shift: "Shift",
     Meta: "Cmd",
     Command: "Cmd",
-    Cmd: "Cmd",
     Esc: "Escape",
-    Escape: "Escape",
     Del: "Delete",
-    Delete: "Delete",
-    ArrowLeft: "ArrowLeft",
-    ArrowRight: "ArrowRight",
-    ArrowUp: "ArrowUp",
-    ArrowDown: "ArrowDown",
-    PageUp: "PageUp",
-    PageDown: "PageDown",
-    CapsLock: "CapsLock",
-    Fn: "Fn",
   };
   if (aliases[key]) return aliases[key];
   if (/^F\d{1,2}$/i.test(key)) return key.toUpperCase();
@@ -1315,68 +926,19 @@ async function clearKeybind(elementId, event) {
 
 // Function to check if current key combination matches a configured keybind
 function isConfiguredKeybind(event) {
-  // Get current keybinds from settings
-  const startKeybind = normalizeKeybindString(
-    document.getElementById("start_keybind")?.dataset.keybind
+  const configured = keybindIds.map((id) =>
+    normalizeKeybindString(document.getElementById(id)?.dataset.keybind)
   );
-  const pauseKeybind = normalizeKeybindString(
-    document.getElementById("pause_keybind")?.dataset.keybind
-  );
-  const stopKeybind = normalizeKeybindString(
-    document.getElementById("stop_keybind")?.dataset.keybind
-  );
-  const hotbarBuffStartKeybind = normalizeKeybindString(
-    document.getElementById("hotbar_buff_start_keybind")?.dataset.keybind
-  );
-  const autoClickerKeybind = normalizeKeybindString(
-    document.getElementById("autoclicker_keybind")?.dataset.keybind
-  );
-  const autoGiftedBasicBeeStartKeybind = normalizeKeybindString(
-    document.getElementById("auto_gifted_basic_bee_start_keybind")?.dataset.keybind
-  );
-  const mutationRollingStartKeybind = normalizeKeybindString(
-    document.getElementById("mutation_rolling_start_keybind")?.dataset.keybind
-  );
-
-  if (!startKeybind && !pauseKeybind && !stopKeybind && !hotbarBuffStartKeybind && !autoClickerKeybind && !autoGiftedBasicBeeStartKeybind && !mutationRollingStartKeybind) return false;
-
-  const currentComboString = keybindFromEvent(event);
-
-  // Check if it matches any configured keybind
-  return (
-    currentComboString === startKeybind ||
-    currentComboString === pauseKeybind ||
-    currentComboString === stopKeybind ||
-    currentComboString === hotbarBuffStartKeybind ||
-    currentComboString === autoClickerKeybind ||
-    currentComboString === autoGiftedBasicBeeStartKeybind ||
-    currentComboString === mutationRollingStartKeybind
-  );
+  return configured.some(Boolean) && configured.includes(keybindFromEvent(event));
 }
 
 window.addEventListener("keydown", (event) => {
-  const key = event.key;
-  const disabledKeys = ["F5", "F12"];
-
-  // Block specific browser shortcuts that don't interfere with macro
-  if (disabledKeys.includes(key)) {
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-  } else if (event.ctrlKey && event.shiftKey && event.key == "I") {
-    // block Strg+Shift+I (DevTools)
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-  } else if (event.ctrlKey && event.shiftKey && event.key == "J") {
-    // block Strg+Shift+J (Console)
-    event.preventDefault();
-    event.stopPropagation();
-    return false;
-  }
-
-  // Block ALL configured keybinds to prevent browser interference
-  if (isConfiguredKeybind(event)) {
+  // Block F5, F12, DevTools (Ctrl+Shift+I), the console (Ctrl+Shift+J) and ALL configured keybinds
+  if (
+    ["F5", "F12"].includes(event.key) ||
+    (event.ctrlKey && event.shiftKey && (event.key == "I" || event.key == "J")) ||
+    isConfiguredKeybind(event)
+  ) {
     event.preventDefault();
     event.stopPropagation();
     return false;
@@ -1496,18 +1058,8 @@ function updateDropDownDisplay(optionEle) {
   // Ensure dependent fields reflect this change
   try { updateDependentFields(); } catch (e) { /* ignore */ }
 }
-//document click event
 function dropdownClicked(event) {
   const target = event.target;
-  if (!target) {
-    dropdownOpen = false;
-    return;
-  }
-
-  if (target.closest?.(".multi-checklist")) {
-    closeAllDropdowns();
-    return;
-  }
   const selectArea = target.closest?.(".select-area");
   const dropdownOption = target.closest?.(".custom-select .option");
   if (selectArea) {
@@ -1640,7 +1192,6 @@ document.addEventListener("click", dropdownClicked);
 document.addEventListener("mouseover", dropdownHover);
 document.addEventListener("mouseout", dropdownHoverLeave);
 
-// Keybind recording functionality
 let keybindRecording = false;
 // clear a flag left on if the page reloaded mid-recording
 if (window.eel) eel.setKeybindRecording(false);
@@ -1656,17 +1207,14 @@ function startKeybindRecording(elementId) {
 
   keybindRecording = true;
   currentKeybindElement = element;
-  element.dataset.recording = "true";
   if (window.eel) eel.setKeybindRecording(true);
   element.style.borderColor = "var(--primary)";
-  element.style.backgroundColor = "#36393F";
   element.style.boxShadow = "0 0 10px rgba(var(--primary-rgb), 0.3)";
   element.querySelector(".keybind-display").textContent =
     "Press key combination... (Backspace/Delete to clear)";
 
   keybindSequence = [];
 
-  // Add event listeners for key recording
   document.addEventListener("keydown", handleKeybindKeyDown);
   document.addEventListener("keyup", handleKeybindKeyUp);
 
@@ -1688,84 +1236,18 @@ function handleKeybindClickOutside(event) {
 
 // Function to update all keybind displays in real time
 async function updateKeybindDisplay() {
-  try {
-    // Update start button text using the existing function from home.js
-    if (typeof updateStartButtonText === "function") {
-      await updateStartButtonText();
-    }
+  // Update start button text using the existing function from home.js
+  if (typeof updateStartButtonText === "function") {
+    await updateStartButtonText();
+  }
 
-    // Also update the button text directly as fallback
-    const settings = await loadAllSettings();
-    const startKey = settings.start_keybind ?? "F1";
-    const pauseKey = settings.pause_keybind ?? "F2";
-    const stopKey = settings.stop_keybind ?? "F3";
-    const hotbarBuffStartKey = settings.hotbar_buff_start_keybind ?? "F4";
-    const autoClickerKey = settings.autoclicker_keybind ?? "";
-    const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind ?? "";
-    const mutationRollingStartKey = settings.mutation_rolling_start_keybind ?? "";
-
-    const startButton = document.getElementById("start-btn");
-    if (startButton) {
-      startButton.textContent = `Start [${startKey || "Not set"}]`;
-    }
-
-    // Update keybind input field displays
-    const startKeybindElement = document.getElementById("start_keybind");
-    const pauseKeybindElement = document.getElementById("pause_keybind");
-    const stopKeybindElement = document.getElementById("stop_keybind");
-    const hotbarBuffStartKeybindElement = document.getElementById("hotbar_buff_start_keybind");
-    const autoClickerKeybindElement = document.getElementById("autoclicker_keybind");
-    const autoGiftedBasicBeeStartKeybindElement = document.getElementById("auto_gifted_basic_bee_start_keybind");
-    const mutationRollingStartKeybindElement = document.getElementById("mutation_rolling_start_keybind");
-
-    if (
-      startKeybindElement &&
-      startKeybindElement.querySelector(".keybind-display")
-    ) {
-      startKeybindElement.querySelector(".keybind-display").textContent =
-        startKey ? keybindDisplayText(startKey) : "Click to record";
-    }
-
-    if (
-      pauseKeybindElement &&
-      pauseKeybindElement.querySelector(".keybind-display")
-    ) {
-      pauseKeybindElement.querySelector(".keybind-display").textContent =
-        pauseKey ? keybindDisplayText(pauseKey) : "Click to record";
-    }
-
-    if (
-      stopKeybindElement &&
-      stopKeybindElement.querySelector(".keybind-display")
-    ) {
-      stopKeybindElement.querySelector(".keybind-display").textContent =
-        stopKey ? keybindDisplayText(stopKey) : "Click to record";
-    }
-
-    if (
-      hotbarBuffStartKeybindElement &&
-      hotbarBuffStartKeybindElement.querySelector(".keybind-display")
-    ) {
-      hotbarBuffStartKeybindElement.querySelector(".keybind-display").textContent =
-        hotbarBuffStartKey ? keybindDisplayText(hotbarBuffStartKey) : "Click to record";
-    }
-
-    if (autoClickerKeybindElement && autoClickerKeybindElement.querySelector(".keybind-display")) {
-      autoClickerKeybindElement.querySelector(".keybind-display").textContent =
-        autoClickerKey ? keybindDisplayText(autoClickerKey) : "Click to record";
-    }
-
-    if (autoGiftedBasicBeeStartKeybindElement && autoGiftedBasicBeeStartKeybindElement.querySelector(".keybind-display")) {
-      autoGiftedBasicBeeStartKeybindElement.querySelector(".keybind-display").textContent =
-        autoGiftedBasicBeeStartKey ? keybindDisplayText(autoGiftedBasicBeeStartKey) : "Click to record";
-    }
-
-    if (mutationRollingStartKeybindElement && mutationRollingStartKeybindElement.querySelector(".keybind-display")) {
-      mutationRollingStartKeybindElement.querySelector(".keybind-display").textContent =
-        mutationRollingStartKey ? keybindDisplayText(mutationRollingStartKey) : "Click to record";
-    }
-  } catch (error) {
-    // Silently handle errors
+  const settings = await loadAllSettings();
+  const defaults = { start_keybind: "F1", pause_keybind: "F2", stop_keybind: "F3", hotbar_buff_start_keybind: "F4" };
+  for (const id of keybindIds) {
+    const display = document.getElementById(id)?.querySelector(".keybind-display");
+    if (!display) continue;
+    const key = settings[id] ?? defaults[id] ?? "";
+    display.textContent = key ? keybindDisplayText(key) : "Click to record";
   }
 }
 
@@ -1775,9 +1257,7 @@ function stopKeybindRecording() {
   keybindRecording = false;
   if (window.eel) eel.setKeybindRecording(false);
   if (currentKeybindElement) {
-    currentKeybindElement.dataset.recording = "false";
     currentKeybindElement.style.borderColor = "var(--primary)";
-    currentKeybindElement.style.backgroundColor = "#2F3136";
     currentKeybindElement.style.boxShadow = "none";
   }
   currentKeybindElement = null;
@@ -1851,137 +1331,122 @@ Image Zoom Functionality
 let zoomLevel = 1;
 let zoomModal = null;
 let zoomedImage = null;
-let currentImageSrc = null;
 let imageContainer = null;
-let mouseX = 0;
-let mouseY = 0;
 let translateX = 0;
 let translateY = 0;
 
 function initializeImageZoom() {
-  if (!zoomModal) {
-    zoomModal = document.createElement("div");
-    zoomModal.id = "zoom-modal";
-    zoomModal.style.cssText = `
-      display: none;
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background-color: rgba(0, 0, 0, 0.9);
-      z-index: 10000;
-      cursor: zoom-out;
-      overflow: hidden;
-    `;
+  zoomModal = document.createElement("div");
+  zoomModal.id = "zoom-modal";
+  zoomModal.style.cssText = `
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, 0.9);
+    z-index: 10000;
+    cursor: zoom-out;
+    overflow: hidden;
+  `;
 
-    imageContainer = document.createElement("div");
-    imageContainer.id = "zoom-image-container";
-    imageContainer.style.cssText = `
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      width: 100%;
-      height: 100%;
-      position: relative;
-      overflow: hidden;
-    `;
+  imageContainer = document.createElement("div");
+  imageContainer.id = "zoom-image-container";
+  imageContainer.style.cssText = `
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    position: relative;
+    overflow: hidden;
+  `;
 
-    zoomedImage = document.createElement("img");
-    zoomedImage.id = "zoomed-image";
-    zoomedImage.style.cssText = `
-      max-width: 90vw;
-      max-height: 90vh;
-      transition: transform 0.1s ease;
-      cursor: zoom-in;
-      transform-origin: center center;
-    `;
+  zoomedImage = document.createElement("img");
+  zoomedImage.id = "zoomed-image";
+  zoomedImage.style.cssText = `
+    max-width: 90vw;
+    max-height: 90vh;
+    transition: transform 0.1s ease;
+    cursor: zoom-in;
+    transform-origin: center center;
+  `;
 
-    const controlsContainer = document.createElement("div");
-    controlsContainer.style.cssText = `
-      position: fixed;
-      top: 2rem;
-      right: 2rem;
-      display: flex;
-      gap: 1rem;
-      z-index: 10001;
-    `;
+  const controlsContainer = document.createElement("div");
+  controlsContainer.style.cssText = `
+    position: fixed;
+    top: 2rem;
+    right: 2rem;
+    display: flex;
+    gap: 1rem;
+    z-index: 10001;
+  `;
 
-    const zoomInBtn = document.createElement("button");
-    zoomInBtn.textContent = "+";
-    zoomInBtn.className = "zoom-control-btn";
-    zoomInBtn.onclick = (e) => {
-      e.stopPropagation();
-      zoomImageCentered(1.2);
-    };
+  const zoomInBtn = document.createElement("button");
+  zoomInBtn.textContent = "+";
+  zoomInBtn.className = "zoom-control-btn";
+  zoomInBtn.onclick = (e) => {
+    e.stopPropagation();
+    zoomImageCentered(1.2);
+  };
 
-    const zoomOutBtn = document.createElement("button");
-    zoomOutBtn.textContent = "-";
-    zoomOutBtn.className = "zoom-control-btn";
-    zoomOutBtn.onclick = (e) => {
-      e.stopPropagation();
-      zoomImageCentered(0.8);
-    };
+  const zoomOutBtn = document.createElement("button");
+  zoomOutBtn.textContent = "-";
+  zoomOutBtn.className = "zoom-control-btn";
+  zoomOutBtn.onclick = (e) => {
+    e.stopPropagation();
+    zoomImageCentered(0.8);
+  };
 
-    const resetBtn = document.createElement("button");
-    resetBtn.textContent = "Reset";
-    resetBtn.className = "zoom-control-btn";
-    resetBtn.onclick = (e) => {
-      e.stopPropagation();
-      resetZoom();
-    };
+  const resetBtn = document.createElement("button");
+  resetBtn.textContent = "Reset";
+  resetBtn.className = "zoom-control-btn";
+  resetBtn.onclick = (e) => {
+    e.stopPropagation();
+    resetZoom();
+  };
 
-    const closeBtn = document.createElement("button");
-    closeBtn.textContent = "×";
-    closeBtn.className = "zoom-control-btn";
-    closeBtn.style.fontSize = "2rem";
-    closeBtn.onclick = (e) => {
-      e.stopPropagation();
+  const closeBtn = document.createElement("button");
+  closeBtn.textContent = "×";
+  closeBtn.className = "zoom-control-btn";
+  closeBtn.style.fontSize = "2rem";
+  closeBtn.onclick = (e) => {
+    e.stopPropagation();
+    closeZoomModal();
+  };
+
+  controlsContainer.appendChild(zoomInBtn);
+  controlsContainer.appendChild(zoomOutBtn);
+  controlsContainer.appendChild(resetBtn);
+  controlsContainer.appendChild(closeBtn);
+
+  imageContainer.appendChild(zoomedImage);
+  zoomModal.appendChild(imageContainer);
+  zoomModal.appendChild(controlsContainer);
+
+  // Scroll wheel zoom (mouse position based)
+  imageContainer.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+    zoomImageAtMouse(delta, e.clientX, e.clientY);
+  });
+
+  zoomModal.onclick = (e) => {
+    if (e.target === zoomModal) {
       closeZoomModal();
-    };
+    }
+  };
 
-    controlsContainer.appendChild(zoomInBtn);
-    controlsContainer.appendChild(zoomOutBtn);
-    controlsContainer.appendChild(resetBtn);
-    controlsContainer.appendChild(closeBtn);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && zoomModal.style.display === "block") {
+      closeZoomModal();
+    }
+  });
 
-    imageContainer.appendChild(zoomedImage);
-    zoomModal.appendChild(imageContainer);
-    zoomModal.appendChild(controlsContainer);
+  document.body.appendChild(zoomModal);
 
-    // Track mouse position for scroll wheel zoom
-    imageContainer.addEventListener("mousemove", (e) => {
-      const rect = imageContainer.getBoundingClientRect();
-      mouseX = e.clientX - rect.left;
-      mouseY = e.clientY - rect.top;
-    });
-
-    // Scroll wheel zoom (mouse position based)
-    imageContainer.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const delta = e.deltaY > 0 ? 0.9 : 1.1;
-      zoomImageAtMouse(delta, e.clientX, e.clientY);
-    });
-
-    // Close on background click
-    zoomModal.onclick = (e) => {
-      if (e.target === zoomModal) {
-        closeZoomModal();
-      }
-    };
-
-    // Close on Escape key
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && zoomModal.style.display === "block") {
-        closeZoomModal();
-      }
-    });
-
-    document.body.appendChild(zoomModal);
-  }
-
-  // Add click handlers to all zoomable images
   document.addEventListener("click", (e) => {
     if (e.target.classList.contains("zoomable-image")) {
       e.preventDefault();
@@ -1992,29 +1457,15 @@ function initializeImageZoom() {
 }
 
 function openZoomModal(imageSrc) {
-  if (!zoomModal) {
-    initializeImageZoom();
-  }
-  currentImageSrc = imageSrc;
   zoomedImage.src = imageSrc;
-  zoomLevel = 1;
-  translateX = 0;
-  translateY = 0;
-  zoomedImage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+  resetZoom();
   zoomModal.style.display = "block";
   document.body.style.overflow = "hidden";
-
-  zoomedImage.style.transformOrigin = "center center";
 }
 
 function closeZoomModal() {
-  if (zoomModal) {
-    zoomModal.style.display = "none";
-    document.body.style.overflow = "";
-    zoomLevel = 1;
-    translateX = 0;
-    translateY = 0;
-  }
+  zoomModal.style.display = "none";
+  document.body.style.overflow = "";
 }
 
 function zoomImageAtMouse(factor, clientX, clientY) {
@@ -2050,7 +1501,6 @@ function zoomImageCentered(factor) {
   // For centered zoom, reset translate
   translateX = 0;
   translateY = 0;
-  zoomedImage.style.transformOrigin = "center center";
   updateImageTransform();
 }
 
@@ -2062,11 +1512,9 @@ function resetZoom() {
   zoomLevel = 1;
   translateX = 0;
   translateY = 0;
-  zoomedImage.style.transformOrigin = "center center";
   updateImageTransform();
 }
 
-// Initialize zoom when DOM is ready
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", initializeImageZoom);
 } else {

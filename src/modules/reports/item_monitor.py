@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -393,25 +393,13 @@ class ItemMonitor:
         except Exception:
             return None
 
-    def _banner_bounds(self, haystack: Image.Image):
-        arr = np.asarray(haystack, dtype=np.uint8)
-        mask = _in_range_mask(arr, BANNER_RGB, 2)
-        x, y, bw, bh = cv2.boundingRect(mask)
-        if bw == 0 or bh == 0:
-            return None
-        x1, x2 = x, x + bw - 1
-        y1, y2 = y, y + bh - 1
-        if x2 - x1 < 8 or y2 - y1 < 4:
-            return None
-        return x1, x2, y1, y2, arr[..., :3]
-
     def _isolate_haystack(self, haystack: Image.Image) -> Image.Image:
         """Crop to the blue toast banner. None when there is no banner on screen."""
-        bounds = self._banner_bounds(haystack)
-        if bounds is None:
+        mask = _in_range_mask(np.asarray(haystack, dtype=np.uint8), BANNER_RGB, 2)
+        x, y, bw, bh = cv2.boundingRect(mask)
+        if bw < 9 or bh < 5:
             return None
-        x1, x2, y1, y2, _rgb = bounds
-        return haystack.crop((x1, y1, x2 + 1, y2 + 1))
+        return haystack.crop((x, y, x + bw, y + bh))
 
     def _isolate_ocr_banner(self, haystack: Image.Image):
         """Retina OCR crop using tolerant near-blue bounds across all stacked rows.
@@ -450,10 +438,7 @@ class ItemMonitor:
         if best_end - best_start + 1 < max(8, w // 4):
             return None
         crop = arr[min_row:max_row + 1, best_start:best_end + 1]
-        if crop.ndim == 3 and crop.shape[2] == 4:
-            text_mask = cv2.inRange(crop, (160, 160, 160, 0), (255, 255, 255, 255))
-        else:
-            text_mask = cv2.inRange(crop[..., :3], (160, 160, 160), (255, 255, 255))
+        text_mask = _in_range_mask(crop, (255, 255, 255), 95)
         if cv2.countNonZero(text_mask) < OCR_MIN_TEXT_PIXELS:
             return None
         return haystack.crop((best_start, min_row, best_end + 1, max_row + 1))
@@ -486,12 +471,10 @@ class ItemMonitor:
         padded[OCR_BANNER_PAD:OCR_BANNER_PAD + h, OCR_BANNER_PAD:OCR_BANNER_PAD + w] = cleaned
         return Image.fromarray(padded)
 
-    def _isolate_digits(self, haystack: Image.Image, item_needle: Image.Image, item_hit=None):
+    def _isolate_digits(self, haystack: Image.Image, item_hit):
         if self.plus_template is None:
             return None
         plus_hit = bitmap_matcher.find_bitmap_cython(haystack, self.plus_template, variance=6)
-        if item_hit is None:
-            item_hit = bitmap_matcher.find_bitmap_cython(haystack, item_needle, variance=0)
         if not plus_hit or not item_hit:
             return None
         plus_w = self.plus_template.size[0]
@@ -903,7 +886,7 @@ class ItemMonitor:
             for key, needle in self.item_templates.items():
                 hit = bitmap_matcher.find_bitmap_cython(banner, needle, variance=0)
                 if hit:
-                    digits = self._isolate_digits(banner, needle, item_hit=hit)
+                    digits = self._isolate_digits(banner, hit)
                     if digits is not None:
                         cached = (key, self._detect_digits(digits))
                     break
@@ -931,8 +914,6 @@ class ItemMonitor:
                 continue
             meta = ITEM_META.get(key, {"display": key, "category": "Material", "icon": _slug(key)})
             cat = meta.get("category", "Material")
-            if cat not in grouped:
-                cat = "Material"
             grouped[cat].append({
                 "key": key,
                 "name": meta.get("display", key),
@@ -985,9 +966,7 @@ def generate_item_report(snapshot, setdat=None, report_type="hourly", output_pat
 
     drawer = ItemReportDrawer(time_format=time_format, theme=theme)
     canvas = drawer.draw(snapshot, report_type=report_type)
-    w, h = canvas.size
-    canvas = canvas.convert("RGB").resize((int(w * 1.2), int(h * 1.2)))
-    canvas.save(output_path)
+    canvas.convert("RGB").save(output_path)
 
     fields = []
     items = ItemMonitor.sorted_items(collected)[:len(ITEM_META)]
@@ -1003,7 +982,6 @@ def generate_item_report(snapshot, setdat=None, report_type="hourly", output_pat
 class ItemReportDrawer:
     """Standalone Item Monitor report image."""
 
-    VERSION = "0.1"
     CARD_COLUMNS = 12
     CARD_LIMIT = 2 * CARD_COLUMNS  # Leave room for the timeline.
 
@@ -1018,10 +996,8 @@ class ItemReportDrawer:
         self.subtleColor = base.subtleColor
         self.graphBgColor = base.graphBgColor
         self.graphGridColor = base.graphGridColor
-        self.graphTickColor = base.graphTickColor
         self.itemCardColor = base.itemCardColor
         self.itemCardTopColor = base.itemCardTopColor
-        self.accentColor = base.accentColor
         self.time_format = time_format
         self.assetPath = "hourly_report/assets"
         self._base = base
@@ -1060,10 +1036,6 @@ class ItemReportDrawer:
         timeline = (snapshot or {}).get("item_timeline") or {}
         self.start_time = (snapshot or {}).get("start_time")
         timeline_is_session = (snapshot or {}).get("timeline_is_session")
-        if timeline_is_session is None:
-            # New snapshots carry session_item_timeline even when it is still empty;
-            # only older snapshots lack it and fall back to clock-minute keys.
-            timeline_is_session = report_type == "session" and "session_item_timeline" in (snapshot or {})
         session_duration = (snapshot or {}).get("session_duration")
         sorted_items = ItemMonitor.sorted_items(collected)[:len(ITEM_META)]
         top = ItemMonitor.top_items(collected, limit=3)
@@ -1094,16 +1066,13 @@ class ItemReportDrawer:
         self._drawPanel(info_region, "ItemMonitor")
 
         self._drawItemCards(items_region, sorted_items)
-        self._drawTimeline(items_region, timeline, report_type, timeline_is_session, session_duration)
+        self._drawTimeline(items_region, timeline, timeline_is_session, session_duration)
         self._drawTopThree(this_hour_region, top)
 
         # Info panel
         ix, iy, iw, ih = info_region
         if session_duration is not None:
-            try:
-                uptime = max(0.0, float(session_duration))
-            except (TypeError, ValueError):
-                uptime = 0.0
+            uptime = max(0.0, float(session_duration))
         else:
             uptime = max(0, time.time() - float((snapshot or {}).get("start_time") or time.time()))
         uptime_str = formatHMS(uptime)
@@ -1119,10 +1088,9 @@ class ItemReportDrawer:
         ]
         font = self.getFont("semibold", 36)
         y = iy + 80
-        for i, line in enumerate(lines):
-            color = (0, 212, 255) if i == 3 else self.subtleColor
+        for line in lines:
             bbox = self.draw.textbbox((0, 0), line, font=font)
-            self.draw.text((ix + (iw - (bbox[2] - bbox[0])) / 2, y), line, font=font, fill=color)
+            self.draw.text((ix + (iw - (bbox[2] - bbox[0])) / 2, y), line, font=font, fill=self.subtleColor)
             y += 52
 
         # Footer branding
@@ -1184,7 +1152,7 @@ class ItemReportDrawer:
                 qty_text, font=qty_font, fill=(54, 203, 54),
             )
 
-    def _drawTimeline(self, region, timeline, report_type="hourly", timeline_is_session=None, session_duration=None):
+    def _drawTimeline(self, region, timeline, timeline_is_session=None, session_duration=None):
         x, y, w, h = region
         graph = (x + 100, y + h - 210, w - 200, 120)
         gx, gy, gw, gh = graph
@@ -1200,47 +1168,22 @@ class ItemReportDrawer:
         self.draw.line((gx, gy + gh / 2, gx + gw, gy + gh / 2), fill=self.graphGridColor, width=2)
 
         timeline = timeline or {}
-        if timeline_is_session is None:
-            timeline_is_session = report_type == "session"
         if timeline_is_session:
             # Session timelines are keyed by elapsed minutes, so the graph spans
             # the recorded session length instead of the 60 minutes of the current hour.
-            minutes = []
-            for key in timeline:
-                try:
-                    minutes.append(int(key))
-                except (TypeError, ValueError):
-                    continue
-            max_minute = max(minutes) if minutes else 0
-            elapsed_minute = 0
-            if session_duration is not None:
-                try:
-                    elapsed_minute = max(0, int(float(session_duration) // 60))
-                except (TypeError, ValueError):
-                    elapsed_minute = 0
+            max_minute = max(map(int, timeline), default=0)
+            elapsed_minute = max(0, int(float(session_duration or 0) // 60))
             span = max(60, max_minute + 1, elapsed_minute)
             # Round up to a whole 6-minute label step so the X-axis labels are clean.
             span = ((span + 5) // 6) * 6
             values = [0] * span
             for key, count in timeline.items():
-                try:
-                    minute = int(key)
-                    if 0 <= minute < span:
-                        values[minute] += int(count or 0)
-                except (TypeError, ValueError):
-                    continue
+                if 0 <= int(key) < span:
+                    values[int(key)] += int(count or 0)
             labels = [formatHMS(span * 60 * i / 6) for i in range(7)]
         else:
             # Hourly reports sent in the first minute cover the hour that just ended.
-            now = datetime.now()
-            if now.minute == 0:
-                now -= timedelta(hours=1)
-            base = now.replace(minute=0, second=0, microsecond=0)
-            labels = []
-            for i in range(7):
-                minute = i * 10
-                t = base.replace(hour=(base.hour + (minute // 60)) % 24, minute=minute % 60)
-                labels.append(t.strftime("%I:%M %p") if self.time_format == 12 else t.strftime("%H:%M"))
+            labels = self._base._timeLabels()
             values = [int(timeline.get(m, timeline.get(str(m), 0)) or 0) for m in range(60)]
             span = 60
 

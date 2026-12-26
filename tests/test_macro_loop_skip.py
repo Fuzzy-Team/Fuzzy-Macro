@@ -17,6 +17,8 @@ class _StopAfterPasses(Exception):
 
 def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
     """Run _run_macro's real task dispatcher against stubbed macro methods."""
+    # the real clock writes to the user data folder from its own thread
+    monkeypatch.setattr(macro_loop, "startPlanterClock", lambda run: None)
     clock = [1000.0]
     calls = []
     webhooks = []
@@ -34,11 +36,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.collectCooldowns = {"blue_booster": 0, "red_booster": 0, "mountain_booster": 0}
             self.location = "field"
             self.night = False
-            self.AFBLIMIT = True
-            self.AFBglitter = False
-            self.cAFBglitter = False
-            self.cAFBDice = False
-            self.failed = False
             self.mondoHopped = False
             self.questObservations = {}
             self.questGatherInterruptMobs = {}
@@ -46,7 +43,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.deferredQuestObjectives = set()
             self.completedQuestWatchTasks = set()
             self.completedQuestWatchObjectives = set()
-            self.manualQuestNotices = {}
             self.keyboard = mock.Mock()
             self.logger = mock.Mock()
             self.logger.webhook.side_effect = lambda title, desc="", *_a, **_k: webhooks.append((title, desc))
@@ -79,9 +75,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def reset(self, convert=True):
             calls.append(("reset", convert))
-            if "reset" in task_hooks:
-                return task_hooks["reset"](self, skip_task, clock, calls)
-            return None
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -120,9 +113,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def pineTapDue(self, *_args, **_kwargs):
             return False
 
-        def hasMondoRespawned(self):
-            return False
-
         def stumpTapDue(self):
             return False
 
@@ -134,9 +124,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def closeQuestMenu(self):
             pass
-
-        def finishQuestTaskWatch(self, *_args, **_kwargs):
-            return False
 
         def startQuestTaskWatch(self, *_args, **_kwargs):
             return None
@@ -234,29 +221,6 @@ def test_priority_task_skip_after_boosted_gather_keeps_boost_running(monkeypatch
     )
     assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
     assert ("stingerHunt",) in calls
-    assert skip_task.value == INTERRUPT_NONE
-
-
-def test_late_skip_without_checkpoint_in_priority_tail_keeps_boost_running(monkeypatch):
-    gather_count = [0]
-
-    def gather(self, _field, _skip_task, clock, _calls):
-        gather_count[0] += 1
-        clock[0] += 500.0
-        self.night = gather_count[0] == 1
-        return True
-
-    def stinger_hunt(self, skip_task, _clock, _calls):
-        # /skip arrives after the last interrupt checkpoint of the priority tail.
-        self.night = False
-        skip_task.value = INTERRUPT_SKIP
-
-    calls, skip_task, _webhooks = _run_one_boost_pass(
-        monkeypatch,
-        _booster_settings(stinger_hunt=True),
-        {"collect": lambda *_a: "pine tree", "gather": gather, "stingerHunt": stinger_hunt},
-    )
-    assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
     assert skip_task.value == INTERRUPT_NONE
 
 

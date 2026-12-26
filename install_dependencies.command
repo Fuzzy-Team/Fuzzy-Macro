@@ -36,15 +36,10 @@ venv_pip() {
 install_pip_package() {
 	local packages="$1"
 	local extra_args="$2"
-	local tmp_constraint=""
-
-	if [ -n "$constraints" ]; then
-		tmp_constraint=$(mktemp)
-		printf "%s\n" "$constraints" > "$tmp_constraint"
-		constraint_arg="--constraint $tmp_constraint"
-	else
-		constraint_arg=""
-	fi
+	local tmp_constraint
+	tmp_constraint=$(mktemp)
+	printf "%s\n" "$constraints" > "$tmp_constraint"
+	local constraint_arg="--constraint $tmp_constraint"
 
 	if [ "$chip" = "arm64" ]; then
 		arch -arm64 "$VENV_PATH/bin/python" -m pip install --prefer-binary --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org --default-timeout=100 $extra_args $packages $constraint_arg
@@ -54,9 +49,7 @@ install_pip_package() {
 	fi
 	local status=$?
 
-	if [ -n "$tmp_constraint" ] && [ -f "$tmp_constraint" ]; then
-		rm -f "$tmp_constraint"
-	fi
+	rm -f "$tmp_constraint"
 	return "$status"
 }
 
@@ -161,11 +154,7 @@ if [ "$chip" = 'arm64' ]; then
 		python_link="/www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg"
 	fi
 elif [ "$chip" = 'i386' ]; then
-	if version_at_least "$os_ver" "12.0.0"; then
-		python_ver="3.8"
-		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
-		constraints=$'numpy<2\npyobjc-core<11.0\npyobjc<11.0'
-	elif version_at_least "$os_ver" "10.15.0"; then
+	if version_at_least "$os_ver" "10.15.0"; then
 		python_ver="3.8"
 		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
 		constraints=$'numpy<2\npyobjc-core<11.0\npyobjc<11.0'
@@ -185,18 +174,7 @@ if [ -z "$venv_ready" ]; then
 	if [ -n "$PYTHON_CMD" ]; then
 		printf "\033[1;32mPython is already installed\033[0m\n"
 			if [ "$chip" = "arm64" ]; then
-				# Resolve the real python executable (pyenv shims may point to a shim script)
-				python_exec=$("$PYTHON_CMD" -c 'import sys; print(sys.executable)' 2>/dev/null || true)
-				if [ -n "$python_exec" ] && [ -x "$python_exec" ]; then
-					arch_output=$(file "$python_exec" 2>/dev/null || true)
-					py_platform=$("$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null || true)
-				else
-					python_exec="$PYTHON_CMD"
-					arch_output=$(file "$python_exec" 2>/dev/null || true)
-					py_platform=
-				fi
-
-				if echo "$py_platform" | grep -qi "arm64" || echo "$arch_output" | grep -q "arm64"; then
+				if "$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null | grep -qi "arm64"; then
 					echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
 				else
 					echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
@@ -288,11 +266,12 @@ if version_at_least "$python_ver" "3.9" || { [ "$python_ver" = '3.8' ] && versio
 	# Nothing on this path uses these anymore: torch (from before coremltools stopped needing it),
 	# scipy/PyWavelets (came with ImageHash), coremltools and what it pulled in, Flask (stream.py
 	# uses the standard library), and the dependencies of matplotlib, httpx and torch.
+	# Leave websocket-client installed: Fuzzy Remote uses it from this same environment.
 	venv_pip uninstall -y torch torchvision scipy PyWavelets \
 		coremltools sympy mpmath protobuf tqdm pyaml PyYAML cattrs exceptiongroup \
 		flask werkzeug jinja2 markupsafe itsdangerous blinker \
 		networkx fsspec filelock fonttools contourpy kiwisolver cycler python-dateutil \
-		anyio httpcore h11 websocket-client
+		anyio httpcore h11
 	# A venv from the older Intel path (a Mac updated from macOS 11) has opencv-python, which
 	# shares its cv2 files with the headless package. Remove all variants so the install below
 	# puts back one clean copy. A venv that only has the headless package is left alone.
@@ -358,6 +337,12 @@ def main():
 
     import certifi
 
+    # Homebrew's Python uses a certificate file that its other programs share, so leave that alone.
+    # run_macro.command points SSL_CERT_FILE at certifi either way.
+    if not openssl_dir.startswith(sys.base_prefix + os.sep):
+        print(" -- this Python shares its certificates, skipping")
+        return
+
     try:
         os.chdir(openssl_dir)
         relpath_to_certifi_cafile = os.path.relpath(certifi.where())
@@ -384,9 +369,12 @@ EOF
 cf_arch=amd64
 [ "$chip" = "arm64" ] && cf_arch=arm64
 cf_release=latest/download
-# Go 1.20 was the last Go release supporting macOS 10.12.
-if ! version_at_least "$os_ver" "10.13.0"; then
+# Older Macs can't run the latest cloudflared. 2025.2.1 is built with Go 1.22, which needs macOS
+# 10.15, and 2023.8.2 with Go 1.20, the last to support macOS 10.13 and 10.14.
+if ! version_at_least "$os_ver" "10.15.0"; then
     cf_release=download/2023.8.2
+elif ! version_at_least "$os_ver" "13.0.0"; then
+    cf_release=download/2025.2.1
 fi
 cf_tmp=$(mktemp -d) || exit 1
 if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||

@@ -31,9 +31,7 @@ const gatherFieldProperties = [
   "goo_interval",
   "pine_dupe_detection",
 ];
-let gatherPatternMetadata = {};
 let activeGatherFieldData = {};
-let activeGatherPattern = "";
 
 function normalizeGatherFieldData(fieldData) {
   return {
@@ -80,34 +78,10 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET = {
-  ...DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-  shape: "fuzzy_ai_gather",
-};
-
-const DEFAULT_BLOOMS_AI_PATTERN_PRESET = {
-  ...DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-  shape: "blooms_ai",
-};
-
-const DEFAULT_AI_PATTERN_PRESETS = {
-  fuzzy_ai_gather: DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-  blooms_ai: DEFAULT_BLOOMS_AI_PATTERN_PRESET,
-};
-
-function applyDefaultAIPatternPreset(fieldData, pattern) {
-  const defaults = DEFAULT_AI_PATTERN_PRESETS[pattern];
-  if (!defaults) return fieldData;
-  return {
-    ...fieldData,
-    ...defaults,
-    shape: pattern,
-  };
-}
+const AI_PATTERNS = ["fuzzy_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
-  activeGatherPattern = activeGatherFieldData.shape || "";
 }
 const fuzzyAITokenNames = [
   "Activated Target",
@@ -242,10 +216,6 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
-const fuzzyAICommonIgnoredTokens = fuzzyAITokenNames.filter((token) =>
-  token.startsWith("Duped ")
-).concat(["Bloom", "Honey Token", "Blueberry"]);
-
 function parseFuzzyAITokenList(value) {
   if (!value) return [];
   return value
@@ -351,24 +321,6 @@ async function renderFuzzyAITokenColor(color, seq) {
   return seq;
 }
 
-function getFuzzyAITokenDragAfterElement(container, y) {
-  const rows = Array.from(
-    container.querySelectorAll(".fuzzy-ai-token-row:not(.dragging):not([hidden])")
-  );
-
-  return rows.reduce(
-    (closest, row) => {
-      const box = row.getBoundingClientRect();
-      const offset = y - box.top - box.height / 2;
-      if (offset < 0 && offset > closest.offset) {
-        return { offset, element: row };
-      }
-      return closest;
-    },
-    { offset: Number.NEGATIVE_INFINITY, element: null }
-  ).element;
-}
-
 function renderFuzzyAITokenListFromRows() {
   updateTokenList(document.getElementById("fuzzy-ai-token-list"));
 }
@@ -459,10 +411,6 @@ async function loadGatherPatterns() {
   const settings = await loadAllSettings();
   hiddenGatherPatterns = settings.hidden_patterns || [];
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
-  gatherPatternMetadata = {};
-  gatherPatterns.forEach((pattern) => {
-    gatherPatternMetadata[pattern.value || pattern.name || pattern] = pattern;
-  });
 }
 
 // Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
@@ -500,25 +448,9 @@ function updateInfiniteGatherUI() {
   });
 }
 
-//settings rows are flex forms, so they hide with display none and show with flex
-function showGatherRow(id, show) {
-  const row = document.getElementById(id)?.closest("form");
-  if (row) row.style.display = show ? "flex" : "none";
-}
-
-//rows for gather controls the selected pattern doesn't read are hidden; null controls means the macro can't tell, so all show
-function updateGatherPatternControls(pattern) {
-  const controls = gatherPatternMetadata[pattern]?.controls;
-  ["size", "width", "alignment", "repetitions"].forEach((id) => showGatherRow(id, controls == null || controls.includes(id)));
-  //AI patterns set up their own camera
-  const aiPattern = Boolean(DEFAULT_AI_PATTERN_PRESETS[pattern]);
-  ["camera_tilt", "camera_zoom"].forEach((id) => showGatherRow(id, !aiPattern));
-}
-
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
-  updateGatherPatternControls(pattern);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";
@@ -585,8 +517,7 @@ function saveField() {
 
 function saveFieldPatternChange() {
   let fieldData = getGatherFieldDataFromInputs();
-  const previousPattern =
-    activeGatherPattern || activeGatherFieldData.shape || fieldData.shape;
+  const previousPattern = activeGatherFieldData.shape || fieldData.shape;
   const selectedPattern = fieldData.shape;
 
   fieldData = rememberGatherPatternPreset(fieldData, previousPattern);
@@ -600,11 +531,8 @@ function saveFieldPatternChange() {
       shape: selectedPattern,
       pattern_presets: presets,
     };
-  } else if (DEFAULT_AI_PATTERN_PRESETS[selectedPattern]) {
-    fieldData = applyDefaultAIPatternPreset(fieldData, selectedPattern);
-    fieldData.pattern_presets = presets;
-  } else {
-    fieldData.shape = selectedPattern;
+  } else if (AI_PATTERNS.includes(selectedPattern)) {
+    fieldData = { ...fieldData, ...DEFAULT_AI_PATTERN_GATHER_SETTINGS, shape: selectedPattern };
   }
 
   fieldData = rememberGatherPatternPreset(fieldData, selectedPattern);
@@ -614,7 +542,6 @@ function saveFieldPatternChange() {
   updateGatherPatternUI();
   persistGatherField(fieldData);
 }
-//save the fields_enabled
 async function updateFieldEnable(ele) {
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
@@ -688,7 +615,7 @@ async function switchGatherTab(target) {
   const settings = await loadSettings();
   renderGatherTabs(Math.max(settings.fields.length, MIN_GATHER_FIELD_COUNT));
   if (!target.isConnected) target = document.getElementById("field-1");
-  setActiveSubtab("activeGatherSubtab", target.id);
+  localStorage.setItem("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
   gatherEntryLoading = true;
   try {
@@ -698,7 +625,6 @@ async function switchGatherTab(target) {
     target.classList.add("active");
     document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
     document.getElementById("gather").scrollTo(0, 0);
-    //load the fields
     const fieldDropdown = document.getElementById("field");
     setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
     document.getElementById("field_enable").checked =
@@ -787,8 +713,7 @@ $("#gather-placeholder")
   .on("click", "#reset-field-button", async (event) => {
     event.preventDefault();
 
-    const fieldDropdown = document.getElementById("field");
-    const currentFieldName = getDropdownValue(fieldDropdown);
+    const currentFieldName = getSelectedGatherField();
 
     if (!currentFieldName) {
       alert("Please select a field first.");
@@ -836,8 +761,7 @@ $("#gather-placeholder")
   .on("click", "#export-field-button", async (event) => {
     event.preventDefault();
 
-    const fieldDropdown = document.getElementById("field");
-    const currentFieldName = getDropdownValue(fieldDropdown);
+    const currentFieldName = getSelectedGatherField();
 
     if (!currentFieldName) {
       alert("Please select a field first.");
@@ -848,14 +772,7 @@ $("#gather-placeholder")
       const jsonSettings = await eel.exportFieldSettings(currentFieldName, fieldNo - 1)();
 
       if (jsonSettings) {
-        // Parse JSON to extract metadata
-        let metadata = {};
-        try {
-          const parsedData = JSON.parse(jsonSettings);
-          metadata = parsedData.metadata || {};
-        } catch (e) {
-          // If parsing fails, that's okay - just use empty metadata
-        }
+        const metadata = JSON.parse(jsonSettings).metadata || {};
 
         await navigator.clipboard.writeText(jsonSettings);
         
@@ -880,8 +797,7 @@ $("#gather-placeholder")
   .on("click", "#import-field-button", async (event) => {
     event.preventDefault();
 
-    const fieldDropdown = document.getElementById("field");
-    const currentFieldName = getDropdownValue(fieldDropdown);
+    const currentFieldName = getSelectedGatherField();
 
     if (!currentFieldName) {
       alert("Please select a field first.");
@@ -901,8 +817,7 @@ $("#gather-placeholder")
   .on("click", "#confirm-import-button", async (event) => {
     event.preventDefault();
 
-    const fieldDropdown = document.getElementById("field");
-    const currentFieldName = getDropdownValue(fieldDropdown);
+    const currentFieldName = getSelectedGatherField();
     const textarea = document.getElementById("import-json-textarea");
     const jsonSettings = textarea.value.trim();
 
@@ -990,9 +905,10 @@ $("#gather-placeholder")
     const draggingRow = document.querySelector(".fuzzy-ai-token-row.dragging");
     if (!draggingRow) return;
 
-    const afterElement = getFuzzyAITokenDragAfterElement(
+    const afterElement = getDragAfterRowElement(
       event.currentTarget,
-      event.originalEvent.clientY
+      event.originalEvent.clientY,
+      ".fuzzy-ai-token-row:not(.dragging):not([hidden])"
     );
     if (afterElement == null) {
       event.currentTarget.appendChild(draggingRow);

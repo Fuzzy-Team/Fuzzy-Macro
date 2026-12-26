@@ -1,9 +1,11 @@
 import ctypes
 import os
+import re
 import subprocess
 import sys
 import time
 import pyautogui as pag
+from modules.misc import roblox_launcher
 #A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
 #Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
 pag.FAILSAFE = False
@@ -174,6 +176,20 @@ def isAppFocusedMac(app="Roblox"):
         return app_name in frontmost_name or frontmost_name in app_name
     except Exception:
         return False
+
+def isRobloxPlayerFocusedMac():
+    """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
+    # NSWorkspace keeps returning an old front app in the macro's child process, so ask lsappinfo each time.
+    try:
+        front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, check=True, timeout=2).stdout.strip()
+        # Sonoma users report front leaving out the 0x that info needs.
+        front = re.sub(r"-(?=[0-9a-fA-F]+:$)", "-0x", front)
+        info = subprocess.run(["lsappinfo", "info", "-only", "bundleid", front], capture_output=True, text=True, check=True, timeout=2).stdout
+    except Exception:
+        return True
+    # macOS 27 prints bundleID, older versions "CFBundleIdentifier". An app without one prints [ NULL ].
+    bundle = re.search(r'(?:bundleID|"CFBundleIdentifier")=("[^"]*"|\[ NULL \])', info)
+    return bundle is None or bundle[1] == '"com.roblox.RobloxPlayer"'
 
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""
@@ -416,9 +432,22 @@ def openAppWin(app="Roblox"):
     return user32.GetForegroundWindow() == hwnd
 
 def openDeeplinkWin(link, cancelled=None):
-    os.startfile(link)
+    noteOpenRoblox()
+    roblox_launcher.open_link(link)
+
+def noteOpenRoblox():
+    """Windows: remember which Roblox version is running, so join links open the same one."""
+    paths = []
+    # only players with a window: a version left in the tray isn't the one being played
+    for pid in {_windowPid(hwnd) for hwnd in _robloxWindows()}:
+        try:
+            paths.append(psutil.Process(pid).exe())
+        except psutil.Error:
+            pass # it closed in the meantime, or Windows won't say where it runs from
+    roblox_launcher.note_open_player(paths)
 
 def closeAppWin(app):
+    noteOpenRoblox()
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -459,6 +488,7 @@ if IS_WINDOWS:
     openApp = openAppWin
     isAppOpen = isAppOpenWin
     isAppFocused = isAppFocusedWin
+    isRobloxPlayerFocused = isAppFocusedWin
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
     getWindowSize = getWindowSizeWin
@@ -468,3 +498,4 @@ else:
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac
+    isRobloxPlayerFocused = isRobloxPlayerFocusedMac

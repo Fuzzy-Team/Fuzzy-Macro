@@ -4,6 +4,8 @@ import threading
 
 import mss
 
+from modules.screen import capture_timing
+
 _local = threading.local()
 
 
@@ -59,14 +61,27 @@ class _OwnedSession:
             return
 
 
-def get_mss(with_cursor=False):
-    """This thread's mss session, created on first use and closed when the thread exits.
+def new_mss(**options):
+    """mss.mss() whose grabs diagnostics can time. Open every session through here or get_mss()."""
+    session = mss.mss(**options)
+    # Set on the class: newer mss sessions use __slots__ and refuse an instance attribute.
+    cls = type(session)
+    grab = getattr(cls, "grab", None)
+    if grab is not None and not getattr(grab, "timesCaptures", False):
+        cls.grab = capture_timing.timed("screenshot", grab)
+    return session
 
-    with_cursor=True uses a separate session so cursorless grabs stay cursorless.
-    """
-    attr = "_sct_cursor" if with_cursor else "_sct"
-    owned = getattr(_local, attr, None)
+
+def grab_untimed(region):
+    """A grab with this thread's session that diagnostics leave out, for measuring captures."""
+    session = get_mss()
+    grab = type(session).grab
+    return getattr(grab, "__wrapped__", grab)(session, region)
+
+
+def get_mss():
+    """This thread's mss session, created on first use and closed when the thread exits."""
+    owned = getattr(_local, "_sct", None)
     if owned is None:
-        owned = _OwnedSession(mss.mss(with_cursor=True) if with_cursor else mss.mss())
-        setattr(_local, attr, owned)
+        owned = _local._sct = _OwnedSession(new_mss())
     return owned.session

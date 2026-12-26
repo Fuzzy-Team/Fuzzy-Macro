@@ -14,7 +14,7 @@ from datetime import datetime
 
 from modules.misc import settingsManager
 from modules.reports.buffs import (BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
-                                   normalizeUptimeBuffSelection)
+                                   normalizeUptimeBuffSelection, uptimeChartMax)
 from modules.reports.theme import DEFAULT_THEME, THEMES, resolveReportTheme
 
 ASSET_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "hourly_report", "assets"))
@@ -84,8 +84,8 @@ def _honeySeries(raw, baseline):
     from modules.reports.final import FinalReport
     raw = [value for value in (raw or [])]
     if not raw:
-        return []
-    return FinalReport._normalizeCumulativeHoneySeries(raw, baseline=baseline or None)
+        return [], 0
+    return FinalReport._normalizeHoney(raw, baseline=baseline or None)
 
 
 def _trimLeading(values, t0, step):
@@ -126,19 +126,19 @@ def _buffRows(selection, valuesByKey):
     """One row per selected buff; a combined row (boost) carries several series."""
     rows = []
     for key in selection:
-        chartType, maxY, colorInfo, asset = BUFF_RENDER_CONFIG[key]
+        chartType, _, colorInfo, asset = BUFF_RENDER_CONFIG[key]
         if chartType == "multi":
             parts = [(dataKey.replace("_", " ").title(), dataKey, rgb) for dataKey, rgb in colorInfo]
         else:
             parts = [(None, key, colorInfo)]
+        series = [{"name": name, "color": _hex(rgb), "data": valuesByKey(dataKey)} for name, dataKey, rgb in parts]
         rows.append({
             "key": key,
             "name": BUFF_NAMES.get(key) or key.replace("_", " ").title(),
             "icon": asset,
-            "max": maxY,
+            "max": uptimeChartMax(key, [part["data"] for part in series]),
             "binary": chartType == "binary",
-            "series": [{"name": name, "color": _hex(rgb), "data": valuesByKey(dataKey)}
-                       for name, dataKey, rgb in parts],
+            "series": series,
         })
     return rows
 
@@ -185,7 +185,7 @@ def _hourly(report, setdat, savedAt, selection):
 
     rawHoney = stats.get("honey_per_min") or []
     startHoney = _number(stats.get("start_honey", 0))
-    honey = _honeySeries(rawHoney, next((v for v in rawHoney if v), 0) or startHoney)
+    honey, spent = _honeySeries(rawHoney, next((v for v in rawHoney if v), 0) or startHoney)
     honeyValues, honeyT0 = _tail(honey, minuteEnd, HONEY_STEP)
     backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], minuteEnd, HONEY_STEP)
 
@@ -203,6 +203,7 @@ def _hourly(report, setdat, savedAt, selection):
         "clock": True, "honey": {"t0": honeyT0, "step": HONEY_STEP, "total": honeyValues},
         "backpack": {"t0": backpackT0, "step": HONEY_STEP, "values": backpack},
         "buffs": buffs, "split": _split(stats), "counts": _counts(stats), "earned": earned,
+        "current": honey[-1] - spent if honey else 0,
     }
 
 
@@ -213,7 +214,7 @@ def _session(report, setdat, savedAt, selection):
     startHoney = _number(hourly.get("start_honey", 0))
 
     rawHoney = stats.get("honey_per_min") or []
-    honey = _honeySeries(rawHoney, startHoney)
+    honey, spent = _honeySeries(rawHoney, startHoney)
     count = max(len(rawHoney), len(stats.get("backpack_per_min") or []))
     duration = max(0, savedAt - startTime) if startTime else max(0, (count - 1) * HONEY_STEP)
     origin = startTime or (savedAt - duration)
@@ -236,16 +237,14 @@ def _session(report, setdat, savedAt, selection):
         "honey": {"t0": honeyT0, "step": HONEY_STEP, "total": honeyValues},
         "backpack": {"t0": backpackT0, "step": HONEY_STEP, "values": backpack},
         "buffs": buffs, "split": _split(stats), "counts": _counts(stats), "earned": earned,
-        "duration": duration, "startHoney": startHoney,
+        "duration": duration, "startHoney": startHoney, "current": honey[-1] - spent if honey else 0,
     }
 
 
 def _finish(kind, data, session):
     """Add the figures both reports share."""
-    total = data["honey"]["total"]
     data["kind"] = kind
     data["title"] = "Hourly Report" if kind == "hourly" else "Session Report"
-    data["current"] = total[-1] if total else 0
     data["sessionHoney"] = session["earned"]
     data["sessionTime"] = session["duration"]
     data["startHoney"] = session["startHoney"]
@@ -367,7 +366,11 @@ def archiveSession(report, setdat=None):
     """Keep the session in the report data as a past session; call before it is reset."""
     try:
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
-        savedAt = os.path.getmtime(settingsManager.getUserDataPath("hourly_report_stats.pkl"))
+        path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+        try:
+            savedAt = os.path.getmtime(path)
+        except FileNotFoundError:
+            return  # nothing has been recorded yet, as on a new install
         session = _session(report, setdat, savedAt, _selectionFor(setdat))
         if session["duration"] < MIN_SESSION_SECONDS or len(session["honey"]["total"]) < 5:
             return

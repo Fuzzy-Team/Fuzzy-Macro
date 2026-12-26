@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 import shutil
 import subprocess
@@ -10,29 +11,24 @@ import time
 from concurrent.futures import Future
 from pathlib import Path
 
+import cv2
+import numpy as np
+
+from modules.controls.sleep import is_stopped
 from modules.misc.modelManager import CoreMLModel, import_coreml
-
-try:
-    import cv2
-except Exception:
-    cv2 = None
-
-try:
-    import numpy as np
-except Exception:
-    np = None
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
 # Pattern files installed by older releases read agc.ct, so keep the name.
 ct = import_coreml()
 
+# Optional: the ONNX tests on Windows run without either.
 try:
     import mss
 except Exception:
     mss = None
 
 try:
-    from PIL import Image, ImageGrab
+    from PIL import Image, ImageGrab  # noqa: F401  (patterns read agc.Image)
 except Exception:
     Image = None
     ImageGrab = None
@@ -50,6 +46,16 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
+# and that sprinkler has been seen in one place for this long with none inside the field.
+LOST_POSITION_MARGIN = 1.0
+LOST_POSITION_CONFIRM_S = 3.0
+LOST_POSITION_MIN_SIGHTINGS = 4
+_LOST_POSITION_MAX_GAP_S = 2.5
+_LOST_POSITION_SPOT_RADIUS = 1.5
+
+FRAME_POSE_LAG_S = 0.08
+_WALK_HISTORY_MAX_AGE_S = 10.0
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -66,10 +72,7 @@ LABELS_SPRINKLER = {
 
 def src_root():
     """Return the macro `src/` directory (parent of `modules/`)."""
-    try:
-        return Path(__file__).resolve().parents[2]
-    except Exception:
-        return Path.cwd().resolve()
+    return Path(__file__).resolve().parents[2]
 
 
 MODEL_DIR = (src_root() / "data" / "models").resolve()
@@ -183,19 +186,20 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
     state = getattr(owner, attr_name, None) if owner is not None else None
-    if isinstance(state, dict):
+    if not isinstance(state, dict):
+        state = globals_dict.get(global_name)
+    elif not state.get("_retired"):
         return state
 
-    state = globals_dict.get(global_name)
     if not isinstance(state, dict):
         state = {}
-        globals_dict[global_name] = state
+    elif state.get("_retired"):
+        # Leave late writes on the old dict. start_runtime closes the old capture session on rebuild.
+        state = {"capture": state.get("capture")}
+    globals_dict[global_name] = state
 
     if owner is not None:
-        try:
-            setattr(owner, attr_name, state)
-        except Exception:
-            pass
+        setattr(owner, attr_name, state)
 
     return state
 
@@ -373,7 +377,8 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        session = mss.mss()
+        from modules.screen.mss_session import new_mss
+        session = new_mss()
         if width_px <= 0 or height_px <= 0:
             monitor = session.monitors[1]
             left = int(monitor["left"])
@@ -392,7 +397,7 @@ def build_capture(viewport, capture_backend="auto"):
 
     if backend in ("auto", "pil", "pillow") and ImageGrab is not None:
         if width_px <= 0 or height_px <= 0:
-            width_px, height_px = ImageGrab.grab().size
+            width_px, height_px = _grab_pillow({}).size
             left = 0
             top = 0
         return {
@@ -404,6 +409,11 @@ def build_capture(viewport, capture_backend="auto"):
         }
 
     raise RuntimeError(f"No supported capture backend found for '{backend}'. Install mss or Pillow.")
+
+
+def _grab_pillow(capture):
+    from modules.screen.capture_timing import timed
+    return timed("pillow", ImageGrab.grab)(bbox=capture.get("bbox"))
 
 
 def normalize_capture_frame(frame, capture):
@@ -439,7 +449,7 @@ def grab_frame(runtime):
         monitor = capture["monitor"]
         return mss_grab_to_array(capture["session"], monitor, capture=capture)
 
-    image = ImageGrab.grab(bbox=capture.get("bbox"))
+    image = _grab_pillow(capture)
     frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
     return normalize_capture_frame(frame, capture)
 
@@ -466,7 +476,7 @@ def init_frame_mailbox(runtime):
             runtime["frame_cond"] = threading.Condition(runtime["frame_lock"])
 
 
-def publish_frame(runtime, frame):
+def publish_frame(runtime, frame, *, stop_event=None):
     viewport = runtime.get("capture", {}).get("viewport")
     if getattr(viewport, "questMenuVisibleForAI", False):
         # The quest panel uses logical screen coordinates; capture pixels may be Retina-scaled.
@@ -480,25 +490,45 @@ def publish_frame(runtime, frame):
         init_frame_mailbox(runtime)
         cond = runtime["frame_cond"]
     with cond:
+        if stop_event is not None and stop_event.is_set():
+            return None
         runtime["latest_frame"] = frame
-        runtime["latest_frame_time"] = time.time()
+        runtime["latest_frame_time"] = time.monotonic()
         frame_id = int(runtime.get("latest_frame_id", 0)) + 1
         runtime["latest_frame_id"] = frame_id
         cond.notify_all()
         return frame_id
 
 
-def get_latest_frame(runtime, *, copy=True, after_id=None):
+def _fallback_frame(runtime):
+    # During a capture outage readers must not borrow another thread's MSS session.
+    if runtime.get("pose_tracking_enabled") and runtime.get("capture_thread") is not None:
+        return None
+    return grab_frame(runtime)
+
+
+def capture_stalled(runtime):
+    # Check the feed after inference too: a slow model alone is not a capture outage.
+    return (runtime.get("pose_tracking_enabled") and runtime.get("capture_thread") is not None
+            and get_latest_frame(runtime, copy=False)[0] is None)
+
+
+def _mailbox_frame(runtime):
+    # Brief timeouts can reuse a frame. A capture outage must not keep feeding old positions.
+    if runtime.get("pose_tracking_enabled") and time.monotonic() - runtime.get("latest_frame_time", 0.0) > 1.0:
+        return None
+    return runtime.get("latest_frame")
+
+
+def get_latest_frame(runtime, *, copy=True):
     lock = runtime.get("frame_lock")
     if lock is None:
         return None, 0, 0.0
     with lock:
-        frame = runtime.get("latest_frame")
+        frame = _mailbox_frame(runtime)
         frame_id = int(runtime.get("latest_frame_id", 0))
         frame_time = float(runtime.get("latest_frame_time", 0.0))
         if frame is None:
-            return None, frame_id, frame_time
-        if after_id is not None and frame_id <= int(after_id):
             return None, frame_id, frame_time
         return (frame.copy() if copy else frame), frame_id, frame_time
 
@@ -514,7 +544,7 @@ def wait_for_latest_frame(runtime, *, after_id=0, timeout=0.05, copy=True):
         cond.wait_for(lambda: runtime.get("latest_frame") is not None and runtime.get("latest_frame_id", 0) > last_id,
                       timeout=max(timeout, 0.0))
         # On timeout use the latest publication, even if the id hasn't advanced.
-        frame = runtime.get("latest_frame")
+        frame = _mailbox_frame(runtime)
         if frame is not None and copy:
             frame = frame.copy()
         return frame, runtime.get("latest_frame_id", 0), runtime.get("latest_frame_time", 0.0)
@@ -527,7 +557,8 @@ def capture_loop(runtime, interval, debug_log_fn=None):
     session = None
     try:
         if capture.get("backend") == "mss" and mss is not None:
-            session = mss.mss()
+            from modules.screen.mss_session import new_mss
+            session = new_mss()
         while stop_event is not None and not stop_event.is_set():
             started = time.time()
             try:
@@ -535,13 +566,9 @@ def capture_loop(runtime, interval, debug_log_fn=None):
                     return
                 if session is not None:
                     frame = mss_grab_to_array(session, capture["monitor"], capture=capture)
-                elif capture.get("backend") == "pil" and ImageGrab is not None:
-                    image = ImageGrab.grab(bbox=capture.get("bbox"))
-                    frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
-                    frame = normalize_capture_frame(frame, capture)
                 else:
                     frame = grab_frame(runtime)
-                publish_frame(runtime, frame)
+                publish_frame(runtime, frame, stop_event=stop_event)
             except Exception as exc:
                 if debug_log_fn:
                     debug_log_fn(f"capture error: {exc}", min_interval=1.0, key="capture_error")
@@ -580,19 +607,27 @@ def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
         debug_log_fn("continuous capture thread started", min_interval=1.0, key="capture_started")
 
 
-def stop_capture_thread(runtime=None):
+def _stop_runtime_thread(runtime, thread_key, stop_key):
     if not isinstance(runtime, dict):
         return
-    stop_event = runtime.get("capture_stop_event")
+    stop_event = runtime.get(stop_key)
     if stop_event is not None:
         stop_event.set()
-    thread = runtime.get("capture_thread")
+    thread = runtime.get(thread_key)
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["capture_thread"] = None
+        thread.join(timeout=1)
+    runtime[thread_key] = None
+
+
+def stop_capture_thread(runtime=None):
+    _stop_runtime_thread(runtime, "capture_thread", "capture_stop_event")
+    if not isinstance(runtime, dict):
+        return
+    if runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
+        # A new field must wait for its own capture, not the previous field's last frame.
+        with runtime["frame_cond"]:
+            runtime["latest_frame"] = None
+            runtime["latest_frame_time"] = 0.0
 
 
 def wait_for_capture_ready(runtime, timeout=1.0):
@@ -655,25 +690,15 @@ def draw_label(frame, text, x, y, color):
     cv2.putText(frame, text, (x + 2, y - baseline - 1), font, font_scale, (0, 0, 0), thickness, cv2.LINE_AA)
 
 
-def write_recording_frame(runtime, writer, annotated, frame_count=1, debug_log_fn=None):
+def write_recording_frame(runtime, writer, annotated, debug_log_fn=None):
     try:
-        lock = runtime.get("recording_lock")
-        if lock is None:
-            lock = threading.Lock()
-            runtime["recording_lock"] = lock
-        with lock:
-            if isinstance(writer, dict) and writer.get("kind") == "ffmpeg":
+        with runtime["recording_lock"]:
+            if writer["kind"] == "ffmpeg":
                 process = writer.get("process")
                 if process and process.stdin and process.poll() is None:
-                    payload = annotated.tobytes()
-                    for _ in range(frame_count):
-                        process.stdin.write(payload)
-            elif isinstance(writer, dict) and writer.get("kind") == "opencv":
-                for _ in range(frame_count):
-                    writer["writer"].write(annotated)
+                    process.stdin.write(annotated.tobytes())
             else:
-                for _ in range(frame_count):
-                    writer.write(annotated)
+                writer["writer"].write(annotated)
     except Exception as exc:
         if debug_log_fn:
             debug_log_fn(f"recording write failed: {exc}", min_interval=5.0, key="record_write_failed")
@@ -687,39 +712,39 @@ def recording_thread(runtime, debug_log_fn=None):
     stop_event = runtime.get("recording_stop_event")
     last_frame_id = 0
 
-    try:
-        while stop_event is not None and not stop_event.is_set():
-            now = time.time()
-            if now < next_frame_time:
-                time.sleep(min(next_frame_time - now, 0.05))
-                continue
+    while stop_event is not None and not stop_event.is_set():
+        now = time.time()
+        if now < next_frame_time:
+            time.sleep(min(next_frame_time - now, 0.05))
+            continue
 
-            try:
-                frame, frame_id, _ = wait_for_latest_frame(
-                    runtime,
-                    after_id=last_frame_id,
-                    timeout=frame_interval,
-                    copy=False,
-                )
+        try:
+            frame, frame_id, _ = wait_for_latest_frame(
+                runtime,
+                after_id=last_frame_id,
+                timeout=frame_interval,
+                copy=False,
+            )
+            if stop_event.is_set():
+                return
+            last_frame_id = frame_id
+            if frame is None:
+                frame = _fallback_frame(runtime)
                 if frame is None:
-                    frame = grab_frame(runtime)
-                else:
-                    last_frame_id = frame_id
-                annotate_fn = runtime.get("annotate_recording_frame")
-                annotated = annotate_fn(runtime, frame) if callable(annotate_fn) else bgr_frame(frame)
-                writer = runtime.get("video_writer")
-                if writer is None:
-                    return
-                write_recording_frame(runtime, writer, annotated, frame_count=1, debug_log_fn=debug_log_fn)
-            except Exception as exc:
-                if debug_log_fn:
-                    debug_log_fn(f"recording frame failed: {exc}", min_interval=5.0, key="record_frame_failed")
+                    continue
+            annotate_fn = runtime.get("annotate_recording_frame")
+            annotated = annotate_fn(runtime, frame) if callable(annotate_fn) else bgr_frame(frame)
+            writer = runtime.get("video_writer")
+            if writer is None:
+                return
+            write_recording_frame(runtime, writer, annotated, debug_log_fn=debug_log_fn)
+        except Exception as exc:
+            if debug_log_fn:
+                debug_log_fn(f"recording frame failed: {exc}", min_interval=5.0, key="record_frame_failed")
 
-            next_frame_time += frame_interval
-            if next_frame_time < time.time() - frame_interval:
-                next_frame_time = time.time() + frame_interval
-    finally:
-        pass
+        next_frame_time += frame_interval
+        if next_frame_time < time.time() - frame_interval:
+            next_frame_time = time.time() + frame_interval
 
 
 def ensure_video_writer(runtime, frame, *, filename_prefix, record_video, record_video_fps, debug_log_fn=None):
@@ -772,11 +797,8 @@ def ensure_video_writer(runtime, frame, *, filename_prefix, record_video, record
             process = subprocess.Popen(command, stdin=subprocess.PIPE)
             writer = {"kind": "ffmpeg", "process": process, "path": str(output_path)}
         except Exception as exc:
-            writer = None
             if debug_log_fn:
                 debug_log_fn(f"ffmpeg recording failed to start: {exc}", min_interval=5.0, key="record_ffmpeg_failed")
-    else:
-        writer = None
 
     if writer is None:
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
@@ -816,10 +838,7 @@ def release_video_writer(runtime=None, debug_log_fn=None):
         stop_event.set()
     thread = runtime.get("recording_thread")
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=2)
-        except Exception:
-            pass
+        thread.join(timeout=2)
     killed = False
     try:
         if isinstance(writer, dict) and writer.get("kind") == "ffmpeg":
@@ -840,10 +859,8 @@ def release_video_writer(runtime=None, debug_log_fn=None):
                         process.kill()
                         killed = True
                         process.wait(timeout=2)
-        elif isinstance(writer, dict) and writer.get("kind") == "opencv":
-            writer["writer"].release()
         else:
-            writer.release()
+            writer["writer"].release()
     except Exception:
         pass
     runtime["video_writer"] = None
@@ -869,10 +886,8 @@ def load_coreml_model(model_path, compiled_output_name="var_1445"):
 
 
 def load_onnx_model(model_path):
-    if cv2 is None:
-        raise RuntimeError("OpenCV is required for ONNX AI gathering.")
-
-    model = cv2.dnn.readNetFromONNX(str(model_path))
+    from modules.misc import ort_backend
+    model = ort_backend.read_net(model_path)
     # OpenCV runs an end2end export's TopK step wrongly (boxes come out scrambled), so those
     # models are read at their raw head and decode_detections does the top-k. The head's layer
     # name is the "output" for ONNX models; None means run the whole network.
@@ -933,13 +948,7 @@ def resolve_sprinkler_model(model_dir=None, tag="ai_gather", download=True):
             if coreml_available():
                 requested.insert(0, "sprinkler_detection_standard.mlmodelc")
             check_missing_models(tag, requested)
-            if coreml_available() and (model_dir / "sprinkler_detection_standard.mlmodelc").exists():
-                sprinkler_candidate = model_dir / "sprinkler_detection_standard.mlmodelc"
-                sprinkler_model_kind = "coreml"
-            else:
-                sprinkler_candidate = model_dir / "sprinkler_detection_standard.onnx"
-                if sprinkler_candidate.exists():
-                    sprinkler_model_kind = "opencv_onnx"
+            return resolve_sprinkler_model(model_dir, tag, download=False)
     sprinkler_path = sprinkler_candidate if sprinkler_candidate.exists() else None
     return sprinkler_path, sprinkler_model_kind
 
@@ -999,6 +1008,146 @@ def _infer_sprinkler_coalesced(runtime, frame):
             del inflight[key]
 
 
+class _WalkHistory:
+    """The walked path as (time, x, y) points, to look up where a frame was taken."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.knots = []
+        self.cum_x = 0.0
+        self.cum_y = 0.0
+        # The part of the path that current_x and current_y already include
+        self.counted_x = 0.0
+        self.counted_y = 0.0
+        self.segment = None
+        self.last_anchor_frame = 0.0
+
+    def begin_segment(self, dx, dy):
+        with self.lock:
+            self.segment = (self.cum_x, self.cum_y, float(dx), float(dy))
+            self.progress(0.0)
+
+    def progress(self, fraction):
+        """Record how much of the segment is walked. The keyboard calls this on every tick, so a
+        position looked up mid-walk is the same one the finished walk gives for that time."""
+        now = time.monotonic()  # before any wait for the lock, which is not walking
+        with self.lock:
+            x, y, dx, dy = self.segment
+            fraction = min(fraction, 1.0)  # the last tick can run past the end
+            self.cum_x = x + (dx * fraction)
+            self.cum_y = y + (dy * fraction)
+            self.knots.append((now, self.cum_x, self.cum_y))
+            while len(self.knots) > 2 and self.knots[1][0] < now - _WALK_HISTORY_MAX_AGE_S:
+                self.knots.pop(0)
+
+    def cancel_walk(self):
+        with self.lock:
+            self.cum_x = self.counted_x
+            self.cum_y = self.counted_y
+            self.knots.clear()
+
+    def sample(self, when):
+        with self.lock:
+            if not self.knots:
+                return self.cum_x, self.cum_y
+            idx = bisect.bisect_left(self.knots, (float(when),))
+            if idx == 0:
+                return self.knots[0][1:]
+            if idx == len(self.knots):
+                return self.knots[-1][1:]
+            t0, x0, y0 = self.knots[idx - 1]
+            t1, x1, y1 = self.knots[idx]
+            frac = (when - t0) / (t1 - t0)
+            return x0 + ((x1 - x0) * frac), y0 + ((y1 - y0) * frac)
+
+
+def enable_pose_tracking(runtime):
+    """Enable timestamped mid-walk pose tracking on a gather runtime."""
+    with _RUNTIME_INIT_LOCK:
+        if runtime.get("_walk_history") is None:
+            runtime["_walk_history"] = _WalkHistory()
+        runtime["pose_tracking_enabled"] = True
+
+
+def pose_at(runtime, frame_time=None):
+    """Return the estimated (x, y) position when a frame captured at frame_time was rendered."""
+    history = runtime.get("_walk_history")
+    if history is None or not frame_time:
+        return float(runtime.get("current_x", 0.0)), float(runtime.get("current_y", 0.0))
+    with history.lock:
+        hx, hy = history.sample(float(frame_time) - FRAME_POSE_LAG_S)
+        return (
+            float(runtime.get("current_x", 0.0)) + hx - history.counted_x,
+            float(runtime.get("current_y", 0.0)) + hy - history.counted_y,
+        )
+
+
+def walk_displacement_since(runtime, frame_time):
+    """Return the (dx, dy) displacement walked between frame_time and now."""
+    history = runtime.get("_walk_history")
+    if history is None or not frame_time:
+        return 0.0, 0.0
+    with history.lock:
+        then_x, then_y = history.sample(float(frame_time) - FRAME_POSE_LAG_S)
+        now_x, now_y = history.sample(time.monotonic())
+        return now_x - then_x, now_y - then_y
+
+
+def _segment_delta(tx, ty, segment_type, distance):
+    if segment_type == "diagonal":
+        component = min(abs(tx), abs(ty))
+        return (
+            math.copysign(component, tx) if component else 0.0,
+            math.copysign(component, ty) if component else 0.0,
+        )
+    if abs(ty) >= abs(tx):
+        return 0.0, math.copysign(distance, ty)
+    return math.copysign(distance, tx), 0.0
+
+
+def shift_target_dict(target, dx, dy):
+    if not isinstance(target, dict):
+        return target
+    fx = target.get("future_x")
+    fy = target.get("future_y")
+    if (
+        isinstance(fx, bool) or isinstance(fy, bool)
+        or not isinstance(fx, (int, float)) or not isinstance(fy, (int, float))
+    ):
+        return target
+    fx_f = float(fx)
+    fy_f = float(fy)
+    if not (math.isfinite(fx_f) and math.isfinite(fy_f)):
+        return target
+    updated = dict(target)
+    updated["future_x"] = fx_f + dx
+    updated["future_y"] = fy_f + dy
+    return updated
+
+
+def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
+    """True once repeated sightings show that the tracked position is wrong, not that the sprinkler
+    belongs to another field. seen_x and seen_y are where the tracked position puts the sprinkler."""
+    with _RUNTIME_INIT_LOCK:
+        seen = runtime.get("_lost_sprinkler")
+        if seen is not None:
+            gap = when - seen["last"]
+            if gap < 0:
+                return False
+            if gap > _LOST_POSITION_MAX_GAP_S or math.hypot(seen_x - seen["x"], seen_y - seen["y"]) > _LOST_POSITION_SPOT_RADIUS:
+                seen = None
+        if seen is None:
+            # Only asked at the first sighting: the gather walks back towards the field straight away.
+            if tracked_outside:
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+            else:
+                runtime.pop("_lost_sprinkler", None)
+            return False
+        if when > seen["last"]:
+            seen.update(last=when, count=seen["count"] + 1)
+        return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
+
+
 def find_sprinkler(
     runtime,
     frame=None,
@@ -1008,19 +1157,32 @@ def find_sprinkler(
     target_label=None,
     soft_confidence_threshold=None,
     soft_radius=2.5,
+    frame_time=None,
+    return_frame_time=False,
 ):
     """Find the sprinkler. Bees and effects covering it lower the model's confidence, so
     with a soft threshold a weaker detection still counts when it sits within soft_radius
     tiles of where the dead-reckoned position says the sprinkler should be."""
     if runtime.get("sprinkler_session") is None:
         runtime["last_sprinkler_status"] = "model_missing"
-        return None
+        return (None, 0.0) if return_frame_time else None
 
     if frame is None:
-        frame, _, _ = get_latest_frame(runtime, copy=False)
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(runtime["sprinkler_session"])
+        frame, _, frame_time = get_latest_frame(runtime, copy=False)
         if frame is None:
-            frame = grab_frame(runtime)
+            frame = _fallback_frame(runtime)
+            if frame is None:
+                return (None, 0.0) if return_frame_time else None
+            frame_time = time.monotonic()
+    used_frame_time = float(frame_time) if frame_time else 0.0
+    history = runtime.get("_walk_history")
     output = _infer_sprinkler_coalesced(runtime, frame)
+    # Inference can outlive the scanner's bounded join at the end of a gather.
+    if history is not runtime.get("_walk_history") or capture_stalled(runtime):
+        return (None, 0.0) if return_frame_time else None
+    at_x, at_y = pose_at(runtime, used_frame_time)
     decode_threshold = confidence_threshold
     if soft_confidence_threshold is not None:
         decode_threshold = min(confidence_threshold, soft_confidence_threshold)
@@ -1055,6 +1217,7 @@ def find_sprinkler(
     best_distance = float("inf")
     best_any = None
     best_any_distance = float("inf")
+    outside = []
     status = "no_detection"
     for box, class_id, confidence in detections:
         label = LABELS_SPRINKLER.get(class_id)
@@ -1072,15 +1235,17 @@ def find_sprinkler(
         if field_bounds is not None and field_center is not None:
             half_forward, half_right = field_bounds
             if (
-                abs(runtime.get("current_x", 0.0) + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
-                or abs(runtime.get("current_y", 0.0) + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
+                abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
+                or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
             ):
+                if confidence >= confidence_threshold and (not target_label or label == target_label):
+                    outside.append((tx, ty, distance, label, confidence, scaled_box))
                 continue
 
         if confidence < confidence_threshold:
-            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
-            seen_x = runtime.get("current_x", 0.0) + tx
-            seen_y = runtime.get("current_y", 0.0) + ty
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+            seen_x = at_x + tx
+            seen_y = at_y + ty
             if math.hypot(seen_x - spot_x, seen_y - spot_y) > soft_radius:
                 continue
 
@@ -1095,6 +1260,30 @@ def find_sprinkler(
         if distance < best_distance:
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
+
+    if best_any is not None:
+        runtime.pop("_lost_sprinkler", None)
+    # Without pose tracking, a frame taken mid-walk cannot be placed.
+    elif outside and (history is not None or not runtime.get("movement_active")):
+        spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
+        # With one sprinkler placed, two in view means at least one is not ours.
+        if len(outside) == 1 or len(spots) > 1:
+            tx, ty, distance = min(outside, key=lambda item: item[2])[:3]
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+            half_forward, half_right = field_bounds
+            center_x, center_y = field_center
+            # Believing it must put the player back where a gather can walk.
+            if (
+                abs(spot_x - tx - center_x) <= half_right + FIELD_BOUND_MARGIN
+                and abs(spot_y - ty - center_y) <= half_forward + FIELD_BOUND_MARGIN
+                and _confirm_lost_position(
+                    runtime, at_x + tx, at_y + ty, used_frame_time or time.monotonic(),
+                    abs(at_x - center_x) > half_right + LOST_POSITION_MARGIN
+                    or abs(at_y - center_y) > half_forward + LOST_POSITION_MARGIN,
+                )
+            ):
+                best = min(outside, key=lambda item: item[2])
+                status = "target_match"
 
     overlay_detection = best or best_any
     if overlay_detection:
@@ -1113,7 +1302,7 @@ def find_sprinkler(
     else:
         runtime["last_sprinkler_detection"] = {}
     runtime["last_sprinkler_status"] = status
-    return best
+    return (best, used_frame_time) if return_frame_time else best
 
 
 
@@ -1129,18 +1318,15 @@ def sprinkler_spots(value):
     return spots or [(0.0, 0.0)]
 
 
-def nearest_sprinkler_spot(runtime, tx, ty):
+def nearest_sprinkler_spot(runtime, tx, ty, frame_time=None):
     """The placed sprinkler closest to where a sprinkler seen at (tx, ty) would be,
     judged from the tracked position. Anchoring to it keeps the position measured from
     where the pattern started, whichever sprinkler is on screen."""
-    seen_x = runtime.get("current_x", 0.0) + tx
-    seen_y = runtime.get("current_y", 0.0) + ty
+    at_x, at_y = pose_at(runtime, frame_time)
+    seen_x = at_x + tx
+    seen_y = at_y + ty
     spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
     return min(spots, key=lambda spot: math.hypot(seen_x - spot[0], seen_y - spot[1]))
-
-
-def sprinkler_anchor_enabled(field_drift_compensation, use_sprinkler_model):
-    return bool(field_drift_compensation and use_sprinkler_model)
 
 
 def field_safe_radius(field_dimensions, fallback=None):
@@ -1149,21 +1335,11 @@ def field_safe_radius(field_dimensions, fallback=None):
         narrow_axis = min(float(value) for value in field_dimensions if float(value) > 0)
     except (TypeError, ValueError):
         return fallback
-    if narrow_axis <= 0:
-        return fallback
 
     # Field dimensions are reference-speed milliseconds. At 18 studs/second
     # and roughly four studs per flower tile, 800 ms is about 3.6 tiles. Keep
     # twenty percent in reserve for imperfect movement and field geometry.
     return round(narrow_axis * 18.0 / 4000.0 * 0.8, 3)
-
-
-def sprinkler_detect_should_run(runtime):
-    """Run sprinkler inference whenever the model is loaded (same cadence as tokens)."""
-    if runtime.get("sprinkler_session") is None:
-        runtime["last_sprinkler_status"] = "model_missing"
-        return False
-    return True
 
 
 def sprinkler_anchor_should_run(
@@ -1175,18 +1351,39 @@ def sprinkler_anchor_should_run(
     force=False,
 ):
     """Throttle only position anchoring — detection can still run every scan."""
-    if not sprinkler_anchor_enabled(field_drift_compensation, use_sprinkler_model):
+    if not (field_drift_compensation and use_sprinkler_model):
         return False
     if runtime.get("sprinkler_session") is None:
         return False
-    if runtime.get("movement_active") and not force:
+    if runtime.get("movement_active") and not force and not runtime.get("pose_tracking_enabled"):
         return False
     if not force and time.time() - runtime.get("last_anchor_time", 0.0) < anchor_refresh_interval:
         return False
     return True
 
 
-def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debug_log_fn=None):
+def _shift_position(runtime, dx, dy):
+    """Move the tracked position and every pending target. Call with the scan and history locks held."""
+    if not (dx or dy):
+        return
+    runtime["current_x"] = float(runtime.get("current_x", 0.0)) + dx
+    runtime["current_y"] = float(runtime.get("current_y", 0.0)) + dy
+    sx, sy = runtime.get("_anchor_shift", (0.0, 0.0))
+    runtime["_anchor_shift"] = (sx + dx, sy + dy)
+    if isinstance(runtime.get("latest_target"), dict):
+        runtime["latest_target"] = shift_target_dict(runtime["latest_target"], dx, dy)
+    if isinstance(runtime.get("locked_target"), dict):
+        runtime["locked_target"] = shift_target_dict(runtime["locked_target"], dx, dy)
+    lineup = runtime.get("latest_targets")
+    if isinstance(lineup, list):
+        runtime["latest_targets"] = [shift_target_dict(item, dx, dy) for item in lineup]
+
+
+def apply_sprinkler_anchor_result(
+    runtime, result, *, max_passive_distance, debug_log_fn=None, frame_time=None, history=None
+):
+    """Correct the tracked position from a sprinkler result. history is the walk history from when the scan
+    began, so a result that outlived its gather is dropped."""
     runtime["last_anchor_time"] = time.time()
     if not result:
         return False
@@ -1197,9 +1394,23 @@ def apply_sprinkler_anchor_result(runtime, result, *, max_passive_distance, debu
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)
-    spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
-    runtime["current_x"] = spot_x - tx
-    runtime["current_y"] = spot_y - ty
+    history = history or runtime.get("_walk_history")
+    if history is not None and frame_time:
+        with scan_lock_for(runtime):
+            with history.lock:
+                # The passive scanner and forced retry can finish out of capture order.
+                if history is not runtime.get("_walk_history") or frame_time < history.last_anchor_frame:
+                    return False
+                history.last_anchor_frame = frame_time
+                at_x, at_y = pose_at(runtime, frame_time)
+                spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
+                _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
+    else:
+        spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+        runtime["current_x"] = spot_x - tx
+        runtime["current_y"] = spot_y - ty
+    # Sightings collected against the old position say nothing about the new one.
+    runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
         "x": runtime["current_x"],
         "y": runtime["current_y"],
@@ -1230,6 +1441,8 @@ def maybe_apply_sprinkler_anchor(
     max_passive_distance,
     force=False,
     debug_log_fn=None,
+    frame_time=None,
+    history=None,
     # the shared anchor dict also carries these detection settings, which
     # refresh_sprinkler_anchor uses; a result that is already found does not.
     confidence_threshold=None,
@@ -1249,6 +1462,8 @@ def maybe_apply_sprinkler_anchor(
         result,
         max_passive_distance=max_passive_distance,
         debug_log_fn=debug_log_fn,
+        frame_time=frame_time,
+        history=history,
     )
 
 
@@ -1264,7 +1479,6 @@ def refresh_sprinkler_anchor(
     target_label=None,
     soft_confidence_threshold=None,
     force=False,
-    frame=None,
     debug_log_fn=None,
 ):
     if not sprinkler_anchor_should_run(
@@ -1275,19 +1489,22 @@ def refresh_sprinkler_anchor(
         force=force,
     ):
         return False
-    result = find_sprinkler(
+    history = runtime.get("_walk_history")
+    result, used_frame_time = find_sprinkler(
         runtime,
-        frame=frame,
         confidence_threshold=confidence_threshold,
         max_distance=max_distance,
         target_label=target_label,
         soft_confidence_threshold=soft_confidence_threshold,
+        return_frame_time=True,
     )
     return apply_sprinkler_anchor_result(
         runtime,
         result,
         max_passive_distance=max_passive_distance,
         debug_log_fn=debug_log_fn,
+        frame_time=used_frame_time,
+        history=history,
     )
 
 
@@ -1316,26 +1533,26 @@ def movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
     return segments
 
 
-def tile_walk(keyboard, key, tiles):
+def tile_walk(keyboard, key, tiles, **wait_options):
     if tiles <= 0:
         return False
 
     try:
         keyboard.keyDown(key, False)
-        keyboard.tileWait(tiles)
+        keyboard.tileWait(tiles, **wait_options)
     finally:
         keyboard.keyUp(key, False)
     return True
 
 
-def tile_multi_walk(keyboard, keys, tiles):
+def tile_multi_walk(keyboard, keys, tiles, **wait_options):
     if tiles <= 0:
         return False
 
     try:
         for key in keys:
             keyboard.keyDown(key, False)
-        keyboard.tileWait(tiles)
+        keyboard.tileWait(tiles, **wait_options)
     finally:
         for key in reversed(keys):
             try:
@@ -1345,38 +1562,24 @@ def tile_multi_walk(keyboard, keys, tiles):
     return True
 
 
-def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None, chunk_tiles=0.1):
-    """Hold movement keys and walk in small chunks so a stop predicate can abort early.
+def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
+    """Hold movement keys until the distance is covered, Stop is requested or should_stop() returns True.
 
     Returns (tiles_walked, interrupted).
     """
-    if tiles <= 0:
-        return 0.0, False
+    if is_stopped() or (should_stop is not None and should_stop()):
+        return 0.0, True
 
-    if isinstance(keys, str):
-        key_list = [keys]
-    else:
-        key_list = [key for key in keys if key]
-    if not key_list:
-        return 0.0, False
-
-    chunk = max(0.04, float(chunk_tiles))
-    walked = 0.0
-    interrupted = False
+    # One timed walk: a wait per small chunk would add its head start and sleep error every time.
     try:
-        for key in key_list:
+        for key in keys:
             keyboard.keyDown(key, False)
-        while walked < tiles - 1e-9:
-            if should_stop is not None and should_stop():
-                interrupted = True
-                break
-            step = min(chunk, tiles - walked)
-            keyboard.tileWait(step)
-            walked += step
+        finished = keyboard.tileWait(tiles, until=should_stop)
     finally:
-        for key in reversed(key_list):
+        for key in reversed(keys):
             keyboard.keyUp(key, False)
-    return walked, interrupted
+    # Stop can arrive on the final sleep or while releasing the keys.
+    return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
 
 def interruptible_movement(
@@ -1388,9 +1591,9 @@ def interruptible_movement(
     tclrkey,
     afclrkey,
     should_stop=None,
-    chunk_tiles=0.1,
+    chunk_tiles=None,  # no longer used; customised copies of the pattern still pass it
 ):
-    """Walk a relative (tx, ty) move in interruptible chunks.
+    """Walk a relative (tx, ty) move that should_stop() can end early.
 
     Returns (moved_x, moved_y, interrupted).
     """
@@ -1401,33 +1604,16 @@ def interruptible_movement(
     moved_x = 0.0
     moved_y = 0.0
     for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-        if should_stop is not None and should_stop():
-            return moved_x, moved_y, True
-        if distance <= 0:
-            continue
-
-        if segment_type == "diagonal":
-            component = min(abs(tx), abs(ty))
-            seg_tx = math.copysign(component, tx) if component else 0.0
-            seg_ty = math.copysign(component, ty) if component else 0.0
-        elif abs(ty) >= abs(tx):
-            seg_tx = 0.0
-            seg_ty = math.copysign(distance, ty)
-        else:
-            seg_tx = math.copysign(distance, tx)
-            seg_ty = 0.0
-
+        seg_tx, seg_ty = _segment_delta(tx, ty, segment_type, distance)
         walked, interrupted = interruptible_tile_walk(
             keyboard,
             keys,
             distance,
             should_stop=should_stop,
-            chunk_tiles=chunk_tiles,
         )
-        if distance > 1e-9:
-            frac = walked / distance
-            moved_x += seg_tx * frac
-            moved_y += seg_ty * frac
+        frac = walked / distance
+        moved_x += seg_tx * frac
+        moved_y += seg_ty * frac
         if interrupted:
             return moved_x, moved_y, True
 
@@ -1521,20 +1707,7 @@ def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_erro
 
 
 def stop_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["scanner_thread"] = None
+    _stop_runtime_thread(runtime, "scanner_thread", "scanner_stop_event")
 
 
 def sprinkler_scanner_loop(
@@ -1546,15 +1719,13 @@ def sprinkler_scanner_loop(
     apply_fn=None,
 ):
     """Independent sprinkler loop reading frames from the capture mailbox."""
+    from modules.misc import ort_backend
     stop_event = runtime.get("sprinkler_scanner_stop_event")
     while stop_event is not None and not stop_event.is_set():
         scan_started = time.time()
         try:
             if not runtime.get("ready"):
                 return
-            if not sprinkler_detect_should_run(runtime):
-                time.sleep(max(interval, 0.05))
-                continue
             # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
             if apply_fn is None and not sprinkler_anchor_should_run(
                 runtime,
@@ -1565,8 +1736,9 @@ def sprinkler_scanner_loop(
                 time.sleep(max(interval, 0.05))
                 continue
 
+            ort_backend.wait_turn(runtime["sprinkler_session"])
             after_id = int(runtime.get("sprinkler_last_frame_id", 0))
-            frame, frame_id, _ = wait_for_latest_frame(
+            frame, frame_id, frame_time = wait_for_latest_frame(
                 runtime,
                 after_id=after_id,
                 timeout=max(interval, 0.02),
@@ -1577,11 +1749,14 @@ def sprinkler_scanner_loop(
                 continue
             runtime["sprinkler_last_frame_id"] = frame_id
 
-            result = find_sprinkler(runtime, frame=frame, **find_kwargs)
+            history = runtime.get("_walk_history")
+            result = find_sprinkler(runtime, frame=frame, frame_time=frame_time, **find_kwargs)
+            if stop_event.is_set():
+                return
             if apply_fn is not None:
                 apply_fn(runtime, result)
             else:
-                maybe_apply_sprinkler_anchor(runtime, result, **anchor_kwargs)
+                maybe_apply_sprinkler_anchor(runtime, result, frame_time=frame_time, history=history, **anchor_kwargs)
         except Exception as exc:
             if debug_log_fn:
                 debug_log_fn(f"sprinkler scanner error: {exc}", min_interval=1.0, key="sprinkler_scanner_error")
@@ -1624,41 +1799,25 @@ def ensure_sprinkler_scanner_thread(
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
-    if not isinstance(runtime, dict):
-        return
-
-    stop_event = runtime.get("sprinkler_scanner_stop_event")
-    if stop_event is not None:
-        stop_event.set()
-
-    thread = runtime.get("sprinkler_scanner_thread")
-    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-        try:
-            thread.join(timeout=1)
-        except Exception:
-            pass
-    runtime["sprinkler_scanner_thread"] = None
+    _stop_runtime_thread(runtime, "sprinkler_scanner_thread", "sprinkler_scanner_stop_event")
 
 
 def stop_all_scanner_threads(runtime=None):
     stop_scanner_thread(runtime)
     stop_sprinkler_scanner_thread(runtime)
+    recording_stop = runtime.get("recording_stop_event") if isinstance(runtime, dict) else None
+    if recording_stop is not None:
+        recording_stop.set()
     stop_capture_thread(runtime)
 
 
 def require_vision_deps():
-    if cv2 is None or np is None:
-        raise RuntimeError(
-            "Must install opencv-python and numpy before using AI Gathering, please run install dependencies before continuing."
-        )
     return cv2, np
 
 
 def require_coreml_or_raise():
     if ct is None:
         raise RuntimeError("CoreML AI gathering needs macOS 12.3 or later.")
-    if Image is None:
-        raise RuntimeError("Pillow is required for CoreML AI Gathering, please run install dependencies before continuing.")
     return ct
 
 
@@ -1719,7 +1878,19 @@ def parse_size_and_width(size, sizeword, width):
 
 
 def shutdown_runtime(runtime, debug_log_fn):
+    workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
+    if any(worker is not None and worker.is_alive() for worker in workers):
+        runtime["_retired"] = True
+    elif runtime.get("frame_cond") is not None and runtime.get("latest_frame") is not None:
+        with runtime["frame_cond"]:
+            runtime["latest_frame"] = None
+            runtime["latest_frame_time"] = 0.0
+    runtime["gather_end_offset"] = (
+        coerce_float(runtime.get("current_x", 0.0), 0.0),
+        coerce_float(runtime.get("current_y", 0.0), 0.0),
+    )
     # The next gather starts back at the field's start spot, so its tracked position starts at zero.
     runtime["current_x"] = runtime["current_y"] = 0.0
     # Drop per-gather tracking so the next gather cannot act on a target, scan time or mode from this one.
@@ -1751,6 +1922,11 @@ def shutdown_runtime(runtime, debug_log_fn):
             "idle_square_index": 0,
             "last_sprinkler_detection": {},
             "last_rejected_tokens": [],
+            "_walk_history": None,
+            "_lost_sprinkler": None,
+            "_anchor_shift": (0.0, 0.0),
+            "pose_tracking_enabled": False,
+            "token_frame_time": 0.0,
         })
     release_video_writer(runtime, debug_log_fn=debug_log_fn)
 
@@ -1784,7 +1960,9 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
     stop_event = runtime.get("scanner_stop_event")
     if stop_event is None or stop_event.is_set():
         runtime["scanner_stop_event"] = threading.Event()
-    if not runtime.get("latest_scan_time"):
+    # Blooms deliberately resets latest_scan_time to force a synchronous post-walk scan.
+    scanner = runtime.get("scanner_thread") if runtime.get("pose_tracking_enabled") else None
+    if not runtime.get("latest_scan_time") and (scanner is None or not scanner.is_alive()):
         scan_fn(runtime)
     ensure_scanner_thread(
         runtime,
@@ -1805,16 +1983,24 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
 
 def next_scan_frame(runtime, scan_interval):
     """Newest captured frame, or a direct grab when the capture thread has nothing new."""
+    from modules.misc import ort_backend
+    ort_backend.wait_turn(runtime.get("token_session"))
+    ort_backend.wait_turn(runtime.get("bloom_session"))
     after_id = int(runtime.get("token_last_frame_id", 0))
-    frame, frame_id, _ = wait_for_latest_frame(
+    frame, frame_id, frame_time = wait_for_latest_frame(
         runtime,
         after_id=after_id,
         timeout=max(scan_interval, 0.02),
         copy=False,
     )
     if frame is None:
-        return grab_frame(runtime)
+        frame = _fallback_frame(runtime)
+        if frame is None:
+            return None
+        runtime["token_frame_time"] = time.monotonic()
+        return frame
     runtime["token_last_frame_id"] = frame_id
+    runtime["token_frame_time"] = float(frame_time) if frame_time else 0.0
     return frame
 
 
@@ -1897,18 +2083,44 @@ def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_
 
 def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
     """Walk the (tx, ty) tile offset and add it to the tracked position. Returns whether any key was walked."""
+    history = runtime.get("_walk_history") if runtime.get("pose_tracking_enabled") else None
+    if runtime.get("pose_tracking_enabled") and history is None:
+        history = _WalkHistory()
+        runtime["_walk_history"] = history
+    if history is not None:
+        # The first read after a rest waits on the screen. With the keys down, the player would move before any
+        # position is recorded.
+        keyboard.currentSpeed()
     moved = False
     runtime["movement_active"] = True
     try:
         for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-            if segment_type == "diagonal":
-                tile_multi_walk(keyboard, keys, distance)
-            else:
-                tile_walk(keyboard, keys[0], distance)
+            if history is not None:
+                seg_dx, seg_dy = _segment_delta(tx, ty, segment_type, distance)
+                history.begin_segment(seg_dx, seg_dy)
+            try:
+                wait_options = {"on_progress": history.progress} if history is not None else {}
+                if segment_type == "diagonal":
+                    tile_multi_walk(keyboard, keys, distance, **wait_options)
+                else:
+                    tile_walk(keyboard, keys[0], distance, **wait_options)
+            except BaseException:
+                if history is not None:
+                    history.cancel_walk()
+                raise
+            if history is not None:
+                history.progress(1.0)
             moved = True
         if moved:
-            runtime["current_x"] += tx
-            runtime["current_y"] += ty
+            if history is not None:
+                with history.lock:
+                    runtime["current_x"] = runtime.get("current_x", 0.0) + tx
+                    runtime["current_y"] = runtime.get("current_y", 0.0) + ty
+                    history.counted_x = history.cum_x
+                    history.counted_y = history.cum_y
+            else:
+                runtime["current_x"] += tx
+                runtime["current_y"] += ty
             runtime["movement_count"] += 1
     finally:
         runtime["movement_active"] = False
@@ -1921,11 +2133,53 @@ def move_if_far_enough(tx, ty, min_distance, move_fn):
     return move_fn(tx, ty)
 
 
+SPRINKLER_RETURN_MIN_TILES = 0.5
+SPRINKLER_RETURN_MAX_TILES = 25.0
+
+
+def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey, is_stopped=None):
+    """Walk back to the gather's starting spot using the offset saved at gather shutdown."""
+    if not isinstance(runtime, dict):
+        return False
+    offset = runtime.pop("gather_end_offset", None)
+    if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+        return False
+    raw_x, raw_y = offset
+    if (
+        isinstance(raw_x, bool)
+        or isinstance(raw_y, bool)
+        or not isinstance(raw_x, (int, float))
+        or not isinstance(raw_y, (int, float))
+    ):
+        return False
+    x, y = float(raw_x), float(raw_y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return False
+    dist = math.hypot(x, y)
+    if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
+        return False
+    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    moved = False
+    for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
+        if is_stopped is not None and is_stopped():
+            break
+        if segment_type == "diagonal":
+            tile_multi_walk(keyboard, keys, distance)
+        else:
+            tile_walk(keyboard, keys[0], distance)
+        moved = True
+    return moved
+
+
 def prepare_recording(runtime, frame, filename_prefix, record_video, record_video_fps, debug_log_fn):
     """Make sure a video writer exists for the debug recording. Returns False when not recording."""
+    if not record_video:
+        return False
     if runtime.get("video_writer") is None:
         mailbox_frame, _, _ = get_latest_frame(runtime, copy=False)
-        frame = mailbox_frame if mailbox_frame is not None else grab_frame(runtime)
+        frame = mailbox_frame if mailbox_frame is not None else _fallback_frame(runtime)
+        if frame is None:
+            return False
 
     writer = ensure_video_writer(
         runtime,

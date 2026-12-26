@@ -1,11 +1,17 @@
 import ast
 import json
 import time
+from collections import Counter
 import modules.controls.mouse as mouse
+import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
+from modules.screen import virtual_display
 import modules.macro.planter_bonus_loot as bonusLoot
-from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID
+import modules.macro.planter_plan as planterPlan
+from modules.misc.planter_clock import planterTime, start as startPlanterClock
+from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
 from modules.gather_session import gather_entries
+from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
@@ -59,7 +65,9 @@ def emptyManualPlanterData():
         "planters": ["", "", ""],
         "fields": ["", "", ""],
         "gatherFields": ["", "", ""],
-        "harvestTimes": [0, 0, 0]
+        "harvestTimes": [0, 0, 0],
+        # expected nectar percent from each planter, for the forecast
+        "nectarEst": [0, 0, 0]
     }
 
 
@@ -85,7 +93,7 @@ def normalizeManualPlanterData(rawData):
                 except Exception:
                     cycle = 1
                 normalized[key].append(min(5, max(0, cycle)))
-        elif key == "harvestTimes":
+        elif key in ("harvestTimes", "nectarEst"):
             normalized[key] = []
             for value in cleaned:
                 try:
@@ -203,25 +211,28 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     try:
         _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
     except DisplayError as error:
-        run.value = 0
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
-        # A tripped PyAutoGUI fail-safe must not hide the display error below.
-        for release in (keyboard.releaseMovement, mouse.mouseUp):
-            try:
-                release()
-            except Exception as releaseError:
-                print(f"Could not release input after the display error: {releaseError}")
-        settings = settingsManager.loadMacroProfile()["settings"]
-        logger = logModule.log(
-            logQueue, logModule.delivery_uses_webhook(settings),
-            logModule.get_default_delivery_route(settings), False,
-            enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
-            discordMessageQueue=discordMessageQueue,
-            routeSettings=logModule.build_route_settings(settings),
-            webhookTimeFormat=settings.get("webhook_time_format", 24),
-        )
-        logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+        try:
+            # A tripped PyAutoGUI fail-safe must not hide the display error below.
+            for release in (keyboard.releaseMovement, mouse.mouseUp):
+                try:
+                    release()
+                except Exception as releaseError:
+                    print(f"Could not release input after the display error: {releaseError}")
+            settings = settingsManager.loadMacroProfile()["settings"]
+            logger = logModule.log(
+                logQueue, logModule.delivery_uses_webhook(settings),
+                logModule.get_default_delivery_route(settings), False,
+                enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                discordMessageQueue=discordMessageQueue,
+                routeSettings=logModule.build_route_settings(settings),
+                webhookTimeFormat=settings.get("webhook_time_format", 24),
+            )
+            logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+            logModule.finishMessages()
+        finally:
+            run.value = 0
     finally:
         statistics.flush()
 
@@ -231,6 +242,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     take_interrupt(skipTask)
+    startPlanterClock(run)
 
     # imported here so the GUI process, which only passes this function to the macro
     # process, doesn't load the macro package (OCR, cv2, Vision, pyautogui)
@@ -260,6 +272,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     
     taskCompleted = True
     questCache = {}
+    # Slots a nectar rule is holding back, so a due planter there doesn't keep cutting gathers short
+    planterWaitUntil = {}
+    plantersAtLastReading = None
     # Givers whose priority task left a non-empty quest cache entry that the next wipe keeps.
     freshQuestReads = set()
     emptyHandIns = {}
@@ -277,18 +292,109 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     macro.startLink()
     lastIdleClick = time.time()
 
-    def emptyAutoPlanterSlot():
-        return {
-            "planter": "",
-            "nectar": "",
-            "field": "",
-            "harvest_time": 0,
-            "nectar_est_percent": 0,
-            "placed_time": 0,
-            "grow_duration": 0,
-            "natural_grow_duration": 0,
-            "bonus": False,
-        }
+    # Task rules. A task without rules never reaches the tracker, so nothing is read or saved for it.
+    try:
+        with open(settingsManager.getUserDataPath("task_rule_history.json"), encoding="utf-8") as historyFile:
+            ruleHistory = json.load(historyFile)
+    except (OSError, ValueError):
+        ruleHistory = {}
+    ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
+    countedRuns = Counter()  # runs of each queue task; one Stop cuts off before it did anything is left out
+    finishedCalls = set()  # (function name, args) of the collects that ran to the end
+    runningTask = None  # the queue task being run, so its run can be recorded while it is still going
+    countedThisPass = set()  # tasks whose run is already recorded; the fields of a regular mob are one run
+    questRequiredTasks = set()  # queue tasks a quest asked for; their rules do not apply
+
+    def rememberQuestTasks(requiredTasks):
+        for task in requiredTasks or ():
+            questRequiredTasks.update((task, "kill_" + task, "collect_" + task))
+
+    def isQuestRequired(taskId):
+        questWantsCollect = getattr(macro, "questWantsCollect", None)
+        return taskId in questRequiredTasks or (
+            taskId.startswith("collect_") and callable(questWantsCollect) and questWantsCollect(taskId[8:]))
+
+    def rulesFor(taskId):
+        return effective_rules(taskId, macro.setdat)
+
+    def ruleBlocked(taskId):
+        if isQuestRequired(taskId) or not rulesFor(taskId):
+            return False
+        clock = time.localtime(time.time())
+        return ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
+                                  night=bool(macro.night), conversions=getattr(macro, "conversions", 0)) is not None
+
+    def waitsForGather(taskId):
+        # Bug Run and Resources never gather, so the rule would stop the task from ever running there.
+        return (not isQuestRequired(taskId) and macro.setdat.get("macro_mode", "normal") not in ("bug", "resources")
+                and bool(rulesFor(taskId).get("before_gather")))
+
+    def taskHeld(taskId):
+        """Whether the rules keep this task from cutting into what is running now."""
+        return ruleBlocked(taskId) or waitsForGather(taskId)
+
+    macro.taskHeld = taskHeld
+
+    def recordRuleRun(taskId):
+        if not rulesFor(taskId):
+            return
+        record = ruleTracker.finish_run if taskId in countedThisPass else ruleTracker.record_run
+        record(taskId, time.time(), getattr(macro, "conversions", 0))
+        countedThisPass.add(taskId)
+        try:
+            settingsManager.saveUserJson("task_rule_history.json", ruleTracker.history)
+        except OSError as error:
+            print(f"Could not save the task rule history: {error}")
+
+    def noteTaskRun(taskId):
+        """A gather ran this task on the side, and its limits count that like a queued run."""
+        countedThisPass.discard(taskId)
+        recordRuleRun(taskId)
+
+    macro.noteTaskRun = noteTaskRun
+
+    chainedKills = set()  # mobs the current queue task walked on to, so their fields stay one run
+
+    def chainKillHeld(mob):
+        """Whether the rules keep a mob run from walking on to this mob."""
+        taskId = "kill_" + mob
+        return taskId != runningTask and taskId not in chainedKills and taskHeld(taskId)
+
+    def noteChainedKill(mob):
+        taskId = "kill_" + mob
+        if taskId == runningTask or isQuestRequired(taskId):
+            return
+        (recordRuleRun if taskId in chainedKills else noteTaskRun)(taskId)
+        chainedKills.add(taskId)
+
+    macro.chainKillHeld = chainKillHeld
+    macro.noteChainedKill = noteChainedKill
+
+    def recordRunningTask():
+        """Stop ends the process a second later, so a run is saved as soon as it counts."""
+        if runningTask and runningTask not in countedThisPass:
+            recordRuleRun(runningTask)
+
+    def ruledTasks(taskIds):
+        """The tasks the rules allow now, for the modes with their own loop. Each one that ran is recorded."""
+        nonlocal runningTask
+        for taskId in taskIds:
+            if ruleBlocked(taskId):
+                continue
+            countedBefore = countedRuns[taskId]
+            runningTask = taskId
+            chainedKills.clear()
+            yield taskId
+            runningTask = None
+            if countedRuns[taskId] != countedBefore:
+                recordRuleRun(taskId)
+
+    def questGivers():
+        """quest_giver_order without the givers whose rules hold them back."""
+        return [giver for giver in quest_giver_order(macro.setdat)
+                if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
+
+    emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
     def clearCollectedPlanterState(command):
         nonlocal planterDataRaw
@@ -403,8 +509,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
     #failures in a row until the next gather
-    def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False):
-        nonlocal taskCompleted
+    def runTask(func = None, args = (), resetAfter = True, convertAfter = True, allowAFB = True, capFailures = False, countsAsRun = True):
+        nonlocal taskCompleted, lastNectarRead
+        # a harvest changes nectar, so the reading from before it is no use
+        if func is not None and func == getattr(macro, "collectPlanter", None):
+            lastNectarRead = None
         funcStarted = False
         funcFinished = False
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
@@ -479,7 +588,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 processPlanterCommandQueue()
                 return None
             if action == INTERRUPT_STICKER_SPROUT:
+                nonlocal runningTask
+                countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
+                runningTask = "collect_sticker_sprout"
+                countedThisPass.discard(runningTask)
                 runTask(macro.collectStickerSprout, resetAfter=False)
+                runningTask = interrupted
+                if countedRuns["collect_sticker_sprout"] != countedBefore:
+                    recordRuleRun("collect_sticker_sprout")
                 return None
             if action == INTERRUPT_AFB_REROLL:
                 macro.AFBLIMIT = False
@@ -494,7 +610,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.cAFBDice = False
                 return None
             if action == INTERRUPT_RESET and func:
-                return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures)
+                return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures, countsAsRun=countsAsRun)
             return None
 
         pending_action = take_interrupt(skipTask)
@@ -538,8 +654,36 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not is_stopped() and macro.linkAway:
                 macro.runLinkJobs()
             if func:
-                returnVal = func(*args)
+                if func == macro.gather:
+                    ruleTracker.gather_started(getattr(macro, "conversions", 0))
+                worked = False
+
+                def noteWork(name):
+                    """func got as far as gathering, or saved the cooldown `name`."""
+                    nonlocal worked
+                    if name == "gather" and func != macro.gather:
+                        # Clover and sprout tasks gather too, so the conversion rules wait after them as well.
+                        ruleTracker.gather_started(getattr(macro, "conversions", 0))
+                    # A conversion or rejoin on the way there saves a timing too, and is not the task.
+                    if name == "gather" or (func != macro.gather and name not in ("convert_balloon", "rejoin_every", "mondo")):
+                        worked = True
+                        recordRunningTask()
+
+                # a task run from inside another one hands the outer task its note back
+                outerNote = getattr(macro, "noteWork", lambda name: None)
+                macro.noteWork = noteWork
+                try:
+                    returnVal = func(*args)
+                finally:
+                    macro.noteWork = outerNote
+                    # Skip and Reset raise out of func and still count. Stop only does after some work.
+                    if countsAsRun and (worked or not is_stopped()):
+                        countedRuns[runningTask] += 1
+                        recordRunningTask()
                 funcFinished = True
+                funcName = getattr(func, "__name__", "")
+                if funcName.startswith("collect"):  # other tasks take arguments a set cannot hold
+                    finishedCalls.add((funcName, args[:1]))
                 taskCompleted = True
                 # Stamp placePlanter completion before finishQuestTaskWatch/reset/priority
                 # tasks add delay. Gate on the function so a later runTask (for example
@@ -908,12 +1052,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def completedQuestGivers():
         """Givers whose last quest-menu read showed every objective complete, in giver order."""
-        return [giver for giver in quest_giver_order(macro.setdat)
+        return [giver for giver in questGivers()
                 if canClaimTimedBearQuest(giver) and macro.questObservations.get(giver)
                 and all(row["status"] == "complete" for row in macro.questObservations[giver])]
 
     def gatherObjectives():
-        return [objective for giver in quest_giver_order(macro.setdat)
+        return [objective for giver in questGivers()
                 for objective in (getattr(macro, "questObservations", {}).get(giver) or [])
                 if is_gather_objective(objective, macro.setdat) and objective["status"] != "complete"
                 and objective["id"] not in macro.deferredQuestObjectives and not macro.questItemIsShort(objective["id"])
@@ -933,10 +1077,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         questCache.clear()
         freshQuestReads.clear()
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         taskCompleted = False
         def scanQuestProgress():
-            for giver in quest_giver_order(macro.setdat):
+            for giver in questGivers():
                 if canClaimTimedBearQuest(giver):
                     handleQuest(giver, executeQuest=False, keepMenuOpen=keepMenuOpen)
 
@@ -954,6 +1099,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 requiredTasks, _ = handed
                 for task in requiredTasks:
                     macro.setdat[task] = True
+                rememberQuestTasks(requiredTasks)
                 # The quest it handed out is new work: it keeps no skips and can be turned in later.
                 for skipped in (attempted, macro.deferredQuestObjectives):
                     skipped.difference_update([objectiveId for objectiveId in skipped if objectiveId[0] == giver])
@@ -966,6 +1112,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             objective = selected["objective"]
             field = selected["field"]
             beforeGather = {giver: list(rows or []) for giver, rows in macro.questObservations.items()}
+            runBeforeGather()
             macro.questGatherOutcome = None
             macro.logger.webhook("Quest gathering",
                 f"{objective['giver'].title()}: {objective['action'].replace('_', ' ')} in {field.title()} "
@@ -1007,6 +1154,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.clear()
             freshQuestReads.clear()
             questScanScreens = None
+            macro.questReads = {}
             questScanOcrCache = {}
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
@@ -1036,7 +1184,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             macro.moveMouseToDefault()
             return info
 
-        info = runTask(scanAndClaim, resetAfter=False, allowAFB=False)
+        info = runTask(scanAndClaim, resetAfter=False, allowAFB=False, countsAsRun=False)
         if info is None:
             return
         if info["status"] == "not_found":
@@ -1048,22 +1196,84 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         startTier = info["tier"]
         # Badge level gathers again, after each backpack, until the tier changes.
         for _ in range(40 if until == "badge_level" else 1):
+            runBeforeGather()
             macro.logger.webhook("Badge gathering", f"{display} in {field.title()}", "light blue", route_category="badges")
             macro.badgeGatherSkipped = False
             runTask(macro.gather, args=(field, overrides, None, None, badgeId), resetAfter=False)
             # A skipped gather moves on to the next task instead of gathering again.
             if run.value == 0 or macro.badgeGatherSkipped:
                 return
-            info = runTask(scanAndClaim, resetAfter=False, allowAFB=False)
+            info = runTask(scanAndClaim, resetAfter=False, allowAFB=False, countsAsRun=False)
             if run.value == 0 or info is None or info["status"] in ("not_found", "done") or info["tier"] != startTier:
                 break
 
     lastProfileCheck = float("-inf")
 
-    def cooldownTaskReady():
+    # (time, values) of the last buff bar reading that worked
+    lastNectarRead = None
+
+    def readNectar():
+        '''Read the five nectars off the buff bar and keep them for the forecast, or None'''
+        nonlocal lastNectarRead
+        try:
+            values = planterPlan.readNectar(macro.buffDetector)
+            lastNectarRead = (time.time(), values)
+        except Exception as error:
+            print(f"Could not read nectar: {error}")
+            return None
+        try:
+            planterPlan.saveNectarReading(values)
+        except Exception as error:
+            print(f"Could not save the nectar reading: {error}")
+        return values
+
+    def refreshNectarReading():
+        '''Read again once the planters change or the saved reading is ten minutes old'''
+        nonlocal plantersAtLastReading
+        try:
+            planters = planterPlan.placedPlanters(macro.setdat)
+            reading = planterPlan.loadNectarReading()
+            if planters != plantersAtLastReading or not reading or time.time() - reading["time"] >= 600:
+                # a failed read is tried again after the next pass
+                if readNectar() is not None:
+                    plantersAtLastReading = planters
+        except Exception as error:
+            print(f"Could not update the nectar forecast: {error}")
+
+    def slotMayAct(slot, field, placing):
+        '''Whether the slot's rule lets the macro harvest from it, or place into it, now'''
+        rule = planterPlan.rule(macro.setdat, slot)
+        if rule == "leftover":
+            return not cooldownTaskReady(planters=False)
+        if rule != "nectar":
+            return True
+        nectar = planterPlan.FIELD_NECTAR.get(field)
+        # a waiting slot is asked every pass, and nectar barely moves in a minute
+        if lastNectarRead and time.time() - lastNectarRead[0] < 60:
+            values = lastNectarRead[1]
+        else:
+            values = readNectar()
+        if values is None or nectar is None:
+            # act on a failed read, but a threshold of 0 never places
+            return not (placing and planterPlan.nectarThreshold(macro.setdat) <= 0)
+        percent = values[nectar]
+        if placing:
+            try:
+                percent += sum(gain for _, otherField, _, gain in planterPlan.placedPlanters(macro.setdat)
+                               if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
+            except Exception as error:
+                print(f"Could not count the planted nectar: {error}")
+        if percent < planterPlan.nectarThreshold(macro.setdat):
+            return True
+        if planterWaitUntil.get(slot, 0) <= time.time():
+            macro.logger.webhook("", f"Planter slot {slot+1} is waiting: {nectar.title()} nectar is at {percent:.0f}%", "dark brown")
+        planterWaitUntil[slot] = time.time() + 600
+        return False
+
+    def cooldownTaskReady(planters=True):
         nonlocal lastProfileCheck
         #gather polls this every pattern loop; rereading the profile files that often is wasted disk work
-        if time.monotonic() - lastProfileCheck >= 5:
+        if planters and time.monotonic() - lastProfileCheck >= 5:
             lastProfileCheck = time.monotonic()
             profile = settingsManager.loadMacroProfile()
             if (profile["profile"] != macro._loadedProfile["profile"]
@@ -1081,7 +1291,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return True
             if mode not in ("bug", "boost", "resources") and any(
                 giver not in questCache and canClaimTimedBearQuest(giver, macro.getTiming)
-                for giver in quest_giver_order(macro.setdat)
+                for giver in questGivers()
             ):
                 return True
             if (mode == "quest" and macro.setdat.get(QUEST_BLENDER_SETTING, "none") != "none"
@@ -1091,6 +1301,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return True
             tasks = macro.questTaskWatchers if mode == "quest" else get_task_list_order(macro.setdat)
             for task in tasks:
+                if mode != "quest" and taskHeld(task):
+                    continue
                 if task.startswith("kill_"):
                     mob = task[5:]
                     if not macro.setdat.get(mob, False):
@@ -1104,7 +1316,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
-                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)):
+                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
                         if macro.hasStickerStackRespawned():
@@ -1118,20 +1330,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     blender = loadBlenderData()
                     if blender["collectTime"] > -1 and time.time() > blender["collectTime"]:
                         return True
-                elif task == "planters" and mode == "normal" and macro.setdat.get("planters_mode", 0):
+                elif planters and task == "planters" and mode == "normal" and macro.setdat.get("planters_mode", 0):
                     # Only skip the capped planter; other due planters may still cut the gather short
+                    planterPlan.keepSetTimes(macro.setdat)
                     if macro.setdat["planters_mode"] == 1:
                         try:
-                            planters = normalizeManualPlanterData(settingsManager.loadUserLiteral("manualplanters.txt"))
+                            manual = normalizeManualPlanterData(settingsManager.loadUserLiteral("manualplanters.txt"))
                         except Exception:
-                            planters = emptyManualPlanterData()
+                            manual = emptyManualPlanterData()
                         if any(
                             planter
-                            and time.time() > harvest
+                            and planterTime() > harvest
+                            and planterWaitUntil.get(slot, 0) <= time.time()
                             and taskFailures.get(("collectPlanter", (planter, field)), 0) < MAX_TASK_FAILURES
-                            for planter, field, harvest in zip(
-                                planters["planters"], planters["fields"], planters["harvestTimes"]
-                            )
+                            for slot, (planter, field, harvest) in enumerate(zip(
+                                manual["planters"], manual["fields"], manual["harvestTimes"]
+                            ))
                         ):
                             return True
                     else:
@@ -1139,20 +1353,33 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             data = settingsManager.loadUserJson("auto_planters.json")
                         except Exception:
                             data = {}
-                        planters = data.get("planters", []) if isinstance(data, dict) else []
-                        if not isinstance(planters, list):
-                            planters = []
+                        rows = data.get("planters", []) if isinstance(data, dict) else []
+                        if not isinstance(rows, list):
+                            rows = []
                         if any(
                             isinstance(planter, dict)
                             and planter.get("planter")
-                            and time.time() > planter.get("harvest_time", 0)
+                            and planterTime() > planter.get("harvest_time", 0)
+                            and planterWaitUntil.get(slot, 0) <= time.time()
                             and taskFailures.get(
                                 ("collectPlanter", (planter.get("planter"), planter.get("field"))), 0
                             ) < MAX_TASK_FAILURES
-                            for planter in planters
+                            for slot, planter in enumerate(rows)
                         ):
                             return True
             return False
+
+    def clickWhileIdle(requireFocus=False):
+        """Keep Roblox active during long cooldowns without reopening the quest menu."""
+        nonlocal lastIdleClick
+        if time.time() - lastIdleClick >= 60:
+            if requireFocus and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
+                return
+            # Stop or Pause can arrive while the focus query is running.
+            if requireFocus and run.value in (0, 6):
+                return
+            mouse.click()
+            lastIdleClick = time.time()
 
     def waitForReadyTask():
         nonlocal lastIdleClick
@@ -1161,21 +1388,32 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return
         field = macro.setdat.get("cooldown_field", "none")
         if field in macro.fieldSettings:
+            runBeforeGather()
+            # cooldownTaskReady only watches timers, so also watch for a rule letting one of these start again
+            held = []
+            if macro.setdat.get("macro_mode", "normal") not in ("quest", "bug"):
+                held = [taskId for taskId in get_task_list_order(macro.setdat) if ruleBlocked(taskId) and (
+                    (taskId.startswith("gather_") and gather_entries(macro.setdat, macro.fieldSettings, taskId[7:].replace("_", " ")))
+                    or (taskId.startswith("badge_") and macro.setdat.get(setting_key(badge_id_from_task(taskId))))
+                    or (taskId == "ant_challenge" and macro.setdat.get("ant_challenge")))]
+
+            def nextTaskReady():
+                return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()
+
             macro.logger.webhook("Cooldown gathering", f"Waiting for tasks in {field.title()}.", "light blue", route_category="gathering")
-            runTask(macro.gather, args=(field, {"infinite_gather": False, "plant_sprout": False}, None, cooldownTaskReady),
+            runTask(macro.gather, args=(field, {"infinite_gather": False, "plant_sprout": False}, None, nextTaskReady),
                     resetAfter=False, allowAFB=False)
             lastIdleClick = time.time()
             return
         if macro.location != "spawn":
             runTask(macro.reset, resetAfter=False, allowAFB=False)
         macro.set_task_status("waiting_for_task", activity="Waiting for next task")
-        # Keep Roblox active during long cooldowns without reopening the quest menu.
-        if time.time() - lastIdleClick >= 60:
-            mouse.click()
-            lastIdleClick = time.time()
+        clickWhileIdle()
         time.sleep(1)
 
     guiRefresh = _GuiRefreshTracker()
+    # Set by each normal pass; the modes without a task queue have nothing to run first.
+    runBeforeGather = lambda: None
 
     def maybeRequestGuiRefresh(mode, status_value=None, alt_field=None, force=False):
         signature = _gui_refresh_signature(macro._loadedProfile, mode, status_value, alt_field)
@@ -1190,11 +1428,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             break
 
         skippedCalls.clear()
+        runBeforeGather = lambda: None
+        countedThisPass.clear()
+        chainedKills.clear()
+        questRequiredTasks.clear()
+        ruleTracker.pass_started()
 
         # Idle passes reuse the board until work or a settings change can affect it.
         settingsChanged = macro.checkAndReloadSettings()
         if settingsChanged:
             taskFailures.clear()  # a changed planter or field is a different task
+            planterWaitUntil.clear()
+            ruleTracker.failures.clear()
         if settingsChanged:
             questCache.clear()
             macro.questObservations = {}
@@ -1209,7 +1454,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.update(keptCache)
             macro.questObservations = keptObservations
             freshQuestReads.clear()
+        for giver in list(macro.questObservations):
+            if ruleBlocked("quest_" + giver.replace(" ", "_")):
+                macro.questObservations.pop(giver)
+                questCache.pop(giver, None)
         questScanScreens = None
+        macro.questReads = {}
         questScanOcrCache = {}
         passHadTask = taskCompleted
         taskCompleted = False
@@ -1285,7 +1535,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         fieldOnlyTasks.append(f"gather_{field.replace(' ', '_')}")
 
             # Execute field gathering tasks in priority order
-            for taskId in fieldOnlyTasks:
+            for taskId in ruledTasks(fieldOnlyTasks):
                 if taskId.startswith("gather_"):
                     fieldName = taskId.replace("gather_", "").replace("_", " ")
                     if taskId not in executedTasks:
@@ -1304,6 +1554,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
+                clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)
             continue
 
@@ -1311,7 +1562,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Hand in every finished quest before starting work on any quest, new or old.
             # While hopping for Vicious Bees there is no hive to hand in at, so only read the quest log.
             hopping = macro.questVicHopped
-            claimed = [handleQuest(giver, executeQuest=not hopping) for giver in quest_giver_order(macro.setdat)
+            claimed = [handleQuest(giver, executeQuest=not hopping) for giver in questGivers()
                        if canClaimTimedBearQuest(giver)]
             returnFromQuestVicHop()
             for requiredTasks, feeds in claimed:
@@ -1355,7 +1606,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # No fallback to auto-add mobs: only tasks present in priority order will run
 
             # Execute bug run tasks in priority order
-            for taskId in bugOnlyTasks:
+            for taskId in ruledTasks(bugOnlyTasks):
                 if taskId in executedTasks:
                     continue
 
@@ -1415,11 +1666,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         # Discover support tasks without claiming quests out of priority order.
         if not taskTypeMode:
-            for giver in quest_giver_order(macro.setdat):
+            for giver in questGivers():
                 if canClaimTimedBearQuest(giver):
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
                     for task in requiredTasks:
                         macro.setdat[task] = True
+                    rememberQuestTasks(requiredTasks)
             runReadyQuestInterruptMobs()
 
         # Helper function for manual planters
@@ -1462,9 +1714,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         executedTasks = set()
 
         # Once a pass, the main asks the field alts to pre-pollinate for its next booster.
+        def boosterDue(booster):
+            return bool(macro.setdat.get(booster)
+                        and macro.hasRespawned(booster, macro.collectCooldowns[booster])
+                        and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60))
+
         for booster, colour in PREP_BOOSTERS:
-            if (macro.setdat.get(booster) and macro.hasRespawned(booster, macro.collectCooldowns[booster])
-                    and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60)):
+            if not taskHeld("collect_" + booster) and boosterDue(booster):
                 broadcast_to_field_alts(macro.setdat, PREP.format(colour))
                 break
         
@@ -1472,11 +1728,72 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         planterDataRaw = None
         
         def executeTask(taskId):
-            nonlocal planterDataRaw
-            
-            if taskId in executedTasks:
+            if taskId in executedTasks or ruleBlocked(taskId) or waitsForGather(taskId):
                 return False
-            
+            return runRuledTask(taskId)
+
+        def prepFieldAlts(taskId):
+            """The PREP the pass held back while this booster waited for a gather."""
+            for booster, colour in PREP_BOOSTERS:
+                if taskId == "collect_" + booster and boosterDue(booster):
+                    broadcast_to_field_alts(macro.setdat, PREP.format(colour))
+
+        def queueBeforeGather():
+            """Run the tasks set to go right before a gather, in list order."""
+            nonlocal runBeforeGather
+            # A badge gathers too, and must not start this round again from inside it.
+            runBeforeGather = lambda: None
+            for taskId in priorityOrder:
+                if run.value == 0 or not waitsForGather(taskId) or ruleBlocked(taskId):
+                    continue
+                executedTasks.discard(taskId)
+                prepFieldAlts(taskId)
+                runRuledTask(taskId)
+                executedTasks.add(taskId)
+            runBeforeGather = queueBeforeGather
+
+        runBeforeGather = queueBeforeGather
+
+        def runRuledTask(taskId):
+            """Run one task from the queue and keep what its rules need to know."""
+            nonlocal runningTask
+            chainedKills.clear()
+            rules = {} if isQuestRequired(taskId) else rulesFor(taskId)
+            if not rules:
+                outerTask, runningTask = runningTask, None
+                result = dispatchTask(taskId)
+                runningTask = outerTask
+                return result
+            collectName = taskId[8:] if taskId.startswith("collect_") else ""
+            retries = collectName and ("max_retries" in rules or "retry_wait_mins" in rules)
+            if retries:
+                lastTiming = macro.getTiming(collectName)
+                finishedCalls.clear()
+            countedBefore, outerTask = countedRuns[taskId], runningTask
+            runningTask = taskId
+            result = dispatchTask(taskId)
+            # A regular mob runs one field per call, and its limits count all of its fields as one run.
+            if result and taskId.startswith("kill_") and taskId[5:] in regularMobData:
+                for _ in regularMobData[taskId[5:]][1:]:
+                    countedField = countedRuns[taskId]
+                    if not dispatchTask(taskId) or countedRuns[taskId] == countedField:
+                        break
+            runningTask = outerTask
+            if countedRuns[taskId] == countedBefore:
+                return result
+            recordRuleRun(taskId)
+            # A collect that finished without starting its cooldown did not happen. One that gave up can save a wait of its own.
+            collectCalls = {("collect", (collectName,)), ("collectStickerPrinter", ()), ("collectStickerSprout", ())}
+            if retries and finishedCalls & collectCalls and not is_stopped():
+                failed = macro.getTiming(collectName) == lastTiming or getattr(macro, "collectBackedOff", None) == collectName
+                ruleTracker.record_result(taskId, failed, time.time())
+                if failed and ruleTracker.failures[taskId][0] > rules.get("max_retries", float("inf")):
+                    macro.logger.webhook("", f"{collectName.replace('_', ' ').title()} is out of retries, leaving it until the macro restarts", "orange")
+            return result
+
+        def dispatchTask(taskId):
+            nonlocal planterDataRaw
+
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
                 if giver not in quest_giver_order(macro.setdat) or not canClaimTimedBearQuest(giver):
@@ -1497,6 +1814,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 for requiredTasks, feeds in claimed:
                     for task in requiredTasks:
                         macro.setdat[task] = True
+                    rememberQuestTasks(requiredTasks)
                 for requiredTasks, feeds in claimed:
                     for item, quantity in feeds:
                         runTask(macro.feedBee, args=(item, quantity), resetAfter=False)
@@ -1571,7 +1889,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 
                 # Regular collect items
                 if collectName in macroModule.collectData:
-                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
+                    if (macro.setdat[collectName] or macro.questWantsCollect(collectName)) and not macro.beesmasSkips(collectName) and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]):
                         if collectName == "wreath" and not isBackpackReadyForWreath():
                             macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                             return False
@@ -1657,6 +1975,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     entries = gather_entries(macro.setdat, macro.fieldSettings, fireflyField)
                     executedTasks.add(f"gather_{fireflyField.replace(' ', '_')}")
                 if entries:
+                    runBeforeGather()
                     # A field alt gathers in the main's field while the main has one, using that field's settings.
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
                     if mainField:
@@ -1688,6 +2007,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskId == "planters":
                 if not macro.setdat["planters_mode"]:
                     return False
+                planterPlan.keepSetTimes(macro.setdat)
                 
                 # Manual planters
                 if macro.setdat["planters_mode"] == 1:
@@ -1710,6 +2030,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             otherSlotFields = planterData["fields"][:i] + planterData["fields"][i+1:]
                             if fieldToPlace in otherSlotFields:
                                 continue
+                            if not slotMayAct(i, fieldToPlace, placing=True):
+                                continue
                             nextField = nextPlanterField(i, planterData)
                             planter = runTask(macro.placePlanterInCycle, args = (i, nextCycle, nextField),resetAfter=False, allowAFB=False, capFailures=True)
                             if planter:
@@ -1717,6 +2039,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 planterData["planters"][i] = planter[0]
                                 planterData["fields"][i] = planter[1]
                                 planterData["harvestTimes"][i] = planter[2]
+                                planterData["nectarEst"][i] = planterNectarPercent(planter[0], planter[1], planter[2] - planterTime())
                                 planterData["gatherFields"][i] = planter[1] if planter[3] else ""
                                 planterData = saveManualPlanterData(planterData)
                         executedTasks.add(taskId)
@@ -1729,7 +2052,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             planterData = saveManualPlanterData(planterData)
                         for i in range(3):
                             cycle = planterData["cycles"][i]
-                            if planterData["planters"][i] and time.time() > planterData["harvestTimes"][i]:
+                            if (planterData["planters"][i] and planterTime() > planterData["harvestTimes"][i]
+                                    and slotMayAct(i, planterData["fields"][i], placing=False)):
                                 if runTask(macro.collectPlanter, args=(planterData["planters"][i], planterData["fields"][i]), capFailures=True, resetAfter=False):
                                     planterData["harvestTimes"][i] = 0
                                     planterData["planters"][i] = ""
@@ -1755,6 +2079,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             otherSlotFields = planterData["fields"][:i] + planterData["fields"][i+1:]
                             if fieldToPlace in otherSlotFields:
                                 continue
+                            if not slotMayAct(i, fieldToPlace, placing=True):
+                                continue
                             
                             nextField = nextPlanterField(i, planterData)
                             planter = runTask(macro.placePlanterInCycle, args = (i, nextCycle, nextField),resetAfter=False, allowAFB=False, capFailures=True)
@@ -1763,6 +2089,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 planterData["planters"][i] = planter[0]
                                 planterData["fields"][i] = planter[1]
                                 planterData["harvestTimes"][i] = planter[2]
+                                planterData["nectarEst"][i] = planterNectarPercent(planter[0], planter[1], planter[2] - planterTime())
                                 planterData["gatherFields"][i] = planter[1] if planter[3] else ""
                                 planterData = saveManualPlanterData(planterData)
                                 updateGUI.value = 1
@@ -1962,7 +2289,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                     def calculatePlacementPlan(fieldName, planterObj, nectar, projectedNectarPercent, now=None, alignedHarvestTime=None):
                         if now is None:
-                            now = time.time()
+                            now = planterTime()
                         projectedNectarPercent = max(0.0, projectedNectarPercent)
                         alignedTime = None
                         minPercent = max(getPriorityInfo(nectar)["min"], projectedNectarPercent)
@@ -2008,7 +2335,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 planterHarvestTime = now + finalGrowTime
                                 for activePlanter in planterData:
                                     harvestTime = activePlanter["harvest_time"]
-                                    if harvestTime > now and planterHarvestTime > harvestTime:
+                                    # a slot's own schedule doesn't move the other slots
+                                    if not activePlanter.get("scheduled") and harvestTime > now and planterHarvestTime > harvestTime:
                                         planterHarvestTime = harvestTime
                                         alignedTime = harvestTime
                             finalGrowTime = max(0, planterHarvestTime - now)
@@ -2082,9 +2410,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "placed_time": placementPlan["placed_time"],
                             "grow_duration": placementPlan["grow_duration"],
                             "natural_grow_duration": placementPlan["natural_grow_duration"],
-                            "bonus": bonus
+                            "bonus": bonus,
+                            "scheduled": bool(placementPlan.get("scheduled"))
                         }
-                        planterReady = time.strftime("%H:%M:%S", time.gmtime(placementPlan["grow_duration"]))
+                        planterReady = planterPlan.formatDuration(placementPlan["grow_duration"])
                         macro.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
                         nectarLastFields[nectar] = field
                         saveAutoPlanterData()
@@ -2101,8 +2430,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         naturalGrowDuration = planter.get("natural_grow_duration", 0)
                         placedTime = planter.get("placed_time", 0)
                         if naturalGrowDuration > 0 and placedTime > 0:
-                            return max(0.0, min(1.0, (time.time() - placedTime) / naturalGrowDuration))
-                        if planter["harvest_time"] <= time.time():
+                            return max(0.0, min(1.0, (planterTime() - placedTime) / naturalGrowDuration))
+                        if planter["harvest_time"] <= planterTime():
                             return 1.0
                         return 0.0
 
@@ -2136,6 +2465,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 (slot, planter)
                                 for slot, planter in enumerate(planterData)
                                 if planter["planter"] and planter.get("nectar") == nectarName and not (planter.get("bonus") and bonusLoot.enabled(macro.setdat))
+                                and not planter.get("scheduled")
                             ]
                             if not matchingPlanters:
                                 continue
@@ -2161,7 +2491,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             targetProjected = max(getPriorityInfo(nectarName)["min"] + 5, 100)
 
                             for slot, planter, progress in matchingPlanters:
-                                timeRemaining = max(0, planter["harvest_time"] - time.time())
+                                timeRemaining = max(0, planter["harvest_time"] - planterTime())
                                 if currentNectarPercent < 99 and progress < requiredProgress and timeRemaining > 45 * 60:
                                     continue
                                 planterSlotsToHarvest.append(slot)
@@ -2170,7 +2500,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                     break
 
                     for slot, planter in enumerate(planterData):
-                        if planter["planter"] and time.time() > planter["harvest_time"]:
+                        if planter["planter"] and planterTime() > planter["harvest_time"]:
                             planterSlotsToHarvest.append(slot)
 
                     planterSlotsToHarvest = sorted(set(planterSlotsToHarvest))
@@ -2178,6 +2508,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         syncAutoPlanterStateFromDisk()
                         planter = planterData[slot]
                         if not planter.get("planter") or not planter.get("field"):
+                            continue
+                        if not slotMayAct(slot, planter["field"], placing=False):
                             continue
                         if runTask(macro.collectPlanter, args=(planter["planter"], planter["field"]), capFailures=True, resetAfter=False):
                             bonusLoot.trackHarvest(
@@ -2233,9 +2565,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 break
                             # A concurrent clear can free slots, but a concurrent placement can also
                             # take the last one, so never let next() raise StopIteration here.
-                            slot = next((idx for idx, planter in enumerate(planterData) if not planter["planter"]), None)
+                            slot = next((idx for idx, planter in enumerate(planterData)
+                                         if not planter["planter"] and slotMayAct(idx, field, placing=True)), None)
                             if slot is None:
-                                break
+                                continue
                             macro.logger.webhook("", f"Planting {planterName.replace('_', ' ').title()} in {field.title()} for a planter drop", "dark brown")
                             rankedName = planterName.replace("_", " ")
                             macro.lastPlanterPlacementFailure = None
@@ -2247,11 +2580,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 multiplier, growth = bonusLoot.GROWTH[(planterName, field)]
                                 growSeconds = growHours * 3600
                                 earliestHarvest = bonusLoot.earliestHarvestTime(planterName, field, now, growSeconds) if macro.setdat.get("planter_bonus_loot") else 0
-                                harvestTime = max(now + growSeconds, earliestHarvest)
+                                # the drop cooldown runs in real time, the timer on the planter clock
+                                placedAt = planterTime(now)
+                                harvestTime = placedAt + max(growSeconds, earliestHarvest - now)
                                 savePlacedPlanter(slot, field, {"name": rankedName}, fieldToNectar[field], {
-                                    "grow_duration": harvestTime - now,
+                                    "grow_duration": harvestTime - placedAt,
                                     "harvest_time": harvestTime,
-                                    "placed_time": now,
+                                    "placed_time": placedAt,
                                     "nectar_est_percent": min(100.0, round(growth * multiplier / 0.24, 1)),
                                     "natural_grow_duration": growSeconds
                                 }, bonus=True)
@@ -2278,9 +2613,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if macro.setdat.get(f"auto_field_{field.replace(' ', '_')}", False) and field not in occupiedFields
                         ]
 
-                    def buildPlacementCandidates(occupiedFields, occupiedPlanters):
+                    def buildPlacementCandidates(occupiedFields, occupiedPlanters, protect=None):
                         candidates = []
                         for field in getAvailableFields(occupiedFields):
+                            # a slot kept for protecting nectar only takes a nectar under the threshold
+                            if protect is not None and protect.get(fieldToNectar[field], 0) >= planterPlan.nectarThreshold(macro.setdat):
+                                continue
                             if upkeptNectars is not None and fieldToNectar[field] not in upkeptNectars:
                                 continue
                             addedForField = 0
@@ -2313,7 +2651,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if projectedPercent >= max(priorityInfo["min"] + 20, 110):
                             return None
 
-                        placementPlan = calculatePlacementPlan(candidate["field"], candidate["planter_obj"], nectar, projectedPercent)
+                        placementPlan = calculatePlacementPlan(candidate["field"], candidate["planter_obj"], nectar, projectedPercent, now=planningNow)
                         if placementPlan["nectar_est_percent"] <= 0:
                             return None
 
@@ -2342,11 +2680,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "plan": placementPlan
                         }
 
-                    def findBestPlacements(slotsRemaining, occupiedFields, occupiedPlanters, projectedNectarPercentages):
+                    def findBestPlacements(slotsRemaining, occupiedFields, occupiedPlanters, projectedNectarPercentages, protect=None):
                         if slotsRemaining <= 0:
                             return 0.0, []
 
-                        candidates = buildPlacementCandidates(occupiedFields, occupiedPlanters)
+                        candidates = buildPlacementCandidates(occupiedFields, occupiedPlanters, protect)
                         if not candidates:
                             return 0.0, []
 
@@ -2388,15 +2726,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                         return bestScore, bestPlacements
 
+                    declinedSlots = set()
                     while not gameFull:
                         syncAutoPlanterStateFromDisk()
                         plantersPlaced = sum(bool(planter["planter"]) for planter in planterData)
                         if plantersPlaced >= maxAllowedPlanters:
                             break
 
-                        openSlots = [idx for idx, planter in enumerate(planterData) if not planter["planter"]]
+                        openSlots = [idx for idx, planter in enumerate(planterData)
+                                     if not planter["planter"] and idx not in declinedSlots]
                         if not openSlots:
                             break
+
+                        slot = openSlots[0]
+                        slotRule = planterPlan.rule(macro.setdat, slot)
+                        if slotRule == "leftover" and not slotMayAct(slot, None, placing=True):
+                            declinedSlots.add(slot)
+                            continue
 
                         projectedNectarPercentages = {
                             nectarName: getTotalNectarPercent(nectarName)
@@ -2404,17 +2750,21 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         }
                         occupiedFields = {planter["field"] for planter in planterData if planter["field"]}
                         occupiedPlanters = {planter["planter"] for planter in planterData if planter["planter"]}
+                        planningNow = planterTime()
                         _, plannedPlacements = findBestPlacements(
                             min(len(openSlots), maxAllowedPlanters - plantersPlaced),
                             occupiedFields,
                             occupiedPlanters,
-                            projectedNectarPercentages
+                            projectedNectarPercentages,
+                            projectedNectarPercentages if slotRule == "nectar" else None
                         )
 
                         if not plannedPlacements:
+                            if slotRule == "nectar":
+                                declinedSlots.add(slot)
+                                continue
                             break
 
-                        slot = openSlots[0]
                         candidate, placementPlan = plannedPlacements[0]
                         macro.logger.webhook(
                             "",
@@ -2440,7 +2790,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             # their full duration from here, while collect-every keeps its
                             # absolute batch harvest time and only shortens this planter's
                             # remaining grow time and nectar estimate.
-                            placedAt = getattr(macro, "lastTaskCompletedAt", None) or time.time()
+                            placedAt = planterTime(getattr(macro, "lastTaskCompletedAt", None))
                             placementPlan = calculatePlacementPlan(
                                 candidate["field"],
                                 candidate["planter_obj"],
@@ -2449,6 +2799,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 now=placedAt,
                                 alignedHarvestTime=placementPlan.get("aligned_harvest_time")
                             )
+                            scheduled = planterPlan.scheduledHarvest(
+                                macro.setdat, slot, getattr(macro, "lastTaskCompletedAt", None))
+                            if scheduled is not None:
+                                growSeconds = max(0, scheduled - placedAt)
+                                placementPlan.update(
+                                    harvest_time=scheduled,
+                                    scheduled=True,
+                                    grow_duration=growSeconds,
+                                    nectar_est_percent=estimateNectarGain(
+                                        candidate["planter_obj"], min(growSeconds, placementPlan["natural_grow_duration"])),
+                                )
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)
                             if gatherFlag:
                                 runTask(macro.gather, args=(candidate["field"],), resetAfter=False)
@@ -2541,6 +2902,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         regularMobTasksChecked.add(taskId)
                     taskExecuted = executeTask(taskId)
                     # Planters can leave the player in the last field when the next planter is a direct walk away
+                    if taskId == "planters" and taskExecuted and not is_stopped():
+                        refreshNectarReading()
                     if taskId == "planters" and taskExecuted and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
                     if taskExecuted:
@@ -2563,7 +2926,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Fallback to old order if no priority order is set
             #collect
             for k, _ in macroModule.collectData.items():
-                if macro.setdat[k] and macro.hasRespawned(k, macro.collectCooldowns[k]):
+                if macro.setdat[k] and not macro.beesmasSkips(k) and macro.hasRespawned(k, macro.collectCooldowns[k]):
                     if k == "wreath" and not isBackpackReadyForWreath():
                         macro.logger.webhook("", "Honey Wreath ready, but backpack is not full yet. Deferring claim", "dark brown", "screen")
                         continue
@@ -2587,33 +2950,28 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         allGatheredFields = runQuestGathers()
 
-        # Handle planter gather fields (if not already gathered)
+        # Only an unreadable planter file is skipped. An error while gathering must reach macro().
+        planterFields = []
         if planterDataRaw:
             try:
-                planterGatherFields = [x for x in normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"] if x]
-                for field in planterGatherFields:
-                    if field not in allGatheredFields:
-                        runTask(macro.gather, args=(field,), resetAfter=False)
-                        allGatheredFields.append(field)
+                planterFields += normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"]
             except Exception:
                 pass
         # Auto-planters: if global gather flag enabled, gather each cycle for any planted fields
-        try:
-            # Only auto-gather when planters mode is auto and the auto-planter gather toggle is on
-            if macro.setdat.get("planters_mode") == 2:
+        if macro.setdat.get("planters_mode") == 2 and not ruleBlocked("planters"):
+            try:
                 with open(settingsManager.ensureUserFile("auto_planters.json"), "r") as f:
                     auto_data = json.load(f)
-                auto_planters = auto_data.get("planters", [])
-                auto_gather = auto_data.get("gather", False)
-                if auto_gather:
-                    for p in auto_planters:
-                        field = p.get("field", "")
-                        if field and field not in allGatheredFields:
-                            runTask(macro.gather, args=(field,), resetAfter=False)
-                            allGatheredFields.append(field)
-        except Exception:
-            pass
-        
+                if auto_data.get("gather", False):
+                    planterFields += [p.get("field", "") for p in auto_data.get("planters", [])]
+            except Exception:
+                pass
+        for field in planterFields:
+            if field and field not in allGatheredFields:
+                runBeforeGather()
+                runTask(macro.gather, args=(field,), resetAfter=False)
+                allGatheredFields.append(field)
+
         if taskCompleted:
             mouse.click()
         waitForReadyTask()

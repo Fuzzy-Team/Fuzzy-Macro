@@ -88,19 +88,6 @@ function commitBlenderOrder(save){
     if (save) saveBlenderSlots(rows, rows.length, order)
 }
 
-function switchCollectTab(target){
-    setActiveSubtab("activeCollectSubtab", target.id)
-    Array.from(document.getElementsByClassName("collect-tab-item")).forEach(x => {
-        x.classList.remove("active")
-        document.getElementById(`${x.id}-tab`).style.display = "none"
-    })
-
-    target.classList.add("active")
-    const tab = document.getElementById(`${target.id}-tab`)
-    tab.style.display = "block"
-    tab.scrollTo(0, 0)
-}
-
 // sprout drops that aren't ability tokens, most wanted first
 const sproutLootTokens = [
     "Festive Blessing Token",
@@ -135,23 +122,8 @@ function parseSproutAITokenList(value) {
     return value.split(",").map((token) => token.trim()).filter(Boolean)
 }
 
-function isHiddenSproutAIToken(token) {
-    return NOT_TOKENS.includes(token)
-}
-
-function getAllSproutAITokenNames() {
-    if (typeof fuzzyAITokenNames !== "undefined" && Array.isArray(fuzzyAITokenNames)) {
-        return fuzzyAITokenNames
-    }
-    return [...sproutLootTokens, "Token Link"]
-}
-
-function getSproutAITokenNames() {
-    return getAllSproutAITokenNames().filter((token) => !isHiddenSproutAIToken(token))
-}
-
 function getSproutAITokenState() {
-    const tokenNames = getSproutAITokenNames()
+    const tokenNames = fuzzyAITokenNames.filter((token) => !NOT_TOKENS.includes(token))
     const preferred = parseSproutAITokenList(document.getElementById("sprouts_preferred_tokens")?.value || "")
     const ignored = new Set(parseSproutAITokenList(document.getElementById("sprouts_ignored_tokens")?.value || ""))
     const ordered = []
@@ -191,7 +163,6 @@ function refreshSproutAITokenRows() {
 }
 
 // the element a dragged row should go in front of, or null to go last
-// (kept separate from config.js's getDragAfterElement, which the priority list calls with two args)
 function getDragAfterRowElement(container, y, rowSelector) {
     const rows = Array.from(container.querySelectorAll(rowSelector))
     return rows.reduce((closest, row) => {
@@ -202,11 +173,6 @@ function getDragAfterRowElement(container, y, rowSelector) {
     }, { offset: Number.NEGATIVE_INFINITY, element: null }).element
 }
 
-function getSelectedSproutField() {
-    const fieldDropdown = document.getElementById("sprouts_field")
-    return fieldDropdown ? getDropdownValue(fieldDropdown) : "sunflower"
-}
-
 async function applySproutAITokenPreset(presetName) {
     const list = document.getElementById("sprout-ai-token-list")
     if (!list) return
@@ -214,15 +180,16 @@ async function applySproutAITokenPreset(presetName) {
     sproutAITokenPresetPending = true
     setSproutAITokenBusy(true)
     try {
-        const allTokenNames = getAllSproutAITokenNames()
-        const tokenNames = allTokenNames.filter((token) => !isHiddenSproutAIToken(token))
+        const allTokenNames = fuzzyAITokenNames
+        const tokenNames = allTokenNames.filter((token) => !NOT_TOKENS.includes(token))
         const color = list.dataset.hive || "all"
         let preferred = []
         // duped tokens stay listed but start off
         let singles = tokenNames.filter((token) => !token.startsWith("Duped "))
         if (presetName === "loot" || presetName === "all") {
             // the field's own drop leads, since its sprouts spawn the most of it
-            const field = getSelectedSproutField()
+            const fieldDropdown = document.getElementById("sprouts_field")
+            const field = fieldDropdown ? getDropdownValue(fieldDropdown) : "sunflower"
             preferred = [...(sproutAIFieldTokens[field] || []), ...sproutLootTokens]
             if (presetName === "all") {
                 const [ranking, tokenHives] = await Promise.all([
@@ -239,7 +206,7 @@ async function applySproutAITokenPreset(presetName) {
             preferred = preferred.filter((token) => singles.includes(token))
         }
         preferred = preferred.filter((token, index, arr) => arr.indexOf(token) === index)
-        const ignored = allTokenNames.filter((token) => isHiddenSproutAIToken(token) || !preferred.includes(token))
+        const ignored = allTokenNames.filter((token) => NOT_TOKENS.includes(token) || !preferred.includes(token))
         document.getElementById("sprouts_preferred_tokens").value = preferred.join(",")
         document.getElementById("sprouts_ignored_tokens").value = ignored.join(",")
         await renderSproutAITokenList(color, () => seq !== sproutAITokenSeq)
@@ -259,7 +226,7 @@ async function saveSproutAITokenPopup() {
     const list = document.getElementById("sprout-ai-token-list")
     if (!list || !sproutAITokenOwner?.ready || sproutAITokenPresetPending) return
     const preferred = []
-    const ignored = getAllSproutAITokenNames().filter(isHiddenSproutAIToken)
+    const ignored = fuzzyAITokenNames.filter((token) => NOT_TOKENS.includes(token))
     const tokens = readTokenRows(list)
     const snapshot = JSON.stringify(tokens)
     tokens.forEach((token) => {
@@ -338,12 +305,12 @@ async function loadCollect(){
     const settings = await loadAllSettings()
     setBlenderSlots(settings.blender_slots)
     loadInputs(settings)
-    switchCollectTab(document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
+    switchSubtab("collect", document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
 }
 
 $("#collect-placeholder")
 .load("../htmlImports/tabs/collect.html", loadCollect)
- .on("click", ".collect-tab-item", (event) => switchCollectTab(event.currentTarget))
+ .on("click", ".collect-tab-item", (event) => switchSubtab("collect", event.currentTarget))
  .on("click", "#cancel-sprout-ai-tokens-button", closeSproutAITokenPopup)
  .on("click", "#save-sprout-ai-tokens-button", saveSproutAITokenPopup)
  .on("click", ".sprout-ai-token-preset", (event) => {

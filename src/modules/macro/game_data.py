@@ -43,7 +43,7 @@ collectData = {
     "coconut_dispenser": [["use", "dispenser"], "s", 4*60*60], #4hr
     "royal_jelly_dispenser": [["claim", "royal"], "a",22*60*60], #22hr
     "treat_dispenser": [["use", "treat"], "w", 1*60*60], #1hr
-    "ant_pass_dispenser": [["use", "free"], "w", 2*60*60], #2hr
+    "ant_pass_dispenser": [["use", "free", "ant pass", "antpass"], "w", 2*60*60], #2hr
     # "Spend 10 Tickets to Use the Ant Pass Dispenser" — same inventory cap as free
     "buy_ant_pass": [["spend", "ticket"], "w", 0],
     "robo_pass_dispenser": [["use", "free", "robo", "pass", "passes"], None, 22*60*60], #22hr
@@ -402,6 +402,23 @@ def planterFullGrowSeconds(planter, field, glitter=False):
     return baseSeconds / growBonus
 
 
+def planterNectarPercent(planter, field, seconds):
+    '''Nectar percent from harvesting a planter left growing this long, as the auto planters estimate it'''
+    fullSeconds = planterFullGrowSeconds(planter, field)
+    seconds = max(0.0, min(seconds, fullSeconds))
+    name = str(planter).lower().replace("_", " ")
+    if name == "heat treated":
+        name = "heat-treated"
+    for ranking in autoPlanterRankings.get(str(field).lower().replace("_", " "), []):
+        if ranking["name"] == name:
+            bonus = ranking["nectar_bonus"] * ranking["grow_bonus"]
+            break
+    else:
+        baseSeconds = planterGrowthData[name][0]
+        bonus = baseSeconds / fullSeconds
+    return min(100.0, round(seconds * bonus / 864, 1))
+
+
 # Quest completer name mappings
 questCompleterFieldNames = {
     # Common field name variations
@@ -583,3 +600,7 @@ PING_SETTING_KEYS = [
     "ping_crafting",
     "ping_stream",
 ]
+
+# Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
+BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",
+                              "lid_art", "candles", "gummy_beacon", "winter_memory_match"})

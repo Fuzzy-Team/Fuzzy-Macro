@@ -9,16 +9,8 @@
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
     <script>
       const hotbarParent = document.getElementById("boost-hotbar-tab");
-      const boostHotbarSlots = [
-        { slot: 1 },
-        { slot: 2 },
-        { slot: 3 },
-        { slot: 4 },
-        { slot: 5 },
-        { slot: 6 },
-        { slot: 7 },
-      ];
       const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
+      // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
 
@@ -26,7 +18,6 @@
         <div class="poppins-medium standard-container boost-hotbar-shell">
           <h2 id="hotbar">Hotbar</h2>
           <p style="font-weight:500; font-size:1rem;">Choose a slot from the bar and configure when it should activate.</p>
-          <div class="seperator"></div>
           <div class="boost-hotbar-strip" id="boost-hotbar-strip"></div>
           <div class="boost-hotbar-panels" id="boost-hotbar-panels"></div>
         </div>
@@ -35,7 +26,7 @@
       const strip = document.getElementById("boost-hotbar-strip");
       const panels = document.getElementById("boost-hotbar-panels");
 
-      boostHotbarSlots.forEach(({ slot }) => {
+      for (let slot = 1; slot <= 7; slot++) {
         strip.innerHTML += `
           <button type="button" id="boost-slot-${slot}" class="boost-hotbar-slot" onclick="switchBoostHotbarSlot(${slot})" title="Slot ${slot}">
             <span class="boost-hotbar-slot-number">[${slot}]</span>
@@ -111,10 +102,27 @@
                 }).replace("0.6rem", "0")}
               </div>
             </form>
+            <div class="boost-hotbar-form-row boost-hotbar-activity-row">
+              <div class="boost-hotbar-form-copy">
+                <label>Timers by Activity</label>
+                <p>A different Use Every for what the macro is doing. Leave a box empty to keep Use Every. Use When still decides whether the slot can be used. Travelling means the trip to a field for a gather or tap visit. Full Bag is a full backpack in the field or on the way back.</p>
+              </div>
+              ${buildActivityTimers(`hotbar${slot}_activity_timers`)}
+            </div>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label>From Inventory</label>
+                <p>For an item that isn't on your hotbar. The macro finds it in the inventory while gathering or converting, at most once a minute. After a failed search it waits 10 minutes. Use When Tap and Attacking do not trigger it, and activity timers only apply while gathering or converting.</p>
+              </div>
+              ${buildInput(`hotbar${slot}_from_inventory`, {
+                name: "checkbox",
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
             ${buildHotbarBuffConditionsRow(`hotbar${slot}_buff_conditions`)}
           </div>
         `;
-      });
+      }
 
       if (topNav) buildStandardContainer(hotbarParent, "Hotbar Item Slots", "", hotbarItemSettings());
     </script>
@@ -123,104 +131,18 @@
     <script>
       const buffsParent = document.getElementById("boost-buffs-tab");
       buildStandardContainer(buffsParent, "Field Boosters", "", [
-        {
-          id: "gather_boosted",
-          title: "Gather in boosted fields",
-          desc: "Gather in fields boosted by the field boosters",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "boost_seperate",
-          title: "Seperate boosts by X mins",
-          desc: "Seperate the collection of field boosters by X mins",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "field_booster_glitter_extend_enabled",
-          title: "Glitter Extending",
-          desc: "Use Glitter at 14:30 to extend each detected field booster. Uses the Glitter Slot " + (topNav ? "under Hotbar Item Slots" : "in Config") + ".",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "blue_booster",
-          title: "Blue Booster",
-          desc: "Collect the blue field booster in the blue HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "red_booster",
-          title: "Red Booster",
-          desc: "Collect the red field booster in the red HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mountain_booster",
-          title: "Mountain Booster",
-          desc: "Collect the white field booster at mountain top field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("gather_boosted", "Gather in boosted fields", "Gather in fields boosted by the field boosters"),
+        settingTextbox("boost_seperate", "Seperate boosts by X mins", "Seperate the collection of field boosters by X mins", "int", 4),
+        settingCheckbox("field_booster_glitter_extend_enabled", "Glitter Extending", "Use Glitter at 14:30 to extend each detected field booster. Uses the Glitter Slot " + (topNav ? "under Hotbar Item Slots" : "in Config") + "."),
+        settingCheckbox("blue_booster", "Blue Booster", "Collect the blue field booster in the blue HQ"),
+        settingCheckbox("red_booster", "Red Booster", "Collect the red field booster in the red HQ"),
+        settingCheckbox("mountain_booster", "Mountain Booster", "Collect the white field booster at mountain top field"),
       ]);
       buildStandardContainer(buffsParent, "Guiding Star Tapping", "", [
-        {
-          id: "stump_tap",
-          title: "Stump Tap",
-          desc: "Visit the Stump Field when it has a Guiding Star",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "stump_tap_duration_mult",
-          title: "Stump Tap Gather Multiplier",
-          desc: "How much longer gathers run after a Stump tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "pine_tap",
-          title: "Pine Tap",
-          desc: "Visit the Pine Tree Forest after collecting a Blue Flower or Bamboo booster, at most every 15 minutes. Needs Gather in boosted fields and Glitter Extending",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "pine_tap_duration_mult",
-          title: "Pine Tap Gather Multiplier",
-          desc: "How much longer gathers run after a Pine tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("stump_tap", "Stump Tap", "Visit the Stump Field when it has a Guiding Star"),
+        settingTextbox("stump_tap_duration_mult", "Stump Tap Gather Multiplier", "How much longer gathers run after a Stump tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same", "float", 4),
+        settingCheckbox("pine_tap", "Pine Tap", "Visit the Pine Tree Forest after collecting a Blue Flower or Bamboo booster, at most every 15 minutes. Needs Gather in boosted fields and Glitter Extending"),
+        settingTextbox("pine_tap_duration_mult", "Pine Tap Gather Multiplier", "How much longer gathers run after a Pine tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same", "float", 4),
       ]);
       const diceIconsArray = toImgArray(diceIcons);
       buildStandardContainer(buffsParent, "Automatic Field Boost ⬆️ 🎲", "Automatically maintains glitter and dice boosts. Created by Sev", [
@@ -234,139 +156,21 @@
             triggerFunction: "clearAFBData(this)",
           },
         },
-        {
-          id: "Auto_Field_Boost",
-          title: "AFB",
-          desc: "Enable Auto Field Boost <br> Recommend that tasks other than gathering are disabled",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_wait",
-          title: "Wait",
-          desc: "How long the Macro waits to begin AFB after a gather interrupt",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_rebuff",
-          title: "Re-Buff",
-          desc: "Re-Buff every X mins <br> DO NOT set to 0",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_field",
-          title: "Field",
-          desc: "Activate AFB for the following field",
-          type: {
-            name: "dropdown",
-            data: fields,
-            length: 13,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_dice",
-          title: "Field Dice",
-          desc: "Type of Field Dice to use",
-          type: {
-            name: "dropdown",
-            data: diceIconsArray,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_slotD",
-          title: "Dice Slot",
-          desc: "Hotbar of dice <br> Set to 0 to find via inventory",
-          type: {
-            name: "dropdown",
-            data: [0, 1, 2, 3, 4, 5, 6, 7],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_attempts",
-          title: "Dice Attempts",
-          desc: "Maximum number of times to roll the field dice",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_glitter",
-          title: "Glitter",
-          desc: "Allow Glitter to maintain buff",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_slotG",
-          title: "Glitter Slot",
-          desc: "Hotbar of Glitter <br> Set to 0 to find via inventory",
-          type: {
-            name: "dropdown",
-            data: [0, 1, 2, 3, 4, 5, 6, 7],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_limit_on",
-          title: "Enable Time Limit",
-          desc: "Enable to stop using AFB after a set amount of hours",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "AFB_limit",
-          title: "Time Limit Length",
-          desc: "Deactivate AFB after X hours",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("Auto_Field_Boost", "AFB", "Enable Auto Field Boost <br> Recommend that tasks other than gathering are disabled"),
+        settingTextbox("AFB_wait", "Wait", "How long the Macro waits to begin AFB after a gather interrupt", "int", 3),
+        settingTextbox("AFB_rebuff", "Re-Buff", "Re-Buff every X mins <br> DO NOT set to 0", "float", 4),
+        settingDropdown("AFB_field", "Field", "Activate AFB for the following field", fields, saveProfileTriggerFunction, 13),
+        settingDropdown("AFB_dice", "Field Dice", "Type of Field Dice to use", diceIconsArray),
+        settingDropdown("AFB_slotD", "Dice Slot", "Hotbar of dice <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingTextbox("AFB_attempts", "Dice Attempts", "Maximum number of times to roll the field dice", "int", 3),
+        settingCheckbox("AFB_glitter", "Glitter", "Allow Glitter to maintain buff"),
+        settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar of Glitter <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingCheckbox("AFB_limit_on", "Enable Time Limit", "Enable to stop using AFB after a set amount of hours"),
+        settingTextbox("AFB_limit", "Time Limit Length", "Deactivate AFB after X hours", "float", 4),
       ]);
       buildStandardContainer(buffsParent, "Sticker Stack <img src='./assets/icons/sticker_stack.png' style='margin-left:0.4rem; height: 1.3rem;'>", "", [
-        {
-          id: "sticker_stack",
-          title: "Enable Task",
-          desc: "Activate the sticker stack",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sticker_stack_item",
-          title: "Item",
-          desc: "Which item (sticker/ticket) the macro should use to activate the sticker stack.<br>Note: If sticker is selected, it is recommended to trade any valuable stickers to an alt account to prevent them from being used by the macro",
-          type: {
-            name: "dropdown",
-            data: ["Sticker", "Ticket", "Sticker/Ticket"],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("sticker_stack", "Enable Task", "Activate the sticker stack"),
+        settingDropdown("sticker_stack_item", "Item", "Which item (sticker/ticket) the macro should use to activate the sticker stack.<br>Note: If sticker is selected, it is recommended to trade any valuable stickers to an alt account to prevent them from being used by the macro", ["Sticker", "Ticket", "Sticker/Ticket"]),
         {
           id: "sticker_stack_keep",
           title: "Keep These Stickers",
@@ -377,72 +181,22 @@
             variant: "chips stickers",
           },
         },
-        {
-          id: "sticker_stack_interrupt_gathering",
-          title: "Sticker Stack Interrupts gathering",
-          desc: "If sticker stack is ready while gathering, stop and activate it",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+        settingCheckbox("sticker_stack_interrupt_gathering", "Sticker Stack Interrupts gathering", "If sticker stack is ready while gathering, stop and activate it"),
       ]);
     </script>
   </div>
   <div id="boost-tad-alt-sync-tab" class="sub-tab-panel">
     <script>
       const tadAltSyncParent = document.getElementById("boost-tad-alt-sync-tab");
-      // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
-      const tadAltFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       buildStandardContainer(tadAltSyncParent, "Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
-        {
-          id: "tad_alt_sync_enabled",
-          title: "Enable Alt Sync",
-          desc: "Move enabled alts to the field detected after collecting a booster.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_1_enabled",
-          title: "Alt 1",
-          desc: "Enable the first alt.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_1_webhook",
-          title: "Alt 1 Remote-Control Webhook",
-          desc: "A webhook in a channel visible to the first alt's Fuzzy Discord bot.",
-          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_2_enabled",
-          title: "Alt 2",
-          desc: "Enable the second alt.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_2_webhook",
-          title: "Alt 2 Remote-Control Webhook",
-          desc: "A webhook in a channel visible to the second alt's Fuzzy Discord bot.",
-          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_3_enabled",
-          title: "Alt 3",
-          desc: "Enable the third alt.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_3_webhook",
-          title: "Alt 3 Remote-Control Webhook",
-          desc: "A webhook in a channel visible to the third alt's Fuzzy Discord bot.",
-          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_default_field",
-          title: "Default Alt Field",
-          desc: "Field restored after the boost expires.",
-          type: { name: "dropdown", data: tadAltFields, length: 13, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingCheckbox("tad_alt_sync_enabled", "Enable Alt Sync", "Move enabled alts to the field detected after collecting a booster."),
+        settingCheckbox("tad_alt_1_enabled", "Alt 1", "Enable the first alt."),
+        settingTextbox("tad_alt_1_webhook", "Alt 1 Remote-Control Webhook", "A webhook in a channel visible to the first alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+        settingCheckbox("tad_alt_2_enabled", "Alt 2", "Enable the second alt."),
+        settingTextbox("tad_alt_2_webhook", "Alt 2 Remote-Control Webhook", "A webhook in a channel visible to the second alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+        settingCheckbox("tad_alt_3_enabled", "Alt 3", "Enable the third alt."),
+        settingTextbox("tad_alt_3_webhook", "Alt 3 Remote-Control Webhook", "A webhook in a channel visible to the third alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+        settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", hotbarFields, saveProfileTriggerFunction, 13),
         {
           id: "tad_alt_copy_field_settings",
           title: "Use My Field Settings For This Field",
@@ -451,12 +205,7 @@
         },
       ]);
       buildStandardContainer(tadAltSyncParent, "Send To Field", "Move an alt right now. It stays in that field until the next boost, and the restore after the current boost skips it. Alts cannot reply over a webhook, so the status only shows what the host last sent.", [
-        {
-          id: "tad_alt_send_field",
-          title: "Field",
-          desc: "Field to send the alt to.",
-          type: { name: "dropdown", data: tadAltFields, length: 13, triggerFunction: "" },
-        },
+        settingDropdown("tad_alt_send_field", "Field", "Field to send the alt to.", hotbarFields, "", 13),
         {
           id: "tad_alt_1_send",
           title: "Alt 1",
@@ -477,121 +226,38 @@
         },
       ]);
       buildStandardContainer(tadAltSyncParent, "Boost Field Alt Patterns", "Pattern the alts use when a boost sends them to one of these fields. Alt's own keeps whatever pattern each alt has for the field. Custom patterns must also exist on each alt.", [
-        {
-          id: "tad_alt_pine_pattern", title: "Pine Tree Pattern", desc: "Pattern for alts in Pine Tree.",
-          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_bamboo_pattern", title: "Bamboo Pattern", desc: "Pattern for alts in Bamboo.",
-          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_blue_flower_pattern", title: "Blue Flower Pattern", desc: "Pattern for alts in Blue Flower.",
-          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
-        },
+        settingDropdown("tad_alt_pine_pattern", "Pine Tree Pattern", "Pattern for alts in Pine Tree.", []),
+        settingDropdown("tad_alt_bamboo_pattern", "Bamboo Pattern", "Pattern for alts in Bamboo.", []),
+        settingDropdown("tad_alt_blue_flower_pattern", "Blue Flower Pattern", "Pattern for alts in Blue Flower.", []),
       ]);
       buildStandardContainer(tadAltSyncParent, "Default Alt Gather Pattern", "Settings used while the alt gathers indefinitely in the Default Alt Field.", [
-        {
-          id: "tad_alt_gather_shape", title: "Default Field Pattern", desc: "Pattern used by alts in the Default Alt Field. Custom patterns must also exist on each alt.",
-          type: { name: "dropdown", data: [], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_size", title: "Pattern Size", desc: "Area covered by the alt pattern.",
-          type: { name: "dropdown", data: ["XS", "S", "M", "L", "XL"], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_width", title: "Pattern Width", desc: "Number of pattern repetitions.",
-          type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7, 8], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_shift_lock", title: "Use Shift Lock", desc: "Enable shift lock while the alt gathers.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_drift_compensation", title: "Drift Compensation", desc: "Re-align the alt between pattern cycles.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_invert_lr", title: "Invert Left/Right", desc: "Invert horizontal pattern movement.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_invert_fb", title: "Invert Forward/Back", desc: "Invert vertical pattern movement.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_turn", title: "Camera Turn", desc: "Turn the camera before gathering.",
-          type: { name: "dropdown", data: ["None", "Left", "Right"], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_turn_times", title: "Camera Turn Count", desc: "Number of camera turns.",
-          type: { name: "dropdown", data: [1, 2, 3, 4], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_start_location", title: "Start Location", desc: "Part of the default field where the alt starts gathering.",
-          type: { name: "dropdown", data: ["Center", "Upper Right", "Right", "Lower Right", "Bottom", "Lower Left", "Left", "Upper Left", "Top"], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_distance", title: "Start Distance", desc: "Distance travelled toward the selected start location.",
-          type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_goo", title: "Use Goo", desc: "Use goo while the alt gathers.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_gather_goo_interval", title: "Goo Interval", desc: "Seconds between goo uses.",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingDropdown("tad_alt_gather_shape", "Default Field Pattern", "Pattern used by alts in the Default Alt Field. Custom patterns must also exist on each alt.", []),
+        settingDropdown("tad_alt_gather_size", "Pattern Size", "Area covered by the alt pattern.", ["XS", "S", "M", "L", "XL"]),
+        settingDropdown("tad_alt_gather_width", "Pattern Width", "Number of pattern repetitions.", [1, 2, 3, 4, 5, 6, 7, 8]),
+        settingCheckbox("tad_alt_gather_shift_lock", "Use Shift Lock", "Enable shift lock while the alt gathers."),
+        settingCheckbox("tad_alt_gather_drift_compensation", "Drift Compensation", "Re-align the alt between pattern cycles."),
+        settingCheckbox("tad_alt_gather_invert_lr", "Invert Left/Right", "Invert horizontal pattern movement."),
+        settingCheckbox("tad_alt_gather_invert_fb", "Invert Forward/Back", "Invert vertical pattern movement."),
+        settingDropdown("tad_alt_gather_turn", "Camera Turn", "Turn the camera before gathering.", ["None", "Left", "Right"]),
+        settingDropdown("tad_alt_gather_turn_times", "Camera Turn Count", "Number of camera turns.", [1, 2, 3, 4]),
+        settingDropdown("tad_alt_gather_start_location", "Start Location", "Part of the default field where the alt starts gathering.", ["Center", "Upper Right", "Right", "Lower Right", "Bottom", "Lower Left", "Left", "Upper Left", "Top"]),
+        settingDropdown("tad_alt_gather_distance", "Start Distance", "Distance travelled toward the selected start location.", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        settingCheckbox("tad_alt_gather_goo", "Use Goo", "Use goo while the alt gathers."),
+        settingTextbox("tad_alt_gather_goo_interval", "Goo Interval", "Seconds between goo uses.", "int", 3),
       ]);
       buildStandardContainer(tadAltSyncParent, "Timing & Glitter Extending", "Control alt restarts, boost duration, and optional host-side Glitter use.", [
-        {
-          id: "tad_alt_buff_bar_boost",
-          title: "Follow Buff Bar Boosts",
-          desc: "Move the alts to a field boost shown on the host's buff bar, including boosts the macro did not use itself. Pick the boost colour to follow. Alts return after the Boost Duration, counted from when the boost is first seen. Spider and Pineapple boosts are not detected.",
-          type: { name: "dropdown", data: ["Off", "Blue", "White", "Red"], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_buff_state_sync",
-          title: "Send Buff States",
-          desc: "Tell Fuzzy alts in Alt Mode, and the field alts when Role is Main, when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other alt sync receivers ignore this, so leave it off for them.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_restart_delay",
-          title: "Restart Delay",
-          desc: "Seconds to wait after stopping the alt macro before changing its field.",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_boost_duration",
-          title: "Boost Duration",
-          desc: "Seconds before returning the alts to their default field (900 = 15 minutes).",
-          type: { name: "textbox", inputType: "float", inputLimit: 5, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_glitter_extend_enabled",
-          title: "Glitter Extending",
-          desc: "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900).",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_glitter_slot",
-          title: "Glitter Hotbar Slot",
-          desc: "The hotbar slot of the Glitter used for alt extending. Set to 0 to find Glitter in the inventory.",
-          type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "tad_alt_glitter_lead_seconds",
-          title: "Glitter Lead Time",
-          desc: "Seconds before the alt boost ends that the host uses Glitter. Leave room for the host to find Glitter in the inventory.",
-          type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingDropdown("tad_alt_buff_bar_boost", "Follow Buff Bar Boosts", "Move the alts to a field boost shown on the host's buff bar, including boosts the macro did not use itself. Pick the boost colour to follow. Alts return after the Boost Duration, counted from when the boost is first seen. Spider and Pineapple boosts are not detected.", ["Off", "Blue", "White", "Red"]),
+        settingCheckbox("tad_alt_buff_state_sync", "Send Buff States", "Tell Fuzzy alts in Alt Mode, and the field alts when Role is Main, when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other alt sync receivers ignore this, so leave it off for them."),
+        settingTextbox("tad_alt_restart_delay", "Restart Delay", "Seconds to wait after stopping the alt macro before changing its field.", "float", 4),
+        settingTextbox("tad_alt_boost_duration", "Boost Duration", "Seconds before returning the alts to their default field (900 = 15 minutes).", "float", 5),
+        settingCheckbox("tad_alt_glitter_extend_enabled", "Glitter Extending", "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900)."),
+        settingDropdown("tad_alt_glitter_slot", "Glitter Hotbar Slot", "The hotbar slot of the Glitter used for alt extending. Set to 0 to find Glitter in the inventory.", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingTextbox("tad_alt_glitter_lead_seconds", "Glitter Lead Time", "Seconds before the alt boost ends that the host uses Glitter. Leave room for the host to find Glitter in the inventory.", "float", 4),
         {
           id: "tad_alt_glitter_fields",
           title: "Glitter Fields",
           desc: "Only extend boosts in these fields. Leave empty to extend a boost in any field.",
-          type: { name: "multicheck", data: tadAltFields, triggerFunction: saveProfileTriggerFunction },
+          type: { name: "multicheck", data: hotbarFields, triggerFunction: saveProfileTriggerFunction },
         },
       ]);
     </script>
@@ -599,54 +265,19 @@
   <div id="boost-account-role-tab" class="standard-container sub-tab-panel">
     <script>
       buildStandardContainer(document.getElementById("boost-account-role-tab"), "Account Role", "Run several accounts together. Field alts gather their own field and join the main in its boosted field.", [
-        {
-          id: "account_role",
-          title: "Role",
-          desc: "Solo works on its own. Main tells the field alts which boosted field to gather in, and asks them to pre-pollinate that colour's fields when a booster is ready. Field Alt 1 to 3 follow the main for 15 minutes after each message, then go back to their first gather field. Field alts don't gather in their own boosted fields.",
-          type: { name: "dropdown", data: ["Solo", "Main", "Field Alt 1", "Field Alt 2", "Field Alt 3"], triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "field_alt_webhook",
-          title: "Field Alt Webhook",
-          desc: "Main only. A webhook in a channel that every field alt's Fuzzy Discord bot can read. Each field alt needs its own Discord bot running.",
-          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingDropdown("account_role", "Role", "Solo works on its own. Main tells the field alts which boosted field to gather in, and asks them to pre-pollinate that colour's fields when a booster is ready. Field Alt 1 to 3 follow the main for 15 minutes after each message, then go back to their first gather field. Field alts don't gather in their own boosted fields.", ["Solo", "Main", "Field Alt 1", "Field Alt 2", "Field Alt 3"]),
+        settingTextbox("field_alt_webhook", "Field Alt Webhook", "Main only. A webhook in a channel that every field alt's Fuzzy Discord bot can read. Each field alt needs its own Discord bot running.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
       ]);
     </script>
   </div>
   <div id="boost-pattern-sync-tab" class="standard-container sub-tab-panel">
     <script>
       buildStandardContainer(document.getElementById("boost-pattern-sync-tab"), "Pattern Sync", "Alts sent to the same field wait for each other and start their gather patterns together. Turn this on for the main and every alt. Each account needs a webhook in one shared channel and its own Fuzzy Discord bot running in a server that can read that channel. Alts usually start within a second of each other.", [
-        {
-          id: "pattern_sync_enabled",
-          title: "Pattern Run Sync",
-          desc: "On a TAD alt or a field alt, wait in the field until the main says go. On the main, tell alts sent with TAD Alt Sync or the Main role when to start.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "pattern_sync_webhook",
-          title: "Pattern Sync Webhook",
-          desc: "A webhook in the channel every synced account's Fuzzy Discord bot can read. Use the same channel on all accounts.",
-          type: { name: "textbox", inputType: "string", length: 24, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "pattern_sync_timeout",
-          title: "Sync Timeout",
-          desc: "Main only. Seconds to wait after the first alt arrives before the alts start without the rest. Also the longest Delay Start Until Alt Arrival holds. Alts start on their own if the main hasn't answered after 45 seconds.",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "pattern_sync_delay_main",
-          title: "Delay Start Until Alt Arrival",
-          desc: "Main only. Hold hotbar slots set to Boost Start until the alts sent to the boosted field arrive, or until the Sync Timeout runs out.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "pattern_sync_field_alts",
-          title: "Field Alts to Wait For",
-          desc: "Main only. How many field alts follow you into a boosted field. TAD alts are counted for you.",
-          type: { name: "textbox", inputType: "int", inputLimit: 1, triggerFunction: saveProfileTriggerFunction },
-        },
+        settingCheckbox("pattern_sync_enabled", "Pattern Run Sync", "On a TAD alt or a field alt, wait in the field until the main says go. On the main, tell alts sent with TAD Alt Sync or the Main role when to start."),
+        settingTextbox("pattern_sync_webhook", "Pattern Sync Webhook", "A webhook in the channel every synced account's Fuzzy Discord bot can read. Use the same channel on all accounts.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+        settingTextbox("pattern_sync_timeout", "Sync Timeout", "Main only. Seconds to wait after the first alt arrives before the alts start without the rest. Also the longest Delay Start Until Alt Arrival holds. Alts start on their own if the main hasn't answered after 45 seconds.", "int", 3),
+        settingCheckbox("pattern_sync_delay_main", "Delay Start Until Alt Arrival", "Main only. Hold hotbar slots set to Boost Start until the alts sent to the boosted field arrive, or until the Sync Timeout runs out."),
+        settingTextbox("pattern_sync_field_alts", "Field Alts to Wait For", "Main only. How many field alts follow you into a boosted field. TAD alts are counted for you.", "int", 1),
       ]);
     </script>
   </div>

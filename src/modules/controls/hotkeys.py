@@ -17,7 +17,6 @@ TOOL_KEYBINDS = (
     ("hotbar_buff_start_keybind", "F4", "startHotbarBuffTool", "Hotbar Buff"),
     ("autoclicker_keybind", "", "startAutoClickerTool", "Auto Clicker"),
     ("auto_gifted_basic_bee_start_keybind", "", "startAutoGiftedBasicBeeTool", "Auto Gifted Basic Bee"),
-    ("mutation_rolling_start_keybind", "", "startMutationRollingTool", "Mutation Rolling"),
 )
 
 MODIFIER_KEYS = ["Ctrl", "Alt", "Shift", "Cmd"]
@@ -134,11 +133,10 @@ def watch_for_hotkeys(run):
 
     def keys_match_keybind(keybind):
         expected_keys = parse_keybind(keybind)
-        active_keys = {key for key in pressed_keys if key not in IGNORED_KEYS}
         # The listener also sees the keys the macro is holding, so only the modifiers have
         # to match exactly. Otherwise pause did nothing while the macro was walking.
         expected = set(expected_keys)
-        return bool(expected) and expected <= active_keys and active_keys & set(MODIFIER_KEYS) <= expected
+        return bool(expected) and expected <= pressed_keys and pressed_keys & set(MODIFIER_KEYS) <= expected
 
     def is_stop_keybind_held():
         settings = get_settings()

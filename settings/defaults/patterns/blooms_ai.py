@@ -23,19 +23,12 @@ import time
 
 from modules.misc import ai_gather_common as agc
 
-cv2 = agc.cv2
-np = agc.np
-Image = agc.Image
-
-INPUT_WIDTH = agc.INPUT_WIDTH
-INPUT_HEIGHT = agc.INPUT_HEIGHT
 MODEL_DIR = agc.MODEL_DIR
 SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
 SPRINKLER_SOFT_CONFIDENCE_THRESHOLD = 0.35
 RUNTIME_VERSION = 45
 MIN_TOKEN_DISTANCE = 0.3
 MAX_SPRINKLER_DISTANCE = 10.0
-TARGET_SPRINKLER_LABEL = None
 DEBUG_MODE = False
 RECORD_VIDEO = False
 RECORD_VIDEO_FPS = 12.0
@@ -48,7 +41,6 @@ CONTINUOUS_MIN_REPLAN_DISTANCE = 0.08
 TARGET_LOCK_LOST_TIMEOUT = 0.9
 TARGET_LOCK_SWITCH_SCORE_MULTIPLIER = 2.25
 TARGET_LOCK_SWITCH_DISTANCE = 1.25
-TARGET_POSITION_SMOOTHING = 1.0
 BLOOM_APPROACH_STEP = 3.0
 ANCHOR_SETTLE_TIME = 0.3
 ANCHOR_REFRESH_INTERVAL = 0.35
@@ -74,7 +66,6 @@ BLOOM_WORK_TIMEOUT = 2.0
 IDLE_SQUARE_SIDE = 1.2
 IDLE_SPRINKLER_NEAR = 0.85
 IDLE_RETURN_STEP = 1.35
-IDLE_WALK_CHUNK = 0.08
 IDLE_PATROL_MAX_SIDES = 4
 IDLE_SPRINKLER_MAX_AGE = 1.25
 BLOOM_MODEL_VARIANTS = {
@@ -239,10 +230,6 @@ def onGatherEnd():
     agc.shutdown_runtime(runtime, _debug_log)
     if counts["blooms"]:
         self.logger.webhook("", f"Blooms AI: caught about {counts['petals']} petals from {counts['blooms']} blooms", "light blue")
-
-
-def _bloom_detections(detections):
-    return [detection for detection in detections if LABELS_BLOOMS.get(detection[1]) == BLOOM_LABEL]
 
 
 def _record_debug_frame(runtime, frame, detections, target):
@@ -465,16 +452,7 @@ def _find_best_token(runtime, detections):
             rejected.append(item)
 
     for box, class_id, confidence in detections:
-        token_name = LABELS_BLOOMS.get(class_id)
-        if not token_name:
-            record_rejected({"class_id": class_id, "reason": "unknown", "confidence": confidence})
-            continue
-        if token_name != BLOOM_LABEL:
-            record_rejected({"name": token_name, "reason": "not_bloom", "confidence": confidence})
-            continue
-        if confidence < BLOOM_MIN_CONFIDENCE:
-            record_rejected({"name": token_name, "reason": "low_confidence", "confidence": confidence})
-            continue
+        token_name = LABELS_BLOOMS[class_id]
 
         x1, y1, x2, y2 = box
         center_x, center_y = agc.model_point_to_capture(runtime, (x1 + x2) / 2.0, (y1 + y2) / 2.0)
@@ -482,7 +460,7 @@ def _find_best_token(runtime, detections):
         distance = math.hypot(tx, ty)
         future_x = current_x + tx
         future_y = current_y + ty
-        visible_blooms.append({
+        bloom = {
             "name": token_name,
             "box": box,
             "tx": tx,
@@ -492,7 +470,8 @@ def _find_best_token(runtime, detections):
             "score": 0.0,
             "confidence": confidence,
             "seen_at": scan_time,
-        })
+        }
+        visible_blooms.append(bloom)
 
         if distance < MIN_TOKEN_DISTANCE:
             record_rejected({"name": token_name, "reason": "too_close", "confidence": confidence, "distance": distance, "tx": tx, "ty": ty})
@@ -515,31 +494,12 @@ def _find_best_token(runtime, detections):
         if future_dist > metrics["max_leash"]:
             home_bonus *= metrics["outside_leash_penalty"]
         score = proximity * home_bonus * (0.8 + confidence)
-        candidates.append(
-            {
-                "name": token_name,
-                "box": box,
-                "tx": tx,
-                "ty": ty,
-                "future_x": future_x,
-                "future_y": future_y,
-                "score": score,
-                "confidence": confidence,
-                "seen_at": scan_time,
-            }
-        )
+        candidates.append({**bloom, "score": score})
 
-    if not candidates:
-        runtime["last_candidate_count"] = 0
-        runtime["last_rejected_tokens"] = rejected
-        runtime["latest_bloom_candidates"] = visible_blooms
-        return None
-
-    best_candidate = max(candidates, key=lambda item: item["score"])
     runtime["last_candidate_count"] = len(candidates)
     runtime["last_rejected_tokens"] = rejected
     runtime["latest_bloom_candidates"] = visible_blooms
-    return best_candidate
+    return max(candidates, key=lambda item: item["score"], default=None)
 
 
 def _execute_movement(tx, ty):
@@ -621,7 +581,6 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
             tclrkey,
             afclrkey,
             should_stop=lambda: _bloom_seen_for_patrol(runtime),
-            chunk_tiles=IDLE_WALK_CHUNK,
         )
         if abs(moved_x) > 1e-9 or abs(moved_y) > 1e-9:
             runtime["current_x"] += moved_x
@@ -1006,13 +965,7 @@ def _select_movement_target(runtime):
 
         last_seen = float(locked.get("last_seen", locked.get("locked_at", now)))
         if latest and agc.same_token_candidate(locked, latest, TARGET_LOCK_SWITCH_DISTANCE):
-            old_future_x = float(locked.get("future_x", latest.get("future_x", 0.0)))
-            old_future_y = float(locked.get("future_y", latest.get("future_y", 0.0)))
-            new_future_x = float(latest.get("future_x", old_future_x))
-            new_future_y = float(latest.get("future_y", old_future_y))
             locked.update(latest)
-            locked["future_x"] = old_future_x + ((new_future_x - old_future_x) * TARGET_POSITION_SMOOTHING)
-            locked["future_y"] = old_future_y + ((new_future_y - old_future_y) * TARGET_POSITION_SMOOTHING)
             locked["last_seen"] = now
             agc.set_locked_target(runtime, locked)
             return locked
@@ -1045,13 +998,8 @@ def _execute_planned_movement(runtime):
     if not target:
         return False
 
-    target_x = target.get("future_x")
-    target_y = target.get("future_y")
-    if target_x is None or target_y is None:
-        return _execute_movement_to_target(target.get("tx", 0.0), target.get("ty", 0.0))
-
-    remaining_x = float(target_x) - runtime["current_x"]
-    remaining_y = float(target_y) - runtime["current_y"]
+    remaining_x = float(target["future_x"]) - runtime["current_x"]
+    remaining_y = float(target["future_y"]) - runtime["current_y"]
     remaining_distance = math.hypot(remaining_x, remaining_y)
     if remaining_distance <= BLOOM_SETTLE_DISTANCE:
         agc.clear_locked_target(runtime)
@@ -1211,7 +1159,6 @@ def _initialise_runtime():
         "current_y": 0.0,
         "movement_count": 0,
         "last_move_end": 0.0,
-        "initialised_at": time.time(),
         "video_writer": None,
         "video_path": "",
         "detection_fps": None,
@@ -1258,6 +1205,7 @@ if (
 ):
     _stop_petal_feed(runtime)
     agc.shutdown_runtime(runtime, _debug_log)
+    runtime = _runtime_state()
     runtime["ready"] = False
 if not runtime.get("ready"):
     _stop_petal_feed(runtime)

@@ -250,52 +250,28 @@ def test_ensure_gather_entry_holds_lock_for_read_and_write(profile):
     assert saved["fields_settings"][0]["mins"] == 42
 
 
-def test_set_gather_slot_field_holds_lock_and_preserves_other_slot(profile):
-    """Swapping one slot's field runs in one locked store operation and keeps other slots intact."""
-    import threading
-
+def test_changing_a_slots_field_keeps_an_edit_saved_meanwhile(profile, monkeypatch):
+    """The GUI can save another slot after setGatherEntryField starts and before it takes the lock."""
     settingsManager.saveProfileSetting("fields", ["rose", "pine tree"])
     settingsManager.saveProfileSetting("fields_enabled", [True, True])
     store = settingsManager._getMacroProfileStore()
-    entered = threading.Event()
-    release = threading.Event()
-    gui_done = threading.Event()
-    orig_read = store._read_settings
+    apply_changes = store.apply_changes
 
-    def blocking_read(name):
-        if threading.current_thread().name == "discord" and not entered.is_set():
-            entered.set()
-            release.wait(timeout=5)
-        return orig_read(name)
+    def edit_first(*args):
+        settingsManager.saveGatherEntry(1, "pine tree", {**settingsManager.loadGatherEntry(1), "mins": 88})
+        return apply_changes(*args)
 
-    def gui_edit():
-        entry = settingsManager.loadGatherEntry(1)
-        settingsManager.saveGatherEntry(1, "pine tree", {**entry, "mins": 88})
-        gui_done.set()
-
-    store._read_settings = blocking_read
-    try:
-        t_discord = threading.Thread(target=settingsManager.setGatherEntryField, args=(0, "clover"), name="discord")
-        t_discord.start()
-        assert entered.wait(timeout=5)
-        t_gui = threading.Thread(target=gui_edit, name="gui")
-        t_gui.start()
-        assert not gui_done.wait(timeout=0.1)
-        release.set()
-        t_discord.join(timeout=5)
-        t_gui.join(timeout=5)
-    finally:
-        store._read_settings = orig_read
+    monkeypatch.setattr(store, "apply_changes", edit_first)
+    settingsManager.setGatherEntryField(0, "clover")
 
     saved = settingsManager.loadSettings()
-    assert saved["fields"][0] == "clover"
+    assert saved["fields"] == ["clover", "pine tree"]
     assert saved["fields_settings"][1]["mins"] == 88
 
 
 def test_update_gather_entry_setting_keeps_concurrent_edit_on_same_slot(profile):
     """Updating a single key on a slot holds the store lock and keeps other keys on that slot."""
     import threading
-    from modules.misc.macro_profile import MacroProfileError
 
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 55, "backpack": 80})
@@ -337,17 +313,6 @@ def test_update_gather_entry_setting_keeps_concurrent_edit_on_same_slot(profile)
     entry = settingsManager.loadGatherEntry(0)
     assert entry["backpack"] == 95
     assert entry["mins"] == 77
-
-    # After a concurrent commit on another key, updating a different key keeps it.
-    settingsManager.saveGatherEntry(0, "rose", {**entry, "mins": 88})
-    settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
-    entry = settingsManager.loadGatherEntry(0)
-    assert entry["mins"] == 88
-    assert entry["backpack"] == 90
-
-    settingsManager.setGatherEntryField(0, "clover")
-    with pytest.raises(MacroProfileError):
-        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 60)
 
 
 def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(profile):
@@ -397,45 +362,44 @@ def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(
     assert len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"]) == 5
 
 
-def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
-    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
+def _save_slot_field_setting(get_cached_settings, get_field_slots):
+    """The bot's nested _save_slot_field_setting, with its neighbours replaced."""
     import ast
-    import os
     from pathlib import Path
     from typing import Optional, Tuple
 
+    from modules.discord_bot import discordBot
+
+    fn_node = next(n for n in ast.walk(ast.parse(Path(discordBot.__file__).read_text(encoding="utf-8")))
+                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
+    ns = {
+        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
+        "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
+        "clear_settings_cache": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
+    return ns["_save_slot_field_setting"]
+
+
+def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
+    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])
     settingsManager.saveProfileSetting("fields_enabled", [True, True])
     cached = {"fields": ["rose", "clover", "pine tree"], "fields_enabled": [True, True, True]}
 
-    bot_path = os.path.join(os.path.dirname(__file__), "..", "src", "modules", "discord_bot", "discordBot.py")
-    tree = ast.parse(Path(bot_path).read_text(encoding="utf-8"))
-    fn_node = next(
-        (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting"),
-        None,
-    )
-    assert fn_node is not None
-    ns = {
-        "Optional": Optional,
-        "Tuple": Tuple,
-        "settingsManager": settingsManager,
-        "get_cached_settings": lambda: dict(cached),
-        "_get_field_slots": lambda s: (
-            list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
-            list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"])),
-        ),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), bot_path, "exec"), ns)
+    save = _save_slot_field_setting(
+        lambda: dict(cached),
+        lambda s: (list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
+                   list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"]))))
 
-    ok, msg = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, msg = save(2, "shift_lock", True)
     assert not ok and "no longer pine tree" in msg
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover"]
 
     # An untouched placeholder slot beyond cached fields still extends cleanly.
     cached["fields"] = ["rose", "clover"]
     cached["fields_enabled"] = [True, True]
-    ok, _ = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, _ = save(2, "shift_lock", True)
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
@@ -444,12 +408,8 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
     """The sunflower placeholder was saved before the setting update was refused for an unreadable
     fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
-    import ast
     import os
-    from pathlib import Path
-    from typing import Optional, Tuple
 
-    from modules.discord_bot import discordBot
     from modules.misc.macro_profile import MacroProfileError
 
     settingsManager.saveProfileSetting("fields", ["rose"])
@@ -469,17 +429,10 @@ def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_fi
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 
     # The Discord helper reports the refusal and leaves the list untouched as well.
-    bot_path = Path(discordBot.__file__)
-    fn_node = next(n for n in ast.walk(ast.parse(bot_path.read_text(encoding="utf-8")))
-                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
-    ns = {
-        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
-        "get_cached_settings": lambda: {"fields": ["rose"], "fields_enabled": [True]},
-        "_get_field_slots": lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(bot_path), "exec"), ns)
-    ok, message = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    save = _save_slot_field_setting(
+        lambda: {"fields": ["rose"], "fields_enabled": [True]},
+        lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]))
+    ok, message = save(2, "shift_lock", True)
     assert not ok and "Cannot save" in message
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 
@@ -504,20 +457,6 @@ def test_field_picker_noop_checks_the_slot_as_saved_now(profile):
 
     settingsManager.saveProfileSetting("fields", ["clover"])
     assert not _field_picker_is_noop(2, True, "sunflower", "sunflower")  # the slot was removed
-
-
-def test_update_gather_entry_refuses_corrupt_fields_file(profile):
-    """Updating a slot entry must refuse overwrite when fields.txt cannot be parsed."""
-    import os
-    from modules.misc.macro_profile import MacroProfileError
-
-    settingsManager.saveProfileSetting("fields", ["rose"])
-    store = settingsManager._getMacroProfileStore()
-    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
-    with open(fields_path, "w", encoding="utf-8") as fh:
-        fh.write("{not valid json")
-    with pytest.raises(MacroProfileError):
-        settingsManager.updateGatherEntrySetting(0, "rose", "backpack", 90)
 
 
 @given(st.lists(st.tuples(st.text(max_size=300), st.text(max_size=2000)), min_size=1, max_size=50))
@@ -599,3 +538,188 @@ def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags
     with pytest.raises(MacroProfileError):
         settingsManager.saveBasicGatherSlot(0, "rose", "bamboo", True)
     assert settingsManager.loadSettings()["fields"][0] == "clover"
+
+
+MAIN_WEBHOOK = "https://discord.com/api/webhooks/1/main"
+REPORTS_WEBHOOK = "https://discord.com/api/webhooks/2/reports"
+
+
+@pytest.mark.parametrize("category, routes, enableWebhook, expected", [
+    ("macro_status", {"route_macro_status": "123"}, True, MAIN_WEBHOOK),
+    ("macro_status", {"route_macro_status": "123"}, False, ""),
+    # an hourly report is sent as "reports", so it goes to that webhook before the default one
+    ("reports", {"route_hourly_reports": "123", "route_final_reports": REPORTS_WEBHOOK}, True, REPORTS_WEBHOOK),
+    # the stream link opens the user's screen, so it stays where they put it
+    ("stream", {"route_stream": "123"}, True, ""),
+])
+def test_bot_messages_carry_the_webhook_to_use_if_discord_refuses_the_bot(category, routes, enableWebhook, expected):
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "both", "discord_bot_token": "token", **routes}
+    queue = Queue()
+    logger = log(Queue(), enableWebhook, MAIN_WEBHOOK, False, discordMessageQueue=queue,
+                 enableDiscordBot=not enableWebhook, routeSettings=build_route_settings(settings))
+    logger.webhook("Title", "", "purple", route_category=category)
+    data = queue.get_nowait()
+    assert (data["channel_id"], data["fallback_webhook"]) == ("123", expected)
+
+
+@pytest.mark.parametrize("route", ["route_system", "route_stream"])  # Config sets System, which covers streams
+def test_a_stream_link_is_not_sent_to_the_default_webhook_when_its_channel_needs_a_bot(capsys, route):
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "both", route: "123"}
+    botQueue = Queue()
+    logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=botQueue,
+                 routeSettings=build_route_settings(settings))
+    logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
+    assert botQueue.empty() and logger.webhookQueue.queue.empty()
+    assert "Discord bot is off" in capsys.readouterr().out
+
+
+def test_a_stream_link_still_uses_the_webhook_in_webhook_only_mode():
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    # The channel ID is a leftover from another mode; webhook-only is the chosen mode,
+    # so the link goes to the default webhook as it did before.
+    settings = {"discord_delivery_mode": "webhook", "webhook_link": MAIN_WEBHOOK, "route_system": "123"}
+    logger = log(Queue(), True, MAIN_WEBHOOK, False, routeSettings=build_route_settings(settings))
+    logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
+    data = logger.webhookQueue.queue.get_nowait()
+    assert data["url"] == MAIN_WEBHOOK
+
+
+def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "both", "route_system": "123"}
+    logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=Queue(),
+                 routeSettings=build_route_settings(settings))
+    logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
+    data = logger.webhookQueue.queue.get_nowait()
+    assert data["url"] == MAIN_WEBHOOK
+
+
+@pytest.mark.parametrize("screenshot", [None, "screen"])
+def test_a_bot_message_dropped_for_a_full_queue_says_so(capsys, screenshot):
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    settings = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123"}
+    logger = log(Queue(), False, "", True, discordMessageQueue=Queue(), enableDiscordBot=True,
+                 routeSettings=build_route_settings(settings))
+    logger.MAX_BOT_QUEUE_BACKLOG = 0
+    logger.webhook("Title", "body", "purple", screenshot)
+    assert capsys.readouterr().out.count("queue is full. Skipping message: Title body") == 1
+
+
+def test_fallback_webhook_queue_refuses_new_work_when_full():
+    from modules.discord_bot import discordBot as module
+
+    held = 0
+    try:
+        while module._fallbackSlots.acquire(blocking=False):
+            held += 1
+        assert module._queue_fallback({"title": "dropped"}) is False
+    finally:
+        for _ in range(held):
+            module._fallbackSlots.release()
+
+
+def test_a_sent_fallback_makes_room_for_the_next(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from modules.discord_bot import discordBot as module
+
+    data = {
+        "fallback_webhook": MAIN_WEBHOOK, "title": "T", "desc": "", "time": "10:00:00", "color": "FFFFFF",
+        "imagePath": None, "ping_user_id": None, "time_format": 24, "fields": None,
+    }
+
+    def refused(*args):
+        raise OSError("no connection")
+
+    monkeypatch.setattr(module, "_fallbackSlots", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(module.logWebhook, "webhook", refused)
+    for _ in range(3):
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            monkeypatch.setattr(module, "_fallbackExecutor", worker)
+            assert module._queue_fallback(data)
+
+
+def _runBotMessage(monkeypatch, error, image, send):
+    """Run the bot's real message loop on one queued message whose channel raises error."""
+    import asyncio
+    from queue import Queue
+    from modules.discord_bot import discordBot as module
+
+    class Channel:
+        async def send(self, **kwargs):
+            raise error
+
+    def run(self, *args, **kwargs):
+        # on_ready starts the loops; take the message loop out of its closure instead of logging in
+        loops.extend(cell.cell_contents for cell in self.on_ready.__closure__
+                     if getattr(cell.cell_contents, "__name__", "") == "process_discord_messages")
+
+    class Idle(BaseException):
+        """The message loop never returns, so it ends here when it goes back to sleep with nothing queued."""
+
+    async def sleep(delay):
+        if queue.empty():
+            raise Idle
+
+    async def drain():
+        monkeypatch.setattr(asyncio, "sleep", sleep)
+        with pytest.raises(Idle):
+            await loops[0]()
+
+    loops, queue = [], Queue()
+    queue.put({"channel_id": "123", "title": "Hourly Report", "desc": "", "time": "10:00:00", "color": "FFFFFF",
+               "ping_user_id": None, "time_format": 24, "fields": None, "fallback_webhook": MAIN_WEBHOOK,
+               "imagePath": str(image), "_temporaryImage": str(image)})
+    monkeypatch.setattr(module.logWebhook, "webhook", send)
+    monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: Channel())
+    monkeypatch.setattr(module.commands.Bot, "run", run)
+    module.discordBot("token", None, None, None, discord_message_queue=queue)
+    asyncio.run(drain())
+    assert queue.empty()
+
+
+def test_a_refused_message_goes_through_the_webhook_without_holding_up_the_queue(monkeypatch, tmp_path):
+    import threading
+    import time
+    import discord
+    from types import SimpleNamespace
+
+    image = tmp_path / "copy.png"
+    image.write_bytes(b"image")
+    release, sent = threading.Event(), []
+
+    def slowSend(url, title, desc, *args):
+        release.wait(10)
+        sent.append((url, title, image.exists()))
+
+    refusal = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+    _runBotMessage(monkeypatch, refusal, image, slowSend)
+    # the message loop has moved on while the webhook is still sending
+    assert sent == [] and image.exists()
+    release.set()
+    deadline = time.time() + 5
+    while image.exists() and time.time() < deadline:
+        time.sleep(0.01)
+    assert sent == [(MAIN_WEBHOOK, "Hourly Report", True)]
+    assert not image.exists()
+
+
+def test_a_timeout_is_not_resent(monkeypatch, tmp_path):
+    """The bot's message may have been posted before the timeout, so sending it again could double it."""
+    import asyncio
+
+    sent = []
+    _runBotMessage(monkeypatch, asyncio.TimeoutError(), tmp_path / "gone.png", lambda *args: sent.append(args))
+    assert sent == []

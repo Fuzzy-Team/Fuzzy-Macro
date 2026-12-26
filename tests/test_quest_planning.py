@@ -39,8 +39,6 @@ def test_feed_row_matches_plural_item_text(item, n, verb):
     """A feed row never matched OCR text that pluralised the item (e.g. 'strawberries')."""
     plural = {"blueberry": "blueberries", "strawberry": "strawberries"}.get(item, item.replace("_", " ") + "s")
     text = f"{verb} {n} {plural} to a bee"
-    if "_" in item:
-        text = f"{verb} {n} {item.replace('_', ' ')}s to a bee"
     assert objective_matches_text(f"feed_{n}_{item}", text)
 
 
@@ -71,7 +69,7 @@ def test_berry_token_row_never_matches_a_gather_row(n, resource, color):
 
 def test_compound_ant_rows_are_not_plain_ant_rows():
     """'Army Ants' contains 'Ants' but is its own mob, so it must not count for the plain ant."""
-    for kind in ("Army", "Fire", "Giant"):
+    for kind in ("Army", "Fire", "Flying", "Giant"):
         text = f"Defeat 10 {kind} Ants"
         assert not objective_matches_text("kill_ant", text)
         assert objective_matches_text(f"kill_{kind.lower()}ant", text)
