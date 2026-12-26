@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -33,7 +34,7 @@ def screen(monkeypatch):
 def test_a_normal_message_is_one_timestamped_line(capsys):
     terminal.info("Text reading: ONNX models")
     line = capsys.readouterr().out
-    assert line[0] == "[" and line[9:] == "]       app      Text reading: ONNX models\n"
+    assert re.fullmatch(r"\[([01]\d|2[0-3]):[0-5]\d:[0-5]\d\]       app      Text reading: ONNX models\n", line)
 
 
 def test_problems_say_how_bad_they_are_and_where_they_came_from(capsys):
@@ -138,6 +139,43 @@ def test_a_repeating_warning_is_counted_instead_of_printed_again(capsys, monkeyp
     assert "4 more like it" in lines[1]
 
 
+def test_every_error_is_printed_but_the_same_stack_only_once(capsys):
+    def fail():
+        try:
+            os.stat("no-such-folder")
+        except OSError:
+            terminal.exception("Could not read the badge")
+
+    for _ in range(3):
+        fail()
+    out = capsys.readouterr().out
+    assert out.count("Could not read the badge") == 3
+    assert out.count("Traceback") == 1 and out.count("same details as above") == 2
+    for _ in range(2):
+        terminal.error("Backup failed")
+    assert capsys.readouterr().out.count("Backup failed") == 2
+
+
+def test_warnings_from_several_threads_are_counted_exactly(capsys, monkeypatch):
+    now = [500.0]
+    monkeypatch.setattr(terminal.time, "monotonic", lambda: now[0])
+    switchEvery = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=lambda: [terminal.warn("No frame", key="threads") for _ in range(500)])
+                   for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+    finally:
+        sys.setswitchinterval(switchEvery)
+    now[0] += terminal.REPEAT_SECONDS
+    terminal.warn("No frame", key="threads")
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and "3999 more like it" in lines[1]
+
+
 @pytest.mark.parametrize("secret, text", [
     ("aBc-123_token", "https://discord.com/api/webhooks/123456/aBc-123_token"),
     ("Vid-eo_Key123", "Cloudflare URL: https://some-words.trycloudflare.com/?k=Vid-eo_Key123"),
@@ -221,6 +259,32 @@ def test_progress_redraws_one_line_and_a_message_gets_its_own(screen):
     out = stream.getvalue()
     assert out.count("\r") == 2 and out.count("\n") == 2
     assert out.splitlines()[-1].endswith("Something else")
+
+
+def test_two_progress_bars_leave_each_other_alone(screen):
+    stream = screen()
+    terminal.progress(40, 100, "40% Downloading update", "updater", step="Downloading update")
+    for done in (0, 0, 1):
+        terminal.progress(done, 2, f"{done}/2 models", "models")
+        terminal.progress(41 + done, 100, f"{41 + done}% Downloading update", "updater", step="Downloading update")
+    terminal.endProgress("models")
+    terminal.progress(50, 100, "50% Downloading update", "updater", step="Downloading update")
+    last = stream.getvalue().splitlines(keepends=True)[-1]
+    assert "50% Downloading update" in last and not last.endswith("\n")  # still on its own line
+    terminal.endProgress("updater")
+    lines = [line for line in stream.getvalue().split("\n") if line]
+    assert [line for line in lines if "models" in line] == [line for line in lines if "/2 models" in line and "\r" not in line]
+    assert sum("0/2 models" in line for line in lines) == sum("1/2 models" in line for line in lines) == 1
+
+
+def test_two_downloads_saved_to_a_file_keep_their_own_steps(capsys):
+    for percent in range(35, 65):
+        terminal.progress(percent, 100, f"{percent}% Downloading update", "updater", step="Downloading update")
+        terminal.progress(percent // 50, 2, f"{percent // 50}/2 models", "models")
+    terminal.endProgress("models")
+    terminal.progress(65, 100, "65% Downloading update", "updater", step="Downloading update")
+    terminal.endProgress("updater")
+    assert len(capsys.readouterr().out.splitlines()) == 3
 
 
 def test_progress_saved_to_a_file_is_one_line_per_step(capsys):

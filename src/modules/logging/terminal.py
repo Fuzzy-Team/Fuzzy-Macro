@@ -11,6 +11,7 @@ import platform
 import re
 import shutil
 import sys
+import threading
 import time
 import traceback
 from modules.logging import terminal_log
@@ -49,9 +50,11 @@ FAILURE = re.compile(r"\b(?:Error|Failed|Crashed|[Cc]ould(?: not|n't)|Missing Pe
 CARRIES_ON = re.compile(r"\b(?:retrying|trying the next|falling back|returning to)\b")
 
 _source = "app"  # which process this is
-_repeats = {}  # key -> [when it was last printed, times held back since]
+_lock = threading.RLock()  # for the state below and the line being printed
+_repeats = {}  # key -> (when it was last printed in full, times held back since)
 _colorStream = (None, False)  # the stream last checked and whether it takes color
-_progress = None  # step of the progress bar on the current line
+_steps = {}  # source -> step its progress bar is at
+_bar = None  # source whose progress bar is on the current line
 
 
 def setSource(name):
@@ -70,7 +73,8 @@ def warn(message, source=None, key=None, every=REPEAT_SECONDS):
 
 
 def error(message, source=None, where=None, details=""):
-    """Something the user asked for did not happen. details: text printed below it, such as a stack."""
+    """Something the user asked for did not happen. details: text printed below it, such as a stack.
+    Every error is printed, but the same details only once in REPEAT_SECONDS."""
     _problem(ERROR, message, source, None, REPEAT_SECONDS, where or _location(2), details)
 
 
@@ -136,33 +140,41 @@ def startup(version):
 
 def progress(done, total, message, source=None, step=None):
     """A progress bar that redraws its line. Output saved to a file gets one line per step instead."""
-    global _progress
+    global _bar
     try:
-        step = step or message
-        stream = sys.stdout
-        if stream is None or not _redraws(stream):
-            if step != _progress:
-                _emit(INFO, message, source)
-                _progress = step
-            return
-        filled = 24 * done // total if total else 24
-        columns = max(20, _columns() - 1)  # a line that wraps can't be redrawn
-        line = f"{_prefix(INFO, source)}[{'#' * filled}{'-' * (24 - filled)}] {redact(message)}"[:columns]
-        _progress = step
-        show("\r" + line.ljust(columns), end="")
+        source, step = source or _source, step or message
+        with _lock:
+            stream = sys.stdout
+            # One bar fits on the line, so a second one also gets a line per step.
+            if stream is None or not _redraws(stream) or _bar not in (None, source):
+                if step != _steps.get(source):
+                    _emit(INFO, message, source)
+                    _steps[source] = step
+                return
+            filled = 24 * done // total if total else 24
+            columns = max(20, _columns() - 1)  # a line that wraps can't be redrawn
+            line = f"{_prefix(INFO, source)}[{'#' * filled}{'-' * (24 - filled)}] {redact(message)}"[:columns]
+            _steps[source], _bar = step, source
+            show("\r" + line.ljust(columns), end="")
     except Exception:
         pass
 
 
-def endProgress():
-    """Leave the progress bar's line."""
-    global _progress
-    active, _progress = _progress, None
-    try:
-        if active is not None and sys.stdout is not None and _redraws(sys.stdout):
-            show("")
-    except Exception:
-        pass
+def endProgress(source=None):
+    """The work source reported with progress() is over."""
+    source = source or _source
+    with _lock:
+        _steps.pop(source, None)
+        if _bar == source:
+            _leaveBar()
+
+
+def _leaveBar():
+    """Move on from the line a progress bar is on."""
+    global _bar
+    active, _bar = _bar, None
+    if active is not None:
+        show("")
 
 
 def raisedAt(tb):
@@ -184,18 +196,22 @@ def _location(depth):
 
 def _problem(level, message, source, key, every, where, details=""):
     try:
-        key = key or (level, str(message), where)
+        key = key or (level, str(message), where, details)
         now = time.monotonic()
-        last, held = _repeats.get(key, (None, 0))
-        if last is not None and now - last < every:
-            _repeats[key] = (last, held + 1)
-            return
-        if len(_repeats) >= MAX_REMEMBERED:
-            _repeats.clear()
-        _repeats[key] = (now, 0)
-        if held:
-            message = f"{message} (and {held} more like it since the last one)"
-        _emit(level, message, source, where, details)
+        with _lock:
+            last, held = _repeats.get(key, (None, 0))
+            if last is not None and now - last < every:
+                if level == ERROR:
+                    _emit(level, f"{message} (same details as above)" if details else message, source, where)
+                else:
+                    _repeats[key] = (last, held + 1)
+                return
+            if len(_repeats) >= MAX_REMEMBERED:
+                _repeats.clear()
+            _repeats[key] = (now, 0)
+            if held:
+                message = f"{message} (and {held} more like it since the last one)"
+            _emit(level, message, source, where, details)
     except Exception:
         pass
 
@@ -229,8 +245,9 @@ def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
             bold = len(lines[0]) if level else min(bold, len(lines[0]))
             if bold:
                 lines[0] = f"\033[{BOLD if level else style}m{lines[0][:bold]}\033[0m{lines[0][bold:]}"
-        endProgress()
-        show(prefix + between.join(lines) + stack)
+        with _lock:
+            _leaveBar()
+            show(prefix + between.join(lines) + stack)
     except Exception:
         pass
 

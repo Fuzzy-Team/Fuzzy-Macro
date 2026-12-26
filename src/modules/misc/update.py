@@ -26,7 +26,7 @@ except ImportError:  # a version from before terminal.py is updating itself with
             print(f"\rUpdate progress {message}", end="", flush=True)
 
         @staticmethod
-        def endProgress():
+        def endProgress(source=None):
             print()
 
 
@@ -120,7 +120,7 @@ def _report_update_progress(progress_callback, percent, message):
     percent = max(0, min(100, int(percent)))
     terminal.progress(percent, 100, f"{percent:3d}% {message}", "updater", step=message)
     if percent >= 100 or "failed" in message.lower() or "aborted" in message.lower():
-        terminal.endProgress()
+        terminal.endProgress("updater")
     if progress_callback is not None:
         try:
             progress_callback(percent, message)

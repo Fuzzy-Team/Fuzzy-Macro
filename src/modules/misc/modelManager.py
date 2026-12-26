@@ -547,7 +547,7 @@ def _model_download_progress(total):
         yield update
     finally:
         download_progress = None
-        terminal.endProgress()
+        terminal.endProgress("models")
 
 
 def ensure_missing_supported_models():
