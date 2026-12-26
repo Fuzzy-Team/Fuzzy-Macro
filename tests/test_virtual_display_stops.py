@@ -1,11 +1,13 @@
 """A closed Roblox or a short helper stall must not stop the macro on the Fuzzy Display."""
 import json
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from modules.macro.gather import GatherMixin
 import modules.screen.virtual_display as virtual_display
 
 
@@ -17,7 +19,8 @@ def write(directory, age=0, ready=True, **extra):
 @pytest.fixture
 def session(monkeypatch, tmp_path):
     monkeypatch.setenv(virtual_display.ENV, str(tmp_path))
-    monkeypatch.setattr(virtual_display, "_stallSeen", False, raising=False)
+    monkeypatch.setattr(virtual_display, "_stalls", 0, raising=False)
+    monkeypatch.setattr(virtual_display, "_confirmed", threading.local(), raising=False)
     monkeypatch.setattr(virtual_display, "_stallCheckedAt", 0.0, raising=False)
     return tmp_path
 
@@ -37,12 +40,17 @@ def inputs(monkeypatch, session):
     monkeypatch.setattr(sleep, "_run_state", fake.run)
     monkeypatch.setattr(pyautogui, "position", lambda: fake.pointer)
     monkeypatch.setattr(mouse, "postLeftButton", lambda event: fake.sent.append("button"))
+    monkeypatch.setattr(mouse, "_down", False, raising=False)
+    monkeypatch.setattr(mouse, "_refused", False, raising=False)
+    monkeypatch.setattr(pyautogui, "moveTo", lambda x, y, *a, **k: setattr(fake, "pointer", (x, y)))
+    monkeypatch.setattr(mouse, "pynputMouse", MagicMock())
+    monkeypatch.setattr(mouse, "reportMove", lambda: None)
     monkeypatch.setattr(keyboard, "_held", [])
     monkeypatch.setattr(keyboard, "keys", SimpleNamespace(
         keyDown=lambda key, **k: fake.sent.append("down " + key),
         keyUp=lambda key, **k: fake.sent.append("up " + key) if key != "fn" else None,
         press=lambda key: fake.sent.append("press " + key)))
-    monkeypatch.setattr(appManager, "isRobloxPlayerFocusedMac", lambda: fake.inFront, raising=False)
+    monkeypatch.setattr(appManager, "isRobloxPlayerFocusedMac", lambda **k: fake.inFront, raising=False)
     return fake
 
 
@@ -88,6 +96,88 @@ def test_a_key_after_a_stall_needs_roblox_in_front(monkeypatch, session, inputs)
     assert inputs.sent == ["press 1"]
 
 
+@pytest.mark.parametrize("front", [OSError("no lsappinfo"), "unreadable"])
+def test_a_key_after_a_stall_is_not_sent_when_the_front_app_is_unknown(monkeypatch, session, front):
+    from modules.misc import appManager
+
+    def run(*args, **kwargs):
+        if isinstance(front, Exception):
+            raise front
+        return SimpleNamespace(stdout=front)
+
+    monkeypatch.setattr(appManager, "subprocess", SimpleNamespace(run=run))
+    assert appManager.isRobloxPlayerFocusedMac() is True  # the idle keepalive's answer
+    stall(monkeypatch, session)
+    assert virtual_display.input_allowed("key") is False
+
+
+def test_a_pause_during_the_focus_check_drops_the_key(monkeypatch, session, inputs):
+    from modules.misc import appManager
+
+    def userPauses(**kwargs):
+        inputs.run.value = 6
+        return True
+
+    monkeypatch.setattr(appManager, "isRobloxPlayerFocusedMac", userPauses)
+    stall(monkeypatch, session)
+    inputs.keyboard.keyboard.pagPress("1")
+    assert inputs.sent == []
+
+
+def test_another_threads_check_does_not_clear_a_waiting_input(monkeypatch, session, inputs):
+    def meanwhile():
+        write(session, content=AREA)
+        other = threading.Thread(target=inputs.keyboard.keyboard.pagPress, args=("1",))
+        other.start()
+        other.join()
+        inputs.run.value = 6
+
+    stall(monkeypatch, session, meanwhile)
+    inputs.mouse.mouseDown()
+    assert inputs.sent == ["press 1"]
+
+
+def test_only_a_press_that_was_sent_is_released(session, inputs):
+    write(session, content=AREA)
+    inputs.pointer = (10, 10)  # on the user's own screen
+    inputs.mouse.click()
+    inputs.mouse.mouseDown()
+    inputs.mouse.mouseUp()
+    assert inputs.sent == []
+    inputs.pointer = (2500, 500)
+    inputs.mouse.mouseDown()
+    inputs.pointer = (10, 10)
+    inputs.mouse.mouseDown()  # refused, but the first press is still held
+    inputs.mouse.mouseUp()
+    assert inputs.sent == ["button", "button"]
+
+
+def test_a_camera_drag_does_not_wait_out_a_stall(monkeypatch, session, inputs):
+    write(session, age=5, content=AREA)
+    whileWaiting(monkeypatch, lambda: pytest.fail("waited with the right button held"))
+    assert virtual_display.input_allowed("drag") is False
+
+
+def test_the_gather_click_brings_the_pointer_back_to_the_game(monkeypatch, session, inputs):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    inputs.pointer = (10, 10)
+    macro = GatherMixin()
+    macro.moveMouseToDefault = lambda: inputs.mouse.moveTo(370, 110)
+    assert macro.holdGatherClick() is True
+    assert inputs.pointer == (2370, 210) and inputs.sent == ["button"]
+
+
+def test_a_gather_click_that_still_cannot_be_held_is_reported(monkeypatch, session, inputs):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    inputs.pointer = (10, 10)
+    macro = GatherMixin()
+    macro.moveMouseToDefault = lambda: None
+    assert macro.holdGatherClick() is False
+    assert inputs.sent == []
+
+
 def test_a_walk_lets_go_of_its_keys_during_a_stall(monkeypatch, session, inputs):
     write(session, content=AREA)
     keyboard = inputs.keyboard
@@ -111,6 +201,18 @@ def test_hiding_the_preview_does_not_wait_for_the_helper(session):
     write(session, age=60)
     virtual_display.command("hide", wait=False)
     assert json.loads((session / "command.json").read_text())["action"] == "hide"
+
+
+def test_hiding_the_preview_does_not_wait_for_another_command(session):
+    import fcntl
+    write(session)
+    with open(str(session / "command.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = []
+        hiding = threading.Thread(target=lambda: result.append(virtual_display.command("hide", wait=False)), daemon=True)
+        hiding.start()
+        hiding.join(2)
+        assert result == [False] and not (session / "command.json").exists()
 
 
 def test_a_message_goes_without_its_picture_when_roblox_has_no_window(monkeypatch):

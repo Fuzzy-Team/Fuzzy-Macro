@@ -8,6 +8,7 @@ import platform
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 
@@ -35,8 +36,10 @@ class DisplayStalled(DisplayError):
     """The status is old, but not yet old enough to give up on the helper."""
 
 
-# The status was old, and Roblox hasn't been confirmed in front since.
-_stallSeen = False
+# Counts old statuses. A thread's keys need Roblox confirmed in front after any it hasn't confirmed since.
+# Kept per thread, so one thread's check can't clear another's.
+_stalls = 0
+_confirmed = threading.local()
 _stallCheckedAt = 0.0
 
 
@@ -110,7 +113,7 @@ def state(require_window=False, allow_error=False, wait=True):
     During a short stall this waits for a new status, so no input or capture uses the old one.
     wait=False raises DisplayStalled instead of waiting.
     """
-    global _stallSeen
+    global _stalls
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
@@ -123,7 +126,7 @@ def state(require_window=False, allow_error=False, wait=True):
             if result.get("protocol") == 1 and abs(age) <= STALE_SECONDS:
                 break
             late = result.get("protocol") == 1 and STALE_SECONDS < age <= STALL_LIMIT_SECONDS
-            _stallSeen = _stallSeen or late
+            _stalls += late
             if late and not wait:
                 raise DisplayStalled("Fuzzy Display is slow to respond.")
             if not late:
@@ -162,26 +165,36 @@ def stalled():
 def input_allowed(kind):
     """Call right before sending input, and send nothing on False.
 
-    kind is "key", "move" for a move to a game point, or "pointer" for input that acts where the pointer is.
+    kind is "key", "move" for a move to a game point, "pointer" for input that acts where the pointer is, or
+    "drag" for the same while a button is held: it never waits, since a Stop then would leave the button down.
     """
-    global _stallSeen
     if not active():
         return True
-    result = state(require_window=True)
-    if _stallSeen:
-        # state() may have waited long enough for the user to pause and switch to their own screen.
-        if any(check_run_state()):
-            return False
-    if kind == "pointer":
+    try:
+        result = state(require_window=True, wait=kind != "drag")
+    except DisplayStalled:
+        if kind != "drag":
+            raise
+        return False
+    if kind in ("pointer", "drag"):
         import pyautogui
         x, y = pyautogui.position()
         left, top, width, height = result["content"]
-        return left <= x < left + width and top <= y < top + height
-    if kind == "key" and _stallSeen:
-        from modules.misc.appManager import isRobloxPlayerFocusedMac
-        if not isRobloxPlayerFocusedMac():
+        if not (left <= x < left + width and top <= y < top + height):
             return False
-        _stallSeen = False
+    stalls = _stalls
+    if stalls == getattr(_confirmed, "stalls", 0):
+        return True
+    if kind == "key":
+        from modules.misc.appManager import isRobloxPlayerFocusedMac
+        if not isRobloxPlayerFocusedMac(assumeOnFailure=False):
+            print("Key held back: Roblox is not confirmed in front after Fuzzy Display stalled.")
+            return False
+    # Last, since the wait and the focus check both give the user time to pause and go elsewhere.
+    if any(check_run_state()):
+        return False
+    if kind == "key":
+        _confirmed.stalls = stalls
     return True
 
 
@@ -205,14 +218,18 @@ def roblox_closed(wait=5):
 
 
 def command(action, timeout=8, wait=True):
-    """wait=False sends the request without waiting for the helper to answer."""
+    """wait=False never blocks: it sends without waiting for an answer, or returns False without sending
+    while another command holds the lock."""
     # GUI lifecycle and macro placement may request commands from different processes.
     import fcntl  # Fuzzy Display is macOS only
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
     with open(os.path.join(directory, "command.lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
         return _command(directory, action, timeout, wait)
 
 

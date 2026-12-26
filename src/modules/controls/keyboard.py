@@ -60,7 +60,7 @@ def _pausePoint(beforeResume=None):
         if beforeResume: beforeResume()
         # Stop can arrive during window validation on resume.
         if virtual_display.input_allowed("key") and not is_stopped():
-            for k in held:
+            for k in list(_held): # as it is now, not as it was before the wait
                 keys.keyDown(k, _pause=False)
     return time.perf_counter() - start
 

@@ -6,7 +6,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
-from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
@@ -202,6 +202,14 @@ class GatherMixin:
             sleep(0.1)
         self.logger.webhook("Pattern Sync", f"No go from the main after {patternSync.ALT_WAIT_LIMIT}s, starting anyway", "orange", route_category="gathering")
         return True
+
+    def holdGatherClick(self):
+        """Hold the gather click. False when the virtual display refused it."""
+        if mouse.mouseDown() is not False or is_paused():
+            return True
+        # The user's pointer can still be on their own screen after a pause.
+        self.moveMouseToDefault()
+        return mouse.mouseDown() is not False
 
     def waitForBees(self):
         if self.alreadyConverted:
@@ -764,6 +772,7 @@ class GatherMixin:
                     self.isGathering = True
             finally:
                 self._inventoryInteractionLock.release()
+            clickWarned = False
             while keepGathering:
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
@@ -798,9 +807,13 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
-                    mouse.mouseDown()
+                    held = self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()
+                if not held and not clickWarned:
+                    clickWarned = True
+                    self.logger.webhook("Gathering", "Could not hold the mouse button in the game, so this gather may not collect pollen.",
+                                        "red", "screen", route_category="gathering")
 
                 try:
                     pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)

@@ -170,6 +170,8 @@ def runApp(macroTarget):
     robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
     robloxWindowMisses = 0
     displayCheck = None #(macro process, thread, result) while a display error is checked for a closed Roblox
+    robloxConfirmedClosed = False #the pending replacement is for a Roblox already seen to be closed
+    hidePending = False #the pause's hide is waiting for another command to finish
     robloxClosedRestarts = 0 #macros replaced for a closed Roblox since one last played for a minute
     robloxPlayingChecks = 0
 
@@ -322,21 +324,21 @@ def runApp(macroTarget):
         displaySession.close()
 
     def rejoinAfterRobloxClosed():
-        nonlocal disconnectDetected, robloxClosedRestarts
+        nonlocal disconnectDetected, robloxClosedRestarts, robloxConfirmedClosed
         if disconnectDetected:
             return
         robloxClosedRestarts += 1
         if robloxClosedRestarts <= len(CRASH_RESTART_DELAYS):
-            disconnectDetected = True
+            disconnectDetected = robloxConfirmedClosed = True
             return
         stopRestarting(f"Macro stopped after Roblox closed {robloxClosedRestarts} times in a row. Check that Roblox opens before starting again.",
                        "macro stopped after repeated Roblox closures")
 
     def startMacroProcess():
-        nonlocal disconnectDetected, robloxPlayingChecks
+        nonlocal disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
         # all belong to the previous process, and one that ended around a rejoin left
         # "rejoining", which would hide this one's disconnects
-        disconnectDetected = False
+        disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
         stoppingPid.value = 0
         status.value = ""
@@ -826,16 +828,7 @@ def runApp(macroTarget):
             elif prevRunState == 2 and run_value == 6:
                 keyboardModule.releaseMovement()
                 mouse.mouseUp()
-                if virtual_display.active():
-                    try:
-                        # The bundled helper only implements prepare/hide/show/quit.
-                        # Sending release is answered with "Unknown helper command.",
-                        # which stops the macro, so hide the preview instead.
-                        virtual_display.command("hide", wait=False)
-                    except virtual_display.DisplayError as error:
-                        logger.webhook("Virtual Display Error", str(error), "red")
-                        run.value = 0
-                        run_value = 0
+                hidePending = True
                 if run.value == 6:
                     logger.webhook("Macro Paused", "Use F2 or /resume to continue", "orange", route_category="macro_status")
 
@@ -844,6 +837,19 @@ def runApp(macroTarget):
             prevRunState = run_value
             showRunState(run.value)
             run_value = run.value
+
+        # The bundled helper only implements prepare/hide/show/quit; sending release is answered with
+        # "Unknown helper command.", which stops the macro, so a pause hides the preview instead.
+        # Retried here rather than waited on, and dropped on resume so it can't land after the show.
+        if hidePending:
+            hidePending = False
+            if run.value == 6 and virtual_display.active():
+                try:
+                    hidePending = virtual_display.command("hide", wait=False) is False
+                except virtual_display.DisplayError as error:
+                    logger.webhook("Virtual Display Error", str(error), "red")
+                    run.value = 0
+                    run_value = 0
 
         if run_value == 1:
             # Taken first so a start that fails below can't leave the request for the next start.
@@ -1100,7 +1106,9 @@ def runApp(macroTarget):
             mouse.mouseUp()
             time.sleep(0.2)
             try:
-                appManager.closeApp("Roblox")
+                # Roblox may have been reopened since it was seen closed; /rejoin still closes it.
+                if run_value == 4 or not robloxConfirmedClosed:
+                    appManager.closeApp("Roblox")
                 # Closing can take 15 seconds, so the pause starts once Roblox is gone.
                 disconnectPopupIgnoredUntil = time.time() + 120
             except RuntimeError as exc:

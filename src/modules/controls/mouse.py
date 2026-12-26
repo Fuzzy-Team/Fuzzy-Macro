@@ -59,15 +59,26 @@ def postLeftButton(eventType):
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
     time.sleep(pag.PAUSE) #pyautogui pauses after every call
 
+# The virtual display can refuse a press. Its release would then end a drag on the user's own screen.
+_down = False
+_refused = False
+
 #send a single press/release; posting through both pynput and pyautogui doubled every event
 def mouseDown():
     """False when the press was held back."""
+    global _down, _refused
+    _refused = not _down # also covers a check that raises
     if not virtual_display.input_allowed("pointer"):
         return False
+    _down, _refused = True, False
     postLeftButton("down" if IS_WINDOWS else Quartz.kCGEventLeftMouseDown)
     return True
 
 def mouseUp():
+    global _down
+    if _refused:
+        return
+    _down = False
     postLeftButton("up" if IS_WINDOWS else Quartz.kCGEventLeftMouseUp)
 
 def moveBy(x = 0,y = 0, pause=True):
@@ -78,7 +89,7 @@ def moveBy(x = 0,y = 0, pause=True):
 
 def rightDragBy(x, y):
     """Send relative camera motion while the caller holds the right button."""
-    if not virtual_display.input_allowed("pointer"):
+    if not virtual_display.input_allowed("drag"):
         return
     if IS_WINDOWS:
         #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera

@@ -188,8 +188,8 @@ def isRobloxPlayerRunningMac():
             return True
     return False
 
-def isRobloxPlayerFocusedMac():
-    """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
+def isRobloxPlayerFocusedMac(assumeOnFailure=True):
+    """Whether the Roblox player is in front. A failed query counts as yes by default, so the idle keepalive keeps working."""
     # NSWorkspace keeps returning an old front app in the macro's child process, so ask lsappinfo each time.
     try:
         front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, check=True, timeout=2).stdout.strip()
@@ -197,10 +197,10 @@ def isRobloxPlayerFocusedMac():
         front = re.sub(r"-(?=[0-9a-fA-F]+:$)", "-0x", front)
         info = subprocess.run(["lsappinfo", "info", "-only", "bundleid", front], capture_output=True, text=True, check=True, timeout=2).stdout
     except Exception:
-        return True
+        return assumeOnFailure
     # macOS 27 prints bundleID, older versions "CFBundleIdentifier". An app without one prints [ NULL ].
     bundle = re.search(r'(?:bundleID|"CFBundleIdentifier")=("[^"]*"|\[ NULL \])', info)
-    return bundle is None or bundle[1] == '"com.roblox.RobloxPlayer"'
+    return assumeOnFailure if bundle is None else bundle[1] == '"com.roblox.RobloxPlayer"'
 
 def openDeeplink(link, cancelled=lambda: False):
     """Open a Roblox link. cancelled stops the retries, such as when the user skips the server."""

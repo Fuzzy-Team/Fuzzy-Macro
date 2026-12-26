@@ -121,7 +121,8 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
         "blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
-    for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
+    # release_inputs is bound to the real mouse module, so it would post real releases.
+    for name in ("release_inputs", "atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
@@ -272,7 +273,7 @@ def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
 def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
     titles, closed = runPlan(["roblox closed", "play"], lambda run, left: not left)
     assert titles == ["Macro Started", "Disconnected"]
-    assert closed == 1
+    assert closed == 0  # there is no Roblox to close
 
 
 def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
@@ -314,21 +315,21 @@ def test_a_display_error_from_a_closing_roblox_rejoins(runPlan, monkeypatch):
 
     titles, closed = runPlan(["play", "play"], finished)
     assert titles == ["Macro Started", "Disconnected"]
-    assert closed == 1
+    assert closed == 0  # there is no Roblox to close
 
 
 def test_replacements_for_a_roblox_that_never_opens_are_limited(runPlan):
     titles, closed = runPlan(["roblox closed"] * 6 + ["play"], lambda run, left: run.value == 3 or not left)
     assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
     assert "closed 6 times in a row" in titles[-1]
-    assert closed == 5
+    assert closed == 0  # there is no Roblox to close
 
 
 def test_playing_for_a_while_clears_the_replacement_limit(runPlan):
     steps = ["roblox closed"] * 5 + ["play, then roblox closed", "play"]
     titles, closed = runPlan(steps, lambda run, left: run.value == 3 or not left)
     assert titles == ["Macro Started"] + ["Disconnected"] * 6
-    assert closed == 6
+    assert closed == 0  # there is no Roblox to close
 
 
 def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch):
@@ -386,3 +387,55 @@ def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, mon
 
     runPlan(["play"], finished)
     assert calls == [("hide", {"wait": False}), ("prepare", {}), ("show", {})]
+
+
+def test_a_roblox_reopened_after_it_was_seen_closed_is_left_open(runPlan):
+    """The user pauses as the macro exits for a closed Roblox, opens Roblox again and resumes."""
+    ticks = []
+
+    def finished(run, left):
+        if left == ["play"]:
+            ticks.append(run.value)
+            if len(ticks) == 1:
+                run.value = 6
+            elif len(ticks) == 30:
+                run.value = 2
+        return not left
+
+    titles, closed = runPlan(["roblox closed", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert closed == 0
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_pause_hides_the_preview_once_the_other_command_ends(runPlan, monkeypatch, resume):
+    import modules.screen.virtual_display as virtual_display
+    calls, seen = [], {"ticks": 0, "busy": True}
+
+    def command(action, **kwargs):
+        sent = not (action == "hide" and seen["busy"])
+        calls.append((action, sent))
+        return sent and None
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["ticks"]:
+            onTheFuzzyDisplay(monkeypatch, [])
+            monkeypatch.setattr(virtual_display, "command", command)
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda: None)
+            run.value = 6
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            assert calls and not any(sent for _, sent in calls)
+            if resume:
+                run.value = 2
+            else:
+                seen["busy"] = False
+        elif seen["ticks"] == 8 and resume:
+            seen["busy"] = False  # too late for the pause's hide
+        return seen["ticks"] == 12
+
+    runPlan(["play"], finished)
+    sent = [action for action, was in calls if was]
+    assert sent == (["show"] if resume else ["hide"])
