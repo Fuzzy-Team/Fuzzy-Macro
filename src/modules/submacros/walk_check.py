@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from modules.controls import keyboard as keyboardModule
+from modules.controls import sleep as sleepModule
 from modules.controls.sleep import is_paused
 from modules.misc import settingsManager
 from modules.misc.macro_profile import readFile, replaceFile
@@ -31,6 +32,8 @@ SLACK = 1.5
 EXTRA_SECONDS = 2.5
 #after this many stops in a row the route runs to its end, so a wrong stop can't repeat forever
 MAX_STOPS = 2
+#looks that may fail in a row before the check gives up on this walk
+MAX_FAILED_LOOKS = 5
 
 
 class WalkBlocked(Exception):
@@ -46,16 +49,18 @@ def _path():
 
 
 def _load():
-    """The learned routes. Anything unreadable counts as nothing learned."""
+    """The learned routes. A damaged file counts as nothing learned. Raises when the file can't be opened."""
     try:
-        data = json.loads(readFile(_path()).decode("utf-8"))
+        content = readFile(_path())
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(content.decode("utf-8"))
         if data["version"] != VERSION:
             return {}
         return {route: {"stops": int(saved["stops"]),
                         "steps": {step: [float(s) for s in times] for step, times in saved["steps"].items()}}
                 for route, saved in data["routes"].items()}
-    except FileNotFoundError:
-        return {}
     except Exception as error:
         print(f"Could not read {FILENAME}, learning the routes again: {error}")
         return {}
@@ -88,15 +93,22 @@ class WalkCheck:
         self._stillSince = None
         self._stuckFor = None
         self._longest = {}  #step -> longest time it stood still on this walk
-        saved = _load().get(route, {"stops": 0, "steps": {}})
+        try:
+            routes = _load()
+        except OSError as error:
+            print(f"Could not open {FILENAME}, so this walk is not checked: {error}")
+            routes = {}
+        saved = routes.get(route, {"stops": 0, "steps": {}})
         self._learned = saved["steps"]
         self._mayStop = saved["stops"] < MAX_STOPS
 
     def __enter__(self):
         self._owner = threading.get_ident()
         #without fast capture one look takes too long to tell when the player stopped
-        if not screenshot.usePillow:
-            keyboardModule.walkCheck = self
+        if screenshot.usePillow:
+            print("The blocked walk check needs fast screen capture, so this walk is not checked")
+        else:
+            sleepModule.walkCheck = self
             threading.Thread(target=self._loop, daemon=True).start()
         return self
 
@@ -107,8 +119,8 @@ class WalkCheck:
 
     def cancel(self):
         self._ended.set()
-        if keyboardModule.walkCheck is self:
-            keyboardModule.walkCheck = None
+        if sleepModule.walkCheck is self:
+            sleepModule.walkCheck = None
 
     def arrived(self):
         """The route ended where it should, so what it did is normal."""
@@ -119,10 +131,16 @@ class WalkCheck:
         if self._longest:
             _change(self.route, edit)
 
-    #called by the keyboard on the walking thread
+    #called by the keyboard and by sleep() on the walking thread
+
+    def keysChanged(self, key):
+        """A key went down or up, so the player now walks another way, or stops. The next wait names the new step."""
+        if key in MOVE_KEYS and threading.get_ident() == self._owner:
+            with self._lock:
+                self._step = self._stillSince = None
 
     def begin(self, amount):
-        """A new hold starts. The same keys held for the same distance or time are the same step."""
+        """A new wait starts. The same keys held for the same distance or time are the same step."""
         if threading.get_ident() != self._owner:
             return
         held = "".join(sorted(MOVE_KEYS.intersection(keyboardModule._held)))
@@ -134,17 +152,24 @@ class WalkCheck:
 
     def check(self):
         if self._stuckFor is not None and threading.get_ident() == self._owner:
+            self.cancel() #once, so the cleanup on the way out can still sleep
             raise WalkBlocked(self._stuckFor)
 
     #the watching thread
 
     def _loop(self):
+        failed = 0
         while not self._ended.wait(POLL_SECONDS):
             try:
                 self.look(time.monotonic())
+                failed = 0
             except Exception as error:
-                print(f"Stopped checking for a blocked walk: {error}")
-                return
+                with self._lock:
+                    self._view = self._stillSince = None
+                failed += 1
+                if failed >= MAX_FAILED_LOOKS:
+                    print(f"Stopped checking for a blocked walk: {error}")
+                    return
 
     def look(self, now):
         if is_paused():

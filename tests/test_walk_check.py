@@ -1,6 +1,8 @@
 import json
 import threading
 import types
+from pathlib import Path
+from time import sleep as real_sleep
 
 import numpy as np
 import pytest
@@ -9,6 +11,7 @@ pytest.importorskip("mss")
 pytest.importorskip("pyautogui")
 
 from modules.controls import keyboard as keyboardModule
+from modules.controls import sleep as sleepModule
 from modules.misc import settingsManager
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.submacros import walk_check
@@ -23,7 +26,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(walk_check, "POLL_SECONDS", 1000)  # the tests look by hand
     monkeypatch.setattr(walk_check, "is_paused", lambda: False)
     monkeypatch.setattr(keyboardModule, "_held", ["w"])
-    monkeypatch.setattr(keyboardModule, "walkCheck", None)
+    monkeypatch.setattr(sleepModule, "walkCheck", None)
     return tmp_path / walk_check.FILENAME
 
 
@@ -66,7 +69,7 @@ def test_stands_still_much_longer_than_usual(setup):
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
             walk(check, 6.5)
-    assert keyboardModule.walkCheck is None
+    assert sleepModule.walkCheck is None
     assert saved(setup)["stops"] == 1
 
 
@@ -161,4 +164,131 @@ def test_a_damaged_file_starts_over(setup):
 def test_a_cancelled_check_does_nothing_more():
     with WalkCheck("field_to_hive/rose", None) as check:
         check.cancel()
-        assert keyboardModule.walkCheck is None
+        assert sleepModule.walkCheck is None
+
+
+class Route:
+    """Walks a shipped path file with the real keyboard, sleep and check. Only the clock, keys and screen are pretend.
+    The view changes while a movement key is held, until stuckAt seconds into the route."""
+
+    def __init__(self, monkeypatch, name, stuckAt=None):
+        self.name, self.stuckAt = name, stuckAt
+        self.owner = threading.get_ident()
+        self.now = self.nextLook = 0.0
+        self.shade = 0
+        self.run = types.SimpleNamespace(value=2)
+        clock = types.SimpleNamespace(
+            time=lambda: self.now, perf_counter=lambda: self.now, monotonic=lambda: self.now, sleep=self.pass_time)
+        keys = types.SimpleNamespace(PAUSE=0, keyDown=lambda key, _pause=True: None, keyUp=lambda key, _pause=True: None)
+        monkeypatch.setattr(keyboardModule, "time", clock)
+        monkeypatch.setattr(keyboardModule, "keys", keys)
+        monkeypatch.setattr(keyboardModule, "_held", [])
+        monkeypatch.setattr(sleepModule, "time", clock)
+        monkeypatch.setattr(sleepModule.sleep, "__defaults__", (clock.perf_counter,))
+        monkeypatch.setattr(sleepModule.pause_aware_time, "_time", clock)
+        monkeypatch.setattr(sleepModule, "_run_state", self.run)
+
+    def pass_time(self, seconds):
+        if threading.get_ident() != self.owner:
+            return real_sleep(seconds)  # a thread another test left running must not move this clock
+        self.now += seconds
+        check = sleepModule.walkCheck
+        while check and self.nextLook <= self.now:
+            if self.stuckAt is None or self.nextLook < self.stuckAt:
+                self.shade = 100 - self.shade
+            check.look(self.nextLook)
+            self.nextLook += 0.25
+
+    def walk(self):
+        from modules.controls.sleep import pause_aware_time, sleep
+        source = (Path(__file__).parents[1] / "paths" / f"{self.name}.py").read_text(encoding="utf-8")
+        owner = types.SimpleNamespace(keyboard=keyboardModule.keyboard(28, False, None))
+        with WalkCheck(self.name, None, look=lambda: STILL + np.uint8(self.shade)) as check:
+            exec(source, {"self": owner, "time": pause_aware_time, "sleep": sleep})
+        check.arrived()
+
+
+@pytest.mark.parametrize("name, stuckAt", [
+    ("field_to_hive/dandelion", 1.3),  # in time.sleep(10) with S and D held
+    ("field_to_hive/dandelion", 15.0),  # in time.sleep(7) with W held
+    ("field_to_hive/blue flower", 13.0),  # in time.sleep(5) with W and A held
+    ("field_to_hive/blue flower", 22.0),  # in time.sleep(8) with D held
+])
+def test_a_route_that_sleeps_with_keys_held_stops_soon_after_it_gets_stuck(monkeypatch, name, stuckAt):
+    for _ in range(2):
+        Route(monkeypatch, name).walk()
+    route = Route(monkeypatch, name, stuckAt)
+    with pytest.raises(WalkBlocked):
+        route.walk()
+    # the still time a step may have, two looks to see it and one sleep chunk to deliver it
+    assert route.now - stuckAt <= walk_check.EXTRA_SECONDS + 1.1
+
+
+def test_route_steps_are_named_after_the_keys_that_were_held(monkeypatch, setup):
+    Route(monkeypatch, "field_to_hive/dandelion").walk()
+    steps = json.loads(setup.read_text())["routes"]["field_to_hive/dandelion"]["steps"]
+    assert {"a:1.0", "ds:10.0", "d:2.5", "w:7.0", "w:2.0"} <= set(steps)
+    assert all(max(times) < 0.5 for times in steps.values())
+
+
+@pytest.mark.parametrize("name", ["field_to_hive/dandelion", "field_to_hive/blue flower"])
+def test_a_clear_route_runs_to_its_end(monkeypatch, name):
+    for _ in range(4):
+        Route(monkeypatch, name).walk()
+
+
+def test_another_key_ends_the_step():
+    with WalkCheck("field_to_hive/rose", None) as check:
+        check.begin(88)
+        keyboardModule.keyboard.keyUp("w")
+        assert check._step is None
+
+
+def test_stop_comes_before_a_blocked_walk(monkeypatch):
+    monkeypatch.setattr(sleepModule, "_run_state", types.SimpleNamespace(value=0))
+    with WalkCheck("field_to_hive/rose", None) as check:
+        check._stuckFor = 9.0
+        keyboardModule._holdFor(1)
+        sleepModule.sleep(1)
+        assert keyboardModule.keyboard(28, False, None).tileWait(5) is False
+
+
+def test_the_way_out_can_still_sleep():
+    with pytest.raises(WalkBlocked):
+        with WalkCheck("field_to_hive/rose", None) as check:
+            check._stuckFor = 9.0
+            try:
+                sleepModule.sleep(1)
+            finally:
+                sleepModule.sleep(0.01)
+
+
+def test_a_file_that_cannot_be_opened_is_not_replaced(setup, monkeypatch):
+    learn(1)
+    before = setup.read_text()
+
+    def refuse(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(walk_check, "readFile", refuse)
+    learn(1)
+    assert setup.read_text() == before
+
+
+@pytest.mark.parametrize("failures, watching", [(4, True), (5, False)])
+def test_a_few_failed_looks_do_not_end_the_check(monkeypatch, failures, watching):
+    check = WalkCheck("field_to_hive/rose", None)
+    looks = iter([OSError("no screen")] * failures + [None])
+    seen = []
+
+    def look(now):
+        result = next(looks)
+        if result:
+            raise result
+        seen.append(now)
+        check._ended.set()
+
+    monkeypatch.setattr(walk_check, "POLL_SECONDS", 0)
+    check.look = look
+    check._loop()
+    assert bool(seen) == watching

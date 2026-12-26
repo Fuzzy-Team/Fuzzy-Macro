@@ -6,7 +6,8 @@ import sys
 import threading
 import time
 from typing import TYPE_CHECKING
-from modules.controls.sleep import check_run_state, is_paused, is_stopped, wait_while_paused
+import modules.controls.sleep as sleepModule
+from modules.controls.sleep import begin_walk_step, check_run_state, is_paused, is_stopped, raise_if_walk_blocked, wait_while_paused
 
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
@@ -41,14 +42,18 @@ else:
 
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
-#the WalkCheck of the route being walked (modules/submacros/walk_check.py). It can end a walk by raising
-walkCheck = None
 
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
 #the movespeed thread stops once no walk has asked for the speed for this long
 SPEED_IDLE_SECONDS = 1
 SPEED_POLL_SECONDS = 0.1
+
+
+def _noteKeyChange(key):
+    check = sleepModule.walkCheck  # another thread may clear it in between
+    if check:
+        check.keysChanged(key)
 
 
 def _pausePoint(beforeResume=None):
@@ -72,15 +77,15 @@ def _holdFor(duration, until=None):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
     until() is checked every 10 ms and ends the wait early when it returns True."""
     end = time.perf_counter() + duration
-    if walkCheck: walkCheck.begin(duration)
+    begin_walk_step(duration)
     while True:
-        if walkCheck: walkCheck.check()
         stopped, paused = check_run_state()
         if stopped:
             return
         if paused:
             end += _pausePoint()
             continue  # Stop may have been requested while waiting; don't run until().
+        raise_if_walk_blocked()
         if until and until():
             return
         remaining = end - time.perf_counter()
@@ -134,9 +139,8 @@ class keyboard:
         last = time.perf_counter()
         speed = self.currentSpeed()
         total = distance
-        if walkCheck: walkCheck.begin(distance)
+        begin_walk_step(distance)
         while distance > 0:
-            if walkCheck: walkCheck.check()
             stopped, paused = check_run_state()
             if stopped:
                 return False
@@ -146,6 +150,7 @@ class keyboard:
                 if on_progress:
                     on_progress(1 - distance / total)
                 continue
+            raise_if_walk_blocked()
             if until and until():
                 return False
             #a speed of zero would never get there
@@ -207,12 +212,14 @@ class keyboard:
             keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
+            _noteKeyChange(k)
         keys.keyDown(k, _pause = pause)
 
     @staticmethod
     def keyUp(k, pause = True):
         if k in _held:
             _held.remove(k)
+            _noteKeyChange(k)
         keys.keyUp(k, _pause = pause)
 
     def press(self,key, delay = 0.02):
