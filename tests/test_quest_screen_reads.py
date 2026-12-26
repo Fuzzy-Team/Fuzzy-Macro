@@ -154,3 +154,13 @@ def test_only_the_line_right_under_give_present_is_talk_to(monkeypatch):
     macro, clicks = dialogMacro(monkeypatch, [[GIVE, later]])
     macro.clickdialog()
     assert clicks == []
+
+
+def test_a_choice_that_cannot_be_read_is_not_a_hand_in(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE]])
+    resets = []
+    macro.goToQuestGiver = lambda *args: True
+    macro.reset = lambda **kwargs: resets.append(kwargs)
+    macro.setdat, macro.clickNo = {}, lambda: False
+    assert macro.getNewQuest("black bear", True) is False
+    assert clicks == [] and resets == [{"convert": False}]

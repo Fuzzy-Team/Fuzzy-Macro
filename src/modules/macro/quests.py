@@ -1805,6 +1805,8 @@ class QuestMixin:
                 talk = self.findTalkChoice()
                 if talk is False:
                     print("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
+                    return False
+                if is_stopped():
                     break
                 if talk:
                     print("Give Present choice: picking Talk to")
@@ -1839,11 +1841,15 @@ class QuestMixin:
             return False
         if is_stopped():
             return False
-        self.clickdialog()
+        answered = self.clickdialog()
         # When submitting, the first dialog click hands in the completed quest.
         # If Stop lands before it finishes, the submission may not have
         # completed, so report failure.
         if is_stopped():
+            return False
+        if answered is False:
+            # The talk never got past the present choice, so nothing was handed in
+            self.reset(convert=False)
             return False
         #player submitted a quest, then get a new one
         sleep(1)
