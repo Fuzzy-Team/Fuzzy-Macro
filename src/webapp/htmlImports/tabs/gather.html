@@ -148,7 +148,6 @@
         ]
       );
 
-      // Add control buttons at the bottom
       const buttonContainer = document.createElement('div');
       buttonContainer.style.cssText = 'display: flex; justify-content: center; gap: 10px; margin-top: 20px; margin-bottom: 20px;';
       buttonContainer.innerHTML = `
@@ -167,7 +166,6 @@
       `;
       parentElement.appendChild(buttonContainer);
 
-      // Add import modal (hidden by default)
       const importModal = document.createElement('div');
       importModal.id = 'import-modal';
       importModal.className = 'modal-overlay';

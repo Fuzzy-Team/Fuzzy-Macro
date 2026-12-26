@@ -19,20 +19,15 @@ const TOKEN_ICONS = {
   "White Boost": "white_boost_token",
   "Blueberry": "blueberry",
   "Coconut": "coconut",
-  "ComboCoconut": "combo_coconut",
-  "Falling Star": "star_shower",
   "Festive Gift Token": "festive_gift_token",
   "Festive Mark Token": "festive_mark_token",
-  "Festive Mark Station": "festive_mark_token",
   "Fetch": "fetch_token",
-  "TennisBall": "fetch_token",
   "Focus": "focus_token",
   "Fuzz Bombs Token": "fuzz_bombs_token",
   "Glitch Token": "glitch_token",
   "Gumdrop Barrage": "gumdrop_barrage_token",
   "Haste": "haste_token",
   "Honey Mark Token": "honey_mark_token",
-  "Honey Mark Station": "honey_mark_buff",
   "Honey Token": "honeytoken",
   "Inflate Balloons": "inflate_balloon_token",
   "Inspire Token": "inspire",
@@ -40,7 +35,6 @@ const TOKEN_ICONS = {
   "Melody": "melody",
   "Pineapple": "pineapple",
   "Pollen Mark Token": "pollen_mark_token",
-  "Pollen Mark Station": "pollen_mark",
   "Rage Token": "rage_token",
   "Scratch": "scratchtoken",
   "Snowflake": "snowflake",
@@ -53,11 +47,9 @@ const TOKEN_ICONS = {
   "Treat": "treat",
   "Beamstorm": "beamstorm_token",
   "Beesmas Cheer Token": "beesmas_cheer_token",
-  "Bloom": "bloom",
   "Festive Blessing Token": "festive_blessing_token",
   "Flame Fuel": "flame_fuel_token",
   "Glob": "glob_token",
-  "Precise Mark Station": "precise_mark",
   "Precise Mark Target": "precisemark",
   "Impale": "impale_token",
   "Inferno Token": "inferno_token",
@@ -77,9 +69,7 @@ const TOKEN_ICONS = {
 function itemIcon(icons, key, label) {
   const file = icons[key];
   const ch = String(label || "").charAt(0);
-  const safeCh = typeof escapeHtml === "function"
-    ? escapeHtml(ch)
-    : ch.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const safeCh = escapeHtml(ch);
   return file
     ? `<img class="item-icon" src="assets/items/${file}.png" alt="" draggable="false">`
     : `<span class="item-icon item-icon-letter" aria-hidden="true">${safeCh}</span>`;
