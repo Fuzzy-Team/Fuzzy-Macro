@@ -1,0 +1,75 @@
+/* PROTOTYPE. Design 1: the current app with one extra stylesheet. No page or script changes.
+   Uses the app's own theme colors, so all themes keep working. */
+:root{--ctl-h:36px;--gap:16px}
+#home-parent,#home-parent>.flex-row,#home-parent .gap-md{gap:var(--gap)}
+.standard-container{margin-bottom:0;padding:16px 20px;box-shadow:none;border-color:transparent}
+.sub-tab-panel>.standard-container,.sub-tab-panel>*>.standard-container{margin-bottom:var(--gap)}
+.main-content-container{padding:24px}
+.page{padding:0;max-width:60rem;gap:var(--gap)}
+/* no card inside a card */
+.page>.sub-tab-panel{background:none;border:0;box-shadow:none;padding:0}
+.page>#collect-nav,.page>#config-nav{margin-bottom:0}
+.standard-container h2{border-bottom:0;padding-bottom:0;margin-bottom:12px;font-size:1.06rem;min-height:var(--ctl-h)}
+.border-bottom{border-bottom:0}
+.home-control-bar h2,.home-mode-header h2{margin:0}
+
+/* one height for every control */
+.purple-button,.import-export-button,.gather-add-field,.log-search-input,.settings-search input,.textbox,.custom-select .select-area,#macro_mode{height:var(--ctl-h)!important;box-sizing:border-box;border-radius:8px!important;font-size:.875rem!important;margin-top:0!important}
+.purple-button,.import-export-button,.gather-add-field{padding:0 14px!important;display:inline-flex;align-items:center;justify-content:center;font-weight:500}
+.d-none{display:none!important}
+.textbox,.custom-select .select-area,.log-search-input,.settings-search input{padding:0 12px!important;border-color:transparent}
+#macro_mode{background-color:var(--textbox-bg);border-color:transparent;padding:0 2.2rem 0 12px;min-width:10rem;box-shadow:none}
+.custom-select{margin-top:0!important}
+.chevron{font-size:0!important;width:8px;height:8px;border-right:2px solid var(--text-dim);border-bottom:2px solid var(--text-dim);transform:rotate(45deg) translate(-2px,-2px)!important;box-sizing:border-box}
+.custom-select .select-menu{border-radius:8px;padding:4px;box-sizing:border-box}
+.custom-select .option{border-radius:6px}
+
+/* only Start is filled; everything else steps back */
+.purple-button:not(#start-btn):not(#stop-btn),.import-export-button{background:var(--textbox-bg);color:var(--text-main);border-color:transparent}
+.purple-button:not(#start-btn):not(#stop-btn):hover,.import-export-button:hover{background:var(--surface-hover);color:var(--text-main)}
+#start-btn{min-width:10rem;font-weight:600}
+
+/* sidebar */
+.app-nav{border-right:0}
+.app-title{font-size:1.3rem;text-align:left;padding:0 20px;margin:20px 0 14px}
+.settings-search{padding:0 12px 12px}
+.sidebar-list{gap:2px;padding:0 12px}
+.sidebar-item{padding:0 12px;height:40px;font-size:.9rem;gap:12px}
+.update-slot{padding:12px}
+.update-slot #update-btn{width:100%;margin-top:8px!important}
+
+/* tasks: the name first, its type on the right, one line each */
+.home-tasks{overflow:hidden}
+.home-task{display:flex;flex-direction:row-reverse;align-items:center;justify-content:space-between;height:40px;padding:0 10px;margin:0 -10px;border-radius:8px;box-sizing:border-box}
+.home-task:hover{background:var(--surface-hover)}
+.home-task>div:nth-child(1){font-size:.8rem!important;color:var(--text-dim)}
+.home-task>div:nth-child(2){font-size:.92rem!important;color:var(--text-main)!important}
+.home-task>div:nth-child(3){display:none}
+.home-task[data-task-id]>div:nth-child(-n+2){padding-right:0}
+.home-task-controls{position:static;display:none}
+.home-task:hover .home-task-controls,.home-task:focus-within .home-task-controls{display:flex}
+.home-task:hover>div:first-child{display:none}
+.task-list-scroll{padding:0 10px;margin:0 -10px;box-sizing:content-box}
+
+/* logs: even spacing around the search box */
+.log-search-row{margin-bottom:12px}
+#logs{gap:8px;font-size:.84rem;line-height:1.45}
+
+/* planter timers */
+.planter-timers{margin-top:0;gap:8px}
+.planter-timers .planter{background:var(--surface-dim);padding:14px 8px 10px;border-radius:10px}
+.planter-timers .planter button{margin-top:10px!important}
+
+/* settings rows: control flush right, centered on its label */
+.sub-tab-panel form{padding-right:0!important;align-items:center!important;margin-top:0!important;padding:10px 0;gap:24px}
+.sub-tab-panel form>div:first-child{width:auto!important;flex:1;max-width:36rem}
+.standard-container label{margin-top:0;font-size:.92rem;font-weight:500}
+.standard-container form p{font-size:.82rem;margin:2px 0 0;line-height:1.45;font-weight:400}
+.sub-nav-bar [class$=tab-item],.sub-nav-bar [class*="tab-item "]{height:var(--ctl-h);padding:0 14px;display:inline-flex;align-items:center;box-sizing:border-box;font-weight:500}
+.checkbox-container{margin:0!important;padding:0;width:40px;height:24px;min-height:0;flex:none}
+.checkmark{width:40px;height:24px;border-radius:12px;border:0;background:#4a4a4a}
+.checkmark:after,.checkbox-container input:checked~.checkmark:after{display:block;left:4px;top:4px;width:16px;height:16px;border:0;border-radius:8px;background:#fff;opacity:.8;transform:none;transition:transform .15s}
+.checkbox-container input:checked~.checkmark:after{transform:translateX(16px);background:var(--on-primary);opacity:1}
+.checkbox-container input:focus-visible~.checkmark{outline:2px solid var(--primary);outline-offset:2px}
+input[type=range]{accent-color:var(--primary)}
+.planter-mode-labels{font-size:.85rem}

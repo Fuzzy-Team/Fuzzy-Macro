@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>10 Split</title><link rel="stylesheet" href="core.css"><link rel="stylesheet" href="pages.css">
+<style>
+/* New bar and Home around the app's existing pages. */
+#pages{position:fixed;left:200px;top:60px;width:calc(100% - 200px);height:calc(100% - 60px);border:0;visibility:hidden}#pages.full{left:0;width:100%}#pages.show{visibility:visible}
+#app{display:grid;grid-template-columns:200px 300px minmax(0,1fr);grid-template-rows:60px minmax(0,1fr)}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--card)}
+.top .brand{width:198px;line-height:1.2}.top .sel{width:132px}
+.top .stt b{white-space:nowrap;flex:none}.top .stt .bar{flex:0 1 150px;min-width:20px}.top .stt .doing{flex:0 9 auto}
+.ver{font-size:12px;font-weight:400;color:var(--dim)}
+.box{height:var(--h);display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:var(--r);background:var(--in);border:1px solid var(--line2);color:var(--dim);cursor:text}
+.box input{flex:1;min-width:0;width:0;background:none;border:0;outline:0;padding:0;color:var(--tx)}.box input::placeholder{color:var(--dim);opacity:1}
+.box:focus-within{border-color:var(--ac)}.box kbd{font:inherit;font-size:12px}
+.find{position:relative;width:260px;flex:none;margin-right:10px}
+.hits{position:absolute;z-index:50;left:0;top:calc(100% + 6px);width:340px;max-height:380px;overflow-y:auto;padding:4px;background:var(--pop);border:1px solid var(--line2);border-radius:11px;box-shadow:0 14px 36px rgba(0,0,0,.45)}
+.hits button{display:block;width:100%;padding:7px 10px;border-radius:8px}.hits button:hover,.hits button:focus-visible{background:var(--ctl2);outline:0}.hits p{padding:9px 10px}
+.upd{margin-top:auto;display:grid;gap:8px;text-align:center}
+.side .upd .btn{display:flex;gap:8px;height:var(--h);padding:0 4px;font-size:13px;color:var(--tx);background:var(--ctl);justify-content:center}.side .upd .btn:hover{background:var(--ctl2)}
+/* Top nav: everything in one bar. Tabs are icons; the name shows on hover or keyboard focus. */
+#app.topnav{grid-template-columns:300px minmax(0,1fr)}
+/* Equal side columns keep the tabs in the middle of the window. */
+.topnav .top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px}.topnav .top>div{display:flex;align-items:center;gap:8px;min-width:0}.topnav .top>.r{justify-content:flex-end}
+.topnav .top .brand{width:auto;margin-right:6px;flex:none}.topnav .top .brand .ver{display:block;line-height:1.2}
+.tabs{display:flex;gap:14px;flex:none}
+.tabs button{width:var(--h);height:var(--h);display:grid;place-items:center;border-radius:var(--r)}
+.tabs button span{display:none}.tabs button img{opacity:.7}.tabs button:hover{background:var(--ctl)}
+.tabs button[aria-current=true]{background:rgba(var(--acr),.22)}.tabs button[aria-current=true] img{opacity:1}
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;z-index:60;top:calc(100% + 8px);left:50%;transform:translateX(-50%);padding:5px 10px;border-radius:7px;background:var(--pop);border:1px solid var(--line2);color:var(--tx);font-size:12.5px;font-weight:500;white-space:nowrap;pointer-events:none}
+.topnav .find{width:var(--h);height:var(--h);margin:0}
+.topnav .find .box{position:absolute;left:0;top:0;width:100%;padding:0 9.5px;overflow:hidden;cursor:pointer;background:var(--ctl);border-color:transparent;color:var(--tx);transition:width .18s cubic-bezier(.2,0,0,1)}
+.topnav .find .box input,.topnav .find .box kbd{opacity:0;transition:opacity .12s}
+.topnav .find:hover .box,.topnav .find:focus-within .box,.topnav .find.open .box{width:220px;z-index:51;cursor:text;background:var(--in);border-color:var(--line2)}
+.topnav .find:focus-within .box{border-color:var(--ac)}
+.topnav .find:hover .box>*,.topnav .find:focus-within .box>*,.topnav .find.open .box>*{opacity:1}
+.topnav .top .stt{gap:10px}.topnav .top .sel{width:120px}
+.topnav main.wide{grid-column:1/-1}
+.top .stt{gap:12px;flex:1;min-width:0;display:flex;align-items:center}.top .stt .bar{width:150px}
+.side{background:var(--card);padding:12px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--line)}
+.side button{display:flex;align-items:center;gap:12px;height:38px;padding:0 12px;border-radius:8px;color:var(--dim);font-weight:500}
+.side button img{opacity:.7}.side button:hover{background:var(--ctl)}.side button[aria-current=true]{background:rgba(var(--acr),.15);color:var(--ac)}
+main{padding:24px 28px;min-width:0}
+main.wide{grid-column:2/4}
+.home{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;height:100%}.col{display:flex;flex-direction:column;gap:14px;min-height:0}.col>.fill{flex:1}.col>:not(.fill){flex:none}.home .card{display:flex;flex-direction:column}
+@media (max-width:1279px){.tabs{gap:8px}.topnav .find:hover .box,.topnav .find:focus-within .box,.topnav .find.open .box{width:160px}.topnav .find .box kbd{display:none}}
+@media (max-width:1140px){#pages:not(.full){left:160px;width:calc(100% - 160px)}#app{grid-template-columns:160px 236px minmax(0,1fr)}#app.topnav{grid-template-columns:236px minmax(0,1fr)}main{padding:16px}.top .brand{width:146px;font-size:15px}.find{width:200px}.g{gap:12px}.top .stt .doing{display:none}.top .stt .bar{width:90px}.topnav .top{padding:0 14px;gap:6px}.topnav .top>div{gap:6px}.topnav .top .brand{font-size:0;margin-right:0}.topnav .top .go kbd{display:none}.tabs{gap:7px}.topnav .top .sel{width:104px}.topnav .find:hover .box,.topnav .find:focus-within .box,.topnav .find.open .box{width:182px}.topnav .find .box kbd{display:inline}}
+</style></head><body><div id="app"></div><iframe id="pages" title="Pages"></iframe><script src="core.js"></script><script src="pages.js"></script><script>
+// Home and the bar are the draft. Every other tab is the app's own page, loaded once in the frame below; its search is the app's too.
+S.x.topnav=Q.has('top');S.lq='';let found=[],asked='';
+const frame=document.getElementById('pages'),tell=m=>frame.contentWindow.postMessage(m,'*');
+frame.src=`1-tuned.html?embed${S.x.topnav?'&top':''}&tab=${S.cat}&theme=${encodeURIComponent(Q.get('theme')||'Fuzzy')}`;
+const hits=()=>S.q.trim()?`<div class="hits">${found.map((x,i)=>`<button data-go="${i}"><b>${esc(x[0])}</b><small>${esc(x[1])}</small></button>`).join('')||'<p class="dim">No settings found</p>'}</div>`:'';
+const goTo=b=>{S.q='';asked='';tell({pick:+b.dataset.go})};
+const setTop=b=>{S.x.topnav=b;tell({top:b});draw()};
+addEventListener('message',({data:d})=>{if(!d)return;if(d.ready)tell({tab:S.cat});if(d.hits){found=d.hits;draw()}if(d.cat){S.cat=d.cat;draw()}if('topnav' in d)setTop(d.topnav);if(d.theme)tell({theme:d.theme});
+if(d.find){window.focus();document.querySelector('.find input').focus()}if(d.away){closeMenu();if(S.q){S.q='';draw()}}if(d.go&&parent!==window)parent.postMessage({go:d.go},'*')});
+const redraw=q=>{draw();const e=document.querySelector(q);e.focus();e.setSelectionRange(99,99)};
+addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)goTo(b);else if(S.q&&!e.target.closest('.find')){S.q='';draw()}});
+addEventListener('input',e=>{if(e.target.id==='lq'){S.lq=e.target.value;redraw('#lq')}});
+addEventListener('keydown',e=>{const f=document.querySelector('.find input');if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();f.focus();f.select()}
+else if(e.key==='Escape'&&S.q){S.q='';redraw('.find input')}else if(e.key==='Enter'&&e.target===f){const b=document.querySelector('[data-go]');if(b)goTo(b)}
+else if(/^Arrow(Up|Down)$/.test(e.key)&&S.q&&e.target.closest('.find')){e.preventDefault();const l=[f,...document.querySelectorAll('[data-go]')],n=l[l.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)];if(n)n.focus()}});
+addEventListener('message',e=>{if(e.data&&'before' in e.data)setTop(e.data.before)});
+const logRows=()=>{const l=S.log.filter(x=>x[1].toLowerCase().includes(S.lq.toLowerCase()));return l.length?l.map(([a,b])=>`<div><span class="num dim">${a}</span><span>${b}</span></div>`).join(''):'<p class="dim">No log matches that</p>'};
+const timers=()=>S.planters.map(([p,f,t,v])=>`<div class="pl row">${planterImg(p,38)}<div class="grow"><div class="row"><b class="grow">${f}</b><span class="dim num">${t}</span></div><div class="bar"><i style="width:${v}%"></i></div></div><button class="btn">Reset</button></div>`).join('');
+const VER='v1.5.0',upd='<button class="btn">Check for updates</button>';
+start(()=>{if(S.q!==asked){asked=S.q;tell({search:S.q})}if(S.cat!==frame.dataset.cat){frame.dataset.cat=S.cat;tell({tab:S.cat})}frame.className=(S.x.topnav?'full ':'')+(S.cat==='home'?'':'show');
+const c=S.cat,n=now(),top=S.x.topnav,home=`<main class="wide"><div class="home"><div class="col"><section class="card fill"><h2 style="margin-bottom:8px;line-height:36px">Tasks</h2><div class="scroll grow" data-keep="o" style="margin:0 -10px">${order(26)}</div></section><section class="card gap" style="flex-direction:row"><h2 class="grow">Interactive Report</h2><button class="btn">Open</button></section></div><div class="col"><section class="card fill"><div class="gap" style="margin-bottom:12px"><h2>Logs</h2><label class="box grow" style="margin-left:12px">${ic('search',15)}<input id="lq" value="${esc(S.lq)}" placeholder="Search logs" aria-label="Search logs" autocomplete="off"></label><button class="btn">Export</button><button class="btn">Clear</button></div><div class="log scroll grow">${logRows()}</div></section><section class="card"><div class="gap" style="margin-bottom:6px"><h2 class="grow">Planter Timers</h2><button class="btn">Reset all</button></div>${timers()}</section></div></div></main>`;document.getElementById('app').className=top?'topnav':'';
+const find=`<div class="find ${S.q?'open':''}"><label class="box">${ic('search',15)}<input data-q="1" value="${esc(S.q)}" placeholder="Search settings" aria-label="Search settings" autocomplete="off"><kbd>⌘K</kbd></label>${hits()}</div>`;
+return `<header class="top">${top?`<div><div class="brand"><img src="../assets/general/icon.png" width="30" height="30" alt=""><div>Fuzzy Macro<span class="ver">${VER}</span></div></div>${find}${S.running?`<div class="stt">${art(n,30)}<div class="grow" style="line-height:1.25"><b class="cut" style="display:block">${short(n)}</b><small class="num"><span data-live="left"></span> left</small></div></div>`:''}</div><nav class="tabs" aria-label="Pages">${nav(20).replace(/title=/g,'data-tip=')}</nav><div class="r"><button class="btn icon" data-tip="Check for updates" aria-label="Check for updates"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></svg></button>${modeSel()}${pause(false)}${playBtn()}</div>`:`<div class="brand"><img src="../assets/general/icon.png" width="30" height="30" alt="">Fuzzy Macro</div>${find}<div class="stt">${S.running?`${art(n,30)}<b>${n.name}</b><span class="dim cut doing">${doing(n)}</span><div class="bar"><i data-live="bar" style="width:0"></i></div><span class="num" data-live="left"></span>`:'<span class="dim">Stopped</span>'}</div>${modeSel()}${pause(false)}${playBtn()}`}</header>${top?"":`<nav class="side">${nav()}<div class="upd"><span class="ver">${VER}</span>${upd}</div></nav>`}${c==='home'?home:''}`});
+</script></body></html>

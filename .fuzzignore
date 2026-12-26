@@ -17,5 +17,8 @@ CONTRIBUTING.md
 DESIGN.md
 src/assets/fuzzy-display/README.md
 
+# UI drafts
+src/webapp/ui-prototypes/
+
 # Read from main over the network, never from the install
 beesmas.txt
