@@ -20,9 +20,9 @@ class RobloxWindowBounds:
         self.isRetina = self.display_type == "retina"
         self.multi = 2 if self.isRetina else 1 #used for pixel calculation compatibility between retina and non-retina displays
 
-    def setRobloxWindowBounds(self, setYOffset = True):
+    def setRobloxWindowBounds(self, setYOffset = True, cancelled = None):
         if virtual_display.active():
-            result = virtual_display.prepare_window()
+            result = virtual_display.prepare_window(cancelled)
             if not result.get("window_ready"):
                 if setYOffset:
                     raise virtual_display.DisplayError("Roblox has no window on Fuzzy Display.")

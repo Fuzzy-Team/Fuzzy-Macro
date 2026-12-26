@@ -272,10 +272,14 @@ class FinalReport:
         }
 
     def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, stop_time=None):
-        """Use stop_time - start_time when available (live stop); fall back to sample count for historical reports."""
+        """Use the explicit stop or saved checkpoint, then fall back to estimating."""
         startTime = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         if startTime and stop_time:
             return max(0, stop_time - startTime)
+
+        savedAt = getattr(self.hourlyReport, "snapshotSavedAt", 0)
+        if startTime and savedAt > startTime:
+            return savedAt - startTime
 
         sampleCount = max(
             len(normalizedHoneyPerMin or []),
@@ -470,7 +474,7 @@ class FinalReport:
         drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
-        # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
+        # A checkpoint measures elapsed time without confirming when play stopped.
         drawer.sessionEndKnown = bool(stop_time)
 
         try:
