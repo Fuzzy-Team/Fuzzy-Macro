@@ -138,19 +138,26 @@ def app_manager_functions(*wanted, **namespace):
 
 
 def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=(), stop_at=None, clock=None, survives_force=False,
-                ignores_term=False):
+                ignores_term=False, refuses=()):
     """Run appManager.quitRobloxPlayers with a fake Roblox and return what it asked, forced and signalled."""
     sent, processes, now, held = [], set(running), clock if clock is not None else [0], list(holds)
 
+    def gone(pid):
+        processes.difference_update({player for player in players if player[0] == pid})
+
     def run(args, **kwargs):
         sent.append(args)
+        if int(args[-1]) in refuses:
+            raise TimeoutError("taskkill timed out")
         if not ignores_quit or ("/F" in args and not survives_force):
-            processes.difference_update(set(players))
+            gone(int(args[-1]))
 
     def kill(pid, signum):
         sent.append(["kill", pid, signum])
+        if pid in refuses:
+            raise PermissionError("not this user's process")
         if not ignores_term or signum == 9:
-            processes.difference_update(set(players))
+            gone(pid)
 
     def sleep(seconds):
         now[0] += seconds
@@ -159,7 +166,7 @@ def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0)
         def terminate():
             sent.append(["terminate", pid])
             if not ignores_quit:
-                processes.difference_update(set(players))
+                gone(pid)
 
         return SimpleNamespace(terminate=terminate) if pid in {running_pid for running_pid, _ in processes} else None
 
@@ -467,3 +474,67 @@ def test_start_closes_a_stuck_background_copy_that_was_already_running(monkeypat
         assert rejoin_once(macro)
     assert app.openDeeplink.call_count == 2
     assert signals == [(76553, 15)]
+
+
+@pytest.mark.parametrize("platform, expected", [
+    ("darwin", [["kill", 42, 15], ["kill", 43, 15], ["kill", 42, 9]]),
+    ("win32", [["taskkill", "/F", "/PID", "42"], ["taskkill", "/F", "/PID", "43"]]),
+])
+def test_an_error_on_one_roblox_does_not_leave_the_others_open(platform, expected, capsys):
+    two = ((42, 1.0), (43, 1.0))
+    sent = quit_roblox(platform, True, players=two, running=two, refuses=(42,))
+    forced = [command for command in sent if command[0] == "kill" or "/F" in command]
+    assert sorted(forced) == sorted(expected)
+    assert "Roblox did not exit" in capsys.readouterr().out
+
+
+def test_stop_between_sigterm_and_sigkill_leaves_roblox_running():
+    sent = quit_roblox("darwin", True, ignores_term=True, holds=[False, False, True])
+    assert sent == [QUIT, ["kill", 42, 15]]
+
+
+@pytest.mark.parametrize("stopped_during", ["quit", "settle"])
+def test_stop_skips_the_display_reset(monkeypatch, stopped_during):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    stopped, prepared = [False], []
+    stop = lambda *a: stopped.__setitem__(0, True)
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: stopped[0])
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: True, DisplayError=OSError, prepare_window=lambda: prepared.append(1)))
+    if stopped_during == "quit":
+        rejoin.appManager.quitRobloxPlayers.side_effect = stop
+    else:
+        rejoin.time.sleep = stop
+    macro.stuckPlayers = {(42, 1.0)}
+
+    rejoin._closeStuckRoblox(macro)
+    assert not prepared
+
+
+def test_a_pause_does_not_count_towards_the_next_blocked_join(monkeypatch):
+    macro, now = rejoining(monkeypatch, online=lambda t: False)
+    macro.offline = False
+    paused = [0]
+    plain_sleep = rejoin.time.sleep
+
+    def sleep(seconds):
+        plain_sleep(seconds)
+        if not paused[0]:  # paused for ten minutes during the first wait
+            paused[0] = 600
+            plain_sleep(600)
+
+    rejoin.time.sleep = sleep
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+
+    assert rejoin.waitOutOffline(macro)
+    assert now[0] >= 600 + rejoin.OFFLINE_JOIN_SECS
+
+
+def test_after_stop_a_failure_is_not_checked_or_counted(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    checks = []
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: True)
+    monkeypatch.setattr(rejoin, "_checkRoblox", lambda: checks.append(1) or True)
+
+    assert rejoin.waitOutOffline(macro)  # so the server hop doesn't count it either
+    assert not checks

@@ -76,19 +76,22 @@ def waitOutOffline(macro):
     """
     if macro.run is None:
         return False
+    if is_stopped():
+        return True
     reachable = _checkRoblox()
+    if is_stopped():
+        return True
     if reachable and not macro.offline:
         return False
     if not reachable:
-        if is_stopped():
-            return True
         if not macro.offline:
             macro.offline = True
             macro.logger.webhook("", "Can't reach Roblox. Waiting for the internet to come back before rejoining.", "orange")
         nextJoin = time.time() + OFFLINE_JOIN_SECS
+        pausedBefore = paused_seconds()
         while not reachable:
             time.sleep(OFFLINE_CHECK_SECS)
-            if is_stopped() or time.time() >= nextJoin:
+            if is_stopped() or time.time() - (paused_seconds() - pausedBefore) >= nextJoin:
                 return True
             reachable = _checkRoblox()
     macro.offline = False
@@ -124,9 +127,11 @@ def _closeStuckRoblox(macro):
     if not players:
         return
     appManager.quitRobloxPlayers(players, wait_while_paused, is_stopped)
-    if virtual_display.active():
+    if virtual_display.active() and not is_stopped():
         #the app may be checking an error from the closing window; a new Roblox during that check stops the macro
         time.sleep(2)
+        if is_stopped():
+            return
         try:
             virtual_display.prepare_window() # a new command also clears that error
         except virtual_display.DisplayError:

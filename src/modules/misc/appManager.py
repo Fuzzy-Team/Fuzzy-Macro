@@ -346,23 +346,20 @@ def quitRobloxPlayers(players, hold, stopped):
     """Close these robloxPlayers(): ask them to quit, wait briefly, then force them.
     hold() waits out a pause and returns True on Stop, which leaves them open; stopped() cuts a wait short."""
     if sys.platform == "darwin":
-        def ask(pids):
+        def ask(pid):
             #by pid: "quit application" would also reach a Roblox the user has opened since
             from AppKit import NSRunningApplication
-            for pid in pids:
-                app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-                if app is not None:
-                    app.terminate()
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if app is not None:
+                app.terminate()
         #a background copy stuck on its settings ignores the quit request but ends on SIGTERM
         forces = [lambda pid, number=number: os.kill(pid, number) for number in (signal.SIGTERM, signal.SIGKILL)]
     elif sys.platform == "win32":
         def taskkill(*args):
             subprocess.run(["taskkill", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
                            creationflags=subprocess.CREATE_NO_WINDOW)
-        def ask(pids):
-            noteOpenRoblox()
-            for pid in pids:
-                taskkill("/PID", str(pid))
+        def ask(pid):
+            taskkill("/PID", str(pid))
         forces = [lambda pid: taskkill("/F", "/PID", str(pid))]
     else:
         return
@@ -381,19 +378,20 @@ def quitRobloxPlayers(players, hold, stopped):
     try:
         if hold() or not left():
             return
-        try:
-            ask(left())
-        except subprocess.TimeoutExpired:
-            pass
-        for force in forces:
-            if exited() or hold():
-                return
+        if sys.platform == "win32":
+            noteOpenRoblox()
+        for step in (ask, *forces):
             for pid in left():
+                #one process refusing, such as a reused pid, must not leave the others open
                 try:
-                    force(pid)
+                    step(pid)
                 except ProcessLookupError:
                     pass
-        if not exited() and not stopped():
+                except (OSError, subprocess.SubprocessError) as error:
+                    print(f"Could not close Roblox: {error}")
+            if exited() or hold():
+                return
+        if not stopped():
             print("Roblox did not exit")
     except (OSError, subprocess.SubprocessError) as error:
         print(f"Could not close Roblox: {error}")
