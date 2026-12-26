@@ -640,6 +640,9 @@ class CollectiblesMixin:
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
+            # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
+            # the caller resets.
+            if objective == "wreath": break
             if i != 2: self.reset(convert=False)
         
         if not reached:
@@ -647,6 +650,9 @@ class CollectiblesMixin:
             if objective == "coconut_dispenser" and not is_stopped():
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
+                self.collectBackedOff = objective
+            elif objective == "wreath" and not is_stopped():
+                self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
             updateHourlyTime()
             return

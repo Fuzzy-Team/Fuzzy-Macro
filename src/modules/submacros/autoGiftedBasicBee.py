@@ -359,6 +359,7 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.12)
 
         previous_hash = None
+        unchanged = 0
 
         for _ in range(180):
             self._raise_if_stopped()
@@ -373,7 +374,9 @@ class AutoGiftedBasicBeeRunner:
                 cv2.COLOR_BGRA2RGB,
             )
             current_hash = average_hash(Image.fromarray(scan))
-            if previous_hash is not None and previous_hash == current_hash:
+            # One lagged frame looks like the end of the list, so wait for three.
+            unchanged = unchanged + 1 if current_hash == previous_hash else 0
+            if unchanged >= 3:
                 break
             previous_hash = current_hash
         return None
