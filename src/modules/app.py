@@ -23,6 +23,7 @@ from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
+from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
 
 
@@ -31,6 +32,32 @@ CRASH_STARTUP_WINDOW_SECONDS = 600
 # The tunnel retries in the background, so the URL waiter outlasts the old fixed
 # 15 s window, but a cloudflared that hangs without a URL must still give up.
 STREAM_URL_WAIT_SECONDS = 60
+
+
+def convertAhkPatterns(patterns_dir):
+    """Convert the .ahk patterns in a folder. One that fails is reported and left out."""
+    if not os.path.exists(patterns_dir):
+        return
+    for pattern in os.listdir(patterns_dir):
+        if not pattern.endswith(".ahk"):
+            continue
+        pattern_path = os.path.join(patterns_dir, pattern)
+        patternName = pattern.rsplit(".", 1)[0].lower()
+        output_path = os.path.join(patterns_dir, f"{patternName}.py")
+        # keep a converted pattern that is newer than its source, it may have been edited by hand
+        if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
+            continue
+        try:
+            with open(pattern_path, "rb") as f:
+                data = f.read()
+            # Windows editors can save UTF-16 or an older encoding. Only comments use accents, so those can be lost.
+            encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+            python = ahkPatternToPython(data.decode(encoding, errors="replace").replace("\r\n", "\n"))
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(python)
+            print(f"Converted: {pattern}")
+        except Exception:
+            messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
 
 
 def getCrashRestartDelay(consecutiveCrashes):
@@ -93,7 +120,6 @@ def runApp(macroTarget):
     import modules.misc.appManager as appManager
     import modules.misc.settingsManager as settingsManager
     import modules.misc.diagnostics as diagnostics
-    from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
 
     logModule.installCrashLog()
@@ -164,29 +190,8 @@ def runApp(macroTarget):
     except Exception as error:
         print(f"Could not close the last diagnostics session: {error}")
 
-    #convert ahk pattern
-    patterns_dir = settingsManager.getPatternsDir()
-    if os.path.exists(patterns_dir):
-        ahkPatterns = [x for x in os.listdir(patterns_dir) if x.endswith(".ahk")]
-        for pattern in ahkPatterns:
-            pattern_path = os.path.join(patterns_dir, pattern)
-            patternName = pattern.rsplit(".", 1)[0].lower()
-            output_path = os.path.join(patterns_dir, f"{patternName}.py")
-            # keep a converted pattern that is newer than its source, it may have been edited by hand
-            if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
-                continue
-            with open(pattern_path, "r") as f:
-                ahk = f.read()
-            f.close()
-            try:
-                python = ahkPatternToPython(ahk)
-                print(f"Converted: {pattern}")
-                with open(output_path, "w") as f:
-                    f.write(python)
-                f.close()
-            except:
-                messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
-    
+    convertAhkPatterns(settingsManager.getPatternsDir())
+
     stream = cloudflaredStream()
     gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
