@@ -27,7 +27,7 @@ from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, lo
 from modules.screen.screenshot import mssScreenshot
 
 
-#the fields each booster can boost, mirroring the `fields` global in its collect path
+#the fields each booster can boost
 fieldBoosterCandidateFields = {
     "blue_booster": ["pine tree", "blue flower", "bamboo", "stump"],
     "red_booster": ["rose", "strawberry", "mushroom", "pepper"],
