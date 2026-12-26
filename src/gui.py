@@ -115,7 +115,6 @@ def _refresh_tool_logger_settings():
     _tool_logger.webhookURL = logModule.get_default_delivery_route(settings)
     _tool_logger.routeSettings = logModule.build_route_settings(settings)
     _tool_logger.sendScreenshots = settings.get("send_screenshot", True)
-    _tool_logger.enableDiscordPing = True
     _tool_logger.discordUserID = settings.get("discord_user_id", "")
     _tool_logger.pingSettings = {
         key: value for key, value in settings.items() if str(key).startswith("ping_")
@@ -157,7 +156,6 @@ def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None
 
 
 def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
-    payload = payload or {}
     if event_name == "started":
         _set_tool_presence("tool_auto_gifted_basic_bee")
         _send_tool_webhook("Tool Started", "Auto Gifted Basic Bee started.", "purple")
@@ -181,7 +179,6 @@ _auto_gifted_basic_bee_runner = AutoGiftedBasicBeeRunner(event_callback=_handle_
 
 
 def _handle_ssa_roller_event(event_name, payload=None):
-    payload = payload or {}
     message = payload.get("message", "")
     if event_name == "waiting":
         _send_tool_webhook("SSA Roller", f"{message}\nNothing has been clicked. Send /ssa go to start rolling or /ssa end to cancel.", "purple", "screen")
@@ -275,8 +272,6 @@ class AutoClickerRunner:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
-            if run_state != 3:
-                return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
             self._interval_ms = interval_ms
             self._start_delay_seconds = start_delay_seconds
@@ -338,22 +333,16 @@ class AutoClickerRunner:
                 if self._stop_event.is_set():
                     return
                 self._update_status(
-                    running=True,
                     state="starting",
                     message=f"Auto clicker starting in {remaining}s. Stop it with the macro's configured stop hotkey.",
-                    interval_ms=self._interval_ms,
-                    start_delay_seconds=self._start_delay_seconds,
                 )
                 if self._stop_event.wait(1):
                     return
 
             interval_seconds = self._interval_ms / 1000.0
             self._update_status(
-                running=True,
                 state="running",
                 message="Auto clicker running. Stop it with the macro's configured stop hotkey.",
-                interval_ms=self._interval_ms,
-                start_delay_seconds=self._start_delay_seconds,
             )
             while not self._stop_event.is_set():
                 mouseControl.fastClick()
@@ -371,14 +360,7 @@ class AutoClickerRunner:
             with self._lock:
                 self._thread = None
                 if self._status.get("state") != "finished" or self._status.get("running"):
-                    self._status.update(
-                        {
-                            "running": False,
-                            "state": "idle",
-                            "message": "Ready. Stop it with the macro's configured stop hotkey.",
-                            "interval_ms": self._interval_ms,
-                        }
-                    )
+                    self._status = self._fresh_status()
             _clear_tool_presence("tool_auto_clicker")
 
 
@@ -458,8 +440,6 @@ class HotbarBuffRunner:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
-            if run_state != 3:
-                return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
             self._started_at = time.time()
             self._paused_at = None
@@ -794,20 +774,7 @@ def getQuestGatherDefaults(objective, settings):
 
 @eel.expose
 def getPatterns():
-    pattern_metadata = {
-        "fuzzy_ai_gather": {
-            "ai_backed": True,
-            "requires_models": True,
-            "label": "AI Gathering",
-            "description": "",
-        },
-        "blooms_ai": {
-            "ai_backed": True,
-            "requires_models": True,
-            "label": "BloomsAI",
-            "description": "Chases blooms and circles for petals.",
-        },
-    }
+    labels = {"fuzzy_ai_gather": "AI Gathering", "blooms_ai": "BloomsAI"}
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()
@@ -820,16 +787,12 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
-            metadata = pattern_metadata.get(root, {})
             patterns.append(
                 {
                     "name": root,
-                    "label": metadata.get("label", root),
+                    "label": labels.get(root, root),
                     "value": root,
                     "type": ext.lstrip(".").lower(),
-                    "ai_backed": metadata.get("ai_backed", False),
-                    "requires_models": metadata.get("requires_models", False),
-                    "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
                 }
             )
@@ -866,8 +829,7 @@ def importPatterns(patterns):
     Writes files into ../settings/patterns/ and returns a report dict.
     """
     results = {"saved": [], "errors": []}
-    target_dir = os.path.join(os.path.dirname(__file__), "..", "settings", "patterns")
-    target_dir = os.path.normpath(target_dir)
+    target_dir = settingsManager.getPatternsDir()
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
@@ -927,30 +889,13 @@ def getManualPlanterData():
 emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
 def emptyAutoPlanterFieldDegradation():
+    from modules.quest_planning import FIELDS
     return {
         field: {
             "hours": 0.0,
             "updated_at": 0.0
         }
-        for field in [
-            "dandelion",
-            "bamboo",
-            "pine tree",
-            "mushroom",
-            "spider",
-            "stump",
-            "rose",
-            "sunflower",
-            "pineapple",
-            "pumpkin",
-            "blue flower",
-            "strawberry",
-            "coconut",
-            "clover",
-            "cactus",
-            "mountain top",
-            "pepper"
-        ]
+        for field in FIELDS
     }
 
 def defaultAutoPlanterData():
@@ -1034,15 +979,14 @@ def getPlanterForecast():
     reading = planterPlan.loadNectarReading()
     if reading is None:
         return None
+    now = time.time()
     try:
         held = planterClock.heldSeconds()
-        now = time.time()
         planters = [(name, field, due + held - now, gain)
                     for name, field, due, gain in planterPlan.placedPlanters(settingsManager.loadSettings())]
     except Exception as error:
         print(f"Could not forecast nectar: {error}")
         planters = []
-        now = time.time()
     current, steps = planterPlan.forecast(reading, planters, now)
     return {"readAgo": now - reading["time"], "now": current, "steps": steps}
 
@@ -1056,11 +1000,8 @@ def getPlanterDropPlanters():
 
 @eel.expose
 def clearAutoPlanters():
-    try:
-        data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
-    except Exception:
-        data = defaultAutoPlanterData()
-    clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
+    data = getAutoPlanterData()
+    clearedSlots = data["planters"]
     data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
     settingsManager.saveUserJson("auto_planters.json", data)
     for slot in clearedSlots:
@@ -1071,14 +1012,7 @@ def clearAutoPlanters():
 def setAutoPlanterGather(val):
     """Set the global 'gather' flag in data/user/auto_planters.json"""
     try:
-        try:
-            current = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
-        except Exception:
-            current = None
-
-        if not current:
-            current = defaultAutoPlanterData()
-
+        current = getAutoPlanterData()
         current["gather"] = bool(val)
 
         settingsManager.saveUserJson("auto_planters.json", current)
@@ -1100,7 +1034,7 @@ def resetManualPlanterTimer(index):
         if index < 0 or index >= len(planterData.get("planters", [])):
             return False
         
-        if "planters" in planterData and len(planterData["planters"]) > index:
+        if "planters" in planterData:
             planterData["planters"][index] = ""
         if "fields" in planterData and len(planterData["fields"]) > index:
             planterData["fields"][index] = ""
@@ -1122,7 +1056,7 @@ def resetAutoPlanterTimer(index):
     try:
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
         if index == "all":
-            clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
+            clearedSlots = data["planters"]
             data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
             settingsManager.saveUserJson("auto_planters.json", data)
             for slot in clearedSlots:
@@ -1130,13 +1064,11 @@ def resetAutoPlanterTimer(index):
                 planterBonusLoot.trackCollectedSlot(slot)
             return True
 
-        # Check if index is valid
         if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(data.get("planters", [])):
             return False
 
         # Clear the specific planter before recording its drop so a failed save cannot double-track on retry.
-        slot = data["planters"][index]
-        clearedSlot = dict(slot) if isinstance(slot, dict) else slot
+        clearedSlot = data["planters"][index]
         data["planters"][index] = emptyAutoPlanterSlot()
         settingsManager.saveUserJson("auto_planters.json", data)
         planterBonusLoot.trackCollectedSlot(clearedSlot)
@@ -1284,7 +1216,6 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
-            # Add the saved performance diagnostics, if any
             try:
                 performance = diagnostics.savedReport()
                 if performance:
@@ -1292,7 +1223,6 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
 
-            # Add system info
             try:
                 machine = platform.machine() or "unknown"
                 plat = platform.platform() or "unknown"
@@ -1708,7 +1638,6 @@ def _run_update(update_fn):
             eel.updateButtonReset()()
         except Exception:
             pass
-    return
 
 
 @eel.expose
@@ -1733,6 +1662,17 @@ def checkForUpdates():
         return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
     except Exception as e:
         print(f"Error checking for updates: {e}")
+        return None
+
+@eel.expose
+def getBeesmasOnline():
+    """True or False from the online Beesmas check, or None when it couldn't be read"""
+    from modules.macro.events import readBeesmasFile
+    try:
+        # on a worker for the same reason as checkForUpdates
+        return gevent.get_hub().threadpool.apply(readBeesmasFile) == "true"
+    except Exception as e:
+        print(f"Could not check whether Beesmas is on: {e}")
         return None
 
 @eel.expose
@@ -1831,7 +1771,6 @@ def closeWindow():
     except Exception:
         pass  # the window is already gone or never connected, so there is nothing to close
 
-# Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
 _run_state = 3
 
@@ -1915,9 +1854,9 @@ def getMiniStatus():
 
 
 @eel.expose
-def fitMiniWindow(height):
-    """The mini page reports its content height so its window fits it."""
-    mini_window.fit_height(height)
+def fitMiniWindow(height, viewport=None):
+    """The mini page reports its content height and what its window shows, so the window fits it."""
+    mini_window.fit_height(height, viewport)
 
 
 @eel.expose
@@ -1985,13 +1924,6 @@ def launch():
         origin = request.headers.get("Origin")
         if origin and origin not in allowed_origins:
             abort(403, "Forbidden origin")
-
-    # Ensure important functions are exposed to the frontend before eel starts
-    try:
-        eel.expose(getRecentLogs)
-    except Exception:
-        # ignore if already exposed or if exposure fails at import time
-        pass
 
     def openInDefaultBrowser():
         eel.start('index.html', block=False, mode=None, port=port)

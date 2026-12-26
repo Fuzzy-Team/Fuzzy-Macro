@@ -118,9 +118,6 @@ def test_the_next_profile_replaces_earlier_edits():
 def test_loading_every_input_by_its_setting_name_misses_these():
     # loadInputs looks elements up by setting name and also runs on late replies
     page = (TOOLS.parents[2] / "htmlImports/tabs/tools.html").read_text(encoding="utf-8")
-    assert (
-        'id: "autoclicker-interval-ms"' in page
-        or 'settingTextbox("autoclicker-interval-ms"' in page
-    )
+    assert 'settingTextbox("autoclicker-interval-ms"' in page
     assert 'id: "autoclicker_interval_ms"' not in page
     assert 'settingTextbox("autoclicker_interval_ms"' not in page

@@ -110,10 +110,7 @@ class HourlyReport():
 
         # hourly snapshot buff detection config (template-based)
         # key → [position, transform, stackable]
-        self.hourBuffs = {k: ["top", True, True] for k in self.configuredHourlyBuffs if k not in ("tide_blessing", "mondo")}
-        self.hourBuffs.update({k: list(v) for k, v in SIDE_BUFF_DETECTORS.items()})
-        # keep only the buffs that are actually configured
-        self.hourBuffs = {k: v for k, v in self.hourBuffs.items() if k in self.configuredHourlyBuffs}
+        self.hourBuffs = sideBuffDetectors(self.configuredHourlyBuffs)
 
         self.uptimeBearBuffs = {
             "bearmorph1": ["top", True, False],
@@ -135,6 +132,13 @@ class HourlyReport():
         self._palette = THEMES.get(theme)
 
         # setup stats; loadHourlyReportData replaces these when saved stats exist
+        self._resetStats()
+        self.lastEmbedFields = None
+        self._saveLock = threading.RLock()
+        self._dirty = False
+        self._lastSave = 0.0
+
+    def _resetStats(self):
         self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
         self.sessionReportStats = self._defaultSessionReportStats()
         self.vicLastSession = {}
@@ -148,11 +152,7 @@ class HourlyReport():
         self.latestBuffQuantity = []
         self.latestBuffKeys = []
         self.latestNectarQuantity = []
-        self.lastEmbedFields = None
         self.itemMonitorSnapshot = None
-        self._saveLock = threading.RLock()
-        self._dirty = False
-        self._lastSave = 0.0
 
     def _defaultSessionReportStats(self):
         return {
@@ -214,15 +214,11 @@ class HourlyReport():
                 self.sessionUptimeBuffsValues[buffName] = []
             self.sessionUptimeBuffsValues[buffName].append(value)
 
-        if not hasattr(self, "buffGatherIntervals") or self.buffGatherIntervals is None:
-            self.buffGatherIntervals = [0] * 600
         if 0 <= index < len(self.buffGatherIntervals):
             self.buffGatherIntervals[index] = 1 if isGathering else 0
 
         if not recordSession:
             return
-        if not hasattr(self, "sessionBuffGatherIntervals") or self.sessionBuffGatherIntervals is None:
-            self.sessionBuffGatherIntervals = []
         self.sessionBuffGatherIntervals.append(1 if isGathering else 0)
 
         if len(self.sessionBuffGatherIntervals) > MAX_SESSION_UPTIME_SAMPLES:
@@ -237,10 +233,6 @@ class HourlyReport():
             return millify(n, "compact")
         def fmtTime(s):
             return self.hourlyReportDrawer.displayTime(s, ['h', 'm', 's']).replace(" ", "")
-        def pct(part, total):
-            return f"{round(part / total * 100, 1)}%" if total else "0%"
-        def planterEmoji(planterName):
-            return "🪴" if planterName else "🌱"
         def fieldEmoji(fieldName):
             field_emojis = {
                 "sunflower": "🌻",
@@ -327,12 +319,10 @@ class HourlyReport():
             fields.append({"name": "Stats", "value": "  •  ".join(stats_parts), "inline": False})
 
         # Nectars (non-zero)
-        nectar_names = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
-        nectar_order = [0, 2, 4, 3, 1]
         nectar_parts = []
-        for name, data_index in zip(nectar_names, nectar_order):
-            if data_index < len(nectarQuantity) and int(nectarQuantity[data_index] or 0) > 0:
-                nectar_parts.append(f"{nectarEmoji(name)} {name.title()}: {int(nectarQuantity[data_index])}%")
+        for name, level in zip(self.hourlyReportDrawer.nectarNames, self.hourlyReportDrawer._nectarLevels(nectarQuantity)):
+            if level > 0:
+                nectar_parts.append(f"{nectarEmoji(name)} {name.title()}: {level}%")
         if nectar_parts:
             fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": False})
 
@@ -347,7 +337,7 @@ class HourlyReport():
                 harvest = planterData.get("harvestTimes", [])[i] if i < len(planterData.get("harvestTimes", [])) else 0
                 remaining = harvest - time.time()
                 timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']) if remaining > 0 else "Ready!"
-                planter_parts.append(f"{planterEmoji(pname)} {pname.title()}: {timeStr} {fieldEmoji(field)}")
+                planter_parts.append(f"🪴 {pname.title()}: {timeStr} {fieldEmoji(field)}")
             if planter_parts:
                 fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": False})
 
@@ -383,10 +373,7 @@ class HourlyReport():
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
         honeyPerMin = FinalReport._buildHoneyPerSec(cumulativeHoney)
         
-        if len(set(cumulativeHoney)) <= 1:
-            onlyValidHourlyHoney = cumulativeHoney.copy()
-        else:
-            onlyValidHourlyHoney = [x for x in cumulativeHoney if x]
+        onlyValidHourlyHoney = [x for x in cumulativeHoney if x] or cumulativeHoney.copy()
         # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
         # honey spent in an earlier hour is only visible in the session's own readings
@@ -419,10 +406,7 @@ class HourlyReport():
         # parse configurable buff lists from settings (comma-separated strings)
         raw_uptime = setdat.get("hourly_report_uptime_buffs", "") if isinstance(setdat, dict) else ""
         uptime_buffs = normalizeUptimeBuffSelection(raw_uptime, self.configuredUptimeBuffs)
-        detectedBuffByKey = {
-            key: buffQuantity[i] if i < len(buffQuantity) else 0
-            for i, key in enumerate(self.latestBuffKeys or list(self.hourBuffs.keys()))
-        }
+        detectedBuffByKey = dict(zip(self.latestBuffKeys, buffQuantity))
         displayBuffQuantity = [detectedBuffByKey.get(key, 0) for key in hourly_buffs]
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
@@ -460,20 +444,7 @@ class HourlyReport():
         return hourlyReportStats
 
     def resetHourlyStats(self):
-        self.hourlyReportStats["honey_per_min"] = []
-        self.hourlyReportStats["backpack_per_min"] = []
-        self.hourlyReportStats["bugs"] = 0
-        self.hourlyReportStats["quests_completed"] = 0
-        self.hourlyReportStats["vicious_bees"] = 0
-        self.hourlyReportStats["bosses"] = 0
-        self.hourlyReportStats["disconnects"] = 0
-        for key in self._defaultSessionReportStats():
-            if key.startswith("vic_"):
-                self.hourlyReportStats[key] = 0
-        self.hourlyReportStats["gathering_time"] = 0
-        self.hourlyReportStats["converting_time"] = 0
-        self.hourlyReportStats["bug_run_time"] = 0
-        self.hourlyReportStats["misc_time"] = 0
+        self.hourlyReportStats.update(self._defaultSessionReportStats())
 
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
@@ -515,9 +486,6 @@ class HourlyReport():
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
     def addHourlyStat(self, stat, value, save=True):
-        self.hourlyReportStats.setdefault(stat, 0)
-        if stat.startswith("vic_"):
-            self.sessionReportStats.setdefault(stat, 0)
         if isinstance(self.hourlyReportStats[stat], list):
             self.hourlyReportStats[stat].append(value)
         else:
@@ -652,17 +620,4 @@ class HourlyReport():
                     print(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 print(f"Warning: Could not quarantine hourly report data: {moveError}")
-            self.vicLastSession = {}
-            self.vicCompletedTotals = {}
-            self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
-            self.sessionReportStats = self._defaultSessionReportStats()
-            self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
-            self.buffGatherIntervals = [0]*600
-            self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
-            self.sessionBuffGatherIntervals = []
-            self.sessionUptimeStride = 1
-            self.sessionUptimeSampleCount = 0
-            self.latestBuffQuantity = []
-            self.latestBuffKeys = []
-            self.latestNectarQuantity = []
-            self.itemMonitorSnapshot = None
+            self._resetStats()

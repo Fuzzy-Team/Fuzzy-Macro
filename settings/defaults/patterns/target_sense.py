@@ -7,14 +7,12 @@
 import threading
 import time
 
-import cv2
-
 from modules.controls.sleep import is_paused, is_stopped
 from modules.misc.sense_patterns import (
     SCORCHING_ACTIVE, SCORCHING_THRESHOLD, SensePattern, SenseStopped, detour, find_targets,
     pixel_search,
 )
-from modules.screen.imageSearch import captureRegionBGR, locateImageOnScreen
+from modules.screen.imageSearch import captureLogicalBGR, locateImageOnScreen
 
 # The original matched these icons exactly; Fuzzy matches by similarity, which approximates that.
 # They are 3 px and 6 px crops captured on Windows, so a match on macOS is not guaranteed.
@@ -277,10 +275,7 @@ class TargetSense(SensePattern):
     def capture(self):
         """The Roblox window as a BGR array in window pixels."""
         window = self.macro.robloxWindow
-        shot = captureRegionBGR(window.mx, window.my, self.w, self.h)
-        if shot.shape[:2] != (self.h, self.w):
-            shot = cv2.resize(shot, (self.w, self.h), interpolation=cv2.INTER_NEAREST_EXACT)
-        return shot
+        return captureLogicalBGR(window.mx, window.my, self.w, self.h)
 
     def pick(self, priority, shot):
         """The target to walk to, or None, and the points to steer around."""

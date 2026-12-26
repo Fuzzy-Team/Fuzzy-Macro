@@ -5,7 +5,7 @@ Config Tab
 */
 
 async function switchConfigTab(target) {
-  setActiveSubtab("activeConfigSubtab", target.id);
+  localStorage.setItem("activeConfigSubtab", target.id);
   Array.from(document.getElementsByClassName("config-tab-item")).forEach(
     (x) => {
       x.classList.remove("active");
@@ -17,9 +17,7 @@ async function switchConfigTab(target) {
   showElement.style.display = "block";
   showElement.scrollTo(0, 0);
   if (target.id === "setting-taskrules") await loadTaskRules();
-  if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
-    await loadProfiles();
-  }
+  if (target.id === "setting-profiles") await loadProfiles();
 }
 
 async function loadConfig() {
@@ -39,10 +37,7 @@ async function loadConfig() {
 
   // Restore active subtab
   // a remembered sub-tab that no longer exists (the old Stream or Task Priorities tab) opens the first one
-  switchConfigTab(
-    document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")) ||
-      document.getElementById("setting-bss")
-  );
+  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")));
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -119,10 +114,6 @@ const MODEL_PRESENTATION = {
 };
 const MODEL_GROUP_ORDER = ["Standard", "Small", "Mini", "Vicious Bee"];
 
-function getModelPresentation(model) {
-  return MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
-}
-
 function setModelDownloadStatus(message, isError = false) {
   const status = document.getElementById("model-download-status");
   if (!status) return;
@@ -145,7 +136,6 @@ function setModelDownloadButtonsDisabled(disabled) {
 
 async function loadModelStatus() {
   const list = document.getElementById("model-download-list");
-  if (!list || !window.eel || typeof eel.getModelStatus !== "function") return;
 
   try {
     const result = await eel.getModelStatus()();
@@ -161,7 +151,7 @@ async function loadModelStatus() {
     setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
-      const presentation = getModelPresentation(model);
+      const presentation = MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
       groups[presentation.group] ||= [];
       groups[presentation.group].push({ ...model, presentation });
       return groups;
@@ -217,7 +207,6 @@ async function loadModelStatus() {
 let modelDownloadInFlight = false;
 
 async function waitForModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
   while (true) {
     let status = null;
     try {
@@ -249,7 +238,6 @@ async function applyModelDownloadResult(result) {
 }
 
 async function downloadMissingModels(modelNames = null) {
-  if (!window.eel || typeof eel.downloadMissingModels !== "function") return;
   if (modelDownloadInFlight) return;
   modelDownloadInFlight = true;
   setModelDownloadButtonsDisabled(true);
@@ -275,7 +263,6 @@ async function downloadMissingModels(modelNames = null) {
 }
 
 async function resumeModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return;
   if (modelDownloadInFlight) return;
 
   modelDownloadInFlight = true;
@@ -936,16 +923,8 @@ function openDuplicateModal(sourceName) {
 function hideDuplicateModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("duplicate-profile-modal");
-  const input = document.getElementById("duplicate-new-name");
-  const hint = document.getElementById("duplicate-name-hint");
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (input) {
-    input.value = "";
-    input.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("duplicate-modal-error");
   pendingDuplicateSource = "";
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
@@ -983,11 +962,6 @@ async function confirmDuplicateProfile() {
 }
 
 async function exportProfile(profileName) {
-  if (!profileName) {
-    showProfileStatus("profile-status-banner", "Choose a profile to export.", "error");
-    return;
-  }
-
   try {
     const result = await eel.exportProfile(profileName)();
     const [success, contentOrMessage, filename] = result;
@@ -1019,7 +993,6 @@ function showImportModal(fileName) {
     const fileInput = document.getElementById("import-profile-file");
     if (fileInput) {
       fileInput.value = "";
-      delete fileInput.dataset.selectedFile;
     }
     return;
   }
@@ -1049,21 +1022,13 @@ function showImportModal(fileName) {
 function hideImportModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("import-profile-modal");
-  const profileNameInput = document.getElementById("modal-profile-name");
   const fileInput = document.getElementById("import-profile-file");
-  const hint = document.getElementById("import-name-hint");
 
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (profileNameInput) {
-    profileNameInput.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("import-modal-error");
 
   if (fileInput) {
     fileInput.value = "";
-    delete fileInput.dataset.selectedFile;
   }
 
   if (restoreFocus && profileLastFocus?.isConnected) {
@@ -1104,7 +1069,8 @@ async function confirmImportProfile() {
     if (success) {
       hideImportModal(false);
       // a Natro import lists what the player still has to set up, so it stays until the next message
-      showProfileStatus("profile-status-banner", message, "success", fromNatro);
+      const stay = fromNatro || message.includes("Left out invalid settings");
+      showProfileStatus("profile-status-banner", message, "success", stay);
       await loadProfileList();
       document.getElementById("new-profile-name")?.focus?.();
     } else {
@@ -1120,19 +1086,14 @@ async function confirmImportProfile() {
 // loadProfiles() runs on every visit to the Profiles subtab, so bind only once.
 function setupFileInputListener() {
   const importFileInput = document.getElementById("import-profile-file");
-  if (importFileInput && importFileInput.dataset.changeBound !== "true") {
+  if (importFileInput.dataset.changeBound !== "true") {
     importFileInput.dataset.changeBound = "true";
     importFileInput.addEventListener("change", function (e) {
       if (e.target.files && e.target.files.length > 0) {
         const fileName = e.target.files[0].name;
-        e.target.dataset.selectedFile = fileName;
         showImportModal(fileName);
-      } else {
-        delete e.target.dataset.selectedFile;
       }
     });
-  } else if (!importFileInput) {
-    console.error("Could not find import-profile-file element");
   }
 }
 
@@ -1163,7 +1124,6 @@ function showProfileStatus(elementId, message, type, stay = false) {
 // Trigger beta update from commit hash
 async function triggerBetaUpdate() {
   const el = document.getElementById("beta_commit_hash");
-  if (!el) return alert("Beta commit input not found.");
   const hash = el.value.trim();
   const isLatest = hash.toLowerCase() === "latest";
   if (!isLatest && !/^[0-9a-fA-F]{7}$/.test(hash)) {

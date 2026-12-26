@@ -23,10 +23,7 @@ class DisplayColorProfile:
         return display_id
     
     def getDisplayUUID(self, display_id):
-        uuid_ref = ColorSync.CGDisplayCreateUUIDFromDisplayID(display_id)
-        if uuid_ref:
-            return uuid_ref
-        return None
+        return ColorSync.CGDisplayCreateUUIDFromDisplayID(display_id)
     
     def resetDisplayProfile(self):
         display_id = self.getMainDisplayId()
