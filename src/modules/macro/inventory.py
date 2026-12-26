@@ -511,6 +511,9 @@ class InventoryMixin:
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
     def useItemInInventory(self, itemName = None, x = None, y = None, closeInventoryAfter=True):
+        # A timer can get here while a quest giver is talking, when any box up may be the giver's own
+        if getattr(self, "talkingToQuestGiver", False):
+            return None
         with self.inventoryInteraction():
             search = x is None or y is None
             if search and itemName is None:
@@ -540,7 +543,14 @@ class InventoryMixin:
                 if self.checkPauseAndWait():
                     return False
                 if other is None:
-                    self.clickYes()
+                    if self.clickYes() is None:
+                        # Left alone, so nothing was used. None, not False: the item is in the inventory
+                        # A quest visit that started meanwhile answers its own box
+                        if not getattr(self, "talkingToQuestGiver", False):
+                            self.clickNo()
+                        if closeInventoryAfter:
+                            self.toggleInventory("close")
+                        return None
                     if self.checkPauseAndWait():
                         return False
                     if closeInventoryAfter:

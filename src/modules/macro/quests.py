@@ -14,7 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
+from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -1874,6 +1874,8 @@ class QuestMixin:
                 self.logger.webhook("",f"Reached {questGiver}","light green", "screen")
                 if is_stopped():
                     return False
+                # Set before the giver is spoken to: its box can open while a timer is about to press Yes
+                self.talkingToQuestGiver = True
                 self.keyboard.press("e")
                 sleep(0.2)
                 if is_stopped():
@@ -2009,12 +2011,49 @@ class QuestMixin:
                         break
                     checkChoice = True
 
+    def giveHandIn(self, questGiver):
+        """Press Yes on a hand-in box when the player allows quests to take items."""
+        # "Bears" only: Onett and the bees never get the player's items
+        if not (self.setdat.get("quest_give_items") and questGiver.endswith("bear") and self.acceptHandIn(questGiver)):
+            return False
+        self.logger.webhook(f"{questGiver.title()}: items handed in",
+                            "The quest asked to take your stickers or items. Answered Yes.",
+                            "light blue", "screen", ping_category="ping_quests", route_category="quests")
+        sleep(1)
+        self.clickdialog(mustFindDialog=True)  # the giver carries on talking
+        return True
+
+    def declineHandIn(self, questGiver):
+        """Answer No when a quest asks to take stickers or items. Those are the player's to hand in."""
+        # Any No is safe to press while talking to a giver, so look for nothing else
+        if not self.clickNo():
+            return False
+        self.logger.webhook(f"{questGiver.title()}: hand-in needs you",
+                            "The quest asks to take your stickers or items. Answered No; hand it in yourself. "
+                            "Skipping this quest giver for this run.",
+                            "orange", "screen", ping_category="ping_quests", route_category="quests")
+        return True
+
     def getNewQuest(self, questGiver, submitQuest):
+        try:
+            return self._visitQuestGiver(questGiver, submitQuest)
+        finally:
+            self.talkingToQuestGiver = False
+
+    def _visitQuestGiver(self, questGiver, submitQuest):
+        def resetAfterTalking():
+            # The reset converts, which can use items: their Yes boxes aren't the giver's
+            self.talkingToQuestGiver = False
+            self.reset()
+
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
             return False
         if is_stopped():
             return False
+        if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
+            resetAfterTalking()
+            return HAND_IN_DECLINED
         answered = self.clickdialog()
         # When submitting, the first dialog click hands in the completed quest.
         # If Stop lands before it finishes, the submission may not have
@@ -2028,13 +2067,20 @@ class QuestMixin:
         #player submitted a quest, then get a new one
         sleep(1)
         if is_stopped(): return
+        if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
+            resetAfterTalking()
+            return HAND_IN_DECLINED
         self.keyboard.press("e")
         sleep(0.2)
         if is_stopped(): return
         self.keyboard.press("e")
         self.clickdialog()
         if is_stopped(): return
-        self.reset()
+        sleep(1)  # the box can finish appearing after the last click
+        if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
+            resetAfterTalking()
+            return HAND_IN_DECLINED
+        resetAfterTalking()
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         # Timed bear quests: when the bear has no quest to give after talking to it

@@ -10,7 +10,7 @@ import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
 from modules.misc.formatting import formatHMS
-from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
+from modules.macro.game_data import HAND_IN_DECLINED, quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
 from modules.gather_session import gather_entries
 from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics
@@ -802,7 +802,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Stop or an unreachable giver aborted before the hand-in; keep
                 # the cached quest and do not count it as completed.
                 return [], []
-            if submitting:
+            if objectives == HAND_IN_DECLINED:
+                # The quest stays complete, so going back would only bring the same question.
+                # Carry on with no objectives, which drops everything watched for this giver.
+                skippedQuestGivers.add(questGiver)
+                macro.questObservations[questGiver] = None
+                objectives = []
+            elif submitting:
                 macro.hourlyReport.addHourlyStat("quests_completed", 1)
             # A fixed list of quests ended: the giver was reached and has nothing more to hand out.
             # Off in the profile after the last quest of its list. A Beesmas hand-in, or three hand-ins in a row,
