@@ -82,6 +82,24 @@ def test_a_long_press_into_a_wall_is_learned():
         walk(check, 12)
 
 
+def test_a_long_press_over_several_waits_is_learned():
+    def route(stillWaits):
+        with WalkCheck("field_to_hive/rose", None, look=lambda: STILL) as check:
+            now = 0
+            for _ in range(stillWaits):
+                check.begin(2)
+                for _ in range(8):
+                    check.look(now)
+                    check.check()
+                    now += 0.25
+        check.arrived()
+    route(3)
+    route(3)
+    route(4)
+    with pytest.raises(WalkBlocked):
+        route(8)
+
+
 def test_moving_restarts_the_count():
     learn(2, still=0)
     with WalkCheck("field_to_hive/rose", None) as check:
@@ -214,6 +232,7 @@ class Route:
 @pytest.mark.parametrize("name, stuckAt", [
     ("field_to_hive/dandelion", 1.3),  # in time.sleep(10) with S and D held
     ("field_to_hive/dandelion", 15.0),  # in time.sleep(7) with W held
+    ("field_to_hive/dandelion", 20.5),  # near the end of time.sleep(7), with W held through three more waits
     ("field_to_hive/blue flower", 13.0),  # in time.sleep(5) with W and A held
     ("field_to_hive/blue flower", 22.0),  # in time.sleep(8) with D held
 ])

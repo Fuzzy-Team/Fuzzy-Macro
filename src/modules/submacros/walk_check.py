@@ -143,13 +143,13 @@ class WalkCheck:
                 self._step = self._stillSince = None
 
     def begin(self, amount):
-        """A new wait starts. The same keys held for the same distance or time are the same step."""
+        """A new wait starts. The same keys held for the same distance or time are the same step. Time already spent
+        standing still carries over while the keys stay the same, because a route can hold a key through several waits."""
         if threading.get_ident() != self._owner:
             return
         held = "".join(sorted(MOVE_KEYS.intersection(keyboardModule._held)))
         with self._lock:
             self._step = f"{held}:{amount:.1f}" if held else None
-            self._stillSince = None
             if held:
                 self._longest.setdefault(self._step, 0.0)
 
