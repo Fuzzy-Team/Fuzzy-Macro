@@ -3,6 +3,7 @@
 The AI gather patterns call publish() with the boxes they just detected. A helper process
 (this file run as a script) owns the window, because a window needs its own main loop:
 AppKit on macOS, a layered window on Windows. publish() writes boxes.json in a temp folder and the helper redraws from it.
+The helper starts with a gather's first boxes and stop() ends it with the gather.
 """
 import atexit
 import json
@@ -17,8 +18,9 @@ import time
 # Seconds a box stays on screen after the last publish, so a stalled scanner clears the overlay.
 HOLD = 1.0
 FILE = "boxes.json"
-# The helper's error output, read when it stops.
-LOG = "helper.log"
+# Seconds between the helper's looks for new boxes, while some are showing and while none are.
+TICK = 1 / 30.0
+IDLE_TICK = 0.1
 # Per box kind: RGB colour, opacity and line width.
 STYLES = {
     "token": ((246, 236, 222), 0.85, 1.5),
@@ -31,15 +33,17 @@ LABEL_INK = (30, 20, 12)
 # Sizes below are for a game this wide. Bigger games scale them up.
 BASE_WIDTH = 1280.0
 
-_helper = {"directory": None, "process": None, "failed": False}
+_helper = {"directory": None, "process": None, "failed": False, "errors": None, "last_error": ""}
 _lock = threading.Lock()
 
 
-def publish(origin, size, boxes):
-    """Show boxes at `origin` (screen points, top-left) over a `size` area. Boxes are (l, t, r, b, text, kind)."""
+def publish(origin, size, boxes, wanted=None):
+    """Show boxes at `origin` (screen points, top-left) over a `size` area. Boxes are (l, t, r, b, text, kind).
+    Nothing is published when `wanted` returns False."""
     # A scan that outlives its gather can overlap the next one, and both would write the same temp file.
     with _lock:
-        if _helper["failed"]:
+        # Asked under the lock, so a late scan can't start the helper again after stop().
+        if _helper["failed"] or (wanted is not None and not wanted()):
             return
         try:
             process = _helper["process"]
@@ -51,58 +55,83 @@ def publish(origin, size, boxes):
                 return
             payload = {"time": time.time(), "x": origin[0], "y": origin[1], "w": size[0], "h": size[1], "boxes": boxes}
             path = os.path.join(_helper["directory"], FILE)
-            with open(path + ".tmp", "w") as handle:
-                json.dump(payload, handle)
             try:
+                with open(path + ".tmp", "w") as handle:
+                    json.dump(payload, handle)
                 os.replace(path + ".tmp", path)
             except PermissionError:
                 if sys.platform != "win32":
                     raise
-                # Windows refuses while the helper has the file open. The next scan replaces it.
+                # Windows refuses while the helper or a virus scanner has a file open. The next scan writes it again.
         except OSError as error:
             _fail(str(error))
+
+
+def stop():
+    """End the helper and delete its folder. The next publish() starts a new one."""
+    with _lock:
+        _stop()
 
 
 def _fail(reason):
     """Stop publishing for the rest of the run and say why once. Gathering carries on without the overlay."""
     _helper["failed"] = True
+    _stop()
     print(f"Detection overlay turned off: {reason}")
 
 
+def _read_errors(pipe):
+    for line in pipe:
+        if line.strip():
+            _helper["last_error"] = line.decode(errors="replace").strip()
+    pipe.close()
+
+
 def _helper_errors():
-    try:
-        with open(os.path.join(_helper["directory"], LOG)) as handle:
-            return handle.read().strip().splitlines()[-1]
-    except (OSError, IndexError):
-        return ""
+    """The last line the helper printed."""
+    if _helper["errors"] is not None:
+        _helper["errors"].join(1)
+    return _helper["last_error"]
 
 
 def _start():
     _helper["directory"] = tempfile.mkdtemp(prefix="fuzzy-overlay-")
+    _helper["last_error"] = ""
+    # A pipe catches what Python prints before the helper's own code runs, and leaves no file for Windows to hold open.
     _helper["process"] = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), _helper["directory"], str(os.getpid())],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
-    atexit.register(_stop)
+    _helper["errors"] = threading.Thread(target=_read_errors, args=(_helper["process"].stderr,), daemon=True)
+    _helper["errors"].start()
 
 
 def _stop():
-    process = _helper["process"]
+    process, directory = _helper["process"], _helper["directory"]
+    _helper["process"] = _helper["directory"] = None
     if process is not None and process.poll() is None:
         process.terminate()
         try:
             process.wait(2)
         except subprocess.TimeoutExpired:
-            pass
-    directory = _helper["directory"] or ""
+            process.kill()
+            try:
+                process.wait(2)
+            except subprocess.TimeoutExpired:
+                pass
+    if directory is None:
+        return
     for _ in range(20):
         shutil.rmtree(directory, ignore_errors=True)
         if not os.path.exists(directory):
             break
-        # Windows can't delete the log until the helper is gone, which can be just after the
-        # python.exe of a virtual environment that started it.
+        # Windows can't delete a file the helper has open, and it can outlive the python.exe
+        # of a virtual environment that started it by a moment.
         time.sleep(0.05)
+
+
+atexit.register(stop)
 
 
 def _label_font(size):
@@ -161,11 +190,12 @@ def canvas_class():
 
 
 def _frames(directory, tick, parent_alive):
-    """Yield the latest published boxes after every tick, or None once they are too old, until the macro exits."""
+    """Until the macro exits, yield what to draw each time it changes: the published boxes and where
+    they go, or None when there is nothing to show."""
     path = os.path.join(directory, FILE)
-    modified = data = None
+    modified = data = shown = None
     while True:
-        tick()
+        tick(IDLE_TICK if shown is None else TICK)
         if not parent_alive():
             break
         try:
@@ -177,9 +207,12 @@ def _frames(directory, tick, parent_alive):
         except (OSError, ValueError):
             # No file yet, or it was read mid-replace. Keep the last boxes and try again next tick.
             pass
-        yield None if data is None or time.time() - data["time"] > HOLD else data
-    log, sys.stderr = sys.stderr, None
-    log.close()  # Windows can't delete an open file
+        view = None
+        if data is not None and data["boxes"] and time.time() - data["time"] <= HOLD:
+            view = {key: data[key] for key in ("x", "y", "w", "h", "boxes")}
+        if view != shown:
+            shown = view
+            yield view
     shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -211,8 +244,8 @@ def _run_mac(directory, parent):
     canvas = canvas_class().alloc().initWithFrame_(NSMakeRect(0, 0, 1, 1))
     window.setContentView_(canvas)
 
-    def tick():
-        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(1 / 30.0))
+    def tick(seconds):
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
     def parent_alive():
         try:
@@ -340,21 +373,19 @@ def _run_windows(directory, parent):
     macro = kernel32.OpenProcess(0x100000, False, parent)  # SYNCHRONIZE
     message = wintypes.MSG()
 
-    def tick():
+    def tick(seconds):
         while user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):  # PM_REMOVE
             user32.DispatchMessageW(ctypes.byref(message))
-        time.sleep(1 / 30.0)
+        time.sleep(seconds)
 
     canvas = gdi32.CreateCompatibleDC(None)
     pixels = ctypes.c_void_p()
-    bitmap = size = font = shown = None
+    bitmap = size = font = None
+    visible = False
     for data in _frames(directory, tick, lambda: macro and kernel32.WaitForSingleObject(macro, 0) == 0x102):  # WAIT_TIMEOUT
         if data is None:
-            if shown is not None:
-                user32.ShowWindow(window, 0)  # SW_HIDE
-                shown = None
-            continue
-        if data is shown:
+            user32.ShowWindow(window, 0)  # SW_HIDE
+            visible = False
             continue
         if size != (data["w"], data["h"]):
             size = data["w"], data["h"]
@@ -373,14 +404,13 @@ def _run_windows(directory, parent):
                 window, None, wintypes.POINT(data["x"], data["y"]), wintypes.SIZE(*size), canvas, wintypes.POINT(0, 0),
                 0, BlendFunction(0, 0, 255, 1), 2):  # AC_SRC_ALPHA, ULW_ALPHA
             raise ctypes.WinError(ctypes.get_last_error())
-        if shown is None:
+        if not visible:
             # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
             user32.SetWindowPos(window, -1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
-        shown = data
+            visible = True
 
 
 if __name__ == "__main__":
-    sys.stderr = open(os.path.join(sys.argv[1], LOG), "w")
     if sys.platform == "darwin":
         _run_mac(sys.argv[1], int(sys.argv[2]))
     elif sys.platform == "win32":
