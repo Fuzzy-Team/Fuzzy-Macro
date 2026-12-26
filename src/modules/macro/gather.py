@@ -242,7 +242,7 @@ class GatherMixin:
             "supreme": "Supreme",
         }
         return {
-            **{"pattern_" + key.removeprefix("fuzzy_ai_"): value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
+            **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
@@ -486,8 +486,6 @@ class GatherMixin:
 
         if not altMode and fieldSetting.get("plant_sprout", False):
             self.ensure_shift_lock_off("sprouts")
-            if pattern in aiPatternLabels:
-                self.configureAIGatherCamera()
             initialSproutPlantResult = plantSproutBean()
             if initialSproutPlantResult == "limit":
                 self.logger.webhook("", "Sprout bean limit reached before planting", "orange", route_category="activities")
