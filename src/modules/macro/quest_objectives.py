@@ -23,12 +23,6 @@ class QuestObjectiveMixin:
             'dippebeams': 'dipper beams',
             'stafi': 'staff',
             'gitts': 'gifts',
-            'duped': 'duped',
-            'glitched': 'glitched',
-            'corrupting': 'corrupting',
-            'repairing': 'repairing',
-            'robo': 'robo',
-            'obtain': 'obtain',
             'fielc': 'field',
             'pamal.ll': 'complete',
             'pumpkirpatch': 'pumpkin patch',
@@ -147,42 +141,6 @@ class QuestObjectiveMixin:
         }
 
         target = plural_to_singular.get(target, target)
-
-        # For collect actions, normalize to standard names
-        if action == 'collect':
-            collect_mappings = {
-                'blue_booster': 'blue_booster',
-                'red_booster': 'red_booster',
-                'mountain_booster': 'mountain_booster',
-                'sticker_printer': 'sticker_printer',
-                'sticker_stack': 'sticker_stack',
-                'blueberry_dispenser': 'blueberry_dispenser',
-                'strawberry_dispenser': 'strawberry_dispenser',
-                'coconut_dispenser': 'coconut_dispenser',
-                'royal_jelly_dispenser': 'royal_jelly_dispenser',
-                'treat_dispenser': 'treat_dispenser',
-                'ant_pass_dispenser': 'ant_pass_dispenser',
-                'buy_ant_pass': 'buy_ant_pass',
-                'glue_dispenser': 'glue_dispenser',
-                'wealth_clock': 'wealth_clock',
-                'stockings': 'stockings',
-                'wreath': 'wreath',
-                'feast': 'feast',
-                'samovar': 'samovar',
-                'snow_machine': 'snow_machine',
-                'lid_art': 'lid_art',
-                'candles': 'candles',
-                'memory_match': 'memory_match',
-                'mega_memory_match': 'mega_memory_match',
-                'extreme_memory_match': 'extreme_memory_match',
-                'winter_memory_match': 'winter_memory_match',
-                'honey_storm': 'honeystorm'
-            }
-            # Try to match the target to known collect items
-            for key in collect_mappings:
-                if key.replace('_', '') in target.replace('_', ''):
-                    target = key
-                    break
 
         # For feed actions, extract just the berry type
         if action == 'feed':
@@ -357,15 +315,6 @@ class QuestObjectiveMixin:
             else:
                 return [f"pollen_{normalizedTarget}"]
 
-        elif action == 'pollengoo':
-            # Handle pollen goo actions
-            if 'blue' in target.lower():
-                return ['pollengoo_blue']
-            elif 'red' in target.lower():
-                return ['pollengoo_red']
-            else:
-                return [f"pollengoo_{normalizedTarget}"]
-
         elif action == 'fieldtoken':
             # Handle field token actions
             if 'blueberry' in target.lower():
@@ -374,22 +323,6 @@ class QuestObjectiveMixin:
                 return ['fieldtoken_strawberry']
             else:
                 return [f"fieldtoken_{normalizedTarget}"]
-
-        # Special mob handling
-        elif action == 'kill' and 'vicious' in target:
-            # "Defeat X Vicious Bees" → Use stinger hunt
-            return ['stinger_hunt']
-
-        elif action == 'feed':
-            # Feed actions → Use feedBee method
-            if quantity > 1:
-                return [f"feed_bee_{quantity}_{normalizedTarget}"]
-            else:
-                return [f"feed_bee_{normalizedTarget}"]
-
-        elif action == 'gather' and 'planter' in target:
-            # "Collect X Tokens from Planters" → Use planter placement
-            return ['planters']
 
         elif action == 'craft':
             # Only allow craft actions with specific context (ingredients, blender, etc.)
