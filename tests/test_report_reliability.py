@@ -159,7 +159,7 @@ def test_the_converting_message_says_where_the_balloon_honey_comes_from():
     assert convertReport("3m 10s", None, start, end) == ("Finished converting (Time: 3m 10s)", made)
     title, lines = convertReport("5m 01s", 5, start, end)
     assert title == "Stopped converting at the 5 min limit (Time: 5m 01s)"
-    assert lines[:2] == made and lines[2].startswith("The balloon isn't finished.")
+    assert lines == made + ["The balloon isn't finished. The number on it is the honey still left in it."]
     # no line rather than a wrong number when the honey could not be read
     assert convertReport("1m 00s", None, start, 0)[1] == convertReport("1m 00s", 5, 0, end)[1] == []
 
