@@ -62,6 +62,10 @@ def test_an_exception_names_the_failing_line_and_keeps_its_stack_together(capsys
     ("", "Can't find hive, resetting", "orange", "WARN"),
     ("", "Player died", "red", "WARN"),
     ("Virtual Display Error", "no answer", "red", "ERROR"),
+    ("", "Macro Crashed after 5m", "red", "ERROR"),
+    ("", "Failed to land in field", "red", "ERROR"),
+    ("", "Stream could not start", "red", "ERROR"),
+    ("", "Couldn't find Plastic Planter in inventory, retrying", "red", "WARN"),
     # part of every run, although Discord shows them in red or orange
     ("Macro Stopped", "Fuzzy Macro", "red", ""),
     ("Gathering: interrupted", "Mondo Buff", "orange", ""),
@@ -136,6 +140,8 @@ def test_a_repeating_warning_is_counted_instead_of_printed_again(capsys, monkeyp
 
 @pytest.mark.parametrize("secret, text", [
     ("aBc-123_token", "https://discord.com/api/webhooks/123456/aBc-123_token"),
+    ("Vid-eo_Key123", "Cloudflare URL: https://some-words.trycloudflare.com/?k=Vid-eo_Key123"),
+    ("Vid-eo_Key123", "GET /video_feed?t=5&k=Vid-eo_Key123 HTTP/1.1"),
     ("9876543210", "https://www.roblox.com/games/1537690962?privateServerLinkCode=9876543210"),
     ("abcdef012345", "https://www.roblox.com/share?code=abcdef012345&type=Server"),
     ("a" * 24, "token " + ".".join(("a" * 24, "b" * 6, "c" * 38))),
@@ -239,6 +245,22 @@ def test_startup_reports_what_support_needs(capsys):
     terminal.startup("1.5.0")
     line = capsys.readouterr().out
     assert "Fuzzy Macro 1.5.0" in line and f"Python {sys.version.split()[0]}" in line
+
+
+def test_a_failure_while_loading_shows_the_version_and_system():
+    script = """
+import runpy, sys
+class Damaged:
+    def find_spec(self, name, path=None, target=None):
+        if name == "requests":
+            raise ImportError("a damaged package")
+sys.meta_path.insert(0, Damaged())
+sys.path.insert(0, ".")
+runpy.run_path("main.py", run_name="__main__")
+"""
+    result = subprocess.run([sys.executable, "-c", script], cwd=SRC, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    assert result.returncode == 1 and b"ImportError: a damaged package" in result.stderr
+    assert b"Fuzzy Macro " in result.stdout and b" - Python " in result.stdout
 
 
 @pytest.mark.parametrize("seconds, text", [(0.84, "0.8s"), (45, "45s"), (612, "10m 12s"), (7500, "2h 5m")])

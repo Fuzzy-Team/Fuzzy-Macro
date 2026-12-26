@@ -36,6 +36,7 @@ SECRETS = (
     (re.compile(r"(/api/webhooks/\d+/)[\w-]+"), r"\1[hidden]"),
     (re.compile(r"((?:privateServerLinkCode|linkCode|accessCode)=)[\w-]+", re.I), r"\1[hidden]"),
     (re.compile(r"(roblox\.com/share(?:-links)?\?\S*?\bcode=)[\w-]+", re.I), r"\1[hidden]"),
+    (re.compile(r"([?&]k=)[\w-]+"), r"\1[hidden]"),  # opens the stream of the user's screen
     (re.compile(r"\b[\w-]{23,28}\.[\w-]{6}\.[\w-]{27,}"), "[hidden]"),  # Discord bot token
 )
 
@@ -44,7 +45,8 @@ ROUTINE = re.compile(
     r"Macro (?:Stopped|Paused|Auto Stopped|Standby (?:Disabled|Ended))|Stream Stopped|[\w ]+: interrupted"
     r"|Resetting character, Attempt: 1$|Boosted Fields: (?!None)|Task (?:Skipped|Reset)\b|AFB Reroll|Find Item"
     r"|Collect Planter|Sticker Sprout")
-FAILURE = re.compile(r"\b(?:Error|Failed|Missing Permission)\b")
+FAILURE = re.compile(r"\b(?:Error|Failed|Crashed|[Cc]ould(?: not|n't)|Missing Permission)\b")
+CARRIES_ON = re.compile(r"\b(?:retrying|trying the next|falling back|returning to)\b")
 
 _source = "app"  # which process this is
 _repeats = {}  # key -> [when it was last printed, times held back since]
@@ -101,7 +103,8 @@ def activity(title, desc, color):
         title, desc = str(title or ""), str(desc or "")
         level = INFO
         if color in ("red", "orange") and not ROUTINE.match(title or desc):
-            level = ERROR if color == "red" and FAILURE.search(title) else WARN
+            text = f"{title} {desc}"
+            level = ERROR if color == "red" and FAILURE.search(text) and not CARRIES_ON.search(text) else WARN
         _emit(level, " - ".join(part for part in (title, desc) if part), None,
               where=_location(3) if level else "", bold=len(title), style=TITLE_STYLES.get(color, BOLD))
     except Exception:

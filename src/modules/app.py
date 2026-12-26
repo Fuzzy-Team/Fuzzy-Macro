@@ -111,20 +111,21 @@ def offerFastCapture():
         messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
 
 def runApp(macroTarget):
+    # First, so a failure below is in the log together with the version and system it happened on.
+    import modules.logging.log as logModule
+    import modules.misc.settingsManager as settingsManager
+    terminal_log.start(logModule.getLogDir())
+    terminal.startup(settingsManager.getMacroVersion())
+    logModule.installCrashLog()
+
     terminal.info("Loading the window...")
     import gui
     import modules.screen.screenData as screenData
     from modules.controls.keyboard import keyboard as keyboardModule
     from modules.screen import virtual_display
-    import modules.logging.log as logModule
     import modules.misc.appManager as appManager
-    import modules.misc.settingsManager as settingsManager
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
-
-    terminal_log.start(logModule.getLogDir())
-    terminal.startup(settingsManager.getMacroVersion())
-    logModule.installCrashLog()
 
     if sys.version_info[1] <= 7:
         terminal.debug("start method set to spawn")

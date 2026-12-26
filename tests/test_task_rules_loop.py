@@ -252,7 +252,7 @@ def test_a_sprout_run_is_saved_before_the_task_ends(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("action", [INTERRUPT_SKIP, INTERRUPT_RESET])
-def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, action):
+def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, capsys, action):
     saved, raised = {}, []
 
     def gather(self, field, skip_task, clock, calls):
@@ -264,6 +264,7 @@ def test_a_skipped_or_reset_run_counts_once(monkeypatch, tmp_path, action):
     calls, _, _ = _run(monkeypatch, tmp_path, settings, hooks={"gather": gather}, saved=saved)
     assert calls == [ROSE] * (2 if action == INTERRUPT_RESET else 1)
     assert len(saved["gather_rose"]) == 1
+    assert "Task ended early: gather (rose), after " in capsys.readouterr().out
 
 
 def test_blender_arguments_do_not_stop_the_loop(monkeypatch, tmp_path):

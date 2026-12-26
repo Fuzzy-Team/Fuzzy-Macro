@@ -669,6 +669,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 startedAt = time.time()
                 try:
                     returnVal = func(*args)
+                except Exception as error:
+                    reason = "interrupted" if isinstance(error, InterruptRequested) else type(error).__name__
+                    terminal.info(f"Task ended early: {label}, after {terminal.duration(time.time() - startedAt)} ({reason})")
+                    raise
                 finally:
                     macro.noteWork = outerNote
                     # Skip and Reset raise out of func and still count. Stop only does after some work.
