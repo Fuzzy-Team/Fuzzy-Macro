@@ -257,6 +257,22 @@ def test_repairing_honey_takes_time_in_proportion_to_the_session(read_every):
     assert work(4000) < work(1000) * 6
 
 
+def shrink(screen, *slots):
+    """Draw these tiles smaller over scenery, as a buff that just changed is."""
+    screen = screen.copy()
+    for slot in slots:
+        tile = screen[8:84, slot * 76:(slot + 1) * 76].copy()
+        screen[:, slot * 76:(slot + 1) * 76] = (90, 90, 90)
+        screen[16:76, slot * 76 + 8:slot * 76 + 68] = cv2.resize(tile, (60, 60), interpolation=cv2.INTER_AREA)
+    return screen
+
+
+def test_the_buff_bar_continues_past_two_shrunken_tiles():
+    screen = shrink(bar("buff-bar-beesmas-retina"), 10, 11)
+    assert detector().buffBarWidth(screen) == 16 * 76
+    assert detector().findFillTile(screen, "festive_blessing")[0] // 76 == 13
+
+
 def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(tmp_path))

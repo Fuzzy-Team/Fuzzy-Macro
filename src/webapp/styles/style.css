@@ -1845,93 +1845,6 @@ select:focus {
   display: none;
 }
 
-/* Drag List */
-.drag-list {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  margin-top: 1rem;
-}
-
-.drag-item {
-  background: var(--drag-item-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  margin: 0.5rem;
-  padding: 0.8rem;
-  display: flex;
-  align-items: center;
-  color: var(--text-main);
-}
-
-.drag-item.disabled {
-  background: var(--surface-dim);
-  color: var(--text-dim);
-  opacity: 0.6;
-}
-
-.drag-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-.drag-handle {
-  margin-right: 1rem;
-  cursor: grab;
-  color: var(--text-dim);
-}
-
-/* Category badges */
-.category-badge {
-  padding: 0.2rem 0.5rem;
-  border-radius: 3px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  margin-right: 0.5rem;
-  text-transform: uppercase;
-  color: #121212;
-}
-
-.drag-item[data-category="planters"] .category-badge {
-  background: #9b59b6;
-  color: #fff;
-}
-
-.drag-item[data-category="gather"] .category-badge {
-  background: #5865f2;
-  color: #fff;
-}
-
-.drag-item[data-category="collect"] .category-badge {
-  background: #57f287;
-}
-
-.drag-item[data-category="kill"] .category-badge {
-  background: #ed4245;
-  color: #fff;
-}
-
-.drag-item[data-category="quest"] .category-badge {
-  background: #00bcd4;
-}
-
-.drag-item[data-category="badge"] .category-badge {
-  background: #f0b232;
-  color: #121212;
-}
-
-.drag-item[data-category="special"] .category-badge {
-  background: #eb459e;
-  color: #fff;
-}
-
-.drag-item[data-category="boost"] .category-badge {
-  background: #a3e635;
-  color: #121212;
-}
-
-
 /* Specific Pages */
 #home-parent {
   display: flex;
@@ -2430,34 +2343,6 @@ select:focus {
 /* No reserved space until a search is typed, so the input spans the full row */
 .log-search-status:empty {
   display: none;
-}
-
-/* Drag Action Buttons */
-.drag-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-}
-
-.drag-action-btn {
-  background-color: var(--primary);
-  color: var(--on-primary);
-  border: none;
-  border-radius: 4px;
-  padding: 0.3rem 0.6rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.2s, transform 0.1s;
-  font-size: 0.75rem;
-  margin-left: 0.5rem;
-}
-
-.drag-action-btn:hover {
-  background-color: var(--primary-hover);
-}
-
-.drag-action-btn:active {
-  transform: scale(0.98);
 }
 
 /* Profile Management Styles */
@@ -3536,7 +3421,6 @@ select:focus {
   margin: 0;
 }
 
-.drag-item.disabled img.item-icon,
 .token-row.off img.item-icon {
   filter: grayscale(1);
 }
