@@ -1,6 +1,7 @@
 import ctypes
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -251,6 +252,60 @@ def closeApp(app):
             if time.monotonic() >= deadline:
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
+
+def quitRobloxPlayer():
+    """Close the Roblox player between join tries: ask it to quit, wait briefly, then force it.
+    It goes by the process list, since NSWorkspace's app list goes stale in the macro's child process."""
+    if sys.platform == "darwin":
+        def find():
+            #only this macOS account's player, by its exact name
+            found = subprocess.run(["pgrep", "-x", "-U", str(os.getuid()), "RobloxPlayer"], capture_output=True, text=True, timeout=10)
+            return [int(pid) for pid in found.stdout.split()]
+        def ask(pids):
+            subprocess.run(["osascript", "-e", 'quit application "Roblox"'], capture_output=True, timeout=5)
+        def force(pid):
+            os.kill(pid, signal.SIGKILL)
+    elif sys.platform == "win32":
+        noteOpenRoblox()
+        find = _robloxPids
+        def taskkill(*args):
+            subprocess.run(["taskkill", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        def ask(pids):
+            for pid in pids:
+                taskkill("/PID", str(pid))
+        def force(pid):
+            taskkill("/F", "/PID", str(pid))
+    else:
+        return
+
+    def exited():
+        deadline = time.monotonic() + 5
+        while find():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.25)
+        return True
+
+    try:
+        pids = find()
+        if not pids:
+            return
+        try:
+            ask(pids)
+        except subprocess.TimeoutExpired:
+            pass
+        if exited():
+            return
+        for pid in find():
+            try:
+                force(pid)
+            except ProcessLookupError:
+                pass
+        if not exited():
+            print("Roblox did not exit")
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Could not close Roblox: {error}")
 
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():

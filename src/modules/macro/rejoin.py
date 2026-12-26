@@ -29,6 +29,85 @@ from modules.screen.screenshot import mssScreenshot
 HIVE_CLAIM_MISS_LIMIT = 5
 HIVE_CLAIM_BACKOFF_SECS = 300
 
+INTERNET_CHECK_URLS = ("https://games.roblox.com/", "https://www.roblox.com/")
+OFFLINE_CHECK_SECS = 10
+OFFLINE_JOIN_SECS = 300 #try a join this often even so, in case only the check is blocked
+
+
+def robloxReachable():
+    """False only when no connection to any Roblox address can be made. The requests carry no cookies or user data."""
+    for url in INTERNET_CHECK_URLS:
+        try:
+            requests.head(url, timeout=5, allow_redirects=False)
+        except requests.exceptions.SSLError:
+            return True # something answered, such as a filter whose certificate only Roblox trusts
+        except (requests.ConnectionError, requests.Timeout):
+            continue
+        except Exception:
+            return True # a broken check must not hold up a rejoin
+        return True
+    return False
+
+
+def _checkRoblox():
+    """robloxReachable without holding up Stop or Pause: a DNS lookup can take a long time to fail."""
+    result = []
+    check = threading.Thread(target=lambda: result.append(robloxReachable()), daemon=True)
+    check.start()
+    while check.is_alive() and not is_stopped():
+        check.join(0.1)
+    return result[0] if result else False
+
+
+def joinTargets(macro, attempts):
+    """The rejoin's tries as (index, target, again). The caller sets macro.joinFailed for a try that didn't get into the game.
+
+    A try that failed while offline is handed out again with again=True, so it isn't counted. Roblox is closed before
+    the try after a failed one, since a client can be left on an error box that takes every later join.
+    """
+    offline = False
+
+    def failedOffline():
+        nonlocal offline
+        reachable = _checkRoblox()
+        if reachable and not offline:
+            return False
+        if not reachable:
+            if is_stopped():
+                return True
+            if not offline:
+                offline = True
+                macro.logger.webhook("", "Can't reach Roblox. Waiting for the internet to come back before rejoining.", "orange")
+            nextJoin = time.time() + OFFLINE_JOIN_SECS
+            while not reachable:
+                time.sleep(OFFLINE_CHECK_SECS)
+                if is_stopped() or time.time() >= nextJoin:
+                    return True
+                reachable = _checkRoblox()
+        offline = False
+        macro.logger.webhook("", "Roblox can be reached again. Rejoining.", "dark brown")
+        time.sleep(1) # holds here if Pause was pressed during the check
+        return True
+
+    failed = False
+    for i, target in enumerate(attempts):
+        again = False
+        while True:
+            if failed and not is_stopped():
+                appManager.quitRobloxPlayer()
+                if virtual_display.active():
+                    try:
+                        # a new command clears an error the helper kept from reading the closing window
+                        virtual_display.prepare_window()
+                    except virtual_display.DisplayError:
+                        pass # the join reports it
+            macro.joinFailed = False
+            yield i, target, again
+            failed = macro.joinFailed
+            again = failed and not is_stopped() and failedOffline()
+            if not again:
+                break
+
 
 class RejoinMixin:
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
@@ -402,7 +481,7 @@ class RejoinMixin:
         privateLinkTried = False
         launchedAttempts = 0
         privateLaunchedAttempts = 0
-        for i, (serverKey, psLink) in enumerate(attempts):
+        for i, (serverKey, psLink), again in joinTargets(self, attempts):
             if is_stopped():
                 return self._finish_rejoin(False)
             joinPS = bool(psLink)
@@ -412,12 +491,12 @@ class RejoinMixin:
                 # -1 advertises that /skipserver can currently be used; 1 is
                 # the one-shot request written by the Discord bot process.
                 self.skipServer.value = -1 if joinPS else 0
-            launchedAttempts += 1
+            launchedAttempts += not again
             if serverKey != "public":
-                privateLaunchedAttempts += 1
+                privateLaunchedAttempts += not again
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
                 self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
-            elif privateServerLinks and i == firstPublicAttempt and (privateLinkTried or not shareLinkSkipped):
+            elif privateServerLinks and i == firstPublicAttempt and not again and (privateLinkTried or not shareLinkSkipped):
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
             
             # A Roblox deeplink can teleport an already-running client and
@@ -460,6 +539,7 @@ class RejoinMixin:
                 invalidServerLinks.add(psLink)
                 self.logger.webhook("", "Private-server join skipped by Discord command; trying the next configured server", "orange")
                 continue
+            self.joinFailed = True
             sprinklerImg = self.adjustImage("./images/menu", "sprinkler")
             loadStartTime = time.time()
             # A deeplink is asynchronous, so ignore the old join-error dialog
@@ -495,6 +575,7 @@ class RejoinMixin:
                     invalidServerLinks.add(psLink)
                     self.logger.webhook("", "Private-server join skipped by Discord command; trying the next configured server", "orange")
                     rejoinSuccess = False
+                    self.joinFailed = False
                     break
                 # Roblox can recreate its window during launch, so refresh bounds
                 # before every round of visual checks.
@@ -852,6 +933,7 @@ class RejoinMixin:
                         if is_stopped():
                             return self._finish_rejoin(False)
                         time.sleep(1)
+                self.joinFailed = False # the game loaded, so this Roblox works
                 continue
 
             self.hiveClaimMisses = 0
