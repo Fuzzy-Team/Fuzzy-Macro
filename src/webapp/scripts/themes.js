@@ -152,6 +152,7 @@ function markNarrow() {
   const root = document.documentElement;
   const width = innerWidth / parseFloat(getComputedStyle(root).fontSize);
   root.classList.toggle("narrow", width < 75);
+  root.classList.toggle("icon-tabs", width < 62);
   root.classList.toggle("very-narrow", width < 56);
 }
 addEventListener("resize", markNarrow);

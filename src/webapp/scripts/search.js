@@ -204,6 +204,16 @@ function showSearchResult({ row, path }) {
     }
   });
 
+  // With top navigation the tabs move when the box closes, so it stays open until the click on a tab has landed
+  if (topNav) {
+    input.title = "Search settings";
+    const tabs = document.getElementById("tabs-placeholder");
+    tabs.addEventListener("mousedown", (event) => {
+      if (document.activeElement === input) event.preventDefault();
+    });
+    tabs.addEventListener("click", () => input.blur());
+  }
+
   // Cmd+K on macOS, Ctrl+K elsewhere, from anywhere except while a keybind is being recorded
   document.addEventListener("keydown", (event) => {
     if (event.key.toLowerCase() !== "k" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;

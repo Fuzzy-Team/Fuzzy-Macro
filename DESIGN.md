@@ -22,8 +22,8 @@ Rules for the app UI in `src/webapp` and the hourly and session reports.
 
 - **Before a redesign, list every page, control and stat. All of them must still be there afterwards unless the user approves removing one.**
   Why: a redesign changes how the app looks, not what users can do.
-- **Tight bars, such as the top nav and the mini window, use icon-only buttons. Give each one a hover name (`title`) and an `aria-label`.**
-  Why: icons save space.
+- **Tight bars, such as the run controls and the mini window, use icon-only buttons. Give each one a hover name (`title`) and an `aria-label`. The top nav's page tabs have their names under the icons, and drop them only when there is no room.**
+  Why: icons save space, but pages are hard to find by icon alone.
 - **Leave at least `0.75rem` between neighboring icons, and between an icon and its label.**
   Why: tight spacing looks cramped.
 - **Every tab uses the same page padding and the same left and right content edges, set by `.page`. Never set page padding for one tab.**
