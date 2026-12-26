@@ -9,11 +9,8 @@ from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 # webapp's default tokens; the second is the panel and graph chrome.
 _REPORT_BASE = {
     "bg":             (18, 18, 18),    # webapp --background  #121212
-    "sidebar_bg":     (24, 24, 24),
-    "card_bg":        (30, 30, 30),    # webapp --surface     #1E1E1E
     "text_primary":   (224, 224, 224), # webapp --text-main   #E0E0E0
     "text_secondary": (160, 160, 160), # webapp --text-dim    #A0A0A0
-    "grid":           (60, 60, 60),
     "gather":         (166, 255, 124),
     "convert":        (254, 202, 64),
     "bug_run":        (200, 100, 80),
@@ -37,9 +34,6 @@ _REPORT_BASE = {
 # The canvas stays nearly neutral so the panels stand out from it.
 _MIX_RATIOS = {
     "bg":             0.09,
-    "sidebar_bg":     0.12,
-    "card_bg":        0.14,
-    "grid":           0.24,
     "text_primary":   0.04,
     "text_secondary": 0.16,
     "gather":         0.07,
@@ -84,11 +78,8 @@ REPORT_THEMES = {
     "beesmas": {                                 # Beesmas      #ff6b6b on winter blue
         "accent":         (255, 107, 107),
         "bg":             (13,  31,  60),
-        "sidebar_bg":     (17,  38,  72),
-        "card_bg":        (21,  48,  90),
         "text_primary":   (238, 244, 255),
         "text_secondary": (168, 188, 220),
-        "grid":           (52,  78,  120),
         "canvas":         (11,  26,  51),
         "panel":          (21,  48,  90),
         "panel_outline":  (43,  75,  124),
@@ -152,8 +143,6 @@ def customThemeSpec(setdat):
         "accent":         color("gui_color_accent"),
         "bg":             bg,
         "canvas":         bg,
-        "sidebar_bg":     section,
-        "card_bg":        section,
         "panel":          section,
         "panel_outline":  mixColor(section, text, 0.15),
         "graph_bg":       mixColor(bg, (0, 0, 0), 0.15),
