@@ -57,7 +57,6 @@
   display: none !important;
 }
 
-/* New Modern Dark Theme for Fuzzy Macro */
 @font-face {
   font-family: "Poppins";
   font-weight: 400;
@@ -102,7 +101,6 @@
   --text-main: #E0E0E0;
   --text-dim: #A0A0A0;
   --border: #333333;
-  --active-text: #ffffff;
   --drag-item-bg: #262626;
   --textbox-bg: #2b2b2b;
   /* Config > App Settings > Appearance: the window font, and text size as a multiple (themes.js sets both) */
@@ -249,7 +247,6 @@ select:focus {
   outline: none;
 }
 
-/* Layout - defined in index.html structure */
 .app-container {
   display: flex;
   width: 100%;
@@ -304,7 +301,6 @@ select:focus {
 }
 
 .update-slot .app-version {
-  display: block;
   font-size: inherit;
   font-weight: inherit;
 }
@@ -623,12 +619,6 @@ select:focus {
   display: block;
 }
 
-.boost-hotbar-shell {
-  display: block;
-  justify-items: unset;
-  padding-top: 1rem;
-}
-
 .boost-hotbar-strip {
   display: flex;
   gap: 0.75rem;
@@ -733,10 +723,6 @@ select:focus {
   margin-bottom: 1rem;
 }
 
-.boost-hotbar-panel-header h3 {
-  margin: 0;
-}
-
 .boost-hotbar-panel-header p {
   margin: 0.25rem 0 0;
   color: var(--text-dim);
@@ -837,19 +823,17 @@ select:focus {
   display: block;
 }
 
-/* Icon filters for active state handling via CSS class if needed */
 .sidebar-item img {
   width: 20px;
   height: 20px;
   object-fit: contain;
-  filter: var(--icon-filter, none) grayscale(100%);
+  filter: var(--icon-filter, none);
   opacity: 0.7;
   transition: all 0.2s;
 }
 
 .sidebar-item:hover img,
 .sidebar-item.active img {
-  filter: var(--icon-filter, none);
   opacity: 1;
 }
 
@@ -1198,7 +1182,8 @@ select:focus {
   height: 2.2rem;
 }
 
-.bond-calc-warning {
+.bond-calc-warning,
+.gather-pattern-notice {
   margin-top: 0.8rem;
   border: 1px solid #a94545;
   background: rgba(169, 69, 69, 0.15);
@@ -1211,12 +1196,6 @@ select:focus {
 .gather-pattern-notice {
   display: none;
   margin: 0.5rem 0 1rem 0;
-  border: 1px solid #a94545;
-  background: rgba(169, 69, 69, 0.15);
-  color: #ffb3b3;
-  border-radius: 8px;
-  padding: 0.55rem 0.75rem;
-  font-size: 0.85rem;
 }
 
 .bond-calc-summary {
@@ -1320,7 +1299,6 @@ select:focus {
 
 .textbox {
   background-color: var(--textbox-bg);
-  /* Slightly lighter than surface */
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem;
@@ -1417,7 +1395,6 @@ select:focus {
 
 .custom-select .chevron {
   font-size: 0.8rem;
-  transition: transform 0.2s;
 }
 
 /* Modal (Import/Export) Styling */
@@ -1716,10 +1693,6 @@ select:focus {
   border-color: color-mix(in srgb, var(--primary) 70%, #ffffff 30%);
 }
 
-.multi-checklist-compact {
-  width: 100%;
-}
-
 /* Text-only multicheck: a wrapping row of short chips */
 .multi-checklist-chips {
   display: flex;
@@ -1853,10 +1826,6 @@ select:focus {
   min-height: 0;
 }
 
-#home-parent > .flex-row:first-child {
-  align-items: stretch;
-}
-
 .home-control-bar h2 {
   margin-bottom: 0;
   padding-bottom: 0;
@@ -1868,8 +1837,6 @@ select:focus {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding-bottom: 0;
-  border-bottom: none;
 }
 
 .home-mode-header h2 {
@@ -1885,18 +1852,6 @@ select:focus {
   flex: 1;
   min-height: 0;
   gap: 1rem;
-}
-
-#log {
-  background-color: #000;
-  color: #eee;
-  font-family: "Consolas", monospace;
-  padding: 1rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  height: 300px;
-  overflow-y: auto;
-  font-size: 0.85rem;
 }
 
 /* Scrollbar */
@@ -2316,7 +2271,6 @@ select:focus {
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--border);
   border-radius: 6px;
-  outline: none;
   background: var(--textbox-bg);
   color: var(--text-main);
   font-family: inherit;
@@ -2548,7 +2502,8 @@ select:focus {
   color: var(--on-primary);
 }
 
-.profile-row-btn {
+.profile-row-btn,
+.token-move {
   padding: 0.3rem 0.6rem;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2562,7 +2517,8 @@ select:focus {
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
 }
 
-.profile-row-btn:hover {
+.profile-row-btn:hover,
+.token-move:hover:not(:disabled) {
   background: var(--textbox-bg);
   border-color: var(--text-dim);
   color: var(--text-main);
@@ -2670,6 +2626,7 @@ select:focus {
 .profiles-import-btn:active,
 .profile-row-switch:active,
 .profile-row-btn:active,
+.token-move:active:not(:disabled),
 .profiles-delete-btn:active,
 .profiles-create-btn:active,
 .profiles-btn-danger-solid:active {
@@ -2679,6 +2636,7 @@ select:focus {
 .profiles-import-btn:focus-visible,
 .profile-row-switch:focus-visible,
 .profile-row-btn:focus-visible,
+.token-move:focus-visible,
 .profiles-delete-btn:focus-visible,
 .profiles-create-btn:focus-visible,
 .profiles-btn-danger-solid:focus-visible {
@@ -2707,7 +2665,6 @@ select:focus {
 .profiles-modal-dialog {
   outline: none;
   max-width: 26rem;
-  width: 92%;
   opacity: 1;
   scale: 1;
   transition: opacity 180ms ease-out, scale 180ms ease-out;
@@ -2841,16 +2798,6 @@ select:focus {
     scale: 1 !important;
   }
 
-  .profiles-import-btn:active,
-  .profile-row-switch:active,
-  .profile-row-btn:active,
-  .profiles-delete-btn:active,
-  .profiles-create-btn:active,
-  .profiles-btn-danger-solid:active,
-  .profile-btn:active {
-    scale: 1;
-  }
-
   .profiles-container .textbox.is-invalid,
   .profiles-modal-dialog .textbox.is-invalid {
     animation: none;
@@ -2877,7 +2824,6 @@ select:focus {
 .token-dialog {
   display: flex;
   flex-direction: column;
-  width: 92%;
   max-width: 42rem;
   max-height: 85vh;
   overflow: hidden;
@@ -3052,38 +2998,9 @@ select:focus {
   overflow-wrap: anywhere;
 }
 
-.token-move {
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease-out;
-}
-
-.token-move:hover:not(:disabled) {
-  background: var(--textbox-bg);
-  border-color: var(--text-dim);
-  color: var(--text-main);
-}
-
-.token-move:active:not(:disabled) {
-  scale: 0.97;
-}
-
 .token-move:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.token-move:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 
 
