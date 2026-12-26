@@ -119,7 +119,6 @@ def test_night_hop_step_runs_the_server_hop_it_was_started_for(monkeypatch):
 
 def test_tools_tab_status_covers_the_night_search(monkeypatch, tmp_path):
     gui = pytest.importorskip("gui")
-    monkeypatch.setattr(gui.serverList.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(gui, "run", SimpleNamespace(value=2), raising=False)
     monkeypatch.setattr(gui, "_night_hop_active", True)
 

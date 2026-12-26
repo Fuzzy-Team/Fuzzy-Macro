@@ -405,19 +405,29 @@ class BuffDetector():
         """Width of the row of buff tiles at the left of the strip. Everything after it is scenery.
 
         Each tile ends in a straight edge a few pixels above the bottom of the strip. One tile without that edge
-        is allowed, because a tile that just changed is briefly drawn larger or smaller. At the end of the row
-        such a tile still has a straight right side."""
+        is allowed, because a tile that just changed is briefly drawn larger or smaller. Two in a row are allowed
+        when two more tiles follow them, side by side, since scenery can have one edge in the right place.
+        At the end of the row a tile without that edge still has a straight right side."""
         scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
         rows = screen[-7 * scale:, :, :3].astype(int)
         edges = np.abs(rows[2:] - rows[:-2]).sum(axis=2) > 18
+        lefts = range(0, screen.shape[1] - width + 1, width)
+
+        def hasBottom(left):
+            return left in lefts and edges[:, left + scale:left + width - scale].mean(axis=1).max() >= 0.85
+
+        def followed(left):
+            sides = screen[12 * scale:32 * scale, left + width - 1:left + width + 1, :3].astype(int)
+            return hasBottom(left + width) and (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean() >= 0.9
+
         end = missed = 0
-        for left in range(0, screen.shape[1] - width + 1, width):
-            if edges[:, left + scale:left + width - scale].mean(axis=1).max() >= 0.85:
+        for left in lefts:
+            if hasBottom(left) and (missed < 2 or followed(left)):
                 end, missed = left + width, 0
             else:
                 missed += 1
-                if missed > 1:
+                if missed > 2:
                     break
         if end:
             sides = screen[12 * scale:32 * scale, end + width // 4:end + width + 12 * scale, :3].astype(int)

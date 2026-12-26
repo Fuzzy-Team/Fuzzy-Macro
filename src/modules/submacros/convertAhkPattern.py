@@ -186,6 +186,26 @@ def convertCall(statement):
         + [f"self.keyboard.tileWait({args[0]})"]
         + [f"self.keyboard.keyUp({key}, False)" for key in keys])
 
+def convertLoop(code):
+    """Python for loop for an AHK Loop with a count, or None for anything else."""
+    # The lookahead keeps loop := 3 and names such as loopCount untouched.
+    match = re.match(r'loop(?=[\s,("%{])\s*,?\s*(.*?)\s*\{?$', code)
+    if not match or match.group(1).startswith(("𑑛", "=")):
+        return None
+    # AHK v1 dereference and expression prefix: %n% -> n, % n * 2 -> n * 2.
+    count = re.sub(r"%\s*([a-z_]\w*)\s*%", r"\1", match.group(1)).lstrip("% ")
+    count = stripOuterParentheses(count).strip('"')
+    if not count or len(splitTopLevel(count)) > 1:
+        return None
+    # a_index became i, and it counts from 1.
+    if count.isdigit():
+        end = str(int(count) + 1)
+    elif count == "width":
+        end = "width + 1"
+    else:
+        end = f"int({convertTernary(count) or count}) + 1"
+    return f"for i in range(1, {end}):"
+
 def convertSleep(statement):
     """Python sleep call for a command-style Sleep, or None for anything else."""
     # Only sleep(...), sleep, ... or sleep ... are commands. The lookahead keeps
@@ -429,20 +449,9 @@ def ahkPatternToPython(ahk):
                     "can_else": isIfHeader,
                 })
 
-        noSpaces = code.replace(" ","")
-        #AHK v1 writes a variable count as `Loop, %reps%`: drop the comma and the
-        #dereference marks so the width loop below recognises it too
-        loopSpaces = re.sub(r"^loop,%", "loop%", noSpaces)
-        loopSpaces = re.sub(r"^loop%\s*(\w+)\s*%?", r"loop\1", loopSpaces)
-
-        #replace loop
-        if loopSpaces == 'loop"width"{' or loopSpaces == 'loopwidth{':
-            out[i] = indent + 'for i in range(width):' + comment
-        elif code.startswith("loop"):
-            #loop number of times
-            digits = ''.join([x for x in code if x.isdigit()])
-            if digits:
-                out[i] = indent + f'for i in range({int(digits)}):' + comment
+        loop = convertLoop(code)
+        if loop:
+            out[i] = indent + loop + comment
         #convert nm_walk, nm_cameraRotation and sleep, including several on one line separated by commas
         elif re.match(r"(nm_walk|nm_camerarotation|sleep)\(", code):
             converted = []
