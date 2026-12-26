@@ -281,6 +281,9 @@ class GatherMixin:
             remaining = self.findQuest(questGiver, logDetection=False)
             if remaining is not None:
                 mobs &= {kill_objective_mob(action) for action in remaining}
+        # The next gather walks to the cannon without resetting, so it has to start at the hive.
+        if self.location != "spawn" and not is_stopped():
+            self.reset(convert=False)
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this

@@ -47,13 +47,17 @@ def macro(monkeypatch, **settings):
     monkeypatch.setattr(gather.time, "sleep", lambda seconds: None)
     owner.reset = lambda convert=True, **kwargs: events.append(("reset", convert)) or True
     owner.hasMobRespawned = lambda mob, field: True
-    owner.killMob = lambda mob, field: events.append(("kill", mob, field))
+    owner.location = "spawn"
+    def kill(mob, field):
+        events.append(("kill", mob, field))
+        owner.location = field
+    owner.killMob = kill
     owner.findQuest = lambda giver, **kwargs: events.append(("read", giver)) or []
     return owner, events
 
 
 LADYBUGS = [("ladybug", "strawberry"), ("ladybug", "clover")]
-FIGHT = [("kill", "ladybug", "strawberry"), ("kill", "ladybug", "clover"), ("read", "polar bear")]
+FIGHT = [("kill", "ladybug", "strawberry"), ("kill", "ladybug", "clover"), ("read", "polar bear"), ("reset", False)]
 
 
 @pytest.mark.parametrize("returnType, trip", [("walk", "walk home"), ("reset", ("reset", True))])
