@@ -435,7 +435,8 @@ def _profile_export_status(path):
     if len(content) > _PROFILE_EXPORT_READ_LIMIT:
         return None
     try:
-        data = json.loads(content.decode("utf-8"))
+        # Some editors add a byte order mark, and the profile import still accepts such a file.
+        data = json.loads(content.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
     except (ValueError, RecursionError):

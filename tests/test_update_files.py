@@ -91,6 +91,17 @@ def test_update_preserves_profile_exports_beside_launcher(standalone_update, exp
     assert export.read_bytes() == content.encode("utf-8")
 
 
+def test_update_preserves_a_profile_export_resaved_with_a_byte_order_mark(standalone_update, exported_profile):
+    installed, _ = standalone_update
+    filename, content = exported_profile
+    export = installed / filename
+    export.write_bytes(content.encode("utf-8-sig"))
+
+    apply(standalone_update)
+
+    assert export.read_bytes() == content.encode("utf-8-sig")
+
+
 def test_update_preserves_the_original_profile_export_format(standalone_update):
     installed, _ = standalone_update
     # The first exporter (2572c5e9) wrote version 1.0 without generalsettings.
