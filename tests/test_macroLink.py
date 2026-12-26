@@ -370,3 +370,38 @@ def test_a_job_says_whether_anyone_else_could_take_it(network):
 
     assert until(second.job_waiting)
     assert not second.next_job()["others"]  # First looks free again, but has had its turn
+
+
+@pytest.mark.parametrize("started", [True, False])  # the fighter got to it, or it expired still waiting
+def test_an_expired_find_does_not_cover_a_new_sighting(network, started):
+    hopper = network.join("Hopper")
+    fighter = network.join("Fighter", ["vicious"])
+    assert sees(hopper, 2)
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    job = fighter.next_job() if started else None
+    if job:
+        fighter.finish(job, "stale")
+        assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
+
+    # age the records past the real expiry rather than moving the clock under the sockets
+    age = macroLink.FIND_SECONDS["vicious"] + 1
+    for find in network.hub.finds.values():
+        find["at"] -= age
+    if not started:
+        fighter._job["deadline"] -= age
+        assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
+
+    assert until(lambda: all(info["free"] for info in network.hub.roster()))
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+
+
+def test_a_fight_that_outlasts_the_find_still_covers_its_server(network):
+    hopper = network.join("Hopper")
+    fighter = network.join("Fighter", ["vicious"])
+    assert sees(hopper, 2)
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    fighter.next_job()
+    for find in network.hub.finds.values():
+        find["at"] -= macroLink.FIND_SECONDS["vicious"] + 1
+
+    assert hopper.offer("vicious", SERVER)[0] == "duplicate"

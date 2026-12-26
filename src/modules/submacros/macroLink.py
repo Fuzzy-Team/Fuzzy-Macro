@@ -529,7 +529,9 @@ class Hub:
             self.tick()
             key = (data["kind"], data["server"].lower())
             find = self.finds.get(key)
-            if find is not None:
+            # a record covers its server while someone is still on it, or until the find would have expired
+            if find and ((find["fighter"] and not find["closed"])
+                         or time.monotonic() - find["at"] < FIND_SECONDS[find["kind"]]):
                 self._send(finder, {"type": "answer", "ref": data["ref"], "answer": "duplicate", "by": ""})
                 return
             find = self.finds[key] = {
@@ -692,8 +694,10 @@ class Peer:
                 sentAt = now
                 channel.send({"type": "status", **self._info()})
             job = self._job
-            if job and self.stuck(job):
-                self._give_back(channel)
+            if job and now >= job["deadline"]:
+                self._give_back(channel, "stale")  # don't wait for the macro to get to it
+            elif job and self.stuck(job):
+                self._give_back(channel, "busy")
             line = channel.receive()
             if line is None:
                 if time.monotonic() - heard > SILENT_SECONDS:
@@ -722,14 +726,14 @@ class Peer:
                 self.counts["taken"] += 1
         channel.send({"type": "result", "ref": data["ref"], "outcome": "accepted" if accept else "busy"})
 
-    def _give_back(self, channel):
+    def _give_back(self, channel, outcome):
         """Return a job that hasn't started, so the host can offer it to someone else."""
         with self.lock:
             job, self._job = self._job, None
             if job:
                 self.counts["taken"] -= 1
         if job:
-            channel.send({"type": "result", "ref": job["ref"], "outcome": "busy"})
+            channel.send({"type": "result", "ref": job["ref"], "outcome": outcome})
 
     def _report(self, message):
         channel = self._channel

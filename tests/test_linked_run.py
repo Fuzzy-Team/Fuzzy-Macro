@@ -1,4 +1,5 @@
 """What the macro hands off, and what it does with a find handed to it."""
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -239,3 +240,53 @@ def test_which_waiting_jobs_are_given_back(doing, another, back):
     macro = Macro()
     macro.status.value = doing
     assert macro.linkStuck({**job(), "others": another}) is back
+
+
+@pytest.mark.parametrize("mode", ["mondo_buff_damage", "mondo_buff_loot"])
+@pytest.mark.parametrize("linked_job, seen, saves", [(True, False, False), (False, False, True), (True, True, None)])
+def test_linked_mondo_visit_only_saves_the_timer_when_it_found_mondo(monkeypatch, mode, linked_job, seen, saves):
+    """The real Mondo routine and fight, on frames with or without a health bar."""
+    from modules.macro import mobs, mondo
+
+    class Noon(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 12, 5, tzinfo=tz)
+
+    quiet = SimpleNamespace(moveTo=lambda *a: None, mouseDown=lambda: None, mouseUp=lambda: None)
+    for module in (mobs, mondo):
+        monkeypatch.setattr(module, "datetime", Noon)
+        monkeypatch.setattr(module, "mouse", quiet)
+    monkeypatch.setattr(mobs, "sleep", lambda seconds: None)
+
+    class Fighter(mobs.MobMixin, mondo.MondoMixin, linked.LinkMixin):
+        def __getattr__(self, name):  # everything the routine does in the game does nothing here
+            return lambda *a, **k: None
+
+    fighter = Fighter()
+    fighter.keyboard = SimpleNamespace(press=lambda *a: None, walk=lambda *a: None, multiWalk=lambda *a: None)
+    fighter.logger = SimpleNamespace(webhook=lambda *a, **k: None)
+    fighter.hourlyReport = SimpleNamespace(addHourlyStat=lambda *a: None)
+    fighter.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1440, mh=900)
+    fighter.setdat = {"mondo_buff_damage": mode == "mondo_buff_damage", "mondo_buff_loot": mode == "mondo_buff_loot",
+                      "mondo_buff_wait": 5, "mondo_loot_times": 1}
+    saved = []
+    fighter.saveTiming = saved.append
+    fighter.travelViaCannon = lambda *a: True
+    fighter.isMondoPrepWindow = lambda: False
+    fighter.checkPauseAndWait = lambda: False
+    fighter.blueTextImageSearch = lambda *a, **k: False
+    frames = [(1, 1)] if seen else []  # one sighting, then nothing
+    fighter.mondoHealthBar = lambda *a: frames.pop() if frames else None
+    fighter.mondoGoTo = lambda *a: None
+    fighter.linkJob = job("mondo") if linked_job else None
+
+    if linked_job:
+        outcome = fighter.linkLootMondo()
+    else:
+        fighter.collectMondoBuff()
+    if saves is None:  # seeing it is enough to damage it, not to loot it
+        saves = mode == "mondo_buff_damage"
+    if linked_job:
+        assert outcome == ("done" if saves else "gone")
+    assert bool(saved) is saves

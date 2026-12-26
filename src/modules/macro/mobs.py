@@ -102,7 +102,9 @@ class MobMixin:
             if is_stopped():
                 self.clear_task_status()
                 return False
-            self.saveTiming("mondo")
+            # a linked visit that never found Mondo leaves this macro's own timer alone
+            if self.mondoSeen or not self.linkJob:
+                self.saveTiming("mondo")
             if result == "died":
                 self.died = True
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
