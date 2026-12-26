@@ -223,7 +223,7 @@ def test_only_a_gather_that_ran_to_its_own_limit_counts(monkeypatch, ending, cou
     checks = next(node for node in ifs if ast.unparse(node.test) == "self.died")
     ended = next(node for node in ifs if ast.unparse(node.test) == "keepGathering")
     function.args = ast.parse("def f(self): pass").body[0].args
-    function.body = [ast.parse(f"{name} = False").body[0] for name in ("endedForBalloon", "honeyWreathPending", "honeyWreathWaitLogged")]
+    function.body = [ast.parse(f"{name} = False").body[0] for name in ("endedForBalloon", "honeyWreathPending", "honeyWreathWaitLogged", "readyQuestMobs")]
     once = ast.parse("for _ in range(1): pass").body[0] #the checks leave gather's loop with break
     once.body = [checks]
     function.body += [ast.parse("keepGathering = True").body[0], once, ended]
