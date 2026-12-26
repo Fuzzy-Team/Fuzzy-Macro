@@ -103,10 +103,11 @@ if errorlevel 1 echo Could not download the text models. The macro will try agai
 popd
 
 :: Install the tunnel binary alongside Python so no separate install is needed.
-:: Skip the 56 MB download when the latest version is already there. If that can't be checked, download it.
+:: Skip the 56 MB download when the latest version is already there and works. If that can't be checked in time,
+:: download it.
 :: PowerShell's progress bar makes downloads many times slower, so every download here turns it off.
 echo Checking the remote access tool (cloudflared)...
-powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; try { $request = [Net.WebRequest]::Create('https://github.com/cloudflare/cloudflared/releases/latest'); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $response = $request.GetResponse(); $latest = ($response.Headers['Location'] -split '/')[-1]; $response.Close(); if ($latest -and ((& $exe --version) -like ('*version ' + $latest + ' *'))) { exit 0 } } catch { }; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($exe + '.download'); Move-Item -Force ($exe + '.download') $exe } catch { Write-Error $_; exit 1 }"
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; try { $request = [Net.WebRequest]::Create('https://github.com/cloudflare/cloudflared/releases/latest'); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $response = $request.GetResponse(); $latest = ($response.Headers['Location'] -split '/')[-1]; $response.Close(); $info = New-Object Diagnostics.ProcessStartInfo($exe, '--version'); $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $check = [Diagnostics.Process]::Start($info); if (-not $check.WaitForExit(10000)) { $check.Kill(); $null = $check.WaitForExit(5000) } elseif ($latest -and $check.ExitCode -eq 0 -and $check.StandardOutput.ReadToEnd() -like ('*version ' + $latest + ' *')) { exit 0 } } catch { }; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($exe + '.download'); Move-Item -Force ($exe + '.download') $exe } catch { Write-Error $_; exit 1 }"
 if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
