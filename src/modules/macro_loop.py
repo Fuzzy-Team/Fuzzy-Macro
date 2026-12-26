@@ -189,7 +189,10 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
             if isinstance(error, virtual_display.DisplayWaitStopped):
                 return
             # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
-            rejoin = virtual_display.roblox_closed()
+            try:
+                rejoin = virtual_display.roblox_closed()
+            except virtual_display.DisplayWaitStopped:
+                return
             if not rejoin:
                 settings = settingsManager.loadMacroProfile()["settings"]
                 logger = logModule.log(

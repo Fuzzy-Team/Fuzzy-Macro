@@ -255,6 +255,36 @@ def test_stop_ends_the_wait_before_a_placement_command(monkeypatch, session, inp
     assert not (session / "command.json").exists()
 
 
+def test_pausing_again_during_a_stalled_resume_sends_nothing_until_the_next_resume(monkeypatch, session, inputs):
+    (session / "size").write_text("1920x1080")
+    pauses = [6]
+    stalledHelper(monkeypatch, session, 10,
+                  lambda: setattr(inputs.run, "value", pauses.pop()) if pauses else None)
+    macro = pausedMacro(inputs)
+    macro._gatherShiftLockEnabled = True
+    resumes = []
+
+    def resume():
+        assert not (session / "command.json").exists(), "sent while paused"
+        assert not macro.keyboard.press.called
+        resumes.append(None)
+        inputs.run.value = 2
+
+    macro.keyboard.releaseMovement.side_effect = resume
+    assert macro.checkPauseAndWait() is False
+    assert len(resumes) == 2 and macro.keyboard.press.call_count == 1
+    assert json.loads((session / "command.json").read_text())["action"] == "prepare"
+
+
+def test_stop_while_checking_for_a_closed_roblox_is_not_a_display_failure(monkeypatch, session):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "isRobloxPlayerRunningMac", lambda: False)
+    monkeypatch.setattr(virtual_display, "prepare_window",
+                        MagicMock(side_effect=virtual_display.DisplayWaitStopped("stopped")))
+    with pytest.raises(virtual_display.DisplayWaitStopped):
+        virtual_display.roblox_closed(wait=0)
+
+
 def shiftLocked(inputs):
     macro = ShiftLockMixin()
     macro.keyboard = inputs.keyboard.keyboard(16, False, None)

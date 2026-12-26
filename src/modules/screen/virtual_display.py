@@ -226,6 +226,8 @@ def roblox_closed(wait=5):
     try:
         # A new command also clears an error the helper kept from reading the closing window.
         result = prepare_window()
+    except DisplayWaitStopped:
+        raise
     except (DisplayError, OSError):
         return False
     return not result.get("window_ready") and not result.get("window_pid")

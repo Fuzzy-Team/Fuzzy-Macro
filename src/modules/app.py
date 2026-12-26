@@ -809,7 +809,6 @@ def runApp(macroTarget):
         if run_value != prevRunState and not resumeHeld:
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
-                hidePending = False # a hide sent from here on would land after the show
                 try:
                     appManager.openApp("Roblox")
                 except Exception:
@@ -827,6 +826,7 @@ def runApp(macroTarget):
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
                         continue
+                hidePending = False # only now: a resume ended early still has to hide
                 if run.value == 2:
                     logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
             # Check for pause (transition from running to paused)
@@ -1145,8 +1145,14 @@ def runApp(macroTarget):
                 # A replacement started meanwhile has nothing to do with this error.
                 if checkedProc is macroProc:
                     if closed != [True]:
-                        logger.webhook("Virtual Display Error", displayError, "red")
-                        run.value = 0
+                        # A rejoin can reopen Roblox before the check ends, so only an error still there stops it.
+                        try:
+                            virtual_display.state(wait=False)
+                        except virtual_display.DisplayStalled:
+                            pass # the next pass handles it
+                        except virtual_display.DisplayError as error:
+                            logger.webhook("Virtual Display Error", str(error), "red")
+                            run.value = 0
                     # A rejoin reopens Roblox itself, so its failed attempts don't count as restarts.
                     elif run.value == 2 and (statusBeforePause if status.value == "paused" else status.value) != "rejoining":
                         rejoinAfterRobloxClosed()

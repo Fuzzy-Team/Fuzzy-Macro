@@ -332,6 +332,30 @@ def test_playing_for_a_while_clears_the_replacement_limit(runPlan):
     assert closed == 0  # there is no Roblox to close
 
 
+@pytest.mark.parametrize("persists", [True, False])
+def test_a_display_error_stops_the_app_only_if_it_outlasts_the_closed_roblox_check(runPlan, monkeypatch, persists):
+    """Roblox was not found closed, as when a rejoin has already opened a new one."""
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    armed, ticks = [], []
+
+    def finished(run, left):
+        if left:
+            return False
+        if not armed:
+            # A helper keeps some errors until its next command, so those are still there after the check.
+            errors = [DisplayError("first")] + [DisplayError("still there")] * (1000 if persists else 0)
+            armed.append(onTheFuzzyDisplay(monkeypatch, errors))
+        ticks.append(None)
+        return run.value == 3 if persists else len(ticks) == 30 and run.value == 2
+
+    titles, _ = runPlan(["play"], finished)
+    if persists:
+        assert titles == ["Macro Started", "Virtual Display Error", "Macro Stopped"]
+    else:
+        assert titles == ["Macro Started"]
+
+
 def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch):
     import threading
     import modules.screen.virtual_display as virtual_display
@@ -417,6 +441,42 @@ def test_stop_during_a_resume_wait_stops_without_a_display_error(runPlan, monkey
         return seen["stopped"] and run.value == 3
 
     titles, _ = runPlan(["play"], finished)
+    assert "Virtual Display Error" not in titles and "Macro Resumed" not in titles
+
+
+def test_pausing_again_during_a_resume_wait_still_hides_the_preview(runPlan, monkeypatch, tmp_path):
+    """The real hide and placement wait, on a helper whose status is 2 s old. Another command holds the lock at
+    the first Pause, so its hide is still unsent when the resume starts."""
+    import fcntl
+    import json
+    import threading
+    import time
+    import modules.screen.virtual_display as virtual_display
+    sent = tmp_path / "command.json"
+    seen = {"ticks": 0}
+
+    with open(tmp_path / "command.lock", "a") as lock:
+        def finished(run, left):
+            if left:
+                return False
+            if not seen["ticks"]:
+                onTheFuzzyDisplay(monkeypatch, [])
+                monkeypatch.setenv(virtual_display.ENV, str(tmp_path))
+                status = {"protocol": 1, "updated": time.time() - 2, "window_ready": True, "error": ""}
+                (tmp_path / "status.json").write_text(json.dumps(status))
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                run.value = 6
+            seen["ticks"] += 1
+            if seen["ticks"] == 5:
+                assert not sent.exists()
+                run.value = 2
+                threading.Timer(0.5, setattr, (run, "value", 6)).start()
+            elif seen["ticks"] > 5 and run.value == 6:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            return sent.exists()
+
+        titles, _ = runPlan(["play"], finished)
+    assert json.loads(sent.read_text())["action"] == "hide"
     assert "Virtual Display Error" not in titles and "Macro Resumed" not in titles
 
 
