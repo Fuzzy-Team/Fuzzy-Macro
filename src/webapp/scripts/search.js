@@ -135,6 +135,7 @@ function showSearchResult({ row, path }) {
   const choose = (index) => {
     if (!results[index]) return;
     const result = results[index];
+    input.value = "";
     close();
     showSearchResult(result);
   };

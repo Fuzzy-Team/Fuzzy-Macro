@@ -60,8 +60,29 @@ function flashButton(el, fn) {
     el.classList.add("active")
     setTimeout(() => el.classList.remove("active"), 700)
 }
+
+//icon-only tabs show their name on hover
+function nameTabs() {
+    const iconsOnly = topNav || document.documentElement.classList.contains("sidebar-collapsed")
+    document.querySelectorAll("#tabs-placeholder .sidebar-item").forEach(x => {
+        x.title = iconsOnly ? x.getAttribute("aria-label") : ""
+    })
+    const toggle = document.getElementById("sidebar-toggle")
+    if (!toggle) return
+    toggle.title = iconsOnly ? "Expand sidebar" : "Collapse sidebar"
+    toggle.setAttribute("aria-label", toggle.title)
+    toggle.setAttribute("aria-expanded", String(!iconsOnly))
+}
+
+$("#sidebar-toggle").on("click", () => {
+    const collapsed = document.documentElement.classList.toggle("sidebar-collapsed")
+    localStorage.setItem("sidebarCollapsed", collapsed)
+    nameTabs()
+})
+
 $("#tabs-placeholder")
     .load("../htmlImports/persistent/tabs.html", function () {
+        nameTabs()
         // Restore active tab
         const activeTabId = localStorage.getItem("activeTab")
         if (activeTabId) {

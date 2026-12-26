@@ -367,16 +367,6 @@
       ]);
 
       buildStandardContainer(parentOther, "Updates", "", [
-        ...(topNav ? [{
-          id: "update-btn",
-          title: "Update Fuzzy Macro",
-          desc: "Download and install the latest version from your update channel.",
-          type: {
-            name: "button",
-            text: "Check for Updates",
-            triggerFunction: "startUpdate()",
-          },
-        }] : []),
         settingDropdown("update_channel", "Update Channel", "Stable: Only stable releases | Beta: Includes pre-release versions for testing", [
           { label: "Stable Releases", value: "stable" },
           { label: "Beta Releases", value: "beta" },

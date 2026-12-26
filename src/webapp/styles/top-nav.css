@@ -1,88 +1,16 @@
 /* Top navigation (Config > App Settings > Appearance). Loaded after style.css, only when the page is opened with ?nav=top. */
 
 .app-container {
-  flex-direction: column;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.app-nav {
-  flex-direction: row;
-  align-items: center;
-  gap: 1rem;
-  width: auto;
-  height: 3.75rem;
-  padding: 0 1.25rem;
-  border-right: 0;
-  border-bottom: 1px solid var(--border);
-  overflow-y: visible;
-}
-
-.app-title {
-  margin: 0;
-  font-size: 1.25rem;
-  white-space: nowrap;
-  text-align: left;
-  line-height: 1.1;
-}
-
-.app-version {
-  margin-top: 0.15rem;
-}
-
-/* The bar is full, so search is just an icon until it is clicked (or Cmd+K); the box then opens
-   and the tab strip shrinks (and scrolls) to make room. It stays open while it holds text. */
-.settings-search {
-  position: relative;
-  order: 1;
-  flex-shrink: 0;
-  width: 2.25rem;
-  padding: 0;
-}
-
-.settings-search:focus-within {
-  width: 14rem;
-}
-
-/* its own rule, so a browser without :has() still opens the box on focus */
-.settings-search:has(input:not(:placeholder-shown)) {
-  width: 14rem;
-}
-
-.settings-search::before {
-  content: "";
-  position: absolute;
-  left: 0.625rem;
-  top: 50%;
-  width: 1rem;
-  height: 1rem;
-  transform: translateY(-50%);
-  pointer-events: none;
-  background-color: var(--text-dim);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-
-.settings-search input {
-  padding-left: 2.1rem;
-  padding-right: 0;
-  cursor: pointer;
-}
-
-.settings-search:focus-within input {
-  cursor: text;
-}
-
-.settings-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input {
-  color: transparent;
-}
-
-.settings-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input::placeholder {
-  color: transparent;
+/* Equal sides keep the tabs in the middle; on narrow windows they give way before anything overlaps. */
+.app-bar {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
 }
 
 #tabs-placeholder {
-  flex: 1 1 auto;
   min-width: 0;
-  height: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -93,65 +21,26 @@
 
 .sidebar-list {
   flex-direction: row;
-  height: 100%;
-  gap: 0.25rem;
-  padding: 0;
+  gap: 0.875rem;
 }
 
+/* icons only; the name shows on hover */
 .sidebar-item {
-  position: relative;
-  gap: 0.5rem;
-  padding: 0 0.7rem;
-  border-radius: 0;
-  font-size: 0.9rem;
-  white-space: nowrap;
-  transition: color 0.15s ease;
-}
-
-.sidebar-item:hover,
-.sidebar-item.active {
-  background-color: transparent;
-}
-
-/* underline sits on the top bar's bottom border */
-.sidebar-item.active::after {
-  content: "";
-  position: absolute;
-  left: 0.7rem;
-  right: 0.7rem;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background-color: var(--primary);
-}
-
-.sidebar-item img {
-  width: 18px;
-  height: 18px;
-}
-
-.run-controls {
-  order: 2;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.6rem;
-  margin-top: 0;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
   padding: 0;
-  flex-shrink: 0;
 }
 
-.run-controls #macro_mode {
-  width: auto;
+.sidebar-item span {
+  display: none;
 }
 
-.run-controls .purple-button {
-  width: auto;
-  min-width: 7.5rem;
+.sidebar-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .main-content-container {
-  flex: 1 1 auto;
-  min-height: 0;
   padding: 1.75rem 2rem;
 }
 
@@ -161,11 +50,6 @@
   align-items: flex-start;
   gap: 2rem;
   padding: 0;
-}
-
-.page > #collect-nav,
-.page > #config-nav {
-  margin-bottom: 0;
 }
 
 .page > .sub-tab-panel {
@@ -211,10 +95,6 @@
 .planters-page {
   max-width: 69.5rem;
   gap: 2rem;
-}
-
-#planters_mode {
-  accent-color: var(--primary);
 }
 
 .planters-page > .sub-nav-bar {
@@ -280,25 +160,22 @@
   }
 }
 
-@media (max-width: 1360px) {
-  .sidebar-item img {
-    display: none;
-  }
+/* .narrow and .very-narrow are set by themes.js, so they follow the text size as well as the window */
+.narrow .app-bar {
+  padding: 0 0.875rem;
 }
 
-/* narrow windows: the tabs get their own row under the title and run controls */
-@media (max-width: 1120px) {
-  .app-nav {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    height: auto;
-    padding-top: 0.6rem;
-    row-gap: 0.4rem;
-  }
+.narrow .app-name,
+.narrow .run-key,
+.very-narrow .app-icon {
+  display: none;
+}
 
-  #tabs-placeholder {
-    order: 3;
-    flex-basis: 100%;
-    height: 2.6rem;
-  }
+.very-narrow #home-parent {
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.narrow .sidebar-list {
+  gap: 0.75rem;
 }

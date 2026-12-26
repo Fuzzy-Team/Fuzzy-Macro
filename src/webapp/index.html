@@ -15,6 +15,8 @@
       link.href = "styles/top-nav.css";
       link.blocking = "render"; // no flash of the sidebar layout
       document.head.append(link);
+    } else if (localStorage.getItem("sidebarCollapsed") === "true") {
+      document.documentElement.classList.add("sidebar-collapsed");
     }
   </script>
   <link rel="shortcut icon" type="image/x-icon" href="assets/general/icon.png" />
@@ -29,37 +31,62 @@
 
 <body>
   <div class="app-container">
-    <header class="app-nav">
-      <div class="app-title">Fuzzy Macro <span id="version" class="app-version"></span></div>
-      <div class="settings-search">
-        <input id="settings-search-input" class="textbox" type="search" role="combobox" aria-label="Search settings"
-          aria-controls="settings-search-results" aria-expanded="false" aria-autocomplete="list"
-          aria-keyshortcuts="Meta+K Control+K" placeholder="Search settings… ⌘K" autocomplete="off" spellcheck="false" />
-        <ul id="settings-search-results" role="listbox" aria-label="Matching settings" hidden></ul>
+    <header class="app-bar">
+      <div class="app-bar-start">
+        <img class="app-icon" src="assets/general/icon.png" alt="" />
+        <div class="app-name">
+          <div class="app-title">Fuzzy Macro</div>
+          <span id="version" class="app-version"></span>
+        </div>
+        <div class="settings-search">
+          <input id="settings-search-input" class="textbox" type="search" role="combobox" aria-label="Search settings"
+            aria-controls="settings-search-results" aria-expanded="false" aria-autocomplete="list"
+            aria-keyshortcuts="Meta+K Control+K" placeholder="Search settings… ⌘K" autocomplete="off" spellcheck="false" />
+          <ul id="settings-search-results" role="listbox" aria-label="Matching settings" hidden></ul>
+        </div>
       </div>
+      <div class="run-controls">
+        <button id="update-btn" class="bar-button" title="Check for Updates" aria-label="Check for Updates" onclick="startUpdate()">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5" /></svg>
+        </button>
+        <select id="macro_mode" title="Macro Mode" aria-label="Macro Mode">
+          <option value="normal">Normal</option>
+          <option value="alt">Alt</option>
+          <option value="field">Field</option>
+          <option value="quest">Quest</option>
+          <option value="bug">Bug Run</option>
+          <option value="boost">Boost</option>
+          <option value="resources">Resources</option>
+          <option value="vic">Vic Hop</option>
+        </select>
+        <button id="pause-btn" class="bar-button" title="Pause" aria-label="Pause" disabled>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+            <path class="pause-icon" d="M6.5 5h3.8v14H6.5zM13.7 5h3.8v14h-3.8z" />
+            <path class="resume-icon" d="M7 4.5v15l12-7.5z" />
+          </svg>
+        </button>
+        <button id="stop-btn" class="purple-button d-none">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+          <span><span class="run-state"></span><span class="run-label">Stop</span></span><span class="run-key">F3</span>
+        </button>
+        <button id="start-btn" class="purple-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg>
+          <span class="run-label">Start</span><span class="run-key">F1</span>
+        </button>
+      </div>
+    </header>
+    <div class="app-sidebar">
       <nav id="tabs-placeholder" aria-label="Main">
         <!-- Tabs loaded via JS -->
       </nav>
-      <div class="run-controls">
-        <select id="macro_mode" aria-label="Macro Mode">
-          <option value="normal">Normal Mode</option>
-          <option value="alt">Alt Mode</option>
-          <option value="field">Field Mode</option>
-          <option value="quest">Quest Mode</option>
-          <option value="bug">Bug Run Mode</option>
-          <option value="boost">Boost Mode</option>
-          <option value="resources">Resources Mode</option>
-          <option value="vic">Vic Hop Mode</option>
-        </select>
-        <button class="purple-button d-none" id="stop-btn">Stop [F3]</button>
-        <button class="purple-button" id="start-btn">Start [F1]</button>
-      </div>
-      <!-- Sidebar: version and updates at the bottom, start/stop and mode on the Home tab.
-           Top bar: version by the title, start/stop and mode in the bar, update button in Config. -->
-      <div class="update-slot">
-        <button id="update-btn" class="purple-button" onclick="startUpdate()">Check for Updates</button>
-      </div>
-    </header>
+      <button id="sidebar-toggle" class="sidebar-item">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" />
+          <path class="collapse-icon" d="M16.5 9.5L14 12l2.5 2.5" /><path class="expand-icon" d="M14 9.5l2.5 2.5-2.5 2.5" />
+        </svg>
+        <span>Collapse</span>
+      </button>
+    </div>
     <div id="update-progress" class="update-progress d-none" aria-live="polite">
       <div class="update-progress-row">
         <span id="update-progress-label">Preparing update</span>
@@ -70,13 +97,10 @@
       </div>
     </div>
     <script>
+      // The bar is the same in both layouts; with top navigation it also holds the tabs.
       if (topNav) {
-        document.querySelector(".update-slot").remove();
-      } else {
-        const slot = document.querySelector(".update-slot");
-        slot.prepend(document.getElementById("version"));
-        slot.append(document.getElementById("update-progress"));
-        document.querySelector(".run-controls").remove();
+        document.querySelector(".run-controls").before(document.getElementById("tabs-placeholder"));
+        document.querySelector(".app-sidebar").remove();
       }
     </script>
 
