@@ -15,7 +15,7 @@ import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
 from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
-from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
+from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
@@ -34,21 +34,62 @@ def findLogEnd(scanScreen):
     """Return the y offset where the quest log ends and the game world starts, or None when no log is on screen."""
     height = scanScreen.shape[0]
     pixels = scanScreen[:, :, :3]
-    logColors = ([222, 195, 150], [247, 240, 229])  # BGR: the log's background and its title bars
-    isLog = np.zeros(pixels.shape[:2], dtype=bool)
-    for color in logColors:
+    # BGR: the log's background and its title bars, then a Beesmas card's body and title bar
+    masks = []
+    for color in ([222, 195, 150], [247, 240, 229], BEESMAS_BODY_BGR, BEESMAS_TITLE_BGR):
         lower = np.array([max(0, c - 10) for c in color], dtype=np.uint8)
         upper = np.array([min(255, c + 10) for c in color], dtype=np.uint8)
-        isLog |= cv2.inRange(pixels, lower, upper) > 0
-    hasLog = np.mean(isLog, axis=1) > 0.005
+        masks.append(cv2.inRange(pixels, lower, upper) > 0)
+    background, title, redBody, greenTitle = masks
+    normal = np.mean(background | title, axis=1) > 0.005
+    body = np.mean(redBody, axis=1) > 0.005
+    green = np.mean(greenTitle, axis=1) > 0.005
+    hasLog = normal | body | green
     if not hasLog.any():
         return None
+    greenBar = np.mean(greenTitle, axis=1) > 0.5
+    titleBar = greenBar | (np.mean(title, axis=1) > 0.5)
+    scale = pixels.shape[1] / 300  # the log is 300 points wide
+    solidRows = int(5 * scale)
+    # The game world shows behind the "Quest Menu" header, so a stray matching row or two is not the log's start
+    solid = np.convolve(hasLog, np.ones(solidRows), "valid") == solidRows
+    start = int(np.argmax(solid)) if solid.any() else int(np.argmax(hasLog))
+    # A card read from partway down has no title to tell its kind by
+    normalCard = beesmasCard = False
     gap = 0
-    for row in range(int(np.argmax(hasLog)), height):
-        gap = 0 if hasLog[row] else gap + 1
-        if gap > 3:
-            return row - gap + 1
+    for row in range(start, height):
+        matched = hasLog[row]
+        # Only a Beesmas card is red behind its rows, so under a normal card that red, and its title
+        # green anywhere but on a solid bar, are the game world
+        if matched and not normal[row] and not greenBar[row] and normalCard and not beesmasCard:
+            matched = False
+        if not matched:
+            gap += 1
+            # Cards are about 10 see-through pixels apart at 1x
+            if gap > 14 * scale:
+                return row - gap + 1
+            continue
+        if gap > 3 * scale:
+            # Past a gap only another card carries the log on, and a card starts with its title bar
+            if not titleBar[row:row + solidRows].any():
+                return row - gap
+            normalCard = beesmasCard = False
+        if titleBar[row] and not greenBar[row]:
+            beesmasCard = False  # a normal card can follow with the gap filled by something red
+        beesmasCard = beesmasCard or bool(greenBar[row])
+        normalCard = normalCard or bool(normal[row])
+        gap = 0
     return height
+
+
+# Beesmas quest cards: a green title bar, and a solid red body behind the red and green rows
+BEESMAS_TITLE_BGR = np.array([88, 176, 59], dtype=np.int16)
+BEESMAS_BODY_BGR = np.array([29, 47, 208], dtype=np.int16)
+
+
+def beesmasCardBody(pixels):
+    """Pixels of a Beesmas card's body, which is as red as an unfinished row but is not one."""
+    return np.all(np.abs(pixels - BEESMAS_BODY_BGR) <= 8, axis=2)
 
 
 class ListEnd:
@@ -124,7 +165,12 @@ def matchQuestTitle(giver, text):
     head, _, last = text.rpartition(" ")
     if head and last in DIGIT_LOOKALIKES and f"{head} {DIGIT_LOOKALIKES[last]}" in titles:
         return f"{head} {DIGIT_LOOKALIKES[last]}"
-    return fuzzywuzzy.process.extractOne(text, titles.keys())[0]
+    # Only the Beesmas titles hold the giver's name, so a normal title cut down to that name would match them
+    for title in titles:
+        name = title.split("'s ", 1)[-1]
+        if title in BEESMAS_LINE_QUESTS and len(text) >= len(name) and fuzzywuzzy.fuzz.partial_ratio(name, text) >= 75:
+            return title
+    return fuzzywuzzy.process.extractOne(text, [title for title in titles if title not in BEESMAS_LINE_QUESTS])[0]
 
 
 class QuestMixin:
@@ -294,7 +340,8 @@ class QuestMixin:
                 self.toggleQuest()
             self.moveMouseToDefault()
         else:
-            found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False)
+            found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False,
+                                   wholeList=False)
         if found is None:
             self.questObservations[objective["giver"]] = [{**row, "status": "unknown"} for row in previous]
             return "unknown"
@@ -528,7 +575,12 @@ class QuestMixin:
             screenshotHeight,
         )
 
-    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None):
+    def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None,
+                  wholeList=True):
+        # wholeList=False: questScreens is only the part of the list on screen
+        # Givers whose only card, the last time the whole list was searched, was the Beesmas one
+        if not hasattr(self, "beesmasOnlyGivers"):
+            self.beesmasOnlyGivers = set()
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
         # A captured-screen read is passive: wiping the observation here throws away
@@ -545,10 +597,10 @@ class QuestMixin:
             "honey bee": ["honey wreath"],
             "brown bear": ["stockings"],
             "black bear": ["honey wreath"],
-            "panda bear": ["snowbear", "ornament"],
-            "science bear": ["beesmas lights", "ornament"],
+            "panda bear": ["ornament"],
+            "science bear": ["ornament"],
             "mother bear": ["gingerbread house", "ornament"],
-            "onett": ["yard art", "lid art", "ornament"],
+            "onett": ["lid art", "ornament"],
             "spirit bear": ["galentine", "ornament"]
         }
 
@@ -612,6 +664,8 @@ class QuestMixin:
                 return None
 
             titleMask = np.all(np.abs(rows - titleTargetColor) <= titleTolerance, axis=2)
+            # Beesmas quests have a green title bar
+            titleMask |= np.all(np.abs(rows - BEESMAS_TITLE_BGR) <= titleTolerance, axis=2)
             titleFractions = np.mean(titleMask, axis=1)
 
             rowMeans = np.mean(rows, axis=1)
@@ -687,7 +741,7 @@ class QuestMixin:
 
             rows = region[:, :, :3].astype(np.int16)
             blue, green, red = rows[:, :, 0], rows[:, :, 1], rows[:, :, 2]
-            redMask = (red > 120) & (red > green + 20) & (red > blue + 20)
+            redMask = (red > 120) & (red > green + 20) & (red > blue + 20) & ~beesmasCardBody(rows)
             redScore = float(np.mean(redMask))
             redRows = np.mean(redMask, axis=1)
             redCols = np.mean(redMask, axis=0)
@@ -712,7 +766,7 @@ class QuestMixin:
             rows = scanScreen[:, :, :3].astype(np.int16)
             blue, green, red = rows[:, :, 0], rows[:, :, 1], rows[:, :, 2]
             greenMask = (green > 120) & (green > red + 20) & (green > blue + 20)
-            redMask = (red > 120) & (red > green + 20) & (red > blue + 20)
+            redMask = (red > 120) & (red > green + 20) & (red > blue + 20) & ~beesmasCardBody(rows)
             greenFractions = np.mean(greenMask, axis=1)
             redFractions = np.mean(redMask, axis=1)
 
@@ -860,8 +914,20 @@ class QuestMixin:
         # What the title search read, so a miss can say how close it came.
         titleSearch = {"lines": 0, "score": 0.0, "text": ""}
 
+        hasBeesmasQuest = any(title in BEESMAS_LINE_QUESTS for title in quest_data.get(questGiver, {}))
+
+        def isBeesmasTitle(line):
+            title = line.split(":", 1)[1].strip() if ":" in line else line
+            return hasBeesmasQuest and matchQuestTitle(questGiver, title) in BEESMAS_LINE_QUESTS
+
         def ocrQuestTitleFromScreen(screen):
-            bestMatch = None
+            """The best title match on the screen for the giver's normal card, then for their Beesmas one."""
+            bestMatches = [None, None]
+
+            def keepMatch(score, line, bbox):
+                kind = int(isBeesmasTitle(line))
+                if bestMatches[kind] is None or score > bestMatches[kind][0]:
+                    bestMatches[kind] = (score, line, int(min(point[1] for point in bbox)))
             questTitleNoise = ["talk", "complete", "compete", "competer", "collect", "field", "pollen", "tokens", "defeat", "catch"]
             observations = []
             cacheKey = id(screen)
@@ -910,13 +976,15 @@ class QuestMixin:
                     if score > titleSearch["score"]:
                         titleSearch.update(score=score, text=line)
                     if accepted:
-                        yPos = int(min(point[1] for point in bbox))
-                        if bestMatch is None or score > bestMatch[0]:
-                            bestMatch = (score, line, yPos)
+                        keepMatch(score, line, bbox)
                         continue
                 if any(phrase in line for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
                     continue
                 hasColon = ":" in line
+                # The end of a wrapped row, e.g. "science bear. 0/1" from "...to give to Science Bear. 0/1", is not a title
+                if not hasColon and (re.search(r"\d/\d", line) or (hasBeesmasQuest and line.startswith(questGiver)
+                                                                   and not re.search("[a-z]{2}", line[len(questGiver):]))):
+                    continue
                 if any(noise in line for noise in questTitleNoise) and not hasColon:
                     continue
                 if questGiver in line:
@@ -927,10 +995,8 @@ class QuestMixin:
                     score = SequenceMatcher(None, questGiver, line).ratio()
                 if score < 0.65:
                     continue
-                yPos = int(min(point[1] for point in bbox))
-                if bestMatch is None or score > bestMatch[0]:
-                    bestMatch = (score, line, yPos)
-            return bestMatch
+                keepMatch(score, line, bbox)
+            return bestMatches
         
         manageQuestUi = questScreens is None
         # A scan or watcher may have left the menu open; only open it when it is not.
@@ -1000,12 +1066,17 @@ class QuestMixin:
             pass
         listEnd = ListEnd()
         screenSource = questScreens if questScreens is not None else range(150)
+        # A Beesmas card can sit above the giver's normal one, so it is only used when the list has no other
+        beesmasFound = None
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
                 break
             screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow)
 
-            ocrMatch = ocrQuestTitleFromScreen(screen)
+            ocrMatch, beesmasMatch = ocrQuestTitleFromScreen(screen)
+            # not while returning to a recorded step: the list above it is not being searched
+            if beesmasMatch and beesmasFound is None and not positioned:
+                beesmasFound = (i, screen, beesmasMatch[1], beesmasMatch[2], self.questMenuStep if manageQuestUi else None)
             if ocrMatch:
                 _score, questTitleRaw, questTitleYPos = ocrMatch
                 if ":" in questTitleRaw:
@@ -1040,16 +1111,20 @@ class QuestMixin:
                     if word in text:
                         break
                 else:
-                    questTitleYPos = ry
-                    if logDetection:
-                        print(questTitleYPos)
-                    if questGiver == "brown bear":
-                        questTitle = text
+                    if questGiver != "brown bear" and isBeesmasTitle(text):
+                        if beesmasFound is None and not positioned:
+                            beesmasFound = (i, screen, text, ry, self.questMenuStep if manageQuestUi else None)
                     else:
-                        questTitle = matchQuestTitle(questGiver, text)
-                    if logDetection:
-                        self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
-                    break
+                        questTitleYPos = ry
+                        if logDetection:
+                            print(questTitleYPos)
+                        if questGiver == "brown bear":
+                            questTitle = text
+                        else:
+                            questTitle = matchQuestTitle(questGiver, text)
+                        if logDetection:
+                            self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
+                        break
                 
             if manageQuestUi and positioned:
                 positioned = False
@@ -1065,6 +1140,28 @@ class QuestMixin:
                 listEnd.moved(screenshotQuest(self.robloxWindow))
                 if listEnd.ended:
                     break
+
+        usedBeesmas = False
+        searchedList = wholeList or questGiver in self.beesmasOnlyGivers
+        if questTitle is None and beesmasFound and searchedList and not is_stopped():
+            usedBeesmas = True
+            i, screen, titleText, questTitleYPos, step = beesmasFound
+            if manageQuestUi:
+                # From the top, since the scrolls that found the end of the list did not all move it
+                scrollToTop()
+                for _ in range(step):
+                    if is_stopped():
+                        break
+                    mouse.scroll(-1, True)
+                    self.questMenuStep += 1
+                    time.sleep(0.06)
+                sleep(0.4)
+            if not is_stopped():
+                questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
+                if logDetection:
+                    self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
+        if wholeList and not is_stopped():
+            (self.beesmasOnlyGivers.add if usedBeesmas else self.beesmasOnlyGivers.discard)(questGiver)
 
         if questTitle is None:
             # A stop ends the scan early, so the quest was not looked for and is not missing.
@@ -1113,7 +1210,7 @@ class QuestMixin:
                     scrolledScreen = next(followingScreens, None)
                     if scrolledScreen is None:
                         break
-                scrolledMatch = ocrQuestTitleFromScreen(scrolledScreen)
+                scrolledMatch = ocrQuestTitleFromScreen(scrolledScreen)[usedBeesmas]
                 if not scrolledMatch or scrolledMatch[2] >= questTitleYPos:
                     break  # the list is at its end or the title scrolled out of view
                 if manageQuestUi:
@@ -1309,6 +1406,9 @@ class QuestMixin:
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
         cropMask = cv2.inRange(screen, lower, upper)
+        # A Beesmas title bar is green, so left in place it would read as a finished row
+        cropMask |= cv2.inRange(screen, np.clip(BEESMAS_TITLE_BGR - 5, 0, 255).astype(np.uint8),
+                                np.clip(BEESMAS_TITLE_BGR + 5, 0, 255).astype(np.uint8))
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
         endIndex = 0
@@ -1419,7 +1519,7 @@ class QuestMixin:
             # The title moves up by exactly the notch, when it is still on screen.
             a = cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2GRAY).astype(np.int16)
             b = cv2.cvtColor(np.array(after), cv2.COLOR_RGBA2GRAY).astype(np.int16)
-            titleNow = ocrQuestTitleFromScreen(after) if titleY is not None else None
+            titleNow = ocrQuestTitleFromScreen(after)[usedBeesmas] if titleY is not None else None
             if titleNow and 0 < titleY - titleNow[2] < a.shape[0] // 2:
                 return titleY - titleNow[2]
             # Only the rows of the log count: the game world under it moves on its own.
