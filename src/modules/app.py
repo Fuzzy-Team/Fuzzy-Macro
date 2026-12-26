@@ -175,6 +175,7 @@ def runApp(macroTarget):
     gui.remoteStatus = status
     gui.remotePresence = presence
 
+    statusBeforePause = ""
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
     disconnectDetected = False
@@ -311,9 +312,11 @@ def runApp(macroTarget):
     
     def startMacroProcess():
         nonlocal disconnectDetected
-        # both belong to the previous process
+        # all belong to the previous process, and one that ended around a rejoin left
+        # "rejoining", which would hide this one's disconnects
         disconnectDetected = False
         stoppingPid.value = 0
+        status.value = ""
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
@@ -762,7 +765,11 @@ def runApp(macroTarget):
                     status.value = "idle_main_menu"
             elif run_value == 6:  # Paused
                 if status.value != "paused":
+                    statusBeforePause = status.value
                     status.value = "paused"
+            elif status.value == "paused":
+                # The macro only sets its status when it changes, and a rejoin's is needed below.
+                status.value = statusBeforePause
 
         # Stream, Discord and presence operations can block while a hotkey changes run.
         run_value = run.value
@@ -977,6 +984,7 @@ def runApp(macroTarget):
             finally:
                 run.value = 3
                 showRunState(3)
+                status.value = ""  # Discord's /status would keep showing the last task
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
@@ -1189,7 +1197,10 @@ def runApp(macroTarget):
             # checking every few seconds is enough to catch a disconnect
             disconnectCheckAt = time.time() + 5
             disconnected = False
-            if time.time() > disconnectPopupIgnoredUntil:
+            # A rejoin reads the pop-ups it gets itself, and can wait minutes with one open.
+            # A resume since the presence update above leaves the status on "paused" until the next tick.
+            rejoining = (statusBeforePause if status.value == "paused" else status.value) == "rejoining"
+            if time.time() > disconnectPopupIgnoredUntil and not rejoining:
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
@@ -1205,7 +1216,7 @@ def runApp(macroTarget):
             if sys.platform in ("win32", "darwin"):
                 if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
-                elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
+                elif robloxWindowSeenBy is macroProc and not rejoining:
                     robloxWindowMisses += 1
                     if robloxWindowMisses >= 2:
                         robloxWindowSeenBy = None
