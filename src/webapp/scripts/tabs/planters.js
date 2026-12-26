@@ -110,7 +110,7 @@ async function savePlanterSettingAndRefresh(ele){
     loadInputsWithDuplicateSelects(settings)
 }
 
-async function saveAutoPlanterEnabledAndRefresh(ele, planter){
+async function saveAutoPlanterEnabledAndRefresh(ele){
     await saveSetting(ele, 'profile')
     updatePlanterRestrictionSummaries()
     const settings = await loadAllSettings()
@@ -384,7 +384,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <summary title="Click to expand and view allowed fields" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:0.6rem;">
                     <label class="checkbox-container" style="margin:0;">
-                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this, '${planters[i]}')">
+                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this)">
                         <span class="checkmark"></span>
                     </label>
                     <div>${planterArray[i]}</div>
