@@ -35,7 +35,8 @@ backups/
 *.pt
 src/data/legacy_user_backups
 docs/
-tools/
+tools/*
+!tools/ai_gather_sim.py
 
 # user patterns; seeded from settings/defaults/patterns at startup
 settings/patterns/
