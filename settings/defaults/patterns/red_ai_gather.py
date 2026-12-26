@@ -165,8 +165,7 @@ def _scan_once(runtime):
             return
         # When the frame was taken, not now: a slow computer reads it seconds later, and it may still show what the
         # player has picked up or hit since.
-        seen_at = time.monotonic() - (time.time() - runtime["token_frame_time"])
-        runtime["red_brain"].observe(seen, seen_at, _view(runtime, x, y), was_near,
+        runtime["red_brain"].observe(seen, runtime["token_frame_time"], _view(runtime, x, y), was_near,
                                      _view(runtime, x, y, _target_area(runtime, frame)))
         runtime["latest_scan_time"] = time.time()
     agc.record_scan_timing(runtime, _debug_log, *timings, time.time() - scored, time.time() - started)
@@ -217,7 +216,7 @@ def _walk(runtime, end, should_stop):
     moved = False
     with lock:
         start_pos = _position(runtime)
-        path.append((time.time(), *start_pos))
+        path.append((time.monotonic(), *start_pos))
     try:
         tx, ty = end[0] - start_pos[0], end[1] - start_pos[1]
         for kind, keys, tiles in agc.movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
@@ -235,7 +234,7 @@ def _walk(runtime, end, should_stop):
                 with lock:
                     runtime["current_x"] = start_x + step_x * distance
                     runtime["current_y"] = start_y + step_y * distance
-                    path.append((time.time(), runtime["current_x"], runtime["current_y"]))
+                    path.append((time.monotonic(), runtime["current_x"], runtime["current_y"]))
 
             def tick():
                 nonlocal walked, last, paused
@@ -246,7 +245,7 @@ def _walk(runtime, end, should_stop):
                 speed = max(0.0, self.keyboard.currentSpeed())
                 if paused == was_paused:
                     step = speed * dt / 4
-                    pace.step(time.time(), step_x * step, step_y * step, speed)
+                    pace.step(time.monotonic(), step_x * step, step_y * step, speed)
                     walked = min(tiles, walked + step * scale)
                     place(walked)
                 # plan again when the player turns out to go much further, or less far, than this walk was timed for
@@ -277,7 +276,8 @@ def _position_error(runtime):
     """How far the tracked position is off as (x, y), measured from the sprinkler, or None when it isn't found. Also whether
     any sign of it was seen: effects often cover it, and a weak detection is too vague to measure from."""
     frame, _frame_id, taken_at = agc.get_latest_frame(runtime, copy=False)
-    found = agc.find_sprinkler(runtime, frame, **{**_sprinkler_kwargs(), "soft_confidence_threshold": SPRINKLER_SEEN_CONFIDENCE})
+    found = agc.find_sprinkler(runtime, frame, **{**_sprinkler_kwargs(), "soft_confidence_threshold": SPRINKLER_SEEN_CONFIDENCE,
+                                             "recover_outside": True})
     if not found:
         return None, False
     if found[4] < SPRINKLER_CONFIDENCE_THRESHOLD:
@@ -287,7 +287,7 @@ def _position_error(runtime):
     seen_x, seen_y = agc.relative_distance((x1 + x2) / 2.0, foot - 15, runtime["homography"])
     spot_x, spot_y = agc.nearest_sprinkler_spot(runtime, seen_x, seen_y)
     # the frame shows where the player was a moment ago
-    shown_at = (taken_at if frame is not None else time.time()) - runtime["red_delay"].seconds
+    shown_at = (taken_at if frame is not None else time.monotonic()) - runtime["red_delay"].seconds
     x, y = red_ai.position_at(runtime["red_path"], shown_at, _position(runtime))
     return (spot_x - seen_x - x, spot_y - seen_y - y), True
 

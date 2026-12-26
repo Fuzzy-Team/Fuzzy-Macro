@@ -22,12 +22,6 @@ import time
 
 from modules.misc import ai_gather_common as agc
 
-cv2 = agc.cv2
-np = agc.np
-
-INPUT_WIDTH = agc.INPUT_WIDTH
-INPUT_HEIGHT = agc.INPUT_HEIGHT
-MODEL_DIR = agc.MODEL_DIR
 CONFIDENCE_THRESHOLD = 0.3
 SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
 IDLE_RETURN_INTERVAL = 1.5
@@ -143,27 +137,6 @@ def onGatherEnd():
     agc.shutdown_runtime(_runtime_state(), _debug_log)
 
 
-def _preprocess_token_frame(cropped, runtime):
-    if cropped.shape[1] != INPUT_WIDTH or cropped.shape[0] != INPUT_HEIGHT:
-        cropped = cv2.resize(cropped, (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_LINEAR)
-
-    if runtime.get("token_model_kind") == "opencv_onnx":
-        if cropped.ndim == 3 and cropped.shape[2] == 4:
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
-        else:
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=np.float32)
-        for c in range(3):
-            np.copyto(out[0, c], rgb[:, :, c])
-        out /= np.float32(255.0)
-        return out
-
-    # CoreMLModel accepts BGRA/BGR numpy directly.
-    if cropped.ndim == 3 and cropped.shape[2] == 4:
-        return np.ascontiguousarray(cropped)
-    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
-
-
 def _record_debug_frame(runtime, frame, detections, target):
     if not agc.prepare_recording(runtime, frame, "fuzzy_ai_gather", RECORD_VIDEO, RECORD_VIDEO_FPS, _debug_log):
         return
@@ -225,21 +198,9 @@ def _discard_stale_scan(runtime, stop_event):
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
-    screenshot_start = time.time()
-    full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
+    full_frame, detections, timings = agc.scan_token_frame(runtime, CONTINUOUS_SCAN_INTERVAL, CONFIDENCE_THRESHOLD)
     if full_frame is None:
         return _discard_stale_scan(runtime, stop_event)
-    token_frame = agc.crop_rect(full_frame, runtime["token_crop"])
-    screenshot_elapsed = time.time() - screenshot_start
-    preprocess_start = time.time()
-    image = _preprocess_token_frame(token_frame, runtime)
-    preprocess_elapsed = time.time() - preprocess_start
-    inference_start = time.time()
-    output = agc.run_model(runtime, "token", image)
-    inference_elapsed = time.time() - inference_start
-    postprocess_start = time.time()
-    detections = agc.decode_detections(runtime, "token", output, CONFIDENCE_THRESHOLD)
-    postprocess_elapsed = time.time() - postprocess_start
     # A scan that outlived its scanner being stopped must not store a target for the next gather.
     if agc.scan_stopped(stop_event):
         return detections, None
@@ -710,119 +671,10 @@ def _fallback_pattern():
 
 
 def _initialise_runtime():
-    agc.require_vision_deps()
-
-    coreml_ok = agc.coreml_available()
-    standard_candidates = [
-        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", "Standard"),
-        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
-    ]
-    if not coreml_ok:
-        standard_candidates.reverse()
-    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    download_result = {}
-    if not token_candidates:
-        missing_model_names = ["token_detection_standard.onnx"]
-        if coreml_ok:
-            missing_model_names.append("token_detection_standard.mlmodelc")
-        download_result = agc.check_missing_models("fuzzy_ai_gather", missing_model_names)
-        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    if not token_candidates:
-        failures = download_result.get("failures", {})
-        detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
-        raise FileNotFoundError(
-            f"No usable token AI model was found after attempting to download it. "
-            f"Checked Standard models in {MODEL_DIR}.{detail}"
-        )
-    token_path, token_model_kind, token_model_label = token_candidates[0]
-    if token_model_kind == "coreml":
-        agc.require_coreml_or_raise()
-
-    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather", download=False)
-
-    capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
-    token_crop_info = agc.token_crop_for_capture(capture)
-    _debug_log(
-        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
+    return agc.initialise_token_runtime(
+        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, "fuzzy_ai_gather", _debug_log,
+        annotate_recording_frame=_annotate_recording_frame,
     )
-
-    homography = agc.compute_homography(capture["width"], capture["height"])
-    if homography is None:
-        raise RuntimeError("Could not compute AI gather homography.")
-
-    token_load_errors = []
-    token_session = token_input = token_output = None
-    for candidate_path, candidate_kind, candidate_label in token_candidates:
-        try:
-            if candidate_kind == "opencv_onnx":
-                token_session, token_input, token_output = agc.load_onnx_model(candidate_path)
-            else:
-                token_session, token_input, token_output = agc.load_coreml_model(candidate_path)
-            token_path = candidate_path
-            token_model_kind = candidate_kind
-            token_model_label = candidate_label
-            break
-        except Exception as exc:
-            error_message = f"{candidate_label} ({candidate_path.name}): {exc}"
-            token_load_errors.append(error_message)
-            print(f"[fuzzy_ai_gather] token model load failed: {error_message}")
-    else:
-        raise RuntimeError("Could not load any token AI model: " + "; ".join(token_load_errors))
-
-    if token_path.name == "token_detection_standard.onnx":
-        agc.delete_model_path(MODEL_DIR / "token_detection_standard.mlmodelc", _debug_log)
-    elif token_path.name == "token_detection_standard.mlmodelc":
-        agc.delete_model_path(MODEL_DIR / "token_detection_standard.onnx", _debug_log)
-
-    sprinkler_session, sprinkler_input, sprinkler_output = agc.load_sprinkler_session(
-        sprinkler_path,
-        sprinkler_model_kind,
-        _debug_log,
-    )
-
-    return {
-        "capture": capture,
-        "token_crop": token_crop_info["rect"],
-        "token_session": token_session,
-        "token_input": token_input,
-        "token_output": token_output,
-        "token_model_kind": token_model_kind,
-        "token_model_label": token_model_label,
-        "token_model_path": str(token_path),
-        "sprinkler_session": sprinkler_session,
-        "sprinkler_input": sprinkler_input,
-        "sprinkler_output": sprinkler_output,
-        "sprinkler_model_kind": sprinkler_model_kind,
-        "homography": homography,
-        "current_x": 0.0,
-        "current_y": 0.0,
-        "movement_count": 0,
-        "last_token_time": time.time(),
-        "last_idle_return_time": time.time(),
-        "last_no_target_sweep_time": time.time(),
-        "sweep_index": 0,
-        "idle_square_index": 0,
-        "video_writer": None,
-        "video_path": "",
-        "detection_fps": None,
-        "last_detection_ms": None,
-        "last_timing_ms": {},
-        "latest_detections": [],
-        "latest_target": None,
-        "latest_targets": [],
-        "locked_target": None,
-        "latest_scan_time": 0.0,
-        "last_anchor_time": 0.0,
-        "last_anchor": {},
-        "last_sprinkler_detection": {},
-        "last_sprinkler_status": "",
-        "movement_active": False,
-        "scan_lock": threading.Lock(),
-        "sprinkler_infer_lock": threading.Lock(),
-        "scanner_stop_event": None,
-        "scanner_thread": None,
-        "annotate_recording_frame": _annotate_recording_frame,
-    }
 
 
 runtime = _runtime_state()

@@ -303,6 +303,7 @@ def _make_walk_to_hive_harness(
         "aiPatternLabels": {
             "fuzzy_ai_gather": "Fuzzy AI Gather",
             "blooms_ai": "BloomsAI",
+            "red_ai_gather": "Red AI",
         },
         "gatherNameSpace": gather_ns,
         "fieldSetting": {"turn": turn, "turn_times": turn_times},

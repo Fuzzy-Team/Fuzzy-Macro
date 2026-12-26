@@ -46,6 +46,10 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# For patterns that ask to recover_outside: a sprinkler that keeps showing up on one spot outside the field means the tracked position is wrong, not the sprinkler.
+LOST_LOOKS = 3
+LOST_SECONDS = 5.0
+LOST_SPOT_RADIUS = 2.0
 # A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
 # and that sprinkler has been seen in one place for this long with none inside the field.
 LOST_POSITION_MARGIN = 1.0
@@ -1060,6 +1064,19 @@ def _infer_sprinkler_coalesced(runtime, frame):
             del inflight[key]
 
 
+def _position_is_lost(runtime, x, y):
+    """Whether a sprinkler seen at (x, y), outside the field by the tracked position, is there because that position
+    is wrong. Walks that didn't move the player (a pop-up was open, a wall was in the way) shift everything that is seen
+    by the same amount, so the sprinkler stays on one wrong spot. find_sprinkler forgets the spot once it finds a
+    sprinkler inside the field."""
+    now = time.monotonic()
+    spot = runtime.get("outside_sprinkler")
+    if not spot or math.hypot(x - spot["x"], y - spot["y"]) > LOST_SPOT_RADIUS:
+        spot = {"since": now, "looks": 0}
+    runtime["outside_sprinkler"] = spot = {**spot, "x": x, "y": y, "looks": spot["looks"] + 1}
+    return spot["looks"] >= LOST_LOOKS and now - spot["since"] >= LOST_SECONDS
+
+
 class _WalkHistory:
     """The walked path as (time, x, y) points, to look up where a frame was taken."""
 
@@ -1211,10 +1228,13 @@ def find_sprinkler(
     soft_radius=2.5,
     frame_time=None,
     return_frame_time=False,
+    recover_outside=False,
 ):
     """Find the sprinkler. Bees and effects covering it lower the model's confidence, so
     with a soft threshold a weaker detection still counts when it sits within soft_radius
-    tiles of where the dead-reckoned position says the sprinkler should be."""
+    tiles of where the dead-reckoned position says the sprinkler should be. A sprinkler outside the field is
+    ignored until _confirm_lost_position says that the position is wrong. A pattern that only looks now and then sets
+    recover_outside to go by _position_is_lost instead."""
     if runtime.get("sprinkler_session") is None:
         runtime["last_sprinkler_status"] = "model_missing"
         return (None, 0.0) if return_frame_time else None
@@ -1286,8 +1306,6 @@ def find_sprinkler(
 
         if field_bounds is not None and field_center is not None:
             half_forward, half_right = field_bounds
-            seen_x = runtime.get("current_x", 0.0) + tx
-            seen_y = runtime.get("current_y", 0.0) + ty
             if (
                 abs(at_x + tx - field_center[0]) > half_right + FIELD_BOUND_MARGIN
                 or abs(at_y + ty - field_center[1]) > half_forward + FIELD_BOUND_MARGIN
@@ -1315,10 +1333,16 @@ def find_sprinkler(
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
 
+    if best:
+        runtime["outside_sprinkler"] = None
     if best_any is not None:
         runtime.pop("_lost_sprinkler", None)
+    if recover_outside:
+        nearest = min(outside, key=lambda item: item[2]) if outside and not best else None
+        if nearest and _position_is_lost(runtime, at_x + nearest[0], at_y + nearest[1]):
+            best = nearest
     # Without pose tracking, a frame taken mid-walk cannot be placed.
-    elif outside and (history is not None or not runtime.get("movement_active")):
+    elif best_any is None and outside and (history is not None or not runtime.get("movement_active")):
         spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
         # With one sprinkler placed, two in view means at least one is not ours.
         if len(outside) == 1 or len(spots) > 1:
@@ -1442,9 +1466,9 @@ def apply_sprinkler_anchor_result(
     if not result:
         return False
 
-        tx, ty, distance, label, confidence = result[:5]
-        if distance > max_passive_distance:
-            return False
+    tx, ty, distance, label, confidence = result[:5]
+    if distance > max_passive_distance:
+        return False
 
     old_x = runtime.get("current_x", 0.0)
     old_y = runtime.get("current_y", 0.0)
@@ -1460,9 +1484,10 @@ def apply_sprinkler_anchor_result(
                 spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
                 _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
     else:
-        spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
-        runtime["current_x"] = spot_x - tx
-        runtime["current_y"] = spot_y - ty
+        with scan_lock_for(runtime):
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+            runtime["current_x"] = spot_x - tx
+            runtime["current_y"] = spot_y - ty
     # Sightings collected against the old position say nothing about the new one.
     runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
@@ -2087,9 +2112,11 @@ def preprocess_token_frame(runtime, cropped):
 
 def scan_token_frame(runtime, scan_interval, confidence_threshold):
     """Run the token model on the newest frame. Returns the frame, the detections and the seconds spent on the
-    screenshot, preprocessing, inference and decoding."""
+    screenshot, preprocessing, inference and decoding. The frame is None when the capture has stalled."""
     started = time.time()
     full_frame = next_scan_frame(runtime, scan_interval)
+    if full_frame is None:
+        return None, [], (time.time() - started, 0.0, 0.0, 0.0)
     token_frame = crop_rect(full_frame, runtime["token_crop"])
     captured = time.time()
     image = preprocess_token_frame(runtime, token_frame)

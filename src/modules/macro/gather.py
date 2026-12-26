@@ -231,8 +231,10 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
-        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
+        """The pattern_* names Fuzzy AI Gather and Red AI read: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
+        #Red AI is always a red hive's; the hive color setting is AI Gathering's
+        hiveColor = "red" if fieldSetting.get("shape") == "red_ai_gather" else self.setdat.get("ai_token_hive_color")
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -268,7 +270,7 @@ class GatherMixin:
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(
                 fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
-                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                fieldSetting.get("fuzzy_ai_hive_color", hiveColor),
                 keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
             ),
             "pattern_sprout_idle_square": sproutIdleSquare,
@@ -308,7 +310,7 @@ class GatherMixin:
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False

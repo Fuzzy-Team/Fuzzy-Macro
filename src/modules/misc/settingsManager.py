@@ -29,7 +29,6 @@ from .settings_defaults import (
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
-    DEFAULT_RED_AI_TOKEN_RANKING,
     DEFAULT_GENERAL_SETTINGS,
     DEFAULT_HOTBAR_TIMINGS,
     DEFAULT_HOURLY_REPORT_HISTORY,
@@ -442,7 +441,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / BloomsAI pattern presets when a field is missing them."""
+    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:

@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 
 from modules.misc import ai_gather_common as agc, red_ai
+from modules.misc.hive_colors import preset_ranking
 from modules.misc.red_ai import Goal, RedBrain
-from modules.misc.settings_defaults import DEFAULT_RED_AI_TOKEN_RANKING
 
-RED_ORDER = DEFAULT_RED_AI_TOKEN_RANKING["preferred_tokens"].split(",")
+RED_ORDER = preset_ranking("red")["preferred_tokens"].split(",")
 NEAR, FAR, HIT = "Unactivated Target", "Precise Mark Target", "Activated Target"
 SET = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, -3, 1)]
 
@@ -296,10 +296,25 @@ def test_a_walk_to_a_place_to_stand_is_finished(seen, start):
 
 
 def test_names_match_the_token_model():
-    ignored = DEFAULT_RED_AI_TOKEN_RANKING["ignored_tokens"].split(",")
-    names = [*RED_ORDER, *ignored, *red_ai.TARGET_KINDS, *red_ai.MARK_REACH]
-    assert len(names) == len(set(names))
-    assert set(names) == set(agc.LABELS_TOKENS.values())
+    names = set(agc.LABELS_TOKENS.values())
+    assert {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH} <= names
+    assert {name for name in ",".join(preset_ranking("red").values()).split(",")} == names
+
+
+def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatch):
+    from types import SimpleNamespace
+    from modules.macro.gather import GatherMixin
+    from modules.misc import settingsManager
+    monkeypatch.setattr(settingsManager, "loadFuzzyAITokenRankings", lambda: {})
+    macro = SimpleNamespace(setdat={"ai_token_hive_color": "blue"})
+
+    def lists(shape):
+        found = GatherMixin.aiGatherPatternVariables(macro, "rose", {"shape": shape})
+        return found["pattern_preferred_tokens"], found["pattern_ignored_tokens"].split(",")
+    preferred, ignored = lists("red_ai_gather")
+    assert preferred.split(",") == RED_ORDER and "Inflate Balloons" in ignored and "Rage Token" not in ignored
+    preferred, ignored = lists("fuzzy_ai_gather")
+    assert preferred == preset_ranking("blue")["preferred_tokens"] and "Rage Token" in ignored
 
 
 def test_tokens():
@@ -598,9 +613,17 @@ def _sprinkler_runtime(monkeypatch, spot, clock):
     return runtime
 
 
-def _look(runtime):
+def _look(runtime, recover_outside=True):
     return agc.find_sprinkler(runtime, frame=np.zeros((1, 1, 3), np.uint8), confidence_threshold=0.6,
-                              max_distance=10.0, target_label="Supreme")
+                              max_distance=10.0, target_label="Supreme", recover_outside=recover_outside)
+
+
+def test_only_a_pattern_that_asks_for_it_follows_a_sprinkler_outside_the_field(monkeypatch):
+    clock = [100.0]
+    runtime = _sprinkler_runtime(monkeypatch, (-10.0, 0.0), clock)
+    for _ in range(10):
+        assert _look(runtime, recover_outside=False) is None
+        clock[0] += 2
 
 
 def test_a_lost_position_is_corrected_from_the_sprinkler(monkeypatch):
@@ -652,7 +675,7 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
 
     def scan_token_frame(runtime, *_args):
         scans.append(1)
-        runtime["token_frame_time"] = time.time()
+        runtime["token_frame_time"] = time.monotonic()
         return np.zeros((732, 1364, 3), np.uint8), [((400, 200, 440, 240), target, 0.9)], (0, 0, 0, 0)
 
     monkeypatch.setattr(agc, "start_runtime", start_runtime)
@@ -807,14 +830,14 @@ def pattern(monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     exec(code, variables)
     runtime = variables["self"]._red_ai_gather_state
-    now = time.time()
+    now = time.monotonic()
     runtime.update(current_x=2.0, current_y=0.0, movement_count=10, last_idle_return_time=0.0, token_crop=CROP,
                    homography=agc.compute_homography(1364, 732), red_brain=brain(), red_goal=Goal("token", "Focus", 3, 1),
                    red_path=deque([(now - 60, 2.0, 0.0)]), red_delay=SimpleNamespace(seconds=0.0),
                    red_pace=red_ai.WalkPace(),
                    red_sprinkler=red_ai.SprinklerWatch())
     looks = []
-    monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), 1, time.time()))
+    monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), 1, time.monotonic()))
 
     def find_sprinkler(_runtime, _frame, **_settings):
         spot = looks.pop(0) if looks else None
@@ -852,7 +875,7 @@ def test_a_confirmed_sprinkler_corrects_the_player_and_the_plan(pattern):
 
 def test_a_correction_allows_for_the_age_of_the_picture(pattern):
     import time
-    now = time.time()
+    now = time.monotonic()
     runtime = pattern.runtime
     runtime["red_delay"].seconds = 0.5
     runtime["red_path"].extend([(now - 0.4, 2.0, 0.0), (now - 0.1, 4.0, 0.0)])
@@ -885,11 +908,50 @@ def test_a_target_outside_the_area_the_model_sees_is_found(pattern, monkeypatch,
     assert x > left + width or y > top + height
     monkeypatch.setattr(agc, "scan_token_frame", lambda *_args: (frame, [], (0, 0, 0, 0)))
     runtime = pattern.runtime
-    runtime.update(token_labels=agc.LABELS_TOKENS, token_frame_time=time.time(), red_delay=red_ai.FrameDelay())
+    runtime.update(token_labels=agc.LABELS_TOKENS, token_frame_time=time.monotonic(), red_delay=red_ai.FrameDelay())
     pattern.scan()
     target, = runtime["red_brain"].targets
     assert target["kind"] == "far"
     assert (target["x"] - 2.0, target["y"]) == pytest.approx((spot[0], -spot[1]), abs=0.5)
+
+
+def test_a_target_seen_mid_walk_is_placed_where_the_player_was(pattern, monkeypatch):
+    """The capture stamps the frame and the walk stamps the path. They have to use the same clock."""
+    import time
+    spot = (3.0, 2.0)
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, spot, VIOLET)
+    runtime = pattern.runtime
+    runtime.update(ready=True, token_labels=agc.LABELS_TOKENS, red_delay=red_ai.FrameDelay())
+    runtime["red_delay"].seconds = 0.0
+    agc.init_frame_mailbox(runtime)
+    agc.publish_frame(runtime, frame)
+    monkeypatch.setattr(agc, "preprocess_token_frame", lambda _runtime, image: image)
+    monkeypatch.setattr(agc, "run_model", lambda *_args: None)
+    monkeypatch.setattr(agc, "decode_detections", lambda *_args: [])
+    taken = runtime["latest_frame_time"]
+    # the frame was taken at x = 2, and the player has walked on to x = 8 since
+    runtime["red_path"].extend([(taken - 0.5, 2.0, 0.0), (taken, 2.0, 0.0), (taken + 0.5, 8.0, 0.0)])
+    runtime["current_x"] = 8.0
+    pattern.scan()
+    target, = runtime["red_brain"].targets
+    assert (target["x"] - 2.0, target["y"]) == pytest.approx((spot[0], -spot[1]), abs=0.5)
+    assert target["born"] <= time.monotonic()
+
+
+def test_the_player_walks_back_to_the_start_after_a_gather(pattern):
+    from types import SimpleNamespace
+    runtime = pattern.runtime
+    runtime.update(current_x=3.0, current_y=-5.0)
+    pattern.variables["onGatherEnd"]()
+    pressed, walks = [], []
+    keyboard = SimpleNamespace(keyDown=lambda key, _pause: pressed.append(key), keyUp=lambda _key, _pause: None,
+                               tileWait=lambda tiles, **_options: walks.append(tiles))
+    # 3 tiles right and 5 back from the start, so left and forward
+    assert agc.return_to_sprinkler(runtime, keyboard, "w", "s", "a", "d")
+    assert pressed == ["w", "a", "w"]
+    assert walks == pytest.approx([3 * math.sqrt(2), 2.0])
+    assert runtime["red_brain"] is None and (runtime["current_x"], runtime["current_y"]) == (0.0, 0.0)
 
 
 def test_the_position_is_measured_from_the_foot_of_the_sprinkler(pattern):
