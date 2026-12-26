@@ -165,7 +165,12 @@ def matchQuestTitle(giver, text):
     head, _, last = text.rpartition(" ")
     if head and last in DIGIT_LOOKALIKES and f"{head} {DIGIT_LOOKALIKES[last]}" in titles:
         return f"{head} {DIGIT_LOOKALIKES[last]}"
-    return fuzzywuzzy.process.extractOne(text, titles.keys())[0]
+    # Only the Beesmas titles hold the giver's name, so a normal title cut down to that name would match them
+    for title in titles:
+        name = title.split("'s ", 1)[-1]
+        if title in BEESMAS_LINE_QUESTS and len(text) >= len(name) and fuzzywuzzy.fuzz.partial_ratio(name, text) >= 75:
+            return title
+    return fuzzywuzzy.process.extractOne(text, [title for title in titles if title not in BEESMAS_LINE_QUESTS])[0]
 
 
 class QuestMixin:
@@ -1147,9 +1152,10 @@ class QuestMixin:
                     self.questMenuStep += 1
                     time.sleep(0.06)
                 sleep(0.4)
-            questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
-            if logDetection:
-                self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
+            if not is_stopped():
+                questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
+                if logDetection:
+                    self.logger.webhook("", f"Quest Title: {questTitle}", "light blue")
         if wholeList and not is_stopped():
             (self.beesmasOnlyGivers.add if usedBeesmas else self.beesmasOnlyGivers.discard)(questGiver)
 

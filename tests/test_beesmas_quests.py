@@ -173,6 +173,16 @@ def test_the_beesmas_card_is_only_read_when_the_giver_has_no_other(monkeypatch, 
 
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_a_normal_title_cut_down_to_the_givers_name_is_not_the_beesmas_one(giver, normal, beesmas):
+    for text in (giver, giver[:-1], giver + ":", giver + " les", giver + "'s"):
+        assert quests.matchQuestTitle(giver, text) != beesmas
+    assert quests.matchQuestTitle(giver, beesmas) == quests.matchQuestTitle(giver, beesmas[:-1]) == beesmas
+    for title in quest_data[giver]:
+        assert quests.matchQuestTitle(giver, title) == title
+        assert title == beesmas or quests.matchQuestTitle(giver, f"{giver} {title}") != beesmas
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
 def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, giver, normal, beesmas):
     watched, whole = [logScreen(beesmas)], [logScreen(beesmas), logScreen()]
     macro = questReader(monkeypatch, watched + whole)
@@ -243,3 +253,19 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
         "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
     # the second row is off screen, and the title bar must not stand in for it
     assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None
+
+
+def test_a_stop_on_the_way_back_to_the_beesmas_card_records_nothing(monkeypatch):
+    screens = [logScreen(), logScreen("panda bear's snowbear")]
+    macro = questReader(monkeypatch, screens)
+    position, trips = [0], []
+    macro.toggleInventory = lambda state: None
+    macro.toggleQuest = macro.moveMouseToDefault = lambda: None
+    macro._scrollQuestsToTop = lambda: trips.append("top") or len(trips) == 1
+    monkeypatch.setattr(quests, "is_stopped", lambda: len(trips) > 1)
+    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
+        0, max(0, min(position[0] - amount, len(screens) - 1))))
+    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
+    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(ended=False, moved=lambda screen: True))
+    assert macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False) is None
+    assert len(trips) == 2 and macro.questGiverSteps == {}
