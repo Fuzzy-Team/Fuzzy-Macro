@@ -36,15 +36,10 @@ venv_pip() {
 install_pip_package() {
 	local packages="$1"
 	local extra_args="$2"
-	local tmp_constraint=""
-
-	if [ -n "$constraints" ]; then
-		tmp_constraint=$(mktemp)
-		printf "%s\n" "$constraints" > "$tmp_constraint"
-		constraint_arg="--constraint $tmp_constraint"
-	else
-		constraint_arg=""
-	fi
+	local tmp_constraint
+	tmp_constraint=$(mktemp)
+	printf "%s\n" "$constraints" > "$tmp_constraint"
+	local constraint_arg="--constraint $tmp_constraint"
 
 	if [ "$chip" = "arm64" ]; then
 		arch -arm64 "$VENV_PATH/bin/python" -m pip install --prefer-binary --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org --default-timeout=100 $extra_args $packages $constraint_arg
@@ -54,9 +49,7 @@ install_pip_package() {
 	fi
 	local status=$?
 
-	if [ -n "$tmp_constraint" ] && [ -f "$tmp_constraint" ]; then
-		rm -f "$tmp_constraint"
-	fi
+	rm -f "$tmp_constraint"
 	return "$status"
 }
 
@@ -161,11 +154,7 @@ if [ "$chip" = 'arm64' ]; then
 		python_link="/www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg"
 	fi
 elif [ "$chip" = 'i386' ]; then
-	if version_at_least "$os_ver" "12.0.0"; then
-		python_ver="3.8"
-		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
-		constraints=$'numpy<2\npyobjc-core<11.0\npyobjc<11.0'
-	elif version_at_least "$os_ver" "10.15.0"; then
+	if version_at_least "$os_ver" "10.15.0"; then
 		python_ver="3.8"
 		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
 		constraints=$'numpy<2\npyobjc-core<11.0\npyobjc<11.0'
@@ -185,18 +174,7 @@ if [ -z "$venv_ready" ]; then
 	if [ -n "$PYTHON_CMD" ]; then
 		printf "\033[1;32mPython is already installed\033[0m\n"
 			if [ "$chip" = "arm64" ]; then
-				# Resolve the real python executable (pyenv shims may point to a shim script)
-				python_exec=$("$PYTHON_CMD" -c 'import sys; print(sys.executable)' 2>/dev/null || true)
-				if [ -n "$python_exec" ] && [ -x "$python_exec" ]; then
-					arch_output=$(file "$python_exec" 2>/dev/null || true)
-					py_platform=$("$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null || true)
-				else
-					python_exec="$PYTHON_CMD"
-					arch_output=$(file "$python_exec" 2>/dev/null || true)
-					py_platform=
-				fi
-
-				if echo "$py_platform" | grep -qi "arm64" || echo "$arch_output" | grep -q "arm64"; then
+				if "$PYTHON_CMD" -c 'import platform; print(platform.machine())' 2>/dev/null | grep -qi "arm64"; then
 					echo -e "\033[1;32mPython $python_ver has an arm64 binary\033[0m"
 				else
 					echo -e "\033[1;31mThere are no arm64 binaries for Python $python_ver!\033[0m"
@@ -358,6 +336,12 @@ def main():
         "-E", "-s", "-m", "pip", "install", "--upgrade", "certifi"])
 
     import certifi
+
+    # Homebrew's Python uses a certificate file that its other programs share, so leave that alone.
+    # run_macro.command points SSL_CERT_FILE at certifi either way.
+    if not openssl_dir.startswith(sys.base_prefix + os.sep):
+        print(" -- this Python shares its certificates, skipping")
+        return
 
     try:
         os.chdir(openssl_dir)
