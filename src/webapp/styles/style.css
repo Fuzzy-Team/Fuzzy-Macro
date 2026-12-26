@@ -661,55 +661,12 @@ select:focus {
   margin-bottom: 0;
 }
 
-/* Planters: the slider sits at the top right, the settings below, export and import under them */
-.planters-page > .sub-nav-bar {
-  justify-content: flex-end;
-}
-
-.planters-page > .sub-tab-panel {
-  background: none;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 0;
-}
-
-.sub-nav-label {
-  display: none;
-  color: var(--text-dim);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.planter-mode {
-  width: 11rem;
-}
-
-.planter-actions {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin: 20px 0;
-}
-
-#planters_mode {
-  accent-color: var(--primary);
-  width: 100%;
-  margin: 0;
-}
-
-.planter-mode-labels {
-  display: flex;
-  justify-content: space-between;
-  padding-top: 0.2rem;
-  font-size: 1.02rem;
-}
-
-/* Gather, Collect, Kill and Boost fill the window like Home: a list of cards on the left, the open one's settings beside it */
+/* Gather, Collect, Kill, Boost and Planters fill the window like Home: a list of cards on the left, the open one's settings beside it */
 #gather-placeholder,
 #collect-placeholder,
 #kill-placeholder,
-#boost-placeholder {
+#boost-placeholder,
+#planters-placeholder {
   flex: 1;
   min-height: 0;
 }
@@ -2877,154 +2834,778 @@ select:focus {
   margin-right: 0.4rem;
 }
 
-.planter-hotbar-grid {
+/* Planters: the mode sits above the cards, and every page is drawn from its inputs (planters.js) */
+.planters-page [hidden] {
+  display: none !important;
+}
+
+.planter-modes {
   display: flex;
-  flex-wrap: wrap;
+  gap: 0.2rem;
+  flex-shrink: 0;
+  margin-bottom: 0.75rem;
+  padding: 0.2rem;
+  border-radius: 9px;
+  background-color: var(--surface-hover);
+}
+
+.planter-modes button {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.planter-modes button:hover {
+  color: var(--text-main);
+}
+
+.planter-modes button[aria-pressed="true"] {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.planter-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.75rem;
+}
+
+.planter-actions button {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.planter-modes button:focus-visible,
+.planters-page .planter-cell:focus-visible,
+.planter-tile-open:focus-visible,
+.planter-nectar-handle:focus-visible,
+.planter-off button:focus-visible,
+#planter-drop-ranking button:focus-visible,
+.planter-stamp input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.planter-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.planters-page .switch input:disabled ~ .checkmark {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.planters-page h3 {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.planter-off {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
-  margin-top: 1rem;
+  margin-top: 1.25rem;
 }
 
+.planter-off button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 1.6rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: center;
+  cursor: pointer;
+}
+
+.planter-off button:hover {
+  border-color: var(--border);
+}
+
+.planter-off img {
+  width: 4rem;
+  height: 4rem;
+  object-fit: contain;
+}
+
+.planter-off b {
+  color: var(--text-main);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* Cycles: a row for each cycle, with the open slot's settings below */
+#planter-grid {
+  display: grid;
+  grid-template-columns: 4rem repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+  color: var(--text-main);
+}
+
+#planter-grid em {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-style: normal;
+}
+
+#planter-grid b {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+#planter-grid b.unused {
+  opacity: 0.5;
+}
+
+.planter-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 3.6rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.planter-cell:hover {
+  border-color: var(--border);
+}
+
+.planter-cell.empty {
+  justify-content: center;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--text-dim);
+  font-size: 1.1rem;
+}
+
+.planter-cell.empty:hover {
+  background-color: var(--surface-hover);
+}
+
+.planter-cell.active,
+.planter-tile.active {
+  border-color: var(--primary);
+  background-color: rgba(var(--primary-rgb), 0.16);
+}
+
+/* the planter stands in front of its field's stamp */
+.planter-cell-picture {
+  position: relative;
+  flex-shrink: 0;
+  width: 3.5rem;
+  height: 2.9rem;
+}
+
+.planters-page .planter-cell-picture .item-icon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.planter-cell-picture img:not(.item-icon) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1.9rem;
+  height: 1.9rem;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6));
+}
+
+.planter-cell-text {
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.planter-cell-text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planter-cell-text small {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+/* planters with a switch (Auto) or a hotbar slot (Manual) */
+.planter-tiles,
+.planter-hotbar-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13.25rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.planter-hotbar-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+}
+
+.split-settings .planter-tile,
 .planter-hotbar-tile {
+  position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 0.55rem;
-  width: 8.5rem;
-  padding: 0.75rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: 3.25rem;
+  margin: 0 !important;
+  padding: 0.35rem 0.7rem 0.35rem 0.5rem !important;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
 }
 
-.planter-hotbar-planter {
+.split-settings .planter-tile.active {
+  border-color: var(--primary);
+  background-color: rgba(var(--primary-rgb), 0.16);
+}
+
+.split-settings .planter-tile:not(.active):hover {
+  border-color: var(--border);
+}
+
+.planter-tile > img,
+.planter-hotbar-tile > img {
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  object-fit: contain;
+}
+
+.planter-tile.off > img {
+  opacity: 0.5;
+}
+
+.planter-tile > div,
+.planter-hotbar-tile > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-settings .planter-tile label {
+  font-size: 0.88rem;
+}
+
+.split-settings .planter-tile p {
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+/* the whole tile opens the planter, except its switch */
+.planter-tile-open {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.planter-hotbar-tile .custom-select {
+  flex-shrink: 0;
+  width: 7.5rem !important;
+  margin: 0 !important;
+}
+
+/* fields, lit when the macro may use them */
+.planter-stamps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.6rem, 1fr));
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.planters-page h3 + .planter-stamps {
+  margin-top: 0.5rem;
+}
+
+.planters-page [data-planter-panel] h3 {
+  margin-top: 1.1rem;
+}
+
+.split-settings .planter-stamps form {
+  display: block;
+  margin: 0 !important;
+}
+
+.planter-stamp {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.2rem 0.45rem;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+/* the checkbox is the tile behind the field, lit when checked */
+.planter-stamp input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.planter-stamp input:checked {
+  border-color: rgba(var(--primary-rgb), 0.6);
+  background-color: rgba(var(--primary-rgb), 0.12);
+}
+
+.planter-stamp .item-icon,
+.planter-stamp span {
+  position: relative;
+}
+
+.planter-stamp span {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-stamp .item-icon {
+  width: 2.6rem;
+  height: 2.6rem;
+  opacity: 0.4;
+}
+
+.planter-stamp:hover .item-icon {
+  opacity: 0.7;
+}
+
+.planter-stamp input:checked ~ .item-icon {
+  opacity: 1;
+}
+
+.planter-stamp input:checked ~ span {
+  color: var(--text-main);
+}
+
+#auto-nectar-priority {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.planter-nectar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 0.3rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.planter-nectar.dragging {
+  opacity: 0.5;
+}
+
+.planter-nectar.drop-here:not(.dragging) {
+  border-color: var(--primary);
+}
+
+.planter-nectar-handle {
+  position: relative;
+  align-self: stretch;
+  padding: 0.8rem 0 0.2rem;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: center;
+  cursor: grab;
+}
+
+.planter-nectar-handle b {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* dragging starts on the button, not on its picture */
+.planter-nectar-handle img {
+  width: 2.2rem;
+  height: 2.2rem;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* the nectar's name is the dropdown that changes it */
+.planter-nectar .custom-select {
+  align-self: stretch;
+  width: auto !important;
+  margin: 0 !important;
+}
+
+.planter-nectar .select-area {
   justify-content: center;
   gap: 0.35rem;
-  min-width: 0;
-  width: 100%;
-  text-align: center;
+  padding: 0.15rem 0;
+  border-color: transparent;
+  background: none;
   font-size: 0.85rem;
-}
-
-.planter-hotbar-planter img {
-  width: 42px;
-  height: 42px;
-  object-fit: contain;
-  margin-right: 0;
-}
-
-.planter-hotbar-planter span {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.planter-hotbar-empty {
-  color: var(--text-dim);
-  margin-top: 0.5rem;
-}
-
-.planter-hotbar-slot-select {
-  width: 100%;
-  height: 2.25rem;
-  padding: 0.35rem 0.5rem;
-  background: var(--surface-dim);
-  color: var(--text-main);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-/* narrow windows scroll the tables instead of pushing them off the page */
-.planter-table-scroll,
-#planter-forecast {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.planter-plan-table {
-  min-width: 36rem;
-  width: 100%;
-  table-layout: fixed;
-  border-spacing: 0.5rem 0.75rem;
-}
-
-.planter-plan-table th,
-.planter-forecast-table th {
-  text-align: left;
   font-weight: 500;
-  vertical-align: top;
 }
 
-.planter-plan-table td {
-  vertical-align: top;
+.planter-nectar .select-area .icon-img {
+  display: none;
 }
 
-.planter-plan-input {
+.planter-nectar .select-menu {
+  left: 50%;
+  width: 10rem;
+  margin-left: -5rem;
+}
+
+.planter-nectar small {
+  min-height: 1.1rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-nectar.low small {
+  color: var(--primary);
+}
+
+.planter-nectar-min {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.planter-nectar-min span {
+  white-space: nowrap;
+}
+
+.planter-nectar-min .textbox {
+  box-sizing: border-box;
+  width: 2.4rem;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+}
+
+.standard-container .planter-sheet {
   display: block;
   width: 100%;
+  max-width: 34rem;
+  margin: 0.75rem auto 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+#planter-drop-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+#planter-drop-ranking li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.7rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font-size: 0.88rem;
+}
+
+#planter-drop-ranking img {
+  width: 1.8rem;
+  height: 1.8rem;
+  object-fit: contain;
+}
+
+#planter-drop-ranking span {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0.4rem;
+}
+
+#planter-drop-ranking button {
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+#planter-drop-ranking button:hover:not(:disabled) {
+  background-color: var(--border);
+  color: var(--text-main);
+}
+
+#planter-drop-ranking button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#planter-drop-add {
+  width: 14rem !important;
+  margin: 0 !important;
+}
+
+.planter-plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.planter-plan {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.875rem 1rem 1rem;
+  border-radius: 12px;
+  background-color: var(--surface-hover);
+}
+
+.planter-plan h3 {
+  font-weight: 600;
+}
+
+.planter-plan > span {
+  margin: 0.55rem 0 0.3rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-plan .custom-select {
+  width: 100% !important;
+  margin: 0 !important;
+}
+
+.planter-plan .textbox {
+  box-sizing: border-box;
+  width: 100%;
   margin-top: 0.5rem;
 }
 
-.planter-times-note {
-  margin: 0.35rem 0 0;
-  color: #6b7280;
+.planter-plan small {
+  margin-top: 0.45rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.planter-plan-input[hidden] {
-  display: none;
+/* narrow windows scroll the table instead of pushing it off the page */
+#planter-forecast {
+  overflow-x: auto;
 }
 
 .planter-forecast-table {
   width: 100%;
+  margin-bottom: 0.75rem;
   border-collapse: collapse;
+  color: var(--text-main);
+  font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
 }
 
 .planter-forecast-table th,
 .planter-forecast-table td {
-  padding: 0.5rem;
+  padding: 0.6rem 0.5rem;
   border-bottom: 1px solid var(--border);
+  font-weight: 500;
+  text-align: center;
+}
+
+.planter-forecast-table th[scope="row"] {
   text-align: left;
+  white-space: nowrap;
+}
+
+.planter-forecast-table .up {
+  color: #4caf50;
 }
 
 .planter-forecast-table small {
   display: block;
   color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 400;
 }
 
 .planter-forecast-table img {
-  height: 1.25rem;
-  vertical-align: middle;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.75rem;
+  object-fit: contain;
 }
 
-.planter-drop-ranking {
-  padding-left: 1.5rem;
+.planter-forecast-table th[scope="col"] img {
+  display: block;
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: 0 auto 0.2rem;
 }
 
-.planter-drop-ranking li span {
-  display: inline-block;
-  min-width: 11rem;
+/* cells stack their picture and names. Beside the open sidebar the wide cards take a row each */
+.narrow #planter-grid {
+  grid-template-columns: 1rem repeat(3, minmax(0, 1fr));
 }
 
-.planter-drop-ranking button {
-  margin: 0.2rem 0 0.2rem 0.35rem;
-  padding: 0.2rem 0.6rem;
-  background: var(--surface-dim);
-  color: var(--text-main);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  cursor: pointer;
+.narrow .planter-cell {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+  height: 6rem;
+  padding: 0.3rem;
+  text-align: center;
 }
 
-.planter-drop-ranking button:disabled {
-  opacity: 0.4;
-  cursor: default;
+.narrow .planter-cell.empty {
+  height: 3rem;
 }
 
-.planter-drop-add {
-  max-width: 14rem;
+.narrow .planter-cell-text {
+  width: 100%;
+  font-size: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .planter-plans {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.narrow #auto-nectar-priority {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.narrow .planter-nectar {
+  flex-direction: row;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem 0.3rem 0.2rem;
+}
+
+.narrow .planter-nectar-handle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.1rem 0.4rem;
+}
+
+.narrow .planter-nectar-handle b {
+  position: static;
+}
+
+.narrow .planter-nectar .custom-select {
+  flex: 1;
+  align-self: center;
+}
+
+.narrow .planter-nectar .select-area {
+  justify-content: flex-start;
+}
+
+.narrow .planter-nectar .select-menu {
+  left: 0;
+  margin-left: 0;
+}
+
+.narrow .planter-nectar small,
+.narrow .planter-nectar-min {
+  flex-wrap: nowrap;
+  min-height: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.very-narrow .planter-modes,
+.very-narrow .planter-actions {
+  flex-direction: column;
+}
+
+.very-narrow .planter-modes button {
+  flex: none;
+  font-size: 0.72rem;
+}
+
+.very-narrow .planter-actions button {
+  padding: 0.4rem 0;
+  font-size: 0.72rem;
 }
 
 /* Planter timers */

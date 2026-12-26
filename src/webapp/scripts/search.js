@@ -78,7 +78,7 @@ function searchSettings(query) {
     const lowerPlace = path.names.join(" ").toLowerCase();
     const haystack = `${lowerTitle} ${lowerPlace} ${description.toLowerCase()}`;
     if (!words.every((word) => haystack.includes(word))) continue;
-    if (searchRowHidden(row, path.panel, path.content)) continue;
+    if (path.subTab?.hidden || searchRowHidden(row, path.panel, path.content)) continue;
     // title matches first, then matches that need the section or tab name, then description matches
     const rank = lowerTitle.includes(joinedWords) ? 0 : words.every((w) => lowerTitle.includes(w)) ? 1 : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w)) ? 2 : 3;
     results.push({ row, title, path, rank, order: results.length });

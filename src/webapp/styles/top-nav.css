@@ -172,30 +172,6 @@
   font-weight: 600;
 }
 
-.sub-nav-label {
-  display: block;
-  padding: 0 0.2rem 0.4rem;
-}
-
-.planters-page {
-  max-width: 69.5rem;
-  gap: 2rem;
-}
-
-.planters-page > .sub-nav-bar {
-  justify-content: flex-start;
-  margin: 0;
-}
-
-.planter-mode-labels {
-  color: var(--text-dim);
-  font-size: 0.8rem;
-}
-
-.planter-mode {
-  width: 100%;
-}
-
 @media (max-width: 960px) {
   .page {
     flex-direction: column;

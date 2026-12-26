@@ -486,6 +486,8 @@ async function saveSetting(ele, type) {
       if (boundEle === ele) return;
       if (boundEle.type == "checkbox") {
         boundEle.checked = ele.checked;
+      } else if (boundEle.className.includes("custom-select")) {
+        setDropdownValue(boundEle, valueToSave);
       } else {
         boundEle.value = ele.value;
       }
@@ -647,7 +649,7 @@ function runWithBatchedDependentFields(fn) {
   }
 }
 
-// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar)
+// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar, planters)
 function updateDependentFields() {
   if (dependentFieldsBatchDepth > 0) return;
   updateReturnDependentFields();
@@ -655,6 +657,7 @@ function updateDependentFields() {
   updateHiveSlotFields();
   updateQuestProgressFields();
   updateBoostHotbarIcons();
+  updatePlanterPage();
 }
 
 function updateReturnDependentFields() {
