@@ -516,3 +516,19 @@ def test_the_macro_rejoins_instead_of_stopping_when_roblox_closed(monkeypatch, c
     else:
         macro_loop.macro(None, None, None, run, None)
         assert run.value == 0 and logger.webhook.call_args[0][0] == "Virtual Display Error"
+
+
+def test_starting_with_no_game_open_keeps_the_fast_capture(monkeypatch, session):
+    from modules.screen import screenshot
+
+    write(session, ready=False)
+    grabbed = []
+    monkeypatch.setattr(screenshot.sys, "platform", "darwin")
+    monkeypatch.setattr(screenshot, "usePillow", False)
+    monkeypatch.setattr(screenshot, "get_mss", lambda: SimpleNamespace(grab=grabbed.append))
+    with pytest.raises(virtual_display.DisplayError):
+        virtual_display.to_global(0, 0)
+
+    assert screenshot.benchmarkMSS() is True
+    assert screenshot.usePillow is False
+    assert grabbed == [{"left": 0, "top": 0, "width": 100, "height": 100}]
