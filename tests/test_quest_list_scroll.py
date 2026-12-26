@@ -32,9 +32,12 @@ def listImage(cards, rowColor=BRIGHT):
 
 
 class Game:
-    """A quest list that scrolls by a fixed distance for every notch and stops at its ends."""
+    """A quest list that scrolls by a fixed distance for every notch and stops at its ends.
+    late: every so many screenshots miss the last scroll. lag: how many pixels short of its place the
+    list still is on the first screenshot after a scroll."""
 
-    def __init__(self, monkeypatch, cards=20, view=700, notch=50, late=0):
+    def __init__(self, monkeypatch, cards=20, view=700, notch=50, late=0, lag=0):
+        self.lag, self.shown = lag, 0
         self.frames = [listImage(cards), listImage(cards, DULL)]
         self.view, self.notch, self.late = view, notch, late
         self.position, self.pending, self.shots, self.reads = 0, 0, 0, 0
@@ -50,12 +53,17 @@ class Game:
     def scroll(self, clicks, pause=False):
         self.pending -= clicks
 
+    def place(self):
+        """Where the list comes to rest after the scrolls so far."""
+        return min(self.end, max(0, self.position + self.pending * self.notch))
+
     def screenshot(self, *args):
         self.shots += 1
+        before = self.position
         if not self.late or self.shots % self.late:
-            self.position = min(self.end, max(0, self.position + self.pending * self.notch))
-            self.pending = 0
-        log = self.frames[self.shots % 2][self.position:self.position + self.view]
+            self.position, self.pending = self.place(), 0
+        self.shown = self.position - int(np.sign(self.position - before)) * self.lag
+        log = self.frames[self.shots % 2][self.shown:self.shown + self.view]
         world = np.zeros((150, 300, 3), dtype=np.uint8)
         world[:] = WORLD
         return Image.fromarray(np.vstack([log, world])).convert("RGBA")
@@ -68,7 +76,7 @@ class Game:
 @pytest.fixture
 def macro():
     macro = quests.QuestMixin()
-    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1710, mh=1000, multi=1)
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1710, mh=1000, multi=1, isRetina=False, display_type="built-in")
     macro.toggleInventory = lambda state: None
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
     return macro
@@ -108,10 +116,9 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
     seen = sorted(set(positions))
     for top in range(0, game.end + view, 50):
         assert any(position <= top and top + 40 <= position + view for position in seen)
-    # the notches counted for each screen lead back to it
+    # the place noted for each screen is where the list was
     assert len(macro.questScanSteps) == len(screens)
-    for step in macro.questScanSteps[:-1]:
-        assert min(step * notch, game.end) in seen
+    assert set(macro.questScanSteps) <= set(seen) and macro.questScanSteps[-1] == game.end
     if not late:
         assert game.shots < game.end / notch / 2 + 12
 
@@ -132,3 +139,76 @@ def test_a_screen_without_the_log_colors_is_read_whole(monkeypatch, macro):
     monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: sizes.append(image.size) or [])
     macro.readQuestTitles(Image.new("RGBA", (300, 500), WORLD + (255,)))
     assert sizes == [(300, 500)]
+
+
+@pytest.fixture
+def cardFinder(monkeypatch, macro, tmp_path):
+    """Looks a giver up in the live list, where only one card has a title that can be read."""
+    monkeypatch.chdir(tmp_path)
+    macro.convertCyrillic = lambda text: text
+    macro.questMenuOpen, macro.questMenuStep, macro.questGiverSteps, macro.questItemUses = False, None, {}, {}
+
+    def toggleQuest():
+        macro.questMenuOpen = not macro.questMenuOpen
+    macro.toggleQuest = toggleQuest
+    monkeypatch.setattr(quests.mouse, "moveTo", lambda *args: None)
+
+    def find(game, card, giver, title):
+        bar = np.array(game.frames[0][card * CARD:card * CARD + 30])
+        shownAt = []
+
+        def read(image):
+            pixels = np.array(image)[..., :3]
+            isCard = pixels.shape == bar.shape and np.array_equal(pixels, bar)
+            return [([(20, 8), (280, 8), (280, 22), (20, 22)], (title, 0.9))] if isCard else []
+        monkeypatch.setattr(quests.ocr, "ocrRead", read)
+        macro.logger = SimpleNamespace(webhook=lambda heading, text, *args, **kwargs: (
+            shownAt.append(card * CARD - game.place()) if text.startswith("Quest Title") else None))
+        macro.findQuest(giver, keepQuestMenuOpen=True)
+        return shownAt
+    return find
+
+
+@pytest.mark.parametrize("lag", [0, 8, 20])
+@pytest.mark.parametrize("card", [4, 25, 40, 58])
+def test_a_beesmas_card_far_down_a_long_list_is_scrolled_back_to(monkeypatch, macro, cardFinder, card, lag):
+    game = Game(monkeypatch, cards=60, lag=lag)
+    # the first screenshot after the first notch shows it short, so notches measure too small
+    shownAt = cardFinder(game, card, "science bear", "science bear's beesmas lights")
+    assert len(shownAt) == 1 and 0 <= shownAt[0] <= game.view - 30
+    assert macro._last_quest_title["science bear"] == "science bear's beesmas lights"
+
+
+@pytest.mark.parametrize("lag", [0, 8, 20])
+def test_a_giver_found_by_the_scan_is_returned_to_without_searching(monkeypatch, macro, cardFinder, lag):
+    game = Game(monkeypatch, cards=60, lag=lag)
+    screens = macro.captureQuestScreenshots(keepOpen=True)
+    macro.questMenuOpen = True
+    bar = game.frames[0][30 * CARD:30 * CARD + 30]
+    where = next(i for i, screen in enumerate(screens) for top, bottom in quests.findTitleBars(np.array(screen)[..., 2::-1])
+                 if np.array_equal(np.array(screen)[top:bottom, :, :3], bar))
+    macro.questGiverSteps = {"bucko bee": macro.questScanSteps[where]}
+    macro.questTitleReads.clear()
+    assert len(screens) > where + 10
+    shots = game.shots
+    monkeypatch.setattr(macro, "_scrollQuestsToTop", lambda: pytest.fail("went back to the top to search"))
+    assert len(cardFinder(game, 30, "bucko bee", "bucko bee: medley")) == 1
+    assert game.shots - shots < 50
+
+
+def test_screens_that_share_no_part_of_the_list_end_the_read(monkeypatch, macro, cardFinder):
+    game = Game(monkeypatch, cards=60)
+    game.position = 13 * CARD - 500  # the title is near the bottom, so its rows run on below the screen
+    first = game.screenshot()
+    game.position = 45 * CARD + 90
+    monkeypatch.setattr(quests, "listShift", lambda before, after: -558)
+    bar = np.array(game.frames[0][13 * CARD:13 * CARD + 30])
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: (
+        [([(20, 8), (280, 8), (280, 22), (20, 22)], ("science bear's beesmas lights", 0.9))]
+        if np.array_equal(np.array(image)[..., :3], bar) else []))
+    macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    assert macro.findQuest("science bear", questScreens=[first, game.screenshot()], logDetection=False) is None
+
+
+def test_an_empty_crop_has_no_quest_log():
+    assert quests.findLogEnd(np.zeros((0, 300, 3), np.uint8)) is None

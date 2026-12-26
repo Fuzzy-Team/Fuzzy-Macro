@@ -236,7 +236,7 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
         pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
     macro.findQuest("panda bear", keepQuestMenuOpen=True)
     assert macro._last_quest_title["panda bear"] == wanted
-    assert macro.questGiverSteps["panda bear"] == endsAt
+    assert macro.questGiverSteps["panda bear"] == endsAt * 50
     assert pickedAt == [endsAt]
 
 

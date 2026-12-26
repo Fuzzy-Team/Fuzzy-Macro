@@ -33,6 +33,8 @@ def screenshotQuest(window):
 def findLogEnd(scanScreen):
     """Return the y offset where the quest log ends and the game world starts, or None when no log is on screen."""
     height = scanScreen.shape[0]
+    if not height:
+        return None
     pixels = scanScreen[:, :, :3]
     # BGR: the log's background and its title bars, then a Beesmas card's body and title bar
     masks = []
@@ -555,7 +557,7 @@ class QuestMixin:
         screens = []
         step = 0
         self.questNotch = None  # measured again by the first scroll of every scan
-        self.questScanSteps = []  # how many notches down the list each screen was taken
+        self.questScanSteps = []  # how many pixels down the list each screen was taken
         listEnd = ListEnd()
         # Read each screen while the scan carries on, so findQuest finds the text waiting
         self.questReads = {}  # id(screen) -> (screen, its read); holding the screen keeps its id from being reused
@@ -566,7 +568,7 @@ class QuestMixin:
                     break
                 screen = screenshotQuest(self.robloxWindow)
                 if listEnd.moved(screen):
-                    step += self.questNotchesMoved(listEnd.shift)
+                    step += self.questListMoved(listEnd.shift)
                     screens.append(screen)
                     self.questScanSteps.append(step)
                     self.questReads[id(screen)] = (screen, reader.submit(self.readQuestTitles, screen))
@@ -595,16 +597,32 @@ class QuestMixin:
         for _ in range(abs(notches) - 1):
             mouse.scroll(direction)
         mouse.scroll(direction, True)
-        time.sleep(0.06)
+        # The list glides to a stop, and the scroll that measures a notch has to be seen whole
+        time.sleep(0.25 if self.questNotch is None else 0.06)
 
-    def questNotchesMoved(self, shift):
-        """How many notches down the list moved, from the pixels it moved. The first scroll of all is
-        a single notch, which measures how far a notch goes on this computer."""
-        if shift <= 0:
-            return 0
-        if self.questNotch is None:
+    def questListMoved(self, shift):
+        """How many pixels down the list a scroll moved it. The first scroll of all is a single notch,
+        which measures about how far a notch goes on this computer."""
+        if self.questNotch is None and shift > 0:
             self.questNotch = shift
-        return max(1, round(shift / self.questNotch))
+        return max(0, shift)
+
+    def scrollQuestListTo(self, step):
+        """Scroll to a place in the list, in pixels from its top. Each scroll is measured on the screen:
+        counting notches instead drifts further off the longer the list is."""
+        listEnd = ListEnd()
+        screen = screenshotQuest(self.robloxWindow)
+        listEnd.moved(screen)
+        for _ in range(150):
+            distance = step - self.questMenuStep
+            if is_stopped() or listEnd.ended or abs(distance) <= (self.questNotch or 0) / 2:
+                return
+            most = self.questScrollStep(screen)
+            notches = round(distance / self.questNotch) if self.questNotch else distance
+            self.scrollQuestList(max(-most, min(most, notches)))
+            screen = screenshotQuest(self.robloxWindow)
+            listEnd.moved(screen)
+            self.questMenuStep += listEnd.shift
 
     def questScrollStep(self, screen):
         """How many notches to scroll so that even a scroll the game shows late still leaves every
@@ -1116,14 +1134,8 @@ class QuestMixin:
         positioned = recordedStep is not None
         if manageQuestUi and not positioned:
             scrollToTop()
-        def scrollToStep(step):
-            while self.questMenuStep != step and not is_stopped():
-                notches = max(-8, min(8, step - self.questMenuStep))
-                self.scrollQuestList(notches)
-                self.questMenuStep += notches
-
         if positioned:
-            scrollToStep(recordedStep)
+            self.scrollQuestListTo(recordedStep)
         #scroll down, note the best match
         if manageQuestUi:
             sleep(0.4)
@@ -1242,7 +1254,7 @@ class QuestMixin:
                 self.scrollQuestList(self.questScrollStep(screen))
                 nextScreen = screenshotQuest(self.robloxWindow)
                 listEnd.moved(nextScreen)
-                self.questMenuStep += self.questNotchesMoved(listEnd.shift)
+                self.questMenuStep += self.questListMoved(listEnd.shift)
                 if listEnd.ended:
                     break
 
@@ -1255,7 +1267,7 @@ class QuestMixin:
                 # From the top, since the scrolls that found the end of the list did not all move it
                 scrollToTop()
                 if not is_stopped():
-                    scrollToStep(step)
+                    self.scrollQuestListTo(step)
                 sleep(0.4)
             if not is_stopped():
                 questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
@@ -1316,7 +1328,7 @@ class QuestMixin:
                 if not scrolledMatch or scrolledMatch[2] >= questTitleYPos:
                     break  # the list is at its end or the title scrolled out of view
                 if manageQuestUi:
-                    self.questMenuStep += 1
+                    self.questMenuStep += questTitleYPos - scrolledMatch[2]
                     self.questGiverSteps[questGiver] = self.questMenuStep
                 screen, questTitleYPos = scrolledScreen, scrolledMatch[2]
                 titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
@@ -1611,7 +1623,7 @@ class QuestMixin:
                     if listEnd.ended:
                         return
                     continue
-                self.questMenuStep += self.questNotchesMoved(listEnd.shift)
+                self.questMenuStep += self.questListMoved(listEnd.shift)
                 yield scrolledScreen
 
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
@@ -1668,6 +1680,8 @@ class QuestMixin:
                 previousText = nextText
                 titleY = titleY - shift if titleY is not None and titleY > shift else None
                 rowsTop -= shift
+                if shift < 0 or rowsTop >= nextScreen.height:
+                    return  # the list only goes down here, so these two screens don't show the same part of it
                 if wholeTitle is None and titleY is not None and titleCutOff:
                     titleBar = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)[titleY:]
                     firstRow = detectObjectivePanels(titleBar, 1)[:1]
