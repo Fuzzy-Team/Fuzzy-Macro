@@ -33,7 +33,7 @@ LABEL_INK = (30, 20, 12)
 # Sizes below are for a game this wide. Bigger games scale them up.
 BASE_WIDTH = 1280.0
 
-_helper = {"directory": None, "process": None, "failed": False, "errors": None, "last_error": ""}
+_helper = {"directory": None, "process": None, "failed": False, "reader": None, "errors": []}
 _lock = threading.Lock()
 
 
@@ -63,14 +63,20 @@ def publish(origin, size, boxes, wanted=None):
                 if sys.platform != "win32":
                     raise
                 # Windows refuses while the helper or a virus scanner has a file open. The next scan writes it again.
-        except OSError as error:
+        except (OSError, RuntimeError) as error:  # RuntimeError: no thread to read the helper's errors
             _fail(str(error))
 
 
 def stop():
-    """End the helper and delete its folder. The next publish() starts a new one."""
+    """End the helper and delete its folder. The next publish() starts a new one, unless publishing
+    was turned off after a failure."""
     with _lock:
-        _stop()
+        process = _helper["process"]
+        # No later publish() may come to notice that the helper crashed.
+        if process is not None and not _helper["failed"] and process.poll() not in (None, 0):
+            _fail(_helper_errors() or "the helper exited")
+        else:
+            _stop()
 
 
 def _fail(reason):
@@ -80,36 +86,38 @@ def _fail(reason):
     print(f"Detection overlay turned off: {reason}")
 
 
-def _read_errors(pipe):
+def _read_errors(pipe, errors):
+    """Keep the pipe's last line in `errors`, which belongs to one helper."""
     for line in pipe:
         if line.strip():
-            _helper["last_error"] = line.decode(errors="replace").strip()
+            errors[:] = [line.decode(errors="replace").strip()]
     pipe.close()
 
 
 def _helper_errors():
     """The last line the helper printed."""
-    if _helper["errors"] is not None:
-        _helper["errors"].join(1)
-    return _helper["last_error"]
+    if _helper["reader"] is not None:
+        _helper["reader"].join(1)
+    return "".join(_helper["errors"])
 
 
 def _start():
     _helper["directory"] = tempfile.mkdtemp(prefix="fuzzy-overlay-")
-    _helper["last_error"] = ""
+    _helper["errors"] = []
     # A pipe catches what Python prints before the helper's own code runs, and leaves no file for Windows to hold open.
     _helper["process"] = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), _helper["directory"], str(os.getpid())],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
-    _helper["errors"] = threading.Thread(target=_read_errors, args=(_helper["process"].stderr,), daemon=True)
-    _helper["errors"].start()
+    reader = threading.Thread(target=_read_errors, args=(_helper["process"].stderr, _helper["errors"]), daemon=True)
+    reader.start()
+    _helper["reader"] = reader
 
 
 def _stop():
     process, directory = _helper["process"], _helper["directory"]
-    _helper["process"] = _helper["directory"] = None
+    _helper["process"] = _helper["directory"] = _helper["reader"] = None
     if process is not None and process.poll() is None:
         process.terminate()
         try:
@@ -199,7 +207,9 @@ def _frames(directory, tick, parent_alive):
         if not parent_alive():
             break
         try:
-            stamp = os.stat(path).st_mtime_ns
+            status = os.stat(path)
+            # HFS+ only keeps whole seconds, but every replace also brings a new file number.
+            stamp = status.st_mtime_ns, status.st_ino
             if stamp != modified:
                 with open(path) as handle:
                     data = json.load(handle)

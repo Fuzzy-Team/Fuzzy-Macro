@@ -23,7 +23,7 @@ BOXES = [(100, 100, 160, 150, "Haste", "target"), (300, 200, 340, 240, "Focus", 
 
 @pytest.fixture
 def helper(monkeypatch):
-    monkeypatch.setattr(overlay, "_helper", {"directory": None, "process": None, "failed": False, "errors": None, "last_error": ""})
+    monkeypatch.setattr(overlay, "_helper", {"directory": None, "process": None, "failed": False, "reader": None, "errors": []})
     yield overlay._helper
     overlay._stop()
 
@@ -116,13 +116,15 @@ def test_nothing_is_published_while_paused_or_stopping(helper, started, run_stat
     assert published(helper)["time"] > before and len(started) == 1
 
 
-def test_the_helper_only_redraws_when_what_it_shows_changes(monkeypatch, tmp_path):
+# seconds between the files' times. 0: every scan lands in the same second on a disk that only keeps whole seconds
+@pytest.mark.parametrize("apart", [1, 0])
+def test_the_helper_only_redraws_when_what_it_shows_changes(monkeypatch, tmp_path, apart):
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(overlay, "time", SimpleNamespace(time=lambda: clock.now))
     box, moved = [0, 0, 10, 10, "Haste", "token"], [5, 0, 15, 10, "Haste", "token"]
     # what is published before each tick, and None for no new scan
     scans = iter([None, [box], [box], [box], [moved], [], [], [box], None, "stale", "stale"])
-    ticks, stamp = [], [0]
+    ticks, stamp = [], [10**18]
 
     def tick(seconds):
         ticks.append(seconds)
@@ -130,10 +132,11 @@ def test_the_helper_only_redraws_when_what_it_shows_changes(monkeypatch, tmp_pat
         if boxes == "stale":
             clock.now += overlay.HOLD
         elif boxes not in (None, "exit"):
-            path = tmp_path / overlay.FILE
-            path.write_text(json.dumps({"time": clock.now, "x": 0, "y": 0, "w": 640, "h": 360, "boxes": boxes}))
-            stamp[0] += 1
-            os.utime(path, ns=(stamp[0], stamp[0]))
+            path, new = tmp_path / overlay.FILE, tmp_path / (overlay.FILE + ".tmp")
+            new.write_text(json.dumps({"time": clock.now, "x": 0, "y": 0, "w": 640, "h": 360, "boxes": boxes}))
+            stamp[0] += apart * 10**9
+            os.utime(new, ns=(stamp[0], stamp[0]))
+            os.replace(new, path)
 
     directory = str(tmp_path)
     frames = overlay._frames(directory, tick, lambda: len(ticks) <= 11)
@@ -167,6 +170,35 @@ def test_turning_off_ends_the_helper(monkeypatch, helper, started, capsys):
     overlay.publish((0, 0), (640, 360), BOXES)
     assert helper["failed"] and started[0].calls == ["terminate"] and not os.path.exists(folder)
     assert "turned off: disk full" in capsys.readouterr().out
+
+
+def test_an_old_helpers_late_line_stays_out_of_the_next_ones_error(helper, started):
+    overlay.publish((0, 0), (640, 360), BOXES)
+    old = helper["errors"]
+    overlay.stop()
+    assert helper["reader"] is None
+    overlay.publish((0, 0), (640, 360), BOXES)
+    helper["reader"].join(5)
+    overlay._read_errors(io.BytesIO(b"from the old helper\n"), old)
+    assert overlay._helper_errors() == ""
+
+
+def test_no_thread_to_read_the_errors_turns_the_overlay_off(monkeypatch, helper, started, capsys):
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(overlay.threading.Thread, "start", refuse)
+    overlay.publish((0, 0), (640, 360), BOXES)
+    assert helper["failed"] and started[0].calls == ["terminate"] and helper["process"] is None
+    assert "turned off: can't start new thread" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code, reported", [(1, True), (0, False)])
+def test_stop_reports_a_helper_that_already_crashed(helper, started, capsys, code, reported):
+    overlay.publish((0, 0), (640, 360), BOXES)
+    started[0].code = code
+    overlay.stop()
+    assert helper["failed"] is reported and helper["process"] is None
+    assert ("turned off: the helper exited" in capsys.readouterr().out) is reported
 
 
 @pytest.mark.parametrize("hangs", [1, 2])
