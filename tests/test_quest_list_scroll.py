@@ -237,8 +237,10 @@ def test_a_stopped_watch_does_not_open_the_menu_again(monkeypatch, macro, stoppe
 
 @pytest.mark.parametrize("scale", [1, 2])
 @pytest.mark.parametrize("moved", [50, 97, 150, 250, 380])
-def test_cards_that_look_alike_do_not_turn_a_scroll_around(scale, moved):
-    rng = np.random.RandomState(0)
+@pytest.mark.parametrize("start", [0, 40, 90])  # how far the first card is above the screen
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_cards_that_look_alike_do_not_throw_off_a_scroll(scale, moved, start, seed):
+    rng = np.random.RandomState(seed)
     row = np.where(rng.rand(12, 60) < 0.4, 255, 0).astype(np.uint8)
     titles = [np.where(rng.rand(14, 60) < 0.4, 255, 0) for _ in range(3)]
     text = np.zeros((1400, 60), np.uint8)
@@ -246,7 +248,7 @@ def test_cards_that_look_alike_do_not_turn_a_scroll_around(scale, moved):
         text[card * 150 + 8:card * 150 + 22] = titles[card % 3]
         for top in (40, 80, 120):
             text[card * 150 + top:card * 150 + top + 12] = row
-    before, after = text[:480].copy(), text[moved:moved + 480].copy()
+    before, after = (text[top:top + 480].copy() for top in (start, start + moved))
     after[60:370][rng.rand(310, 60) < 0.02] = 30  # pulsing rows are never quite the same twice
     before, after = (np.repeat(image, scale, axis=0) for image in (before, after))
     assert quests.listShift(before, after) == moved * scale
