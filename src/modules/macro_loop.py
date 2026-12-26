@@ -1514,7 +1514,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
@@ -1930,7 +1930,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
                     return True
                 
