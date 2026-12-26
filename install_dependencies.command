@@ -359,6 +359,12 @@ def main():
 
     import certifi
 
+    # Homebrew's Python uses a certificate file that its other programs share, so leave that alone.
+    # run_macro.command points SSL_CERT_FILE at certifi either way.
+    if not openssl_dir.startswith(sys.base_prefix + os.sep):
+        print(" -- this Python shares its certificates, skipping")
+        return
+
     try:
         os.chdir(openssl_dir)
         relpath_to_certifi_cafile = os.path.relpath(certifi.where())
