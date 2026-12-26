@@ -258,9 +258,6 @@ def cleanup_unused_models():
         print(f"[models] Skipping cleanup through symlinked model folder {MODEL_DIR}")
         return []
     supported = set(_supported_model_names())
-    if not supported:
-        print("[models] Skipping cleanup: release has no supported model list")
-        return []
     deleted = []
     # Another process's download is a temporary folder here until it finishes, so hold the lock.
     with _download_lock():
@@ -499,14 +496,6 @@ def _extract_model_from_archive(archive, model_name, destination_root):
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 
-def _copy_from_repo_zip(model_name, destination_root, archive=None):
-    if archive is not None:
-        _extract_model_from_archive(archive, model_name, destination_root)
-        return
-    with _repo_zip_cache() as get_archive:
-        _extract_model_from_archive(get_archive(), model_name, destination_root)
-
-
 def ensure_supported_models():
     os.makedirs(MODEL_DIR, exist_ok=True)
     downloaded = []
@@ -530,7 +519,7 @@ def ensure_supported_models():
                         skipped.append(model_name)
                         continue
                     print(f"[models] Downloading {model_name} from repository zip...")
-                    _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
+                    _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                     downloaded.append(model_name)
     if downloaded:
         print(f"[models] Downloaded/updated: {', '.join(downloaded)}")
@@ -572,7 +561,6 @@ def _model_download_progress(total):
 def ensure_missing_supported_models():
     os.makedirs(MODEL_DIR, exist_ok=True)
     downloaded = []
-    skipped = []
     model_names = _supported_model_names()
     skipped = [name for name in model_names if os.path.exists(os.path.join(MODEL_DIR, name))]
     missing = [name for name in model_names if name not in skipped]
@@ -589,7 +577,7 @@ def ensure_missing_supported_models():
                         _download_remote_tree(remote_files, model_name, local_path)
                     except Exception:
                         progress(index, f"Downloading {model_name} from repository zip...")
-                        _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
+                        _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                     downloaded.append(model_name)
             progress(index + 1, "Models downloaded" if index + 1 == len(missing) else f"Downloaded {model_name}")
     cleanup_unused_models()
@@ -627,7 +615,7 @@ def ensure_missing_models(model_names):
                         print(f"[models] Remote check failed for {model_name}: {exc}")
                         try:
                             print(f"[models] Checking repository zip for {model_name}...")
-                            _copy_from_repo_zip(model_name, local_path, archive=get_repo_zip())
+                            _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                             downloaded.append(model_name)
                         except Exception as zip_exc:
                             missing_remote.append(model_name)
