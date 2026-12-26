@@ -320,7 +320,7 @@ class CollectiblesMixin:
         Raises RuntimeError if Glitter isn't in the inventory."""
         if int(slot) == 0:
             if not self.useItemInInventory("glitter"):
-                raise RuntimeError("Glitter was not found in the inventory")
+                raise RuntimeError("Glitter could not be used from the inventory")
         else:
             self.keyboard.press(str(slot))
 
@@ -496,7 +496,16 @@ class CollectiblesMixin:
         time.sleep(0.2)
         if is_stopped():
             return
-        if not self.clickYes(detect=True):
+        answered = self.clickYes(detect=True)
+        if answered is None:
+            if is_stopped():
+                return
+            self.clickNo()
+            self.logger.webhook("", "Sticker Printer: couldn't confirm the question, answered No and left it on", "orange", "screen")
+            self.keyboard.press("e")
+            self.saveTiming("sticker_printer")
+            return
+        if not answered:
             if is_stopped():
                 return
             egg = self.setdat["sticker_printer_egg"]
@@ -1259,7 +1268,18 @@ class CollectiblesMixin:
         for _ in range(4):
             if is_stopped():
                 return False
-            if not self.clickYes(detect=True, clickOnce=True):
+            answered = self.clickYes(detect=True, clickOnce=True)
+            if answered is None:
+                if is_stopped():
+                    return False
+                if yesPopup and not self._noButton():
+                    break  # the confirms are answered; this was only green scenery behind them
+                self.clickNo()
+                self.logger.webhook("", "Sticker Stack: couldn't confirm the question, answered No and left it on", "orange", "screen")
+                self.keyboard.press("e")
+                self.stickerStackRetryAt = time.time() + 15*60
+                return False
+            if not answered:
                 break
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning
