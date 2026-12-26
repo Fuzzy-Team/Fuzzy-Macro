@@ -11,6 +11,7 @@ from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
 from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.reports import pattern_trips
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
 import modules.macro.pattern_environment as patternEnvironment
@@ -265,7 +266,39 @@ class GatherMixin:
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
-    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
+    def gatherForComparison(self, field, settings, tool):
+        """Gather for a gather-list entry while the Compare Patterns tool is on. A trip counts when it started and ended at the hive
+        with the bag emptied, and the pattern ran until the gather's own limits ended it."""
+        field = field.replace('_', ' ')
+        if tool["compare_patterns_mode"] == "auto":
+            showAll = self.setdat.get("show_disabled_patterns", False)
+            try:
+                settings = pattern_trips.choose(field, settings, tool["compare_patterns_candidates"], self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
+            except Exception as error:
+                print(f"Could not choose a pattern to compare: {error}")
+            self.logger.webhook("", f"Pattern for {field.title()}: {settings['shape']}", "light blue")
+        #5 is the lowest reading of a bag with pollen in it
+        atHive = self.location == "spawn" and self.getBackpack() == 0
+        honeyBefore = self.getAgreedHoney() if atHive else None
+        started = time.time()
+        pausedBefore = paused_seconds()
+        self.finishedPattern = None
+        self.gather(field, settings)
+        if honeyBefore is not None and self.finishedPattern == settings["shape"] and self.lastConvertTime > started and self.location == "spawn" and not is_stopped():
+            seconds = time.time() - started - (paused_seconds() - pausedBefore)
+            honeyAfter = self.getAgreedHoney()
+            if honeyAfter is not None and honeyAfter > honeyBefore and seconds > 0:
+                try:
+                    pattern_trips.record(field, settings, honeyAfter - honeyBefore, seconds)
+                except Exception as error:
+                    print(f"Could not save the pattern comparison: {error}")
+
+    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
+        if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt" and not settingsOverride.get("infinite_gather"):
+            tool = settingsManager.loadAllSettings() #read now, so the tool can be switched while the macro runs
+            if tool.get("compare_patterns"):
+                self.gatherForComparison(field, settingsOverride, tool)
+                return
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False
@@ -1065,6 +1098,9 @@ class GatherMixin:
             return
         else:
             stopGather()
+            #a due balloon cuts the gather short, and the Honey Wreath turns the pollen into honey away from the hive
+            if not (endedForBalloon or honeyWreathPending):
+                self.finishedPattern = patternRunner.active_pattern
 
         def walkToHive(convertAtHive=True, returnToSprinkler=True):
             if is_stopped():

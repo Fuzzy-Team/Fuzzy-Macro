@@ -3,6 +3,7 @@
     <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
     <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
     <div id="tools-alarms" class="tools-tab-item">Alarms</div>
+    <div id="tools-compare-patterns" class="tools-tab-item">Compare Patterns</div>
     <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
@@ -54,6 +55,29 @@
           </div>
         `
       );
+    </script>
+  </div>
+
+  <div id="tools-compare-patterns-tab" class="sub-tab-panel">
+    <script>
+      const comparePatternsParent = document.getElementById("tools-compare-patterns-tab");
+      buildStandardContainer(comparePatternsParent, "Compare Patterns", "Times each trip of the fields in your Gather tab, from leaving the hive until the honey is made, to show which pattern makes the most honey per minute. You can turn it on or off while the macro runs, and it applies from the next gather", [
+        settingCheckbox("compare_patterns", "Compare Patterns", "Quest, boosted field, planter, sprout, infinite and alt gathers are left alone", saveGeneralTriggerFunction),
+        settingDropdown("compare_patterns_mode", "Mode", "Record trips keeps using each field's own pattern. Pick the best tries every pattern 3 times in each field, then mostly uses the one that makes the most honey", [
+          { value: "record", label: "Record trips" },
+          { value: "auto", label: "Pick the best" },
+        ], "saveComparePatternsMode(this)"),
+        {
+          id: "compare_patterns_candidates",
+          title: "Patterns to Try",
+          desc: "Each field's own pattern is always one of them. A pattern uses the size, width and camera it last had in that field, and is skipped in fields it wasn't made for",
+          type: { name: "dropdown", data: [], triggerFunction: saveGeneralTriggerFunction, multiple: true },
+        },
+      ]);
+      buildStandardContainer(comparePatternsParent, "Results", "", [
+        settingDropdown("compare-patterns-field", "Field", "Which field's results to show", toEmojiArray(fieldEmojis), "refreshPatternResults()", 13),
+      ]);
+      comparePatternsParent.lastElementChild.insertAdjacentHTML("beforeend", `<div id="pattern-results" class="pattern-results poppins-regular"></div>`);
     </script>
   </div>
 
