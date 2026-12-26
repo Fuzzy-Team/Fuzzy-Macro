@@ -29,7 +29,7 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 
 ## Pull requests
 
-- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, and any platform, event or status label that fits, such as `needs live test`. `gh label list --limit 100` describes them all. The `Type label` check fails without a type.
+- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, and any platform, event or status label that fits, such as `needs live test`. `gh label list --limit 100` describes them all.
 
 ## Verification
 
