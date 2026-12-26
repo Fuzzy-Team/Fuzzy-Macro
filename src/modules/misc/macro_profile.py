@@ -796,9 +796,7 @@ class MacroProfileStore:
         """Reuse this write as the next read's parse instead of re-reading the file.
 
         Only the keys the caller changed are parsed again; every other value came from a
-        read or the defaults and is already in the form a re-read would produce. If that
-        can't be guaranteed (a value with a line break, an unparsable one), the entry is
-        dropped and the next read parses the file as before.
+        read or the defaults and is already in the form a re-read would produce.
         """
         name = os.path.basename(path)
         if name not in (self.PROFILE_FILE, self.GENERAL_FILE):
@@ -806,20 +804,14 @@ class MacroProfileStore:
         defaults = self._profile_defaults if name == self.PROFILE_FILE else self._general_defaults
         parsing = set(changed)
         snapshot, warnings = {}, []
-        try:
-            for key, value in data.items():
-                if key in parsing:
-                    text = str(value)
-                    if "\n" in text or "\r" in text:
-                        raise ValueError("line break in value")
-                    default = defaults.get(key)
-                    value, invalid = _parse_setting(text, default)
-                    if invalid:
-                        warnings.append(f"{name}: {key}={text!r} is not a valid value; using the default ({default!r})")
-                snapshot[key] = copy.deepcopy(value) if isinstance(value, (list, dict, set)) else value
-        except Exception:
-            self._read_cache.pop(path, None)
-            return
+        for key, value in data.items():
+            if key in parsing:
+                text = str(value)
+                default = defaults.get(key)
+                value, invalid = _parse_setting(text, default)
+                if invalid:
+                    warnings.append(f"{name}: {key}={text!r} is not a valid value; using the default ({default!r})")
+            snapshot[key] = copy.deepcopy(value) if isinstance(value, (list, dict, set)) else value
         self._read_cache[path] = (stamp, snapshot, warnings)
 
     @staticmethod
