@@ -23,6 +23,19 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
         status.value = "playing"
     elif steps[0] == "disconnect":
         status.value = "popup"
+    elif steps[0] == "still saving":
+        from modules.macro import rejoin
+        rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+        rejoin.time = SimpleNamespace(sleep=lambda seconds: time.sleep(seconds / 60))
+        macro = rejoin.RejoinMixin()
+        macro.logger, macro.run, macro.skipServer = MagicMock(), run, None
+        status.value = "rejoining"  # as _rejoin sets it
+        kick = plan.with_name("kick")
+        kick.touch()
+        macro._applyJoinError({"code": "267", "reason": "still saving", "action": "saving"}, False, "", set())
+        kick.unlink()
+        plan.write_text(json.dumps(["waited", *steps[1:]]))
+        status.value = "playing"
     else:
         from modules.logging import log as logModule
         from modules.macro import rejoin
@@ -70,6 +83,7 @@ def runPlan(monkeypatch, tmp_path):
 
     def closeRoblox(name):
         gui.remoteStatus.value = "closed"  # its pop-up goes with it
+        (tmp_path / "kick").unlink(missing_ok=True)
 
     appManager.closeApp.side_effect = closeRoblox
     for name, fake in {
@@ -91,7 +105,8 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(tmp_path))
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
-    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0})
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
     for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
@@ -103,7 +118,7 @@ def runPlan(monkeypatch, tmp_path):
         time=lambda: time.time() * SPEED, monotonic=time.monotonic, sleep=lambda seconds: None))
 
     def popup(*args, **kwargs):
-        if gui.remoteStatus.value != "popup":
+        if gui.remoteStatus.value != "popup" and not (tmp_path / "kick").exists():
             return False
         time.sleep(0.6)  # long enough for the macro to decide to stop in the meantime
         return True
@@ -141,6 +156,24 @@ def runPlan(monkeypatch, tmp_path):
 def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step):
     titles, closed = runPlan([step, "play"], lambda run, left: run.value == 3 or not left)
     assert titles == ["Macro Started", "Macro Stopped"]
+    assert closed == 0
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, tmp_path, pause):
+    ticks = []
+
+    def finished(run, left):
+        if pause and (tmp_path / "kick").exists():
+            ticks.append(run.value)
+            if len(ticks) == 5:
+                run.value = 6
+            elif len(ticks) == 15:
+                run.value = 2
+        return left == ["waited", "play"] or not left
+
+    titles, closed = runPlan(["still saving", "play"], finished)
+    assert titles == ["Macro Started"] + ["Macro Paused", "Macro Resumed"] * pause
     assert closed == 0
 
 

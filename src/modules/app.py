@@ -175,6 +175,7 @@ def runApp(macroTarget):
     gui.remoteStatus = status
     gui.remotePresence = presence
 
+    statusBeforePause = ""
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
     disconnectDetected = False
@@ -762,7 +763,11 @@ def runApp(macroTarget):
                     status.value = "idle_main_menu"
             elif run_value == 6:  # Paused
                 if status.value != "paused":
+                    statusBeforePause = status.value
                     status.value = "paused"
+            elif status.value == "paused":
+                # The macro only sets its status when it changes, and a rejoin's is needed below.
+                status.value = statusBeforePause
 
         # Stream, Discord and presence operations can block while a hotkey changes run.
         run_value = run.value
@@ -1189,7 +1194,8 @@ def runApp(macroTarget):
             # checking every few seconds is enough to catch a disconnect
             disconnectCheckAt = time.time() + 5
             disconnected = False
-            if time.time() > disconnectPopupIgnoredUntil:
+            # A rejoin reads the pop-ups it gets itself, and can wait minutes with one open.
+            if time.time() > disconnectPopupIgnoredUntil and status.value != "rejoining":
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")

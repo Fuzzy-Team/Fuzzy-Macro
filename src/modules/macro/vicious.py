@@ -726,6 +726,10 @@ class ViciousMixin:
         if is_stopped():
             return
         if not self.lastJoinLoaded:
+            if self.joinWasSaving:
+                # The kick was about the server before this one, so this one can be picked again.
+                failed("The game was still saving on the last server, trying again", 2)
+                return
             history.markFailed(serverId)
             failed("Couldn't join that server, trying another", 2)
             return

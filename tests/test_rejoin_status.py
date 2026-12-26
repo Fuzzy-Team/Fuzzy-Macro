@@ -22,6 +22,7 @@ def rejoining(monkeypatch):
     macro._loadingScreenShowing.side_effect = itertools.chain([True], itertools.repeat(False))
     macro._robloxHomeShowing.return_value = False
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
     macro.checkPauseAndWait.return_value = False
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600)
     macro._finish_rejoin.side_effect = lambda result: result
@@ -52,7 +53,7 @@ def test_a_kick_while_the_last_server_saves_waits_and_rejoins(monkeypatch):
     macro = MagicMock(run=SimpleNamespace(value=2))
     joinError = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._applyJoinError(macro, joinError, False, "", set()) is False
-    assert macro.run.value == 2 and waits == [120]
+    assert macro.run.value == 2 and sum(waits) == 120
 
 
 def test_any_other_kick_still_stops_the_macro():
@@ -68,8 +69,37 @@ def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypa
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a: image == "disconnect")
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     macro._detectJoinError.side_effect = itertools.chain([None, saving], itertools.repeat(None))
-    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
 
     rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
-    assert waits.count(120) == 1
+    assert 120 <= sum(waits) < 240
     assert rejoin.appManager.openDeeplink.call_count > 1
+
+
+def test_a_skip_from_discord_ends_the_wait_and_drops_the_server(monkeypatch):
+    skipServer = SimpleNamespace(value=-1)
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 5:
+            skipServer.value = 1  # /skipserver, 5 seconds in
+
+    monkeypatch.setattr(rejoin, "time", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: False)
+    for name in ("mouse", "keyboard"):
+        monkeypatch.setattr(rejoin, name, MagicMock())
+    macro = MagicMock(run=SimpleNamespace(value=2), skipServer=skipServer)
+    skipped = set()
+    joinError = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    assert rejoin.RejoinMixin._applyJoinError(macro, joinError, True, "link", skipped) is False
+    assert skipped == {"link"} and skipServer.value == 0 and sum(waits) == 5
+
+
+def test_a_kick_seen_only_after_the_hive_claim_fails_still_waits(monkeypatch):
+    macro, waits = rejoining(monkeypatch)
+    claims = iter([(None, "not found"), (3, None)])
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: next(claims))
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._joinErrorFromDialog.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
+    assert 120 <= sum(waits) < 240 and macro.hiveClaimMisses == 0
