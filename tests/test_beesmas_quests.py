@@ -238,6 +238,82 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
     assert pickedAt == [endsAt]
 
 
+def openList(monkeypatch, *cards):
+    """A live quest list with these titles on its screens. Closing the menu goes through the real toggleQuest."""
+    screens = [logScreen(*titles) for titles in cards]
+    macro = questReader(monkeypatch, screens)
+    position, trips, pickedAt = [0], [], []
+    # where the list stood when the title was picked, before reading its rows scrolls on
+    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
+        pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
+    macro.toggleInventory = lambda state: setattr(macro, "questMenuOpen", False)
+    macro.moveMouseToDefault = lambda: None
+    macro._scrollQuestsToTop = lambda: trips.append("top") or not position.__setitem__(0, 0)
+    macro.scrollQuestList = listScroller(screens, position)
+    macro.questNotch, macro.questMostNotches = 50, 1
+    macro.questScrollStep = lambda screen: 1
+    for name in ("moveTo", "moveBy", "click"):
+        monkeypatch.setattr(quests.mouse, name, lambda *args: None)
+    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
+
+    def setCards(*cards):
+        screens[:] = [logScreen(*titles) for titles in cards]
+        texts = {id(image): boxes for image, boxes in screens}
+        macro.readQuestScreen = lambda screen: texts[id(screen)]
+
+    def find(giver):
+        macro._last_quest_title = {}
+        trips.clear()
+        macro.findQuest(giver, keepQuestMenuOpen=True)
+        return macro._last_quest_title.get(giver), pickedAt[-1], len(trips)
+    return macro, setCards, find
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_a_recorded_beesmas_card_is_returned_to_without_searching(monkeypatch, giver, normal, beesmas):
+    macro, setCards, find = openList(monkeypatch, [], [], [beesmas], [], ["polar bear: beetle brew"])
+    assert find(giver) == (beesmas, 2, 2)  # to the top to search, then again to go back to the card
+    assert find("polar bear")[1] == 4
+    assert find(giver) == (beesmas, 2, 0)
+    assert macro.questGiverSteps[giver] == 100 and giver in macro.beesmasOnlyGivers
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("cards", ["normal below", "normal above"])
+def test_a_normal_card_beside_a_recorded_beesmas_one_wins(monkeypatch, giver, normal, beesmas, cards):
+    macro, setCards, find = openList(monkeypatch, [], [beesmas], [])
+    find(giver)
+    setCards([], [beesmas, normal] if cards == "normal below" else [normal, beesmas], [])
+    assert find(giver) == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 1, 0)
+    assert giver not in macro.beesmasOnlyGivers
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("where", [0, 3])
+def test_a_normal_quest_taken_after_the_beesmas_card_was_recorded_is_found(monkeypatch, giver, normal, beesmas, where):
+    macro, setCards, find = openList(monkeypatch, [], [beesmas], [], [])
+    assert find(giver)[0] == beesmas
+    macro.closeQuestMenu()  # every trip to a quest giver starts with a reset, which does this
+    cards = [[], [beesmas], [], []]
+    cards[where] = [normal]
+    setCards(*cards)
+    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), where)
+
+
+def test_a_beesmas_card_that_moved_is_searched_for_from_the_top(monkeypatch):
+    macro, setCards, find = openList(monkeypatch, [], [], ["panda bear's snowbear"], [])
+    find("panda bear")
+    setCards(["panda bear's snowbear"], [], [], [])
+    assert find("panda bear") == ("panda bear's snowbear", 0, 2)
+
+
+def test_a_beesmas_card_at_a_place_recorded_for_a_normal_one_does_not_count(monkeypatch):
+    macro, setCards, find = openList(monkeypatch, [], ["panda bear: lesson on ladybugs"], [], [])
+    find("panda bear")
+    setCards([], ["panda bear's snowbear"], [], ["panda bear: lesson on ladybugs"])
+    assert find("panda bear")[:2] == ("lesson on ladybugs", 3)
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_a_normal_log_does_not_grow_into_title_green_world(scale):
     log = np.zeros((200 * scale, 300 * scale, 3), np.uint8)

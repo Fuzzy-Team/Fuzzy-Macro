@@ -1189,6 +1189,9 @@ class QuestMixin:
         screenSource = questScreens if questScreens is not None else range(150)
         # A Beesmas card can sit above the giver's normal one, so it is only used when the list has no other
         beesmasFound = None
+        # At a recorded place the list above is not searched, so a Beesmas card there only counts when the
+        # search that recorded it found no other. Taking a quest closes the menu, which forgets the places.
+        beesmasCounts = not positioned or questGiver in self.beesmasOnlyGivers
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
                 break
@@ -1200,8 +1203,7 @@ class QuestMixin:
                 screen = screenshotQuest(self.robloxWindow)
 
             ocrMatch, beesmasMatch = ocrQuestTitleFromScreen(screen)
-            # not while returning to a recorded step: the list above it is not being searched
-            if beesmasMatch and beesmasFound is None and not positioned:
+            if beesmasMatch and beesmasFound is None and beesmasCounts:
                 beesmasFound = (i, screen, beesmasMatch[1], beesmasMatch[2], self.questMenuStep if manageQuestUi else None)
             if ocrMatch:
                 _score, questTitleRaw, questTitleYPos = ocrMatch
@@ -1238,7 +1240,7 @@ class QuestMixin:
                         break
                 else:
                     if questGiver != "brown bear" and isBeesmasTitle(text):
-                        if beesmasFound is None and not positioned:
+                        if beesmasFound is None and beesmasCounts:
                             beesmasFound = (i, screen, text, ry, self.questMenuStep if manageQuestUi else None)
                     else:
                         questTitleYPos = ry
@@ -1253,7 +1255,9 @@ class QuestMixin:
                         break
                 
             if manageQuestUi and positioned:
-                positioned = False
+                if beesmasFound:
+                    break
+                positioned, beesmasCounts = False, True
                 scrollToTop()
                 sleep(0.4)
             elif manageQuestUi:
@@ -1269,7 +1273,7 @@ class QuestMixin:
         if questTitle is None and beesmasFound and searchedList and not is_stopped():
             usedBeesmas = True
             i, screen, titleText, questTitleYPos, step = beesmasFound
-            if manageQuestUi:
+            if manageQuestUi and not positioned:
                 # From the top, since the scrolls that found the end of the list did not all move it
                 scrollToTop()
                 if not is_stopped():
