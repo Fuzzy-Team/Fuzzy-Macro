@@ -115,7 +115,8 @@ def open_link(link):
         if version == "website":
             program = website_player()
             if program:
-                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)
+                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
         elif version == "store":
             name = store_link_class()

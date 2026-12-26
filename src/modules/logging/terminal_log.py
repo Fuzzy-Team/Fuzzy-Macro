@@ -6,11 +6,13 @@ runs until the last of them has closed, so it still gets the final words of one 
 """
 import codecs
 import glob
+import io
 import os
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 PATH_VARIABLE = "FUZZY_TERMINAL_LOG"  # the file, for the processes started by the app
@@ -21,9 +23,11 @@ START_SECONDS = 5
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SETTLE_SECONDS = 2
 MISSING = "Part of the log is missing"
+GAP = f"{MISSING} here."  # a line of its own in the file
 TUNNEL = re.compile(r"[\w-]+\.trycloudflare\.com")  # opens the user's reports while it is up
 COLOR_CODES = re.compile(r"\033\[[\d;]*m")
 
+_lock = threading.Lock()  # an export must not see the file being cleared
 screen = None  # SCREEN_VARIABLE, once this process's output goes to the helper
 
 
@@ -46,6 +50,8 @@ def start(folder):
         while not os.path.exists(path):  # created once the helper is ready
             if helper.poll() is not None or time.monotonic() > deadline:
                 helper.kill()
+                helper.stdin.close()
+                helper.wait()
                 return  # the terminal still shows everything
             time.sleep(0.01)
         os.dup2(helper.stdin.fileno(), 1)
@@ -57,14 +63,38 @@ def start(folder):
     join()
 
 
+class _Output(io.TextIOWrapper):
+    """A print() must not stop a task because the helper has died, so from then on the output goes nowhere."""
+
+    def __init__(self, number):
+        super().__init__(open(number, "wb", closefd=False), encoding="utf-8", errors="backslashreplace", newline="\n", line_buffering=True)
+
+    def write(self, text):
+        try:
+            return super().write(text)
+        except OSError:
+            self._discard()
+            return len(text)
+
+    def flush(self):
+        try:
+            super().flush()
+        except OSError:
+            self._discard()
+
+    def _discard(self):
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, self.fileno())
+        os.close(nowhere)
+
+
 def join():
     """Set up this process's output for the helper, if the app has started it."""
     global screen
     if not os.environ.get(PATH_VARIABLE):
         return
     try:
-        sys.stdout, sys.stderr = (open(number, "w", buffering=1, encoding="utf-8", errors="backslashreplace", newline="\n", closefd=False)
-                                  for number in (1, 2))
+        sys.stdout, sys.stderr = _Output(1), _Output(2)
         screen = os.environ.get(SCREEN_VARIABLE, "")
     except (OSError, ValueError):
         pass
@@ -73,9 +103,10 @@ def join():
 def read():
     """This session's log without the user's folder name. It says so first if messages are missing from it."""
     try:
-        complete = _settle("Exporting the log")
-        with open(os.environ[PATH_VARIABLE], encoding="utf-8", errors="replace") as f:
-            text = f.read()
+        with _lock:
+            complete = _settle("Exporting the log")
+            with open(os.environ[PATH_VARIABLE], encoding="utf-8", errors="replace") as f:
+                text = f.read()
     except (KeyError, OSError):
         return ""
     home = os.path.expanduser("~")
@@ -84,7 +115,7 @@ def read():
             text = re.sub(re.escape(path) + r"(?![\w-])", "~", text, flags=re.I)
     if text and not complete:
         return f"{MISSING}: the newest messages could not be saved.\n\n{text}"
-    if MISSING in text:
+    if f"\n{GAP}\n" in text:
         return f"{MISSING}. Search for the same words below to find where.\n\n{text}"
     return text
 
@@ -92,8 +123,9 @@ def read():
 def clear():
     """Empty this session's log. Returns whether there is one."""
     try:
-        _settle("Clearing the log")
-        os.truncate(os.environ[PATH_VARIABLE], 0)
+        with _lock:
+            _settle("Clearing the log")
+            os.truncate(os.environ[PATH_VARIABLE], 0)
         return True
     except (KeyError, OSError):
         return False
@@ -146,18 +178,23 @@ def _help(path):
 
 def _save(f, lines, lost):
     """lost: whether the lines before these are missing. Returns whether these were saved."""
+    size = os.fstat(f.fileno()).st_size
     try:
-        size = os.fstat(f.fileno()).st_size
         if size >= MAX_BYTES:
             return False
         if lost and size:
-            lines = ["", f"{MISSING} here.", *lines]
+            lines = ["", GAP, *lines]
         data = "".join(line + "\n" for line in lines).encode("utf-8", "backslashreplace")
         while data:
             data = data[f.write(data):]
         return True
-    except OSError:
-        return False  # the disk is full
+    except OSError:  # the disk is full
+        try:
+            if os.fstat(f.fileno()).st_size > size:
+                os.ftruncate(f.fileno(), size)  # no half lines
+        except OSError:
+            pass
+        return False
 
 
 if __name__ == "__main__":

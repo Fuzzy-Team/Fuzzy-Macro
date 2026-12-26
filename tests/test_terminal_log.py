@@ -88,11 +88,14 @@ from modules.logging import terminal, terminal_log
 popen, helpers = subprocess.Popen, []
 subprocess.Popen = lambda *args, **options: helpers.append(popen(*args, **options)) or helpers[0]
 terminal_log.start(sys.argv[1])
+subprocess.Popen = popen
 terminal.info("first message")
 assert terminal_log.MISSING not in terminal_log.read()
 helpers[0].kill()
 helpers[0].wait()
 terminal.info("second message")
+print("a library")  # raised an error, which would have stopped the task
+subprocess.run([sys.executable, "-c", "print('another program')"], check=True)
 text = terminal_log.read()
 assert text.startswith(terminal_log.MISSING) and "first message" in text and "second message" not in text
 open(sys.argv[1] + "/passed", "w").close()
@@ -110,6 +113,8 @@ def test_the_log_says_where_messages_are_missing(tmp_path, monkeypatch):
             fileno = f.fileno
 
             def write(self, data):
+                if len(data) > 3:
+                    return f.write(data[:3])
                 raise OSError(28, "No space left on device")
 
         assert not terminal_log._save(Full(), ["second"], False)
@@ -117,6 +122,46 @@ def test_the_log_says_where_messages_are_missing(tmp_path, monkeypatch):
         monkeypatch.setattr(terminal_log, "MAX_BYTES", 10)
         assert not terminal_log._save(f, ["too much"], False)
     assert path.read_text().split() == f"first {terminal_log.MISSING} here. third".split()
+
+
+def test_the_macro_and_bot_processes_are_in_the_log(tmp_path):
+    """The app starts them with multiprocessing, which on Windows doesn't hand over output by itself."""
+    child = ("import os; from modules.logging import terminal, terminal_log; terminal_log.join(); terminal.info('from the macro')\n"
+             "print('a library'); os.write(2, b'a system component\\n')")
+    _, shown, saved = runApp(tmp_path, f"""
+import multiprocessing
+process = multiprocessing.get_context("spawn").Process(target=exec, args=({child!r}, {{}}))
+process.start()
+process.join()
+print("exit code", process.exitcode)
+""")
+    assert shown == saved
+    assert all(part in saved for part in ("from the macro", "a library", "a system component", "exit code 0"))
+
+
+def test_an_export_warning_does_not_cause_the_next_one(tmp_path, monkeypatch):
+    path = tmp_path / "terminal.log"
+    monkeypatch.setenv(terminal_log.PATH_VARIABLE, str(path))
+    monkeypatch.setattr(terminal_log, "_settle", lambda message: True)
+    path.write_text(f"first\n[12:00:00]       app log  Export - {terminal_log.MISSING}, because it could not be saved.\n")
+    assert terminal_log.read().startswith("first")
+    path.write_text(f"first\n\n{terminal_log.GAP}\nthird\n")
+    assert terminal_log.read().startswith(terminal_log.MISSING)
+
+
+def test_clearing_during_an_export_waits_for_it(tmp_path):
+    runApp(tmp_path, """
+import threading
+exports = []
+threads = [threading.Thread(target=lambda: exports.append(terminal_log.read())) for _ in range(5)]
+threads += [threading.Thread(target=terminal_log.clear) for _ in range(5)]
+for pair in zip(threads[:5], threads[5:]):
+    for thread in pair: thread.start()
+for thread in threads: thread.join()
+assert len(exports) == 5 and not any(text.startswith(terminal_log.MISSING) for text in exports), exports
+open(os.path.join(sys.argv[1], "passed"), "w").close()
+""")
+    assert (tmp_path / "passed").exists()
 
 
 def test_messages_from_several_processes_stay_whole(tmp_path):

@@ -1805,7 +1805,8 @@ def getRecentLogs():
 @eel.expose
 def exportLogs():
     """Everything the terminal has shown since the app opened or the logs were cleared, as text"""
-    text = terminal_log.read()
+    # on a worker for the same reason as checkForUpdates
+    text = gevent.get_hub().threadpool.apply(terminal_log.read)
     if text.startswith(terminal_log.MISSING):
         app_log.tell("Export", f"{terminal_log.MISSING}, because it could not be saved. The disk may be full.", "orange")
     return text
@@ -1813,7 +1814,7 @@ def exportLogs():
 @eel.expose
 def clearRecentLogs():
     global _recent_logs
-    if terminal_log.clear():
+    if gevent.get_hub().threadpool.apply(terminal_log.clear):
         terminal.startup(settingsManager.getMacroVersion())  # support needs it in every export
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
@@ -1890,7 +1891,7 @@ def openFullWindow():
     try:
         if not browser:
             raise OSError("no app browser")
-        subprocess.Popen(appBrowser.command(browser, start_url))
+        subprocess.Popen(appBrowser.command(browser, start_url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         webbrowser.open(start_url, new=2)
 

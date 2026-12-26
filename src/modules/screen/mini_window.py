@@ -182,7 +182,7 @@ def set_main_url(url):
 def _open_in_browser(url, browser, command):
     if browser:
         try:
-            subprocess.Popen(command(browser, url))
+            subprocess.Popen(command(browser, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         except OSError:
             pass  # the browser couldn't be launched, so use the default one below
