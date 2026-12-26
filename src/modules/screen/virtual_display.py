@@ -11,6 +11,8 @@ import tempfile
 import time
 import uuid
 
+from modules.controls.sleep import check_run_state
+
 ENV = "FUZZY_DISPLAY_SESSION"
 # Published by DisplaySession so a child started before the session can find it.
 POINTER = os.path.join(tempfile.gettempdir(), "fuzzy-display-session.json")
@@ -31,6 +33,11 @@ class DisplayError(RuntimeError):
 
 class DisplayStalled(DisplayError):
     """The status is old, but not yet old enough to give up on the helper."""
+
+
+# The status was old, and Roblox hasn't been confirmed in front since.
+_stallSeen = False
+_stallCheckedAt = 0.0
 
 
 def active():
@@ -103,6 +110,7 @@ def state(require_window=False, allow_error=False, wait=True):
     During a short stall this waits for a new status, so no input or capture uses the old one.
     wait=False raises DisplayStalled instead of waiting.
     """
+    global _stallSeen
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
@@ -114,10 +122,11 @@ def state(require_window=False, allow_error=False, wait=True):
             age = time.time() - result["updated"]
             if result.get("protocol") == 1 and abs(age) <= STALE_SECONDS:
                 break
-            stalled = result.get("protocol") == 1 and STALE_SECONDS < age <= STALL_LIMIT_SECONDS
-            if stalled and not wait:
+            late = result.get("protocol") == 1 and STALE_SECONDS < age <= STALL_LIMIT_SECONDS
+            _stallSeen = _stallSeen or late
+            if late and not wait:
                 raise DisplayStalled("Fuzzy Display is slow to respond.")
-            if not stalled:
+            if not late:
                 raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
             stalledFor = age
             time.sleep(0.1)
@@ -130,6 +139,50 @@ def state(require_window=False, allow_error=False, wait=True):
         return result
     except (OSError, ValueError, KeyError) as error:
         raise DisplayError("Cannot read Fuzzy Display status: {}".format(error))
+
+
+def stalled():
+    """True while the status is old. Walks ask every 10 ms, so it is read at most 4 times a second."""
+    global _stallCheckedAt
+    if time.monotonic() - _stallCheckedAt < 0.25:
+        return False
+    _stallCheckedAt = time.monotonic()
+    if not active():
+        return False
+    try:
+        state(wait=False)
+    except DisplayStalled:
+        _stallCheckedAt = 0.0
+        return True
+    except DisplayError:
+        pass  # the next input raises it
+    return False
+
+
+def input_allowed(kind):
+    """Call right before sending input, and send nothing on False.
+
+    kind is "key", "move" for a move to a game point, or "pointer" for input that acts where the pointer is.
+    """
+    global _stallSeen
+    if not active():
+        return True
+    result = state(require_window=True)
+    if _stallSeen:
+        # state() may have waited long enough for the user to pause and switch to their own screen.
+        if any(check_run_state()):
+            return False
+    if kind == "pointer":
+        import pyautogui
+        x, y = pyautogui.position()
+        left, top, width, height = result["content"]
+        return left <= x < left + width and top <= y < top + height
+    if kind == "key" and _stallSeen:
+        from modules.misc.appManager import isRobloxPlayerFocusedMac
+        if not isRobloxPlayerFocusedMac():
+            return False
+        _stallSeen = False
+    return True
 
 
 def roblox_closed(wait=5):
@@ -151,7 +204,8 @@ def roblox_closed(wait=5):
     return not result.get("window_ready") and not result.get("window_pid")
 
 
-def command(action, timeout=8):
+def command(action, timeout=8, wait=True):
+    """wait=False sends the request without waiting for the helper to answer."""
     # GUI lifecycle and macro placement may request commands from different processes.
     import fcntl  # Fuzzy Display is macOS only
     directory = session_dir()
@@ -159,20 +213,24 @@ def command(action, timeout=8):
         raise DisplayError("Virtual display mode is not active.")
     with open(os.path.join(directory, "command.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _command(directory, action, timeout)
+        return _command(directory, action, timeout, wait)
 
 
-def _command(directory, action, timeout=8):
+def _command(directory, action, timeout=8, wait=True):
     request = {"id": uuid.uuid4().hex, "action": action}
     directory = Path(directory)
     temporary = directory / (request["id"] + ".json")
     temporary.write_text(json.dumps(request))
     temporary.replace(directory / "command.json")
-    if action == "quit":
+    if action == "quit" or not wait:
         return None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        result = state(allow_error=True)
+        try:
+            # Waiting out a stall inside state() would run past this command's deadline.
+            result = state(allow_error=True, wait=False)
+        except DisplayStalled:
+            result = {}
         if result.get("command") == request["id"]:
             if result.get("error"):
                 raise DisplayError(result["error"])

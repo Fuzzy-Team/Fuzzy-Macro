@@ -57,10 +57,9 @@ def _pausePoint(beforeResume=None):
     for k in held:
         keys.keyUp(k, _pause=False)
     if not wait_while_paused():
-        if virtual_display.active(): virtual_display.state(require_window=True)
         if beforeResume: beforeResume()
         # Stop can arrive during window validation on resume.
-        if not is_stopped():
+        if virtual_display.input_allowed("key") and not is_stopped():
             for k in held:
                 keys.keyDown(k, _pause=False)
     return time.perf_counter() - start
@@ -74,7 +73,7 @@ def _holdFor(duration, until=None):
         stopped, paused = check_run_state()
         if stopped:
             return
-        if paused:
+        if paused or virtual_display.stalled():
             end += _pausePoint()
             continue  # Stop may have been requested while waiting; don't run until().
         if until and until():
@@ -134,7 +133,7 @@ class keyboard:
             stopped, paused = check_run_state()
             if stopped:
                 return False
-            if paused:
+            if paused or virtual_display.stalled():
                 #a long pause ends the movespeed thread, so the next read waits on the screen: do that with the keys up
                 last += _pausePoint(self.currentSpeed)
                 if on_progress:
@@ -191,11 +190,14 @@ class keyboard:
     @staticmethod
     # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
     def pagPress(k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        keys.press(k)
+        if virtual_display.input_allowed("key"):
+            keys.press(k)
     @staticmethod
     def keyDown(k, pause = True):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+        if not virtual_display.input_allowed("key"):
+            if is_paused() and k not in _held:
+                _held.append(k) #resume presses it with the other held keys
+            return
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
@@ -217,10 +219,11 @@ class keyboard:
             keyboard.keyUp(key, False)
 
     def write(self, text, interval = 0.1):
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        pag.typewrite(text, interval)
+        if virtual_display.input_allowed("key"):
+            pag.typewrite(text, interval)
     def slowPress(self,k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+        if not virtual_display.input_allowed("key"):
+            return
         keys.keyDown(k)
         time.sleep(0.08)
         keys.keyUp(k)
@@ -244,7 +247,7 @@ class keyboard:
             stopped, paused = check_run_state()
             if stopped:
                 break
-            if paused:
+            if paused or virtual_display.stalled():
                 elapsed = _pausePoint()
                 st += elapsed
                 prevTime += elapsed

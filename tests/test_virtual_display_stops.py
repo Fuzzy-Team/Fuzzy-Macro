@@ -17,7 +17,112 @@ def write(directory, age=0, ready=True, **extra):
 @pytest.fixture
 def session(monkeypatch, tmp_path):
     monkeypatch.setenv(virtual_display.ENV, str(tmp_path))
+    monkeypatch.setattr(virtual_display, "_stallSeen", False, raising=False)
+    monkeypatch.setattr(virtual_display, "_stallCheckedAt", 0.0, raising=False)
     return tmp_path
+
+
+AREA = [2000, 100, 1920, 1080]  # where the status says the game is
+
+
+@pytest.fixture
+def inputs(monkeypatch, session):
+    """The real mouse and keyboard helpers, with the events they would send recorded instead."""
+    import pyautogui
+    from modules.controls import keyboard, mouse, sleep
+    from modules.misc import appManager
+
+    fake = SimpleNamespace(sent=[], pointer=(2500, 500), inFront=True, run=SimpleNamespace(value=2),
+                           keyboard=keyboard, mouse=mouse)
+    monkeypatch.setattr(sleep, "_run_state", fake.run)
+    monkeypatch.setattr(pyautogui, "position", lambda: fake.pointer)
+    monkeypatch.setattr(mouse, "postLeftButton", lambda event: fake.sent.append("button"))
+    monkeypatch.setattr(keyboard, "_held", [])
+    monkeypatch.setattr(keyboard, "keys", SimpleNamespace(
+        keyDown=lambda key, **k: fake.sent.append("down " + key),
+        keyUp=lambda key, **k: fake.sent.append("up " + key) if key != "fn" else None,
+        press=lambda key: fake.sent.append("press " + key)))
+    monkeypatch.setattr(appManager, "isRobloxPlayerFocusedMac", lambda: fake.inFront, raising=False)
+    return fake
+
+
+def stall(monkeypatch, session, meanwhile=lambda: None):
+    """The status is old now, and the helper answers after meanwhile() happens."""
+    write(session, age=5, content=AREA)
+
+    def recover():
+        meanwhile()
+        write(session, content=AREA)
+
+    whileWaiting(monkeypatch, recover)
+
+
+@pytest.mark.parametrize("state", [0, 6])
+def test_input_held_by_a_stall_is_dropped_after_pause_or_stop(monkeypatch, session, inputs, state):
+    def userActs():
+        inputs.run.value = state
+
+    stall(monkeypatch, session, userActs)
+    inputs.mouse.mouseDown()
+    stall(monkeypatch, session, userActs)
+    inputs.keyboard.keyboard.pagPress("1")
+    assert inputs.sent == []
+
+
+def test_a_click_after_a_stall_needs_the_pointer_on_the_game(monkeypatch, session, inputs):
+    stall(monkeypatch, session, lambda: setattr(inputs, "pointer", (10, 10)))
+    inputs.mouse.mouseDown()
+    assert inputs.sent == []
+    inputs.pointer = (2500, 500)
+    inputs.mouse.mouseDown()
+    assert inputs.sent == ["button"]
+
+
+def test_a_key_after_a_stall_needs_roblox_in_front(monkeypatch, session, inputs):
+    inputs.inFront = False
+    stall(monkeypatch, session)
+    inputs.keyboard.keyboard.pagPress("1")
+    assert inputs.sent == []
+    inputs.inFront = True
+    inputs.keyboard.keyboard.pagPress("1")
+    assert inputs.sent == ["press 1"]
+
+
+def test_a_walk_lets_go_of_its_keys_during_a_stall(monkeypatch, session, inputs):
+    write(session, content=AREA)
+    keyboard = inputs.keyboard
+    keyboard.keyboard.keyDown("w")
+    stall(monkeypatch, session)
+
+    ticks = iter([False, True])
+    keyboard._holdFor(5, lambda: next(ticks, True))
+    assert inputs.sent == ["down w", "up w", "down w"]
+
+
+def test_a_command_keeps_its_deadline_during_a_stall(monkeypatch, session):
+    write(session, age=5)
+    started = time.monotonic()
+    with pytest.raises(virtual_display.DisplayError, match="did not complete"):
+        virtual_display._command(str(session), "prepare", timeout=0.2)
+    assert time.monotonic() - started < 2
+
+
+def test_hiding_the_preview_does_not_wait_for_the_helper(session):
+    write(session, age=60)
+    virtual_display.command("hide", wait=False)
+    assert json.loads((session / "command.json").read_text())["action"] == "hide"
+
+
+def test_a_message_goes_without_its_picture_when_roblox_has_no_window(monkeypatch):
+    import modules.logging.log as logModule
+
+    def noWindow(*args, **kwargs):
+        raise virtual_display.DisplayError("Roblox has no verified game area on Fuzzy Display.")
+
+    monkeypatch.setattr(logModule, "mssScreenshot", noWindow)
+    window = SimpleNamespace(mx=0, my=0, mw=800, mh=600, yOffset=0)
+    logger = SimpleNamespace(sendScreenshots=True, robloxWindow=window)
+    assert logModule.log._capture_image(logger, "screen") is None
 
 
 def whileWaiting(monkeypatch, action):

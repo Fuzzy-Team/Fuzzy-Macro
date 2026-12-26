@@ -32,6 +32,11 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
     elif steps[0] == "roblox closed":
         from modules.screen import virtual_display
         sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
+    elif steps[0] == "play, then roblox closed":
+        status.value = "playing"
+        time.sleep(5)  # over a minute for the sped-up app
+        from modules.screen import virtual_display
+        sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     elif steps[0] == "still saving":
         from modules.macro import rejoin
         rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
@@ -276,6 +281,7 @@ def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
     failures = list(failures)
 
     def state(**kwargs):
+        assert kwargs == {"wait": False}, "the app's loop must never wait on the helper"
         if failures:
             raise failures.pop(0)
         return {"window_ready": True}
@@ -309,3 +315,74 @@ def test_a_display_error_from_a_closing_roblox_rejoins(runPlan, monkeypatch):
     titles, closed = runPlan(["play", "play"], finished)
     assert titles == ["Macro Started", "Disconnected"]
     assert closed == 1
+
+
+def test_replacements_for_a_roblox_that_never_opens_are_limited(runPlan):
+    titles, closed = runPlan(["roblox closed"] * 6 + ["play"], lambda run, left: run.value == 3 or not left)
+    assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+    assert "closed 6 times in a row" in titles[-1]
+    assert closed == 5
+
+
+def test_playing_for_a_while_clears_the_replacement_limit(runPlan):
+    steps = ["roblox closed"] * 5 + ["play, then roblox closed", "play"]
+    titles, closed = runPlan(steps, lambda run, left: run.value == 3 or not left)
+    assert titles == ["Macro Started"] + ["Disconnected"] * 6
+    assert closed == 6
+
+
+def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch):
+    import threading
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    release, checking, armed = threading.Event(), threading.Event(), []
+
+    def slowCheck():
+        checking.set()
+        release.wait(20)
+        return False
+
+    def finished(run, left):
+        if len(left) == 1 and not armed:
+            armed.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")]))
+            monkeypatch.setattr(virtual_display, "roblox_closed", slowCheck)
+        elif checking.is_set() and run.value == 2:
+            run.value = 0  # Stop
+        return run.value == 3
+
+    started = time.monotonic()
+    try:
+        titles, _ = runPlan(["play", "play"], finished)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 15
+    assert titles == ["Macro Started", "Macro Stopped"]
+
+
+def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayStalled
+    calls, seen = [], {"ticks": 0, "armed": False}
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["armed"]:
+            seen["armed"] = True
+            stalls = onTheFuzzyDisplay(monkeypatch, [])
+            seen["stalls"] = stalls
+            monkeypatch.setattr(virtual_display, "command", lambda action, **k: calls.append((action, k)))
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda: calls.append(("prepare", {})))
+            run.value = 6
+            return False
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            assert calls == [("hide", {"wait": False})]
+            seen["stalls"].extend([DisplayStalled("slow")] * 10)
+            run.value = 2
+        elif seen["ticks"] == 8:
+            assert calls == [("hide", {"wait": False})], "resume must not send commands to a stalled helper"
+        return ("show", {}) in calls
+
+    runPlan(["play"], finished)
+    assert calls == [("hide", {"wait": False}), ("prepare", {}), ("show", {})]

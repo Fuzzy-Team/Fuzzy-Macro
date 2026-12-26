@@ -354,6 +354,8 @@ class ViciousMixin:
         dx, dy = {"down": (0, -delta), "left": (-delta, 0)}[direction]
         win = self.robloxWindow
         mouse.moveTo(win.mx + win.mw / 2, win.my + win.mh / 2)
+        if not mouse.virtual_display.input_allowed("pointer"):
+            return
         mouse.pynputMouse.press(mouse.Button.right)
         try:
             sleep(0.1)

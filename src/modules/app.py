@@ -169,6 +169,9 @@ def runApp(macroTarget):
     disconnectDetected = False
     robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
     robloxWindowMisses = 0
+    displayCheck = None #(macro process, thread, result) while a display error is checked for a closed Roblox
+    robloxClosedRestarts = 0 #macros replaced for a closed Roblox since one last played for a minute
+    robloxPlayingChecks = 0
 
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
@@ -298,11 +301,43 @@ def runApp(macroTarget):
         release_inputs()
         release_inputs()
     
+    def stopRestarting(message, reason):
+        nonlocal macroProc, macroProcStartedAt, nextRestartAt
+        release_inputs()
+        if macroProc and macroProc.is_alive():
+            killProcess(macroProc)
+            macroProc.join(timeout=2)
+        logger.webhook("", message, "red", ping_category="ping_critical_errors")
+        diagnostics.stop(reason)
+        macroProc = None
+        macroProcStartedAt = 0.0
+        nextRestartAt = 0.0
+        run.value = 3
+        showRunState(3)
+        # No restart owns the session resources now. The normal stop
+        # path tears the stream down in stopApp(), so a public tunnel
+        # must not outlive a session that gave up on restarting.
+        stream.stop()
+        # No restart owns the virtual display now, so release it.
+        displaySession.close()
+
+    def rejoinAfterRobloxClosed():
+        nonlocal disconnectDetected, robloxClosedRestarts
+        if disconnectDetected:
+            return
+        robloxClosedRestarts += 1
+        if robloxClosedRestarts <= len(CRASH_RESTART_DELAYS):
+            disconnectDetected = True
+            return
+        stopRestarting(f"Macro stopped after Roblox closed {robloxClosedRestarts} times in a row. Check that Roblox opens before starting again.",
+                       "macro stopped after repeated Roblox closures")
+
     def startMacroProcess():
-        nonlocal disconnectDetected
+        nonlocal disconnectDetected, robloxPlayingChecks
         # all belong to the previous process, and one that ended around a rejoin left
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = False
+        robloxPlayingChecks = 0
         stoppingPid.value = 0
         status.value = ""
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
@@ -761,7 +796,15 @@ def runApp(macroTarget):
 
         # Stream, Discord and presence operations can block while a hotkey changes run.
         run_value = run.value
-        if run_value != prevRunState:
+        resumeHeld = False
+        if prevRunState == 6 and run_value == 2 and virtual_display.active():
+            try:
+                virtual_display.state(wait=False)
+            except virtual_display.DisplayStalled:
+                resumeHeld = True # moving Roblox back would block the app until the helper answers
+            except virtual_display.DisplayError:
+                pass # the resume below reports it
+        if run_value != prevRunState and not resumeHeld:
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
                 try:
@@ -788,7 +831,7 @@ def runApp(macroTarget):
                         # The bundled helper only implements prepare/hide/show/quit.
                         # Sending release is answered with "Unknown helper command.",
                         # which stops the macro, so hide the preview instead.
-                        virtual_display.command("hide")
+                        virtual_display.command("hide", wait=False)
                     except virtual_display.DisplayError as error:
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
@@ -808,6 +851,7 @@ def runApp(macroTarget):
             serverHopRun = gui.takeServerHopRequest()
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
             disconnectDetected = False
+            robloxClosedRestarts = 0
             missingPerms = missingPermissions()
             if missingPerms:
                 names = " and ".join(missingPerms)
@@ -1079,7 +1123,21 @@ def runApp(macroTarget):
         # Note: run.value == 6 (paused) is handled in the macro process loop - it waits for resume
         
         displayStalled = False
-        if virtual_display.active() and run.value in (2, 6):
+        if not (virtual_display.active() and run.value in (2, 6)):
+            displayCheck = None
+        elif displayCheck:
+            displayStalled = True
+            checkedProc, checkThread, closed, displayError = displayCheck
+            if not checkThread.is_alive():
+                displayCheck = None
+                # A replacement started meanwhile has nothing to do with this error.
+                if checkedProc is macroProc:
+                    if closed != [True]:
+                        logger.webhook("Virtual Display Error", displayError, "red")
+                        run.value = 0
+                    elif run.value == 2:
+                        rejoinAfterRobloxClosed()
+        else:
             displayError = None
             try:
                 virtual_display.state(wait=False)
@@ -1092,13 +1150,12 @@ def runApp(macroTarget):
                 displayError = error
             if displayError:
                 release_inputs()
-                if virtual_display.roblox_closed():
-                    if run.value == 2:
-                        disconnectDetected = True
-                else:
-                    logger.webhook("Virtual Display Error", str(displayError), "red")
-                    run.value = 0
-                continue
+                displayStalled = True
+                # Finding out whether Roblox closed takes seconds, so Stop and Pause stay live meanwhile.
+                closed = []
+                checkThread = Thread(target=lambda result=closed: result.append(virtual_display.roblox_closed()), daemon=True)
+                checkThread.start()
+                displayCheck = (macroProc, checkThread, closed, str(displayError))
 
         # Check for crash (non-zero exitcodes). This must be independent of the
         # display health check above: the helper is owned by this process and can
@@ -1108,7 +1165,7 @@ def runApp(macroTarget):
         # The restart itself is a deadline checked on later ticks; blocking here
         # would hold up the logQueue, /standby and auto-stop handling.
         if run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode == virtual_display.ROBLOX_CLOSED_EXIT:
-            disconnectDetected = True
+            rejoinAfterRobloxClosed()
         elif run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode:
             if nextRestartAt == 0.0:
                 extra = ""
@@ -1141,19 +1198,8 @@ def runApp(macroTarget):
                 crashRestartCount += 1
                 if crashRestartCount > len(CRASH_RESTART_DELAYS):
                     print(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
-                    logger.webhook("", f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.", "red", ping_category="ping_critical_errors")
-                    diagnostics.stop("macro stopped after repeated crashes")
-                    macroProc = None
-                    macroProcStartedAt = 0.0
-                    nextRestartAt = 0.0
-                    run.value = 3
-                    showRunState(3)
-                    # No restart owns the session resources now. The normal stop
-                    # path tears the stream down in stopApp(), so a public tunnel
-                    # must not outlive a session that gave up on restarting.
-                    stream.stop()
-                    # No restart owns the virtual display now, so release it.
-                    displaySession.close()
+                    stopRestarting(f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.",
+                                   "macro stopped after repeated crashes")
                 else:
                     restartDelay = getCrashRestartDelay(crashRestartCount)
                     print(f"Restarting macro in {restartDelay}s (crash {crashRestartCount}/{len(CRASH_RESTART_DELAYS)})")
@@ -1217,7 +1263,12 @@ def runApp(macroTarget):
             # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
             # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
             if sys.platform in ("win32", "darwin"):
-                if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
+                robloxOpen = appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac()
+                # A launch that fails stays "rejoining", so only a macro that got into the game clears the count.
+                robloxPlayingChecks = robloxPlayingChecks + 1 if robloxOpen and not rejoining else 0
+                if robloxPlayingChecks >= 12: #about a minute
+                    robloxClosedRestarts = 0
+                if robloxOpen:
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
                 elif robloxWindowSeenBy is macroProc and not rejoining:
                     robloxWindowMisses += 1
