@@ -1,9 +1,10 @@
+import contextlib
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from modules.macro import collectibles, quests, screen
+from modules.macro import collectibles, inventory, quests, screen
 
 
 def giver(monkeypatch, popupAfterDialog):
@@ -48,6 +49,7 @@ def test_a_normal_hand_in_gets_the_next_quest(monkeypatch):
 
 @pytest.mark.parametrize("lines, clicked", [
     (["Mother Bear will take these", "stickers to complete the quest.", "Continue?"], False),
+    (["Mother Bear will take these stickers."], False),
     (["quest. Continue?", "Mother Bear will take these"], False),
     ([""], False),
     (["Are you sure you want to use 1 Silver Egg?"], True),
@@ -188,3 +190,21 @@ def test_only_a_missing_yes_button_switches_a_collectible_off(monkeypatch, run, 
     assert saved == ([] if showing else [(setting, False)])
     assert ("no" in events) is showing
     assert not any("Claimed" in str(event) or "Activated" in str(event) for event in events)
+
+
+@pytest.mark.parametrize("answer, used", [(None, None), (True, True)])
+def test_an_item_is_not_reported_used_when_yes_is_left_alone(monkeypatch, answer, used):
+    monkeypatch.setattr(inventory.mouse, "moveTo", lambda *args: None)
+    monkeypatch.setattr(inventory.mouse, "moveBy", lambda *args, **kwargs: None)
+    monkeypatch.setattr(inventory.mouse, "click", lambda: None)
+    macro = inventory.InventoryMixin()
+    events = []
+    macro.inventoryInteraction = contextlib.nullcontext
+    macro.checkPauseAndWait = lambda: False
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0)
+    macro._otherItemInBox = lambda name: None
+    macro.clickYes = lambda: answer
+    macro.clickNo = lambda: events.append("no")
+    macro.toggleInventory = lambda state: None
+    assert macro.useItemInInventory(x=1, y=1) is used
+    assert events == ([] if used else ["no"])

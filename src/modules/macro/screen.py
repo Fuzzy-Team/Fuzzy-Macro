@@ -266,7 +266,8 @@ class ScreenMixin:
             return True
         text = self._readYesBox()
         # Single words, so line order does not matter. A box that reads as nothing is not safe either.
-        return not text or "quest" in text or "complete" in text
+        # Any part of "<bear> will take these ... to complete the quest" is enough, as a read can miss lines
+        return not text or any(word in text for word in ("quest", "complete", "bear", "will take", "take these"))
 
     def acceptHandIn(self, questGiver):
         """Press Yes on this giver's own "will take these ... to complete the quest" box, and nothing else."""

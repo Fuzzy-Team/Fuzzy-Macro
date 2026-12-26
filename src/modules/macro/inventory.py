@@ -540,7 +540,12 @@ class InventoryMixin:
                 if self.checkPauseAndWait():
                     return False
                 if other is None:
-                    self.clickYes()
+                    if self.clickYes() is None:
+                        # Left alone, so nothing was used. None, not False: the item is in the inventory
+                        self.clickNo()
+                        if closeInventoryAfter:
+                            self.toggleInventory("close")
+                        return None
                     if self.checkPauseAndWait():
                         return False
                     if closeInventoryAfter:

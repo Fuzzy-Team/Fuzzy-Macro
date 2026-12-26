@@ -320,7 +320,7 @@ class CollectiblesMixin:
         Raises RuntimeError if Glitter isn't in the inventory."""
         if int(slot) == 0:
             if not self.useItemInInventory("glitter"):
-                raise RuntimeError("Glitter was not found in the inventory")
+                raise RuntimeError("Glitter could not be used from the inventory")
         else:
             self.keyboard.press(str(slot))
 

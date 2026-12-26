@@ -105,7 +105,9 @@ class AFBMixin:
         if glitterslot == 0 and glitterCoords:
             if is_stopped():
                 return False
-            self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False)
+            if self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False) is None:
+                self.toggleInventory("close")
+                return False
             if is_stopped():
                 return False
             if self.goToField(targetField) is False:
@@ -114,10 +116,12 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
-            self.clickYes()
+            answered = self.clickYes()
             if is_stopped():
                 return False
             self.toggleInventory("close")
+            if answered is None:
+                return False
         elif glitterslot == 0:
             results = {}
             def runInThread(name, func, *args):
@@ -142,6 +146,8 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
+            if results.get("glitter") is None:
+                return False  # the box couldn't be confirmed; try again later
             if not results.get("glitter"):
                 self.logger.webhook("", "Glitter: Not found in inventory", "red")
                 # go back to dice, or every gather would be interrupted to look for Glitter again
@@ -151,7 +157,8 @@ class AFBMixin:
                 if not is_stopped():
                     self.reset(convert=not getattr(self, "converting", False))
                 return False
-            self.clickYes()
+            if self.clickYes() is None:
+                return False
             if is_stopped():
                 return False
         else:
