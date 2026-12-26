@@ -388,3 +388,32 @@ def test_skipserver_is_refused_while_an_outage_is_waited_out(monkeypatch):
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, True, False, True)
     assert seen == [0]
+
+
+@pytest.mark.parametrize("display", [False, True])
+@pytest.mark.parametrize("back", [30, 181, 700])
+def test_a_background_copy_that_started_offline_is_closed_even_without_a_window(monkeypatch, back, display):
+    """Roblox starts itself again in the background after a quit. A copy that started with no internet takes
+    every join link and never opens a game window, so it has no error box to see either."""
+    macro, now = rejoining(monkeypatch, online=lambda t: t >= back)
+    copy = {"pid": 1, "stuck": True, "window": False}
+
+    def start():
+        copy.update(pid=copy["pid"] + 1, stuck=now[0] < back, window=False)
+
+    def open_link(*args, **kwargs):
+        copy["window"] = not copy["stuck"]
+
+    app = rejoin.appManager
+    app.robloxPlayers.side_effect = lambda: {(copy["pid"], 1.0)}
+    app.quitRobloxPlayers.side_effect = lambda players, *a: start() if (copy["pid"], 1.0) in players else None
+    app.openDeeplink.side_effect = open_link
+    app.isAppOpen.side_effect = lambda name: copy["window"]  # a windowless background copy is not an open Roblox
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: display, DisplayError=OSError, prepare_window=lambda: None,
+        state=lambda: {"window_ready": copy["window"]}))
+
+    assert rejoin_once(macro)
+    # no more than a try or two once the internet is back
+    assert app.openDeeplink.call_count <= 5
+    assert now[0] < back + 2 * rejoin.OFFLINE_JOIN_SECS
