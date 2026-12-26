@@ -1,3 +1,4 @@
+import contextlib
 import os
 import threading
 import traceback
@@ -13,6 +14,7 @@ from modules.gather_session import (
 from modules.quest_planning import quest_check_due, kill_objective_mob
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
+from modules.submacros.walk_check import WalkBlocked, WalkCheck
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     collectData,
@@ -265,6 +267,14 @@ class GatherMixin:
             "pattern_sprout_idle_square": sproutIdleSquare,
         }
 
+    #None while the setting is off
+    def newWalkCheck(self, route):
+        return WalkCheck(route, self.robloxWindow) if self.setdat.get("blocked_walk_check", False) else None
+
+    def walkBlocked(self, blocked, destination):
+        self.keyboard.releaseMovement()
+        self.logger.webhook("", f"Stuck for {blocked.seconds:.1f}s on the way to {destination}, resetting", "orange", "screen")
+
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None):
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
@@ -356,10 +366,20 @@ class GatherMixin:
                 if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
                     return
                 self.logger.webhook("",f"Travelling: {field.title()}, Attempt {i+1}", "light blue")
-                if not self.goToField(
-                    field,
-                    startLocation=fieldSetting.get("start_location", "center"),
-                ):
+                walkCheck = None
+                if not isHiveHubField and self.walksToField(field):
+                    walkCheck = self.newWalkCheck(f"ramp_to_field/{normalized_field}")
+                try:
+                    with walkCheck or contextlib.nullcontext():
+                        reached = self.goToField(
+                            field,
+                            startLocation=fieldSetting.get("start_location", "center"),
+                        )
+                except WalkBlocked as blocked:
+                    self.walkBlocked(blocked, field.title())
+                    self.reset()
+                    continue
+                if not reached:
                     continue
                 if isHiveHubField:
                     landedInField = True
@@ -394,6 +414,8 @@ class GatherMixin:
                 self.gatherStartTiles = startTiles
                 if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset):
                     landedInField = True
+                    if walkCheck:
+                        walkCheck.arrived()
                     break
                 if is_stopped():
                     return
@@ -1110,10 +1132,16 @@ class GatherMixin:
                     fastReturn = self.setdat.get("blue_hq_return", False) # the HQ's door needs 4 types of blue bees
                 elif field == "dandelion":
                     fastReturn = False # its shorter walk misses the hives, and updates can leave the old file behind
-                if fastReturn and os.path.isfile(f"../paths/field_to_hive_fast/{field}.py"):
-                    pathResult = self.runPath(f"field_to_hive_fast/{field}")
-                else:
-                    pathResult = self.runPath(f"field_to_hive/{field}")
+                fastReturn = fastReturn and os.path.isfile(f"../paths/field_to_hive_fast/{field}.py")
+                route = f"field_to_hive{'_fast' if fastReturn else ''}/{field}"
+                walkCheck = self.newWalkCheck(route)
+                with walkCheck or contextlib.nullcontext():
+                    pathResult = self.runPath(route)
+            except WalkBlocked as blocked:
+                self.walkBlocked(blocked, "the hive")
+                # The reset empties the backpack, so wait on the balloon like when the hive can't be found.
+                self.reset(forced_convert_balloon=convertAtHive)
+                return False
             finally:
                 self.canDetectNight = True
             if pathResult is False or is_stopped():
@@ -1145,6 +1173,8 @@ class GatherMixin:
             if is_stopped():
                 return False
             if self.isBesideEImage("makehoney"):
+                if walkCheck:
+                    walkCheck.arrived()
                 if is_stopped():
                     return False
                 if not convertAtHive:

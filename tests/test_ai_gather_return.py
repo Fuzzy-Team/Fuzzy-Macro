@@ -1,4 +1,5 @@
 import ast
+import contextlib
 import math
 import os
 import types
@@ -65,7 +66,7 @@ def _extract_walk_to_hive(namespace):
     wrapper = ast.Module(body=[walk_node], type_ignores=[])
     ast.fix_missing_locations(wrapper)
     code = compile(wrapper, gather_path, "exec")
-    env = dict(namespace)
+    env = dict(namespace, contextlib=contextlib, WalkBlocked=WalkBlocked)
     exec(code, env)
     return env["walkToHive"]
 
@@ -78,6 +79,10 @@ class _FakeLogger:
         self.messages.append((args, kwargs))
 
 
+class WalkBlocked(Exception):
+    """Stands in for the one in modules/submacros/walk_check.py."""
+
+
 class _FakeOwner:
     def __init__(self, keyboard, events):
         self.keyboard = keyboard
@@ -88,6 +93,9 @@ class _FakeOwner:
 
     def set_task_status(self, *args, **kwargs):
         pass
+
+    def newWalkCheck(self, route):
+        return None
 
     def faceDirection(self, field, direction):
         self.events.append(("faceDirection", field, direction))
@@ -493,7 +501,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
-    env = dict(time=clock, os=os, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
+    env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
                returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False,
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
