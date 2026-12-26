@@ -518,6 +518,9 @@ class log:
                 return mssScreenshot(*screenshotRegions[ss], hide_notifications=True)
             except mss.exception.ScreenShotError:
                 timeModule.sleep(0.5)
+            except virtual_display.DisplayError:
+                # Roblox has no window here, or the display failed and the next input or check reports it.
+                break
         return None
 
     @staticmethod
