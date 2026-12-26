@@ -124,6 +124,7 @@ class HiveMixin:
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
         self.converting = True
+        self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
         try:
             # Honey only rises while converting, so the balance here is a floor for every later

@@ -428,7 +428,8 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     host = hive.HiveMixin()
     host.setdat = {"convert_balloon": convert_balloon, "convert_wait": 0, "Auto_Field_Boost": False,
                    "disable_tool_at_hive": True, "stinger_hunt": False}
-    host.convertingBalloon = host.startHoneyUnchecked = host.enableNightDetection = host.night = False
+    host.convertingBalloon = True  # left on by a conversion this one interrupted
+    host.startHoneyUnchecked = host.enableNightDetection = host.night = False
     host.vicFields = []
     host.keyboard = types.SimpleNamespace(press=lambda key: None)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
