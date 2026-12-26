@@ -125,6 +125,7 @@ class HiveMixin:
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
         self.converting = True
+        self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
@@ -271,6 +272,7 @@ class HiveMixin:
                                     startReadings.append(honey)
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
+                            self.convertingBalloon = True
 
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
@@ -376,6 +378,7 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
             self.converting = False
+            self.convertingBalloon = False
 
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):

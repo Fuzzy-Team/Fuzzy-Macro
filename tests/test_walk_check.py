@@ -68,10 +68,10 @@ def test_nothing_stops_before_two_walks_arrived():
 def test_stands_still_much_longer_than_usual(setup):
     learn(2, still=2)
     with WalkCheck("field_to_hive/rose", None) as check:
-        walk(check, 5)  # 2 * 1.5 + 2.5 = 5.5
+        walk(check, 4)  # 2 + 2.5 = 4.5
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
-            walk(check, 6.5)
+            walk(check, 5.5)
     assert sleepModule.walkCheck is None
     assert saved(setup)["stops"] == 1
 
@@ -79,7 +79,7 @@ def test_stands_still_much_longer_than_usual(setup):
 def test_a_long_press_into_a_wall_is_learned():
     learn(2, still=8)
     with WalkCheck("field_to_hive/rose", None) as check:
-        walk(check, 12)
+        walk(check, 10)
 
 
 def test_a_long_press_over_several_waits_is_learned():
@@ -100,14 +100,47 @@ def test_a_long_press_over_several_waits_is_learned():
         route(8)
 
 
-def test_moving_restarts_the_count():
+def looks(check, views):
+    """One held step with a look at each view, 0.25s apart."""
+    check.begin(88)
+    for i, view in enumerate(views):
+        check._look = lambda: view
+        check.look(i * 0.25)
+        check.check()
+
+
+def test_bees_flying_past_do_not_hide_a_stuck_player():
+    learn(2, still=0)
+    bees = STILL.copy()
+    bees[:, :25] = 200  # 40% of the view changes a lot at every look
+    with pytest.raises(WalkBlocked):
+        with WalkCheck("field_to_hive/rose", None) as check:
+            looks(check, [STILL, bees] * 10)
+
+
+def test_a_jump_does_not_restart_the_count():
+    learn(2, still=0)
+    # still for 2s, then a jump that moves the view for 1s
+    views = [STILL] * 9 + [STILL + np.uint8(100 * (i % 2)) for i in range(1, 5)]
+    with pytest.raises(WalkBlocked):
+        with WalkCheck("field_to_hive/rose", None) as check:
+            looks(check, views * 2)
+
+
+def test_a_few_odd_looks_on_a_clear_walk_do_not_stop_it():
+    learn(2, still=0)
+    # one look in eight sees no change, over 15s
+    shades = [100 * ((i - i // 8) % 2) for i in range(60)]
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, [STILL + np.uint8(shade) for shade in shades])
+
+
+def test_other_keys_restart_the_count():
     learn(2, still=0)
     with WalkCheck("field_to_hive/rose", None) as check:
-        check.begin(88)
-        for i in range(80):  # still for 2s, then one change
-            check._look = lambda: STILL + np.uint8(100 if i // 8 % 2 else 0)
-            check.look(i * 0.25)
-            check.check()
+        for _ in range(5):
+            walk(check, 1.5)
+            check.keysChanged("w")
 
 
 def test_a_step_that_was_never_walked_does_not_stop():

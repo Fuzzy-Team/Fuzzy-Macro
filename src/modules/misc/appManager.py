@@ -177,6 +177,26 @@ def isAppFocusedMac(app="Roblox"):
     except Exception:
         return False
 
+def robloxInFrontMac():
+    """Whether Roblox owns the front window. None when it is closed. Raises when macOS won't list the windows.
+    isAppFocusedMac can't follow changes in the macro process: NSWorkspace only updates on a run loop."""
+    import Quartz
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+    if windows is None:
+        raise OSError("macOS did not list the open windows")
+    for window in windows:
+        bounds = window.get("kCGWindowBounds", {})
+        if window.get("kCGWindowLayer") != 0 or not window.get("kCGWindowAlpha", 1) or min(bounds.get("Width", 0), bounds.get("Height", 0)) < 50:
+            continue
+        if window.get("kCGWindowOwnerName") == "Roblox":
+            return True
+        break
+    #Roblox on another Space or minimized isn't in this list, so ask for its process. Only this account's, by its
+    #exact name: isAppOpenMac also finds the installer.
+    player = subprocess.run(["pgrep", "-x", "-U", str(os.getuid()), "RobloxPlayer"], stdout=subprocess.DEVNULL, timeout=10)
+    return False if player.returncode == 0 else None
+
 def isRobloxPlayerFocusedMac():
     """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
     # NSWorkspace keeps returning an old front app in the macro's child process, so ask lsappinfo each time.
@@ -420,6 +440,13 @@ def isAppFocusedWin(app="Roblox"):
         return False
     return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
+def robloxInFrontWin():
+    """Whether Roblox is the foreground window. None when it is closed. The lock screen, a permission prompt and
+    Alt+Tab can leave no foreground window, which counts as not in front."""
+    if isAppFocusedWin():
+        return True
+    return False if hasRobloxWindow() else None
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:
@@ -488,6 +515,7 @@ if IS_WINDOWS:
     openApp = openAppWin
     isAppOpen = isAppOpenWin
     isAppFocused = isAppFocusedWin
+    robloxInFront = robloxInFrontWin
     isRobloxPlayerFocused = isAppFocusedWin
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
@@ -498,4 +526,5 @@ else:
     openApp = openAppMac
     isAppOpen = isAppOpenMac
     isAppFocused = isAppFocusedMac
+    robloxInFront = robloxInFrontMac
     isRobloxPlayerFocused = isRobloxPlayerFocusedMac

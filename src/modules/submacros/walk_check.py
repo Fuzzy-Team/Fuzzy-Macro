@@ -1,8 +1,8 @@
 """Notices when a walked route is stuck on something, so the macro can reset instead of finishing it in the wrong place.
 
-The middle of the screen barely changes while the player walks against a wall. Routes also press into walls on
-purpose to line up, so how long each step of a route normally stands still is learned from walks that arrived.
-Only a step that stands still for much longer than that counts as stuck.
+Most of the middle of the screen stays the same while the player walks against a wall, even with bees flying past.
+Routes also press into walls on purpose to line up, so how long each step of a route normally stands still is learned
+from walks that arrived. Only a step that stands still for much longer than that counts as stuck.
 """
 import json
 import threading
@@ -19,16 +19,16 @@ from modules.misc.macro_profile import readFile, replaceFile
 from modules.screen import screenshot
 
 FILENAME = "walk_check.json"
-VERSION = 1
+VERSION = 2
 MOVE_KEYS = frozenset("wasd")
 POLL_SECONDS = 0.25
-#mean grey level change between two looks (0-255). Below this the view counts as standing still
+#median grey level change between two looks (0-255). Below this the view counts as standing still. The median ignores
+#bees and balloons, which change part of the view a lot while the player stands still
 STILL_CHANGE = 2.0
 #walks that have to arrive before a step can be called stuck, and how many are remembered
 MIN_WALKS = 2
 KEPT_WALKS = 5
-#a step may stand still for its longest learned time * SLACK + EXTRA_SECONDS
-SLACK = 1.5
+#a step may stand still for its longest learned time + EXTRA_SECONDS
 EXTRA_SECONDS = 2.5
 #after this many stops in a row the route runs to its end, so a wrong stop can't repeat forever
 MAX_STOPS = 2
@@ -90,7 +90,8 @@ class WalkCheck:
         self._ended = threading.Event()
         self._view = None
         self._step = None
-        self._stillSince = None
+        self._lookedAt = None
+        self._still = 0.0  #time stood still since the held keys last changed
         self._stuckFor = None
         self._longest = {}  #step -> longest time it stood still on this walk
         try:
@@ -140,7 +141,12 @@ class WalkCheck:
         """A key went down or up, so the player now walks another way, or stops. The next wait names the new step."""
         if key in MOVE_KEYS and threading.get_ident() == self._owner:
             with self._lock:
-                self._step = self._stillSince = None
+                self._step = None
+                self._restart()
+
+    def _restart(self):
+        self._lookedAt = None
+        self._still = 0.0
 
     def begin(self, amount):
         """A new wait starts. The same keys held for the same distance or time are the same step. Time already spent
@@ -168,7 +174,8 @@ class WalkCheck:
                 failed = 0
             except Exception as error:
                 with self._lock:
-                    self._view = self._stillSince = None
+                    self._view = None
+                    self._restart()
                 failed += 1
                 if failed >= MAX_FAILED_LOOKS:
                     print(f"Stopped checking for a blocked walk: {error}")
@@ -177,25 +184,24 @@ class WalkCheck:
     def look(self, now):
         if is_paused():
             with self._lock:
-                self._view = self._stillSince = None
+                self._view = None
+                self._restart()
             return
         view = self._look()
         with self._lock:
             last, self._view = self._view, view
             #between steps no movement key is held
             if self._step is None or last is None or not MOVE_KEYS.intersection(keyboardModule._held):
-                self._stillSince = None
+                self._restart()
                 return
-            if float(np.mean(cv2.absdiff(view, last))) >= STILL_CHANGE:
-                self._stillSince = None
-                return
-            if self._stillSince is None:
-                self._stillSince = now
-            still = now - self._stillSince
-            self._longest[self._step] = max(self._longest[self._step], still)
+            before, self._lookedAt = self._lookedAt, now
+            #added up, because a jump or one odd look in between doesn't mean the player got past
+            if before is not None and float(np.median(cv2.absdiff(view, last))) < STILL_CHANGE:
+                self._still += now - before
+            self._longest[self._step] = max(self._longest[self._step], self._still)
             learned = self._learned.get(self._step, [])
-            if self._mayStop and len(learned) >= MIN_WALKS and still > max(learned) * SLACK + EXTRA_SECONDS:
-                self._stuckFor = still
+            if self._mayStop and len(learned) >= MIN_WALKS and self._still > max(learned) + EXTRA_SECONDS:
+                self._stuckFor = self._still
 
     def _grab(self):
         """The middle of the Roblox window, small and grey, so bees and particles hardly count."""
