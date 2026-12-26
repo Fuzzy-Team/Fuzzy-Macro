@@ -759,7 +759,11 @@ $("#gather-placeholder")
     );
   }) //load gather tab, restore active field once its done loading
   .on("click", "#add-field-button", () => runFieldOperation(addGatherField))
-  .on("click", "#remove-field-button", () => runFieldOperation(() => removeGatherField(Number(fieldNo))))
+  .on("click", "#remove-field-button", () => {
+    const number = Number(fieldNo);
+    if (!confirm(`Remove Field ${number} (${toTitleCase(getSelectedGatherField())}) and its settings? This can't be undone.`)) return;
+    runFieldOperation(() => removeGatherField(number));
+  })
   .on("click", "#gather-sections button", (event) => jumpToGatherSection(event.currentTarget.dataset.section))
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
