@@ -353,8 +353,8 @@ def quitRobloxPlayers(players, hold, stopped):
                 app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
                 if app is not None:
                     app.terminate()
-        def force(pid):
-            os.kill(pid, signal.SIGKILL)
+        #a background copy stuck on its settings ignores the quit request but ends on SIGTERM
+        forces = [lambda pid, number=number: os.kill(pid, number) for number in (signal.SIGTERM, signal.SIGKILL)]
     elif sys.platform == "win32":
         def taskkill(*args):
             subprocess.run(["taskkill", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
@@ -363,8 +363,7 @@ def quitRobloxPlayers(players, hold, stopped):
             noteOpenRoblox()
             for pid in pids:
                 taskkill("/PID", str(pid))
-        def force(pid):
-            taskkill("/F", "/PID", str(pid))
+        forces = [lambda pid: taskkill("/F", "/PID", str(pid))]
     else:
         return
 
@@ -386,13 +385,14 @@ def quitRobloxPlayers(players, hold, stopped):
             ask(left())
         except subprocess.TimeoutExpired:
             pass
-        if exited() or hold():
-            return
-        for pid in left():
-            try:
-                force(pid)
-            except ProcessLookupError:
-                pass
+        for force in forces:
+            if exited() or hold():
+                return
+            for pid in left():
+                try:
+                    force(pid)
+                except ProcessLookupError:
+                    pass
         if not exited() and not stopped():
             print("Roblox did not exit")
     except (OSError, subprocess.SubprocessError) as error:

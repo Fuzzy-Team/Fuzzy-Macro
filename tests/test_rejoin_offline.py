@@ -137,7 +137,8 @@ def app_manager_functions(*wanted, **namespace):
     return namespace
 
 
-def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=(), stop_at=None, clock=None, survives_force=False):
+def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=(), stop_at=None, clock=None, survives_force=False,
+                ignores_term=False):
     """Run appManager.quitRobloxPlayers with a fake Roblox and return what it asked, forced and signalled."""
     sent, processes, now, held = [], set(running), clock if clock is not None else [0], list(holds)
 
@@ -148,7 +149,8 @@ def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0)
 
     def kill(pid, signum):
         sent.append(["kill", pid, signum])
-        processes.difference_update(set(players))
+        if not ignores_term or signum == 9:
+            processes.difference_update(set(players))
 
     def sleep(seconds):
         now[0] += seconds
@@ -169,7 +171,7 @@ def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0)
         subprocess=SimpleNamespace(run=run, DEVNULL=-3, CREATE_NO_WINDOW=0, TimeoutExpired=TimeoutError,
                                    SubprocessError=RuntimeError),
         os=SimpleNamespace(kill=kill),
-        signal=SimpleNamespace(SIGKILL=9),
+        signal=SimpleNamespace(SIGTERM=15, SIGKILL=9),
         time=SimpleNamespace(monotonic=lambda: now[0], sleep=sleep),
         noteOpenRoblox=lambda: None,
         robloxPlayers=lambda: set(processes),
@@ -185,7 +187,7 @@ QUIT = ["terminate", 42]
 
 @pytest.mark.parametrize("platform, ignores_quit, expected", [
     ("darwin", False, [QUIT]),
-    ("darwin", True, [QUIT, ["kill", 42, 9]]),
+    ("darwin", True, [QUIT, ["kill", 42, 15]]),
     ("win32", False, [["taskkill", "/PID", "42"]]),
     ("win32", True, [["taskkill", "/PID", "42"], ["taskkill", "/F", "/PID", "42"]]),
 ])
@@ -193,8 +195,12 @@ def test_roblox_is_asked_to_quit_before_it_is_forced(platform, ignores_quit, exp
     assert quit_roblox(platform, ignores_quit) == expected
 
 
+def test_a_roblox_that_survives_sigterm_is_killed():
+    assert quit_roblox("darwin", True, ignores_term=True) == [QUIT, ["kill", 42, 15], ["kill", 42, 9]]
+
+
 def test_a_roblox_opened_beside_the_stuck_one_is_never_asked():
-    assert quit_roblox("darwin", True, running={(42, 1.0), (43, 2.0)}) == [QUIT, ["kill", 42, 9]]
+    assert quit_roblox("darwin", True, running={(42, 1.0), (43, 2.0)}) == [QUIT, ["kill", 42, 15]]
 
 
 @pytest.mark.parametrize("stop_at, forced", [(1, False), (6, True)])
@@ -417,3 +423,47 @@ def test_a_background_copy_that_started_offline_is_closed_even_without_a_window(
     # no more than a try or two once the internet is back
     assert app.openDeeplink.call_count <= 5
     assert now[0] < back + 2 * rejoin.OFFLINE_JOIN_SECS
+
+
+@pytest.mark.parametrize("display", [False, True])
+def test_start_closes_a_stuck_background_copy_that_was_already_running(monkeypatch, display):
+    """The copy is left from an earlier outage: it takes join links, opens no window and ignores a quit."""
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.offline = False
+    game = {"pid": 76553, "stuck": True, "window": False}
+    signals = []
+
+    def kill(pid, number):
+        signals.append((pid, number))
+        game.update(pid=pid + 1, stuck=False)  # macOS starts a fresh copy, which can join
+
+    def open_link(*args, **kwargs):
+        game["window"] = not game["stuck"]
+
+    appkit = SimpleNamespace(NSRunningApplication=SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=lambda pid: SimpleNamespace(terminate=lambda: None)))
+    quitting = app_manager_functions(
+        "quitRobloxPlayers",
+        sys=SimpleNamespace(platform="darwin"),
+        subprocess=SimpleNamespace(TimeoutExpired=TimeoutError, SubprocessError=RuntimeError),
+        os=SimpleNamespace(kill=kill),
+        signal=SimpleNamespace(SIGTERM=15, SIGKILL=9),
+        time=SimpleNamespace(monotonic=rejoin.time.time, sleep=rejoin.time.sleep),
+        robloxPlayers=lambda: {(game["pid"], 1.0)},
+    )
+    app = rejoin.appManager
+    app.robloxPlayers.side_effect = quitting["robloxPlayers"]
+    app.quitRobloxPlayers.side_effect = quitting["quitRobloxPlayers"]
+    app.openDeeplink.side_effect = open_link
+    app.isAppOpen.side_effect = lambda name: game["window"]
+    macro._robloxHomeShowing.side_effect = lambda: False
+    macro._loadingScreenShowing.side_effect = lambda: game["window"] and next(screens)
+    screens = itertools.cycle([True, False, False])
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: display, DisplayError=OSError, prepare_window=lambda: None,
+        state=lambda: {"window_ready": game["window"]}))
+
+    with patch.dict(sys.modules, {"AppKit": appkit}):
+        assert rejoin_once(macro)
+    assert app.openDeeplink.call_count == 2
+    assert signals == [(76553, 15)]
