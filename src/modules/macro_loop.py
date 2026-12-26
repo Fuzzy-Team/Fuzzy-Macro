@@ -1367,6 +1367,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if time.time() - lastIdleClick >= 60:
             if requireFocus and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
                 return
+            # Stop or Pause can arrive while the focus query is running.
+            if requireFocus and run.value in (0, 6):
+                return
             mouse.click()
             lastIdleClick = time.time()
 

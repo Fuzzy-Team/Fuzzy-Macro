@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 import time as real_time
 
+import pytest
+
 import modules.macro_loop as macro_loop
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -27,7 +29,8 @@ def _settings(mode):
 
 
 def _run_idle(monkeypatch, tmp_path, mode, focused=False, virtual=False, advance=60.0,
-              retry=False, ordinary=False, click_advance=0.0, second_attempt_at=None):
+              retry=False, ordinary=False, click_advance=0.0, second_attempt_at=None,
+              state_during_query=None):
     clock = [1000.0]
     passes = [0]
     clicks = []
@@ -76,6 +79,9 @@ def _run_idle(monkeypatch, tmp_path, mode, focused=False, virtual=False, advance
 
     def is_player_focused():
         focus_calls.append(("exact",))
+        # Stop or Pause pressed from the app while the query is still running.
+        if state_during_query is not None:
+            run.value = state_during_query
         return focus[0]
 
     monkeypatch.setattr(macro_loop, "appManager", SimpleNamespace(
@@ -170,3 +176,10 @@ def test_field_idle_click_uses_post_click_timestamp(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "field", focused=True,
         click_advance=30.0, second_attempt_at=1120.0)
     assert clicks == [(1, 1060.0)]
+
+
+@pytest.mark.parametrize("state", [0, 6], ids=["stop", "pause"])
+def test_field_idle_click_is_dropped_when_run_is_halted_during_the_focus_query(monkeypatch, tmp_path, state):
+    clicks, focus_calls = _run_idle(monkeypatch, tmp_path, "field", focused=True, state_during_query=state)
+    assert clicks == []
+    assert focus_calls[0] == ("exact",)
