@@ -23,9 +23,10 @@ MONDO_HOP_UNTIL = 14.75
 
 class MobMixin:
     mondoHopped = False
+    mondoDefeated = False
 
     def isMondoHopOn(self):
-        return bool(self.setdat.get("mondo_buff_hop") and self.setdat["mondo_buff_loot"]
+        return bool(not self.linkJob and self.setdat.get("mondo_buff_hop") and self.setdat["mondo_buff_loot"]
                     and not self.setdat["mondo_buff_damage"]
                     and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic"))
 
@@ -99,6 +100,9 @@ class MobMixin:
         if is_stopped():
             self.clear_task_status()
             return False
+        if self.linkScoutMondo():
+            self.clear_task_status()
+            return self.mondoHop()
         if self.setdat["mondo_buff_damage"]:
             mondo_buff_wait = self.setdat["mondo_buff_wait"]
             self.logger.webhook("", f"Damaging Mondo for {mondo_buff_wait:g} minutes", "yellow")
@@ -109,7 +113,9 @@ class MobMixin:
             if is_stopped():
                 self.clear_task_status()
                 return False
-            self.saveTiming("mondo")
+            # a linked visit that never found Mondo leaves this macro's own timer alone
+            if self.mondoSeen or not self.linkJob:
+                self.saveTiming("mondo")
             if result == "died":
                 self.died = True
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
@@ -151,7 +157,8 @@ class MobMixin:
                 time.sleep(0.5)
                 self.logger.webhook("", "Time Limit (15 minutes)\n Mondo may have despawned. Resetting", "light green", "screen")
                 self.keyboard.press("shift")
-                self.saveTiming("mondo")
+                if not self.linkJob:
+                    self.saveTiming("mondo")
                 self.reset(convert=True)
                 return False
             if is_stopped():
@@ -159,6 +166,7 @@ class MobMixin:
                 self.clear_task_status()
                 return False
             if result == "defeated":
+                self.mondoDefeated = True
                 # Damage-only Mondo runs leave without looting; only the loot path
                 # treats the confirmed defeat as a boss kill.
                 self.hourlyReport.addHourlyStat("bosses", 1)
@@ -190,7 +198,7 @@ class MobMixin:
             else:
                 self.disableShiftLock()
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")
-                if not self.isMondoHopOn():
+                if not (self.isMondoHopOn() or self.linkJob):
                     self.saveTiming("mondo")
             if self.isMondoHopOn() and not is_stopped():
                 now = datetime.now(timezone.utc)

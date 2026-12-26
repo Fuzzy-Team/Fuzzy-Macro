@@ -289,6 +289,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     macro.manualQuestNotices = {}
     
     macro.start()
+    macro.startLink()
     lastIdleClick = time.time()
 
     # Task rules. A task without rules never reaches the tracker, so nothing is read or saved for it.
@@ -649,6 +650,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
+            # an interrupted linked join can leave no hive, so finish that before any task
+            if not is_stopped() and macro.linkAway:
+                macro.runLinkJobs()
             if func:
                 if func == macro.gather:
                     ruleTracker.gather_started(getattr(macro, "conversions", 0))
@@ -704,6 +708,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not is_stopped() and resetAfter:
                 macro.reset(convert=convertAfter)
             
+            # finds handed over by a linked macro go first, in every mode
+            if not is_stopped() and macro.runLinkJobs():
+                taskCompleted = True
+
             #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks.
             if not is_stopped() and (
@@ -1273,7 +1281,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     or profile["fields"] != macro._loadedProfile["fields"]):
                 return True
         with macro.timingSnapshot():
-            if macro.hasScheduledRejoinArrived():
+            if macro.linkJobWaiting() or macro.hasScheduledRejoinArrived():
                 return True
             mode = macro.setdat.get("macro_mode", "normal")
             if mode not in ("quest", "alt") and modeRuns("mondo_buff") and macro.setdat.get("mondo_buff", False) and macro.hasMondoRespawned():

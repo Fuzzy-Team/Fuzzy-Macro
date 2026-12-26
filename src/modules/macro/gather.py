@@ -877,6 +877,12 @@ class GatherMixin:
                     self.logger.webhook("Gathering: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
                     self.reset()
                     return
+                elif self.linkJobWaiting():
+                    #rely on the post-task check in main to run it
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Linked Macros", "orange")
+                    self.reset(convert=False)
+                    break
                 elif not altMode and fieldSetting.get("plant_sprout", False):
                     sproutGatherLimitReached = sproutBeansUsedThisGather >= sproutGatherBeanLimit
                     sproutSessionLimitReached = self.sproutBeansUsed >= self._sproutBeanLimit()

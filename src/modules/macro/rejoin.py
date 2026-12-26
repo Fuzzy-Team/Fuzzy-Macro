@@ -321,6 +321,7 @@ class RejoinMixin:
     def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
         """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join."""
         self.lastJoinLoaded = False
+        self.currentServerId = None
         try:
             return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId)
         except BaseException:
@@ -729,6 +730,7 @@ class RejoinMixin:
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
             self.lastJoinLoaded = True
+            self.currentServerId = None if joinPS else deeplink.partition("&gameInstanceId=")[2] or None
 
             self.startDetect()
             if nightOnly:
@@ -736,7 +738,8 @@ class RejoinMixin:
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
                 if not self.viciousSkyIsNight():
-                    self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
+                    message = "Daytime in that server" if self.linkJob else "Daytime, moving to the next server"
+                    self.logger.webhook(self._hopTitle(), message, "light blue", "screen")
                     return self._finish_rejoin(False)
                 self.recordVicStat("nights")
                 if claimHive:
