@@ -1,8 +1,14 @@
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.misc.imageManipulation import adjustImage
+from modules.screen.imageSearch import locateTransparentImage
+
+SRC = Path(__file__).parents[1] / "src"
 
 
 @pytest.mark.parametrize("objective, prompt, maxed", [
@@ -48,6 +54,52 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
     assert macro.collectBackedOff == "coconut_dispenser"
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time
+
+
+@pytest.mark.parametrize("fixture, shown", (
+    ("prompt-make-honey.png", True),
+    ("message-locked-feast.png", False),
+    ("message-wealth-cooldown.png", False),
+))
+def test_only_a_real_prompt_shows_the_e_key(fixture, shown):
+    template = adjustImage(str(SRC / "images/menu"), "ebutton", "built-in")
+    crop = cv2.imread(str(Path(__file__).parent / fixture))
+    assert (locateTransparentImage(template, crop, 0.75) is not None) is shown
+
+
+def test_a_locked_beesmas_item_is_not_reported_as_collected(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"feast": 90 * 60}
+    macro.isBesideE.return_value = "an empty plate... where's the beesmas feast, polar bear?"
+    macro.isBesideEImage.return_value = None
+    collectibles.CollectiblesMixin.collect(macro, "feast")
+    assert not any(call.args[:1] == ("e",) for call in macro.keyboard.press.call_args_list)
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert "not unlocked" in said and "Collected" not in said
+    macro.saveTiming.assert_called_once_with("feast")
+
+
+def test_one_missed_look_at_the_e_key_is_not_a_locked_item(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    macro = MagicMock()
+    macro.collectCooldowns = {"feast": 90 * 60}
+    macro.isBesideE.return_value = "dig in to the beesmas feast"
+    macro.isBesideEImage.side_effect = [None] + [(1, 1)] * 20
+    collectibles.CollectiblesMixin.collect(macro, "feast")
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert "not unlocked" not in said
+
+
+def test_the_gummy_beacon_keeps_its_own_messages(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"gummy_beacon": 8 * 60 * 60}
+    macro.isBesideE.return_value = "gummy siege in progress"
+    macro.isBesideEImage.return_value = None
+    collectibles.CollectiblesMixin.collect(macro, "gummy_beacon")
+    assert "already active" in macro.logger.webhook.call_args.args[1]
 
 
 @pytest.mark.parametrize("stickerFound", [True, False])
