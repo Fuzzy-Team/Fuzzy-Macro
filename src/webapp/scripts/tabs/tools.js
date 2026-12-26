@@ -1284,7 +1284,7 @@ async function refreshPatternResults() {
   const box = document.getElementById("pattern-results");
   if (!rows.length) {
     box.innerHTML = `
-      <p>No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey.</p>`;
+      <p>No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey. Resetting empties the bag without making honey, so trips that reset on the way home don't count.</p>`;
     return;
   }
   box.innerHTML = `

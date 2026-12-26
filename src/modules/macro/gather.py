@@ -284,8 +284,10 @@ class GatherMixin:
         pausedBefore = paused_seconds()
         self.finishedPattern = None
         self.gather(field, settings)
-        #a conversion before the pattern ended, such as after a failed landing, doesn't count: this trip's pollen is still in the bag
-        if honeyBefore is not None and self.finishedPattern == settings["shape"] and self.lastConvertTime > self.finishedAt and self.location == "spawn" and not is_stopped():
+        #a conversion before the pattern ended, such as after a failed landing, doesn't count: this trip's pollen is still in the bag.
+        #after a reset on the way home, such as when the walk misses the hive, the pollen is gone and there is nothing to convert
+        converted = self.lastConvertTime > self.finishedAt and not self.finishedAt < self.lastResetTime < self.lastConvertTime
+        if honeyBefore is not None and self.finishedPattern == settings["shape"] and converted and self.location == "spawn" and not is_stopped():
             seconds = time.time() - started - (paused_seconds() - pausedBefore)
             honeyAfter = self.getAgreedHoney()
             if honeyAfter is not None and honeyAfter > honeyBefore and seconds > 0:

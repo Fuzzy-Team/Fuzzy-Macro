@@ -76,6 +76,7 @@ def _restore_reset_state_on_interrupt(func):
 
 class HiveMixin:
     conversions = 0 #finished conversions, for the "after converting" task rule
+    lastResetTime = 0 #when the character last reset, which empties the backpack without making honey
     startHoneyUnchecked = False #True from reading the session's starting honey until the hive is reached
 
     def isBalloonEveryDue(self):
@@ -518,6 +519,7 @@ class HiveMixin:
 
             self.canDetectNight = True
             self.location = "spawn"
+            self.lastResetTime = time.time()
             #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
 

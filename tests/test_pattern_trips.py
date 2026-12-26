@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import types
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -104,7 +105,7 @@ def test_the_file_stays_small(tripsFile, monkeypatch):
 class Macro:
     """The parts of the macro one gather needs."""
 
-    def __init__(self, monkeypatch, bag=0, honey=(1000, 1600), pattern=None, converts=True, mode="record", landingFails=False):
+    def __init__(self, monkeypatch, bag=0, honey=(1000, 1600), pattern=None, converts=True, mode="record", landingFails=False, resets=None):
         pytest.importorskip("mss")
         pytest.importorskip("pyautogui")
         import modules.macro.gather as gather
@@ -117,7 +118,8 @@ class Macro:
         self.getBackpack = lambda: bag
         reads = iter(honey)
         self.getAgreedHoney = lambda: next(reads)
-        self.ran, self.pattern, self.converts, self.landingFails = None, pattern, converts, landingFails
+        self.ran, self.pattern, self.converts, self.landingFails, self.resets = None, pattern, converts, landingFails, resets
+        self.lastResetTime = 0
 
     def gather(self, field, settings):
         self.ran = settings
@@ -127,9 +129,14 @@ class Macro:
         self.clock += 130
         self.paused += 60
         self.finishedPattern, self.finishedAt = self.pattern or settings["shape"], self.clock
-        self.clock += 20
+        if self.resets == "before converting":
+            self.clock += 10
+            self.lastResetTime = self.clock
+        self.clock = self.finishedAt + 20
         if self.converts:
             self.lastConvertTime = self.clock
+        if self.resets == "after converting":
+            self.lastResetTime = self.clock + 1
 
 
 def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
@@ -141,10 +148,39 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
 
 @pytest.mark.parametrize("problem", [
     {"bag": 40}, {"bag": 5}, {"honey": (None, 1600)}, {"honey": (1000, None)}, {"honey": (1000, 0)}, {"honey": (1000, 900)}, {"pattern": "e_lol"}, {"converts": False},
-    {"converts": False, "landingFails": True}])
+    {"converts": False, "landingFails": True},
+    {"resets": "before converting"}])  # the walk home missed the hive, so the pollen is gone
 def test_other_trips_do_not_count(monkeypatch, problem):
     Macro(monkeypatch, **problem).compare(ENTRY)
     assert pattern_trips.results("pine tree") == []
+
+
+def test_a_reset_is_timed(monkeypatch):
+    pytest.importorskip("mss")
+    pytest.importorskip("pyautogui")
+    from modules.macro import hive
+    clock = [100.0]
+
+    class Respawned(Exception):
+        pass
+
+    def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(hive, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(hive, "locateImageOnScreen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hive, "is_stopped", lambda: False)
+    macro = mock.MagicMock(lastResetTime=0, robloxWindow=types.SimpleNamespace(
+        mx=0, my=0, mw=1440, mh=900, multi=1, setRobloxWindowBounds=lambda: None))
+    macro.spinToFaceHive.side_effect = Respawned
+    with pytest.raises(Respawned):
+        hive.HiveMixin.reset(macro)
+    assert macro.lastResetTime == clock[0] > 100
+
+
+def test_a_reset_after_converting_does_not_matter(monkeypatch):
+    """Whirligig returns reset once the pollen is honey."""
+    Macro(monkeypatch, resets="after converting").compare(ENTRY)
+    assert pattern_trips.results("pine tree")[0]["honey_per_minute"] == 300
 
 
 def test_a_trip_that_starts_with_no_honey_counts(monkeypatch):
