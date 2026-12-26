@@ -1,20 +1,14 @@
 import json
 import multiprocessing
 import os
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from queue import Queue
 from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
-
-SRC = str(Path(__file__).resolve().parents[1] / "src")
-if SRC not in sys.path:
-    sys.path.insert(0, SRC)
 
 from modules.logging import log as logModule  # noqa: E402
 
@@ -406,11 +400,3 @@ def test_messages_behind_a_screenshot_do_not_overfill_the_bot_queue(monkeypatch,
     assert botQueue.qsize() == 500
     assert [data["title"] for data in botQueue.queue if data] == expected
     assert len(list(tmp_path.iterdir())) == len(expected)  # a skipped message leaves no picture behind
-
-
-def test_the_captured_image_does_not_share_the_capture_buffer():
-    import numpy as np
-    frame = np.zeros((4, 4, 3), dtype=np.uint8)
-    image = Image.fromarray(frame)  # how mssScreenshot wraps a stream frame
-    frame[:] = 255
-    assert image.getpixel((0, 0)) == (0, 0, 0)

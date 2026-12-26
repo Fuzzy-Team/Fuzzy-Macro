@@ -44,7 +44,6 @@ def test_the_scan_reads_ahead_and_leaves_unstarted_screens_to_whoever_asks(monke
 
 
 def test_onnx_and_easyocr_reads_run_one_at_a_time(monkeypatch):
-    import threading
     import time
 
     import numpy as np

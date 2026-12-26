@@ -503,39 +503,70 @@ class InventoryMixin:
         self.logger.webhook("", f"Could not find {itemName} in inventory", "dark brown")
         return None
 
+    def _otherItemInBox(self, itemName):
+        """The item a "Use <item>?" box names when it isn't itemName, else None. A list still moving
+        under the click opens the box of the row beside the one that was found."""
+        win = self.robloxWindow
+        time.sleep(0.4)
+        capture = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
+        boxes = list(ocr.ocrRead(capture))
+        # OCR can split the title into "Use" and the name, so read each whole row as well
+        lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
+        # A space or a capital has to follow "Use", so words like "Useful" aren't read as a title
+        title = r"\s*[Uu][Ss][Ee](?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z '-]*?)[\s?]*"
+        found = (re.fullmatch(title, line) for line in lines)
+        names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
+        wanted = _normalizeItemOCRText(itemName)
+        if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 for name in names):
+            return None
+        # The words alone could be anything in the world behind, so there has to be a box too
+        return names[-1] if self.clickYes(detectOnly=True) else None
+
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
     def useItemInInventory(self, itemName = None, x = None, y = None, closeInventoryAfter=True):
         with self.inventoryInteraction():
-            if x is None or y is None:
-                if itemName is None: raise Exception("tried searching for item but no item name is provided")
-                res = self._findItemInInventory(itemName)
+            search = x is None or y is None
+            if search and itemName is None:
+                raise Exception("tried searching for item but no item name is provided")
+            for _attempt in range(2):
+                if search:
+                    res = self._findItemInInventory(itemName)
+                    if self.checkPauseAndWait():
+                        return False
+                    if res is None:
+                        break
+                    x, y = res
+
                 if self.checkPauseAndWait():
                     return False
-                if res is None:
+                mouse.moveTo(self.robloxWindow.mx+x, self.robloxWindow.my+y)
+                mouse.moveBy(10,15)
+                for _ in range(3):
+                    if self.checkPauseAndWait():
+                        return False
+                    mouse.click()
+                    mouse.moveBy(0,15, pause=False)
+                    time.sleep(0.03)
+                if self.checkPauseAndWait():
+                    return False
+                other = self._otherItemInBox(itemName) if itemName else None
+                if self.checkPauseAndWait():
+                    return False
+                if other is None:
+                    self.clickYes()
+                    if self.checkPauseAndWait():
+                        return False
                     if closeInventoryAfter:
                         self.toggleInventory("close")
-                    return False
-                x, y = res
+                    return True
+                self.logger.webhook("", f"The box asked to use {other}, not {itemName}", "orange", "screen")
+                if not self.clickNo():
+                    break  # the box is still up, so clicking again could answer it
 
-            if self.checkPauseAndWait():
-                return False
-            mouse.moveTo(self.robloxWindow.mx+x, self.robloxWindow.my+y)
-            mouse.moveBy(10,15)
-            for _ in range(3):
-                if self.checkPauseAndWait():
-                    return False
-                mouse.click()
-                mouse.moveBy(0,15, pause=False)
-                time.sleep(0.03)
-            if self.checkPauseAndWait():
-                return False
-            self.clickYes()
-            if self.checkPauseAndWait():
-                return False
             if closeInventoryAfter:
                 self.toggleInventory("close")
-            return True
+            return False
 
 
 _standaloneSearchLock = threading.Lock()

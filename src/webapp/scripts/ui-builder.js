@@ -222,18 +222,6 @@ function buildInput(id, type) {
         <button type="button" class="purple-button keybind-clear-button" onclick="clearKeybind('${id}', event)" title="Clear this keybind">Clear</button>
       </div>`;
     return html;
-  } else if (type.name == "draglist") {
-    const parts = [`<div id="${id}" class="drag-list" data-onchange="${type.triggerFunction}" style="margin-top: 0.6rem;">
-            <div class="drag-list-container" id="${id}-container">`];
-    for (let i = 0; i < type.data.length; i++) {
-      const item = type.data[i];
-      parts.push(`<div class="drag-item" data-id="${item.id}" draggable="true">
-                <span class="drag-handle">⋮⋮</span>
-                <span class="drag-text">${item.name}</span>
-            </div>`);
-    }
-    parts.push(`</div></div>`);
-    return parts.join("");
   } else if (type.name == "multicheck") {
     const triggerFunction = type.triggerFunction
       ? type.triggerFunction.replaceAll("this", `document.getElementById('${id}')`)

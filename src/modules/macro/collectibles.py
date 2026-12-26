@@ -14,6 +14,7 @@ from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVE
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.macro.game_data import (
+    BEESMAS_COLLECTS,
     blenderItems,
     fieldBoosterData,
     fieldTripFields,
@@ -290,17 +291,26 @@ class CollectiblesMixin:
         def useGlitter():
             # Leave enough time for an inventory search before the 15-minute boost expires.
             time.sleep(14 * 60 + 30)
-            with self._fieldBoosterGlitterLock:
-                if generation != self._fieldBoosterGlitterGeneration:
+            # This runs beside the macro, and the inventory can fail to open while it is travelling,
+            # so try a few times in the 30s the boost has left. A search takes several seconds, so none
+            # starts in the last 10: Glitter used after the boost has ended extends nothing.
+            lastStart = time.time() + 20
+            for attempt in range(3):
+                with self._fieldBoosterGlitterLock:
+                    if generation != self._fieldBoosterGlitterGeneration:
+                        return
+                if self.run is not None and self.run.value == 0:
                     return
-            if self.run is not None and self.run.value == 0:
-                return
-            try:
-                self.useGlitterFromSlot(glitterSlot)
-            except RuntimeError as error:
-                if not is_stopped():
-                    self.logger.webhook("", f"Could not extend field booster: {error}", "red")
-                return
+                try:
+                    self.useGlitterFromSlot(glitterSlot)
+                    break
+                except RuntimeError as error:
+                    if is_stopped():
+                        return
+                    if attempt == 2 or time.time() + 7 > lastStart:
+                        self.logger.webhook("", f"Could not extend field booster: {error}", "red")
+                        return
+                    time.sleep(7)
             self.logger.webhook("", f"Used Glitter from {glitter_slot_label(glitterSlot)}; extending field booster", "bright green")
             if self.mainBoost:
                 self.mainBoost = (self.mainBoost[0], time.time())
@@ -641,6 +651,21 @@ class CollectiblesMixin:
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
+        # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
+        # A cooldown has no E key either, and is read off its timer below.
+        # The Gummy Beacon's messages are told apart below.
+        def showsEKey():
+            if self.isBesideEImage("ebutton"):
+                return True
+            time.sleep(0.5)  # one missed look must not cost a whole cooldown
+            return bool(self.isBesideEImage("ebutton"))
+        if objective in BEESMAS_COLLECTS and objective != "gummy_beacon" and "(" not in reached and not showsEKey():
+            self.logger.webhook("", f"{displayName} is not unlocked", "orange", "screen")
+            if not is_stopped():
+                self.saveTiming(objective)
+                self.collectBackedOff = objective
+            updateHourlyTime()
+            return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
             kind = objective.split("_")[0]
@@ -1255,7 +1280,7 @@ class CollectiblesMixin:
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
 
-        if "ticket" in self.setdat["sticker_stack_item"] and not yesPopup: #if no popup appears, ran out of tickets
+        if "ticket" in self.setdat["sticker_stack_item"] and not stickerUsed and not yesPopup: #if no popup appears, ran out of tickets
             if is_stopped():
                 return False
             self.logger.webhook("", "No Tickets left, Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")

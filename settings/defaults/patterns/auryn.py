@@ -3,7 +3,7 @@
 
 #auryn gathering path
 auryndelay=175
-for i in range(width):
+for i in range(1, width + 1):
 	#infinity
 	self.keyboard.keyDown(tcfbkey, False)
 	self.keyboard.tileWait(auryndelay*9/2000*size*i*1.1)
