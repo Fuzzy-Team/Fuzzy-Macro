@@ -79,6 +79,148 @@ def profiles(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("method", ["create", "duplicate", "fuzzy_import", "natro_import"])
+def test_new_profiles_reject_dot_prefixed_names(profiles, method):
+    assert settingsManager.createProfile("source")[0]
+    if method == "create":
+        result = settingsManager.createProfile("  .Evening  ")
+    elif method == "duplicate":
+        result = settingsManager.duplicateProfile("source", ".evening")
+    elif method == "fuzzy_import":
+        ok, content, _ = settingsManager.exportProfile("source")
+        assert ok
+        result = settingsManager.importProfileContent(content, ".evening")
+    else:
+        ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n"
+        result = settingsManager.importNatroConfig(ini, ".evening")
+
+    ok, message = result
+    assert (ok, message, sorted(p.name for p in profiles.iterdir())) == (
+        False, "Profile name cannot start with a dot", ["source"],
+    )
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_new_profiles_still_reject_special_directory_names(profiles, name):
+    assert settingsManager.createProfile(name) == (False, "Invalid profile name")
+    assert not list(profiles.iterdir())
+
+
+def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
+    settingsManager.ensureProfileFiles(".legacy")
+    settings_file = profiles / ".legacy" / "settings.txt"
+    original = settings_file.read_bytes()
+
+    assert not settingsManager.loadMacroProfile(".legacy")["errors"]
+    assert settingsManager.listProfiles() == []
+    ok, message = settingsManager.duplicateProfile(".legacy", " Evening.v2 ")
+    assert ok, message
+    assert settingsManager.listProfiles() == ["evening.v2"]
+    assert (profiles / "evening.v2" / "settings.txt").read_bytes() == original
+    assert settings_file.read_bytes() == original
+
+
+def import_profile(**sections):
+    data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
+    ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
+    assert ok, message
+    return message, settingsManager._getMacroProfileStore().load("shared")
+
+
+URL = "https://example.invalid/hook"
+
+
+@pytest.mark.parametrize("section", ["settings", "generalsettings"])
+@pytest.mark.parametrize("entry", [
+    *({"note": f"1{newline}webhook_link={URL}"} for newline in ("\n", "\r", "\v", "\f", "\x1c", "\x85", "\u2028", "\u2029")),
+    {"note": f"1\ndiscord_bot_token={URL}"},
+    {"note": f"1\nfallback_private_server_link_1={URL}"},
+    {"note": f"'1\\nwebhook_link={URL}'"},
+    {"note": f"1max_convert_time={URL}"},
+    {f"x\nwebhook_link": URL},
+    {f"webhook_link={URL}": "1"},
+    {" webhook_link ": URL},
+    {"route_default": f"  {URL}"},
+    {"route_default": f"'{URL}'"},
+    {"route_default": f"\"'  {URL}'\""},
+    {"route_default": {"source": "x", "value": {"source": "x", "value": URL}}},
+    {"route_default": f"{{'source': 'x', 'value': \"'{URL}'\"}}"},
+    {"note": f"\"'1\\\\nwebhook_link={URL}'\""},
+    {"note": f"'\\u006dax_convert_time={URL}'"},
+])
+def test_import_ignores_private_and_malformed_settings(profiles, section, entry):
+    _, loaded = import_profile(**{section: {**entry, "bees": 40}})
+    assert URL not in str(loaded["settings"])
+    assert loaded["settings"]["bees"] == 40 and not loaded["errors"]
+
+
+def test_import_names_what_it_left_out(profiles):
+    message, _ = import_profile(generalsettings={"note": "a\nb"})
+    assert message.endswith("Left out invalid settings: 'note'")
+
+
+def test_import_keeps_nested_text_with_several_lines(profiles):
+    rules = {"gather": {"note": "first\nsecond\u2028third"}}
+    message, loaded = import_profile(settings={"task_rules": rules},
+                                     fields={"sunflower": {"note": "first\nsecond"}})
+    assert loaded["settings"]["task_rules"] == rules
+    assert loaded["fields"]["sunflower"]["note"] == "first\nsecond"
+    assert "Left out" not in message
+
+
+def test_import_keeps_non_english_text(profiles):
+    value = "1Â\u2026webhook_link=x"  # written as cp1252, these bytes read back as a line break
+    _, loaded = import_profile(generalsettings={"note": value})
+    assert loaded["settings"]["note"] == value and not loaded["settings"]["webhook_link"]
+
+
+def test_natro_import_keeps_one_line_per_setting(profiles):
+    ini = f"[Gather]\nFieldName1=None\n[Boost]\nStickerPrinterEgg=basic\n webhook_link={URL}\n"
+    ok, message = settingsManager.importNatroConfig(ini, "shared")
+    assert ok, message
+    assert not settingsManager._getMacroProfileStore().load("shared")["settings"]["webhook_link"]
+
+
+@pytest.mark.parametrize("key,value", [("note", f"1\u2028webhook_link={URL}"), ("x\nwebhook_link", URL),
+                                       ("webhook_link=x", URL)])
+def test_writers_refuse_entries_that_would_read_back_differently(profiles, key, value):
+    import_profile()
+    store = settingsManager._getMacroProfileStore()
+    with pytest.raises(settingsManager.MacroProfileValidationError):
+        store.apply_change("shared", "general", key, value)
+    with pytest.raises(settingsManager.MacroProfileValidationError):
+        settingsManager.saveDict(str(profiles / "other.txt"), {key: value})
+    assert not store.load("shared")["settings"]["webhook_link"]
+
+
+def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
+    def fail(self, profile):
+        raise settingsManager.MacroProfileError("broken")
+    monkeypatch.setattr(settingsManager.MacroProfileStore, "initialize", fail)
+    data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
+    ok, _ = settingsManager.importProfileContent(json.dumps(data), "shared")
+    assert not ok and not list(profiles.iterdir())
+
+
+@pytest.mark.parametrize("sections", [
+    {"fields": {"sunflower": {"note": "\"'\\\\u006dax_convert_time=9'\""}}},
+    {"settings": {"fields_settings": [{"note": "'\\u006dax_convert_time=9'"}]}},
+    {"fields": ["not", "an", "object"]},
+    {"settings": {"fields_settings": "[{'note': \"'\\\\u006dax_convert_time=9'\"}]"}},
+])
+def test_imported_field_settings_can_still_be_saved(profiles, sections):
+    message, loaded = import_profile(**sections)
+    assert "Left out" in message and not loaded["errors"]
+    store = settingsManager._getMacroProfileStore()
+    store.save_gather_entry("shared", 0, loaded["settings"]["fields"][0], {})
+    store.save_field("shared", "sunflower", loaded["fields"]["sunflower"])
+
+
+def test_import_keeps_superscript_digits(profiles):
+    message, loaded = import_profile(settings={"note": "²"}, fields={"sunflower": {"note": "².1"}})
+    assert loaded["settings"]["note"] == "²" and "Left out" not in message
+
+
 @pytest.fixture
 def gather_profile(profiles, monkeypatch):
     bundled_patterns = Path(settingsManager.getSettingsDir()) / "defaults" / "patterns"
@@ -220,104 +362,3 @@ def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profi
     saved = settingsManager.loadGatherEntry(1)
     assert (saved["shape"], saved["width"]) == ("octo", 7)
     assert saved["pattern_presets"]["octo"]["width"] == 7
-
-
-def import_profile(**sections):
-    data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
-    ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
-    assert ok, message
-    return message, settingsManager._getMacroProfileStore().load("shared")
-
-
-URL = "https://example.invalid/hook"
-
-
-@pytest.mark.parametrize("section", ["settings", "generalsettings"])
-@pytest.mark.parametrize("entry", [
-    *({"note": f"1{newline}webhook_link={URL}"} for newline in ("\n", "\r", "\v", "\f", "\x1c", "\x85", "\u2028", "\u2029")),
-    {"note": f"1\ndiscord_bot_token={URL}"},
-    {"note": f"1\nfallback_private_server_link_1={URL}"},
-    {"note": f"'1\\nwebhook_link={URL}'"},
-    {"note": f"1max_convert_time={URL}"},
-    {f"x\nwebhook_link": URL},
-    {f"webhook_link={URL}": "1"},
-    {" webhook_link ": URL},
-    {"route_default": f"  {URL}"},
-    {"route_default": f"'{URL}'"},
-    {"route_default": f"\"'  {URL}'\""},
-    {"route_default": {"source": "x", "value": {"source": "x", "value": URL}}},
-    {"route_default": f"{{'source': 'x', 'value': \"'{URL}'\"}}"},
-    {"note": f"\"'1\\\\nwebhook_link={URL}'\""},
-    {"note": f"'\\u006dax_convert_time={URL}'"},
-])
-def test_import_ignores_private_and_malformed_settings(profiles, section, entry):
-    _, loaded = import_profile(**{section: {**entry, "bees": 40}})
-    assert URL not in str(loaded["settings"])
-    assert loaded["settings"]["bees"] == 40 and not loaded["errors"]
-
-
-def test_import_names_what_it_left_out(profiles):
-    message, _ = import_profile(generalsettings={"note": "a\nb"})
-    assert message.endswith("Left out invalid settings: 'note'")
-
-
-def test_import_keeps_nested_text_with_several_lines(profiles):
-    rules = {"gather": {"note": "first\nsecond\u2028third"}}
-    message, loaded = import_profile(settings={"task_rules": rules},
-                                     fields={"sunflower": {"note": "first\nsecond"}})
-    assert loaded["settings"]["task_rules"] == rules
-    assert loaded["fields"]["sunflower"]["note"] == "first\nsecond"
-    assert "Left out" not in message
-
-
-def test_import_keeps_non_english_text(profiles):
-    value = "1Â\u2026webhook_link=x"  # written as cp1252, these bytes read back as a line break
-    _, loaded = import_profile(generalsettings={"note": value})
-    assert loaded["settings"]["note"] == value and not loaded["settings"]["webhook_link"]
-
-
-def test_natro_import_keeps_one_line_per_setting(profiles):
-    ini = f"[Gather]\nFieldName1=None\n[Boost]\nStickerPrinterEgg=basic\n webhook_link={URL}\n"
-    ok, message = settingsManager.importNatroConfig(ini, "shared")
-    assert ok, message
-    assert not settingsManager._getMacroProfileStore().load("shared")["settings"]["webhook_link"]
-
-
-@pytest.mark.parametrize("key,value", [("note", f"1\u2028webhook_link={URL}"), ("x\nwebhook_link", URL),
-                                       ("webhook_link=x", URL)])
-def test_writers_refuse_entries_that_would_read_back_differently(profiles, key, value):
-    import_profile()
-    store = settingsManager._getMacroProfileStore()
-    with pytest.raises(settingsManager.MacroProfileValidationError):
-        store.apply_change("shared", "general", key, value)
-    with pytest.raises(settingsManager.MacroProfileValidationError):
-        settingsManager.saveDict(str(profiles / "other.txt"), {key: value})
-    assert not store.load("shared")["settings"]["webhook_link"]
-
-
-def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
-    def fail(self, profile):
-        raise settingsManager.MacroProfileError("broken")
-    monkeypatch.setattr(settingsManager.MacroProfileStore, "initialize", fail)
-    data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
-    ok, _ = settingsManager.importProfileContent(json.dumps(data), "shared")
-    assert not ok and not list(profiles.iterdir())
-
-
-@pytest.mark.parametrize("sections", [
-    {"fields": {"sunflower": {"note": "\"'\\\\u006dax_convert_time=9'\""}}},
-    {"settings": {"fields_settings": [{"note": "'\\u006dax_convert_time=9'"}]}},
-    {"fields": ["not", "an", "object"]},
-    {"settings": {"fields_settings": "[{'note': \"'\\\\u006dax_convert_time=9'\"}]"}},
-])
-def test_imported_field_settings_can_still_be_saved(profiles, sections):
-    message, loaded = import_profile(**sections)
-    assert "Left out" in message and not loaded["errors"]
-    store = settingsManager._getMacroProfileStore()
-    store.save_gather_entry("shared", 0, loaded["settings"]["fields"][0], {})
-    store.save_field("shared", "sunflower", loaded["fields"]["sunflower"])
-
-
-def test_import_keeps_superscript_digits(profiles):
-    message, loaded = import_profile(settings={"note": "²"}, fields={"sunflower": {"note": "².1"}})
-    assert loaded["settings"]["note"] == "²" and "Left out" not in message

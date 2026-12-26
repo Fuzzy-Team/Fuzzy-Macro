@@ -462,7 +462,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from modules.macro import hive
 
     class Host(_FakeOwner, hive.HiveMixin):
-        pass
+        serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
@@ -494,7 +494,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
     env = dict(time=clock, os=os, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
-               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False,
+               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
@@ -518,7 +518,7 @@ def test_wreath_claim_keeps_the_full_backpack():
     from modules.macro import navigation
 
     class Host(_FakeOwner, navigation.NavigationMixin):
-        pass
+        serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host.location = "pine tree"
@@ -534,7 +534,7 @@ def test_wreath_claim_keeps_the_full_backpack():
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start + 1:]
-    env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=True, returnType="walk",
+    env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=True, readyQuestMobs=[], returnType="walk",
                is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(),
                balloonSetting="", endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
                isSproutGather=False)

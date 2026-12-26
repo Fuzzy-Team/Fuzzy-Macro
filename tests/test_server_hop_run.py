@@ -11,7 +11,7 @@ from modules.server_list import HopHistory, ServerListError
 
 class Macro(vicious.ViciousMixin):
     def __init__(self, outcomes, targets=None):
-        self.outcomes = list(outcomes)  # per join: "day", "night" or "failed"
+        self.outcomes = list(outcomes)  # per join: "day", "night", "failed" or "saving"
         self.joins = []
         self.messages = []
         self.run = SimpleNamespace(value=2)
@@ -30,7 +30,8 @@ class Macro(vicious.ViciousMixin):
     def rejoin(self, **kwargs):
         self.joins.append(kwargs)
         outcome = self.outcomes.pop(0)
-        self.lastJoinLoaded = outcome != "failed"
+        self.lastJoinLoaded = outcome not in ("failed", "saving")
+        self.joinWasSaving = outcome == "saving"
         return self.lastJoinLoaded and (outcome == "night" or not kwargs["nightOnly"])
 
     def _serverHopWait(self, seconds):
@@ -79,6 +80,12 @@ def test_failed_joins_are_remembered_and_do_not_use_the_limit():
     assert hop(macro)["hops"] == 1
     assert set(HopHistory().failed) == {"server0"}
     assert set(HopHistory().visited) == {"server1"}
+
+
+def test_a_server_is_not_ruled_out_while_the_last_one_saves():
+    macro = Macro(["saving", "day"], lambda order, excluded: {"id": "server0", "playing": 1, "maxPlayers": 6})
+    assert hop(macro)["hops"] == 1
+    assert not HopHistory().failed and set(HopHistory().visited) == {"server0"}
 
 
 def test_gives_up_after_repeated_failures():
