@@ -77,7 +77,7 @@ function hotbarItemSettings() {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
       desc: "The hotbar slot of the sprinkler",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6], triggerFunction: saveGeneralTriggerFunction },
+      type: { name: "dropdown", data: slotArray, triggerFunction: saveGeneralTriggerFunction },
     },
     {
       id: "goo_slot",
@@ -88,7 +88,7 @@ function hotbarItemSettings() {
     {
       id: "glitter_slot",
       title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and alts have their own Glitter slots.",
+      desc: "The hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. Set to 0 to find Glitter in the inventory.",
       type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
     },
   ];

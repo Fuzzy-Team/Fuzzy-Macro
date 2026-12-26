@@ -75,49 +75,188 @@ function showActivityTimers(ele, timers) {
     })
 }
 
-//show the picked item's icon on the slot button and the slot panel
-function updateBoostHotbarIcons() {
-    for (let slot = 1; slot <= 7; slot++) {
-        const dropdown = document.getElementById(`hotbar${slot}_item`)
-        const frame = document.querySelector(`#boost-slot-${slot} .boost-hotbar-slot-frame`)
-        const icon = document.querySelector(`#boost-hotbar-slot-${slot}-panel .boost-hotbar-panel-icon`)
-        if (!dropdown || !frame || !icon) continue
-        const itemValue = getDropdownValue(dropdown)
-        const item = boostHotbarItems.find((x) => x.value === itemValue)
-        const nextKey = item ? item.value : ""
-        if (frame.dataset.itemValue !== nextKey) {
-            const html = item ? `<img src="${item.icon}" alt="${item.name}">` : `<span class="boost-hotbar-slot-empty"></span>`
-            frame.innerHTML = html
-            icon.innerHTML = html
-            frame.dataset.itemValue = nextKey
-            icon.classList.toggle("boost-hotbar-panel-icon-empty", !item)
-            const slotBtn = document.getElementById(`boost-slot-${slot}`)
-            if (slotBtn) slotBtn.title = item ? `Slot ${slot}: ${item.name}` : `Slot ${slot}`
+//settings elsewhere that name the hotbar slot of an item. 0 means the item is found in the inventory
+const hotbarSlotLinks = [
+    { item: "sprinkler builder", settings: { sprinkler_slot: "general" } },
+    { item: "gumdrops", settings: { goo_slot: "general" } },
+    { item: "glitter", settings: { glitter_slot: "general", AFB_slotG: "profile", tad_alt_glitter_slot: "profile" }, inventory: true },
+    { item: "field dice", settings: { AFB_slotD: "profile" }, inventory: true },
+]
+
+//Auto Field Boost's dice slot can also hold Smooth or Loaded Dice, which the hotbar has no item for
+function isHotbarLinkActive(link, settings) {
+    return link.item !== "field dice" || String(settings.AFB_dice).trim().toLowerCase() === link.item
+}
+
+//what else has to change to keep the hotbar and the slot settings together after changedId was saved, as
+//[type, id, value]. Use When is never touched, so this doesn't start or stop a slot by itself.
+function hotbarSlotChanges(settings, changedId) {
+    const next = { ...settings }
+    const changes = new Map()
+    const set = (type, id, value) => {
+        if (String(next[id]) === String(value)) return
+        next[id] = value
+        changes.set(id, [type, id, value])
+    }
+    const held = (slot) => (next[`hotbar${slot}_from_inventory`] ? "none" : String(next[`hotbar${slot}_item`] ?? "none"))
+    const slotOf = (item) => slotArray.find((slot) => held(slot) === item)
+    const point = (link, slot) => Object.entries(link.settings).forEach(([id, type]) => set(type, id, slot))
+    //settings of other items that still name this slot move to where their item is
+    const release = (slot, item) => hotbarSlotLinks.forEach((link) => {
+        if (link.item === item || !isHotbarLinkActive(link, next)) return
+        const slotNow = slotOf(link.item) ?? (link.inventory ? 0 : undefined)
+        if (slotNow === undefined) return
+        for (const [id, type] of Object.entries(link.settings)) {
+            if (String(next[id]) === String(slot)) set(type, id, slotNow)
         }
-        //the Field row only matters for In Field
-        const fieldForm = document.getElementById(`hotbar${slot}_field`)?.closest("form")
-        if (fieldForm) {
-            const nextDisplay = getDropdownValue(document.getElementById(`hotbar${slot}_use_when`)) === "field" ? "" : "none"
-            if (fieldForm.style.display !== nextDisplay) fieldForm.style.display = nextDisplay
-        }
-        //From Inventory needs an item that can be searched for by name
-        const inventoryForm = document.getElementById(`hotbar${slot}_from_inventory`)?.closest("form")
-        if (inventoryForm) {
-            const nextDisplay = ["", "none", "other", "sprinkler builder"].includes(nextKey) ? "none" : ""
-            if (inventoryForm.style.display !== nextDisplay) inventoryForm.style.display = nextDisplay
+    })
+
+    const slotChanged = changedId.match(/^hotbar(\d)_(item|from_inventory)$/)
+    if (slotChanged) {
+        const slot = Number(slotChanged[1])
+        const link = hotbarSlotLinks.find((x) => x.item === held(slot))
+        if (link && isHotbarLinkActive(link, next)) point(link, slot)
+        release(slot, held(slot))
+        return [...changes.values()]
+    }
+
+    if (changedId === "AFB_dice") {
+        const link = hotbarSlotLinks.find((x) => "AFB_slotD" in x.settings)
+        const slot = slotOf(link.item)
+        if (slot && isHotbarLinkActive(link, next)) point(link, slot)
+        return [...changes.values()]
+    }
+
+    const link = hotbarSlotLinks.find((x) => changedId in x.settings)
+    if (!link || !isHotbarLinkActive(link, next)) return []
+    const slot = Number(next[changedId])
+    point(link, slot)
+    for (const other of slotArray) {
+        if (other !== slot && held(other) === link.item) set("profile", `hotbar${other}_item`, "none")
+    }
+    if (slot && held(slot) !== link.item) {
+        set("profile", `hotbar${slot}_item`, link.item)
+        if (next[`hotbar${slot}_from_inventory`]) set("profile", `hotbar${slot}_from_inventory`, false)
+        const { every, unit } = boostHotbarItems.find((x) => x.value === link.item)
+        if (every) {
+            set("profile", `hotbar${slot}_use_every_value`, every)
+            set("profile", `hotbar${slot}_use_every_format`, unit)
         }
     }
+    if (slot) release(slot, link.item)
+    return [...changes.values()]
+}
+
+let hotbarSlotSync = Promise.resolve()
+
+//called after every save, one at a time so two quick changes can't read each other's half-saved slots
+function syncHotbarSlots(id) {
+    const linked = /^hotbar\d_(item|from_inventory)$/.test(id) || id === "AFB_dice" || hotbarSlotLinks.some((x) => id in x.settings)
+    if (!linked) return
+    hotbarSlotSync = hotbarSlotSync.then(async () => {
+        const saved = {}
+        for (const [type, key, value] of hotbarSlotChanges(await loadAllSettings(), id)) {
+            if (!(await saveSettingValue(type, key, value))) break
+            saved[key] = value
+        }
+        loadInputs(saved)
+    }).catch((error) => console.error("Could not match the hotbar slots", error))
+    return hotbarSlotSync
+}
+
+//a slot without an item saved shows the item a slot setting already puts there, such as the default goo slot.
+//Nothing is saved until the user changes one of them. Runs in loadInputs, so it can't undo a pick before it is saved
+function fillHotbarItems() {
+    const dropdowns = slotArray.map((slot) => document.getElementById(`hotbar${slot}_item`))
+    if (dropdowns.some((x) => !x)) return
+    dropdowns.forEach((dropdown) => {
+        if (dropdown.dataset.filled && dropdown.dataset.filled === getDropdownValue(dropdown)) setDropdownValue(dropdown, "none")
+        delete dropdown.dataset.filled
+    })
+    const AFB_dice = document.getElementById("AFB_dice")
+    for (const link of hotbarSlotLinks) {
+        if (!isHotbarLinkActive(link, { AFB_dice: AFB_dice && getDropdownValue(AFB_dice) })) continue
+        const heldAlready = dropdowns.some((x, i) =>
+            getDropdownValue(x) === link.item && !document.getElementById(`hotbar${i + 1}_from_inventory`).checked)
+        const setting = document.getElementById(Object.keys(link.settings)[0])
+        const dropdown = setting && dropdowns[Number(getDropdownValue(setting)) - 1]
+        if (heldAlready || !dropdown || getDropdownValue(dropdown) !== "none") continue
+        setDropdownValue(dropdown, link.item)
+        dropdown.dataset.filled = link.item
+    }
+}
+
+//the macro uses these slots through another setting, whatever Use When says
+function isHotbarSlotLinked(slot, item) {
+    return hotbarSlotLinks.some((link) => link.item === item && Object.keys(link.settings).some((id) => {
+        const setting = document.getElementById(id)
+        return setting && Number(getDropdownValue(setting)) === slot
+    }))
+}
+
+//draw the hotbar the way the game does, and say on the cards what is set
+function updateBoostHotbarIcons() {
+    let used = 0
+    for (const slot of slotArray) {
+        const dropdown = document.getElementById(`hotbar${slot}_item`)
+        const button = document.getElementById(`boost-slot-${slot}`)
+        if (!dropdown || !button) continue
+        const itemValue = getDropdownValue(dropdown)
+        const item = boostHotbarItems.find((x) => x.value === itemValue)
+        const when = document.getElementById(`hotbar${slot}_use_when`)
+        const whenValue = getDropdownValue(when)
+        const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)
+        const linked = !fromInventory.checked && isHotbarSlotLinked(slot, itemValue)
+        const never = whenValue === "never"
+        if (!never || linked) used++
+
+        const name = item ? item.name : never ? "Empty" : "No item set"
+        const whenText = !never ? when.querySelector(".select-area").children[0].textContent.trim() : linked ? "Item slot" : item ? "Never" : ""
+        const every = document.getElementById(`hotbar${slot}_use_every_value`).value
+        const unit = getDropdownValue(document.getElementById(`hotbar${slot}_use_every_format`)).charAt(0)
+        const picture = button.querySelector(".game-slot-item")
+        if (picture.dataset.item !== itemValue) {
+            picture.innerHTML = item ? `<img src="${item.icon}" alt="" draggable="false">` : ""
+            picture.dataset.item = itemValue
+        }
+        button.classList.toggle("off", never && !linked)
+        button.querySelector("i").textContent = never || whenValue === "boost" ? "" : `${every}${unit}`
+        button.querySelector(".game-slot-name").textContent = name
+        button.querySelector("small").textContent = whenText
+        button.title = `Slot ${slot}: ${name}${whenText ? ` (${whenText})` : ""}`
+        button.setAttribute("aria-label", button.title)
+
+        //the Field row only matters for In Field, and From Inventory needs an item that can be searched for by name
+        document.getElementById(`hotbar${slot}_field`).closest("form").style.display = whenValue === "field" ? "" : "none"
+        fromInventory.closest("form").style.display = hasNoInventoryName(itemValue) ? "none" : ""
+    }
+    const role = document.getElementById("account_role")
+    describeBoostCard("boost-hotbar", `${used} of 7 slots used`)
+    describeBoostCard("boost-item-slots", "Sprinkler, goo, glitter")
+    if (role) describeBoostCard("boost-account-role", role.querySelector(".select-area").children[0].textContent.trim())
+}
+
+function describeBoostCard(id, text) {
+    const card = document.getElementById(id)
+    if (!card) return
+    card.querySelector("small").textContent = text
+    card.title = `${card.querySelector(".tab-name").textContent} (${text})`
+    card.setAttribute("aria-label", card.title)
+}
+
+function hasNoInventoryName(itemValue) {
+    return ["", "none", "other", "sprinkler builder"].includes(itemValue)
 }
 
 //save the picked item and set the slot's timer to the item's buff time. The timer can still be edited afterwards.
 async function pickBoostHotbarItem(dropdown) {
+    delete dropdown.dataset.filled
+    const item = boostHotbarItems.find((x) => x.value === getDropdownValue(dropdown))
     if (!(await saveSetting(dropdown, "profile"))) return
     updateBoostHotbarIcons()
     const slot = dropdown.id.match(/\d+/)[0]
-    const item = boostHotbarItems.find((x) => x.value === getDropdownValue(dropdown))
-    const nextKey = item ? item.value : ""
     const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)
-    if (fromInventory && fromInventory.checked && ["", "none", "other", "sprinkler builder"].includes(nextKey)) {
+    if (fromInventory && fromInventory.checked && hasNoInventoryName(item ? item.value : "")) {
         fromInventory.checked = false
         if (!(await saveSetting(fromInventory, "profile"))) return
     }
@@ -128,16 +267,31 @@ async function pickBoostHotbarItem(dropdown) {
     if (!(await saveSetting(valueEle, "profile"))) return
     setDropdownValue(formatEle, item.unit)
     await saveSetting(formatEle, "profile")
+    updateBoostHotbarIcons()
+}
+
+//an item shown because of a slot setting isn't saved yet, and From Inventory needs it
+async function toggleHotbarInventory(checkbox) {
+    const dropdown = document.getElementById(checkbox.id.replace("from_inventory", "item"))
+    if (dropdown.dataset.filled) {
+        const item = dropdown.dataset.filled
+        delete dropdown.dataset.filled
+        if (!(await saveSettingValue("profile", dropdown.id, item))) return
+    }
+    await saveSetting(checkbox, "profile")
+    updateBoostHotbarIcons()
 }
 
 function switchBoostHotbarSlot(slot) {
-    switchHotbarSlot("boost-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
+    switchHotbarSlot("game-hotbar", `boost-slot-${slot}`, `boost-hotbar-slot-${slot}-panel`)
+    document.querySelectorAll(".game-hotbar-slot").forEach((x) => x.setAttribute("aria-current", String(x.classList.contains("active"))))
+    document.querySelector("#boost-hotbar-tab .split-settings").scrollTo(0, 0)
 }
 
 async function loadBoost(){
-    switchSubtab("boost", document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
+    openSplitPage("boost", document.getElementById(getActiveSubtab("activeBoostSubtab", "boost-hotbar")))
     // Backend refreshes reload this tab while it is open; keep the slot the user selected.
-    const activeSlot = document.querySelector("#boost-hotbar-strip .boost-hotbar-slot.active")
+    const activeSlot = document.querySelector(".game-hotbar-slot.active")
     switchBoostHotbarSlot(activeSlot ? Number(activeSlot.id.replace("boost-slot-", "")) : 1)
     //the sticker chips must exist before loadInputs ticks the saved ones
     await buildStickerKeepList();
@@ -286,8 +440,12 @@ function clearAFBData(ele){
 }
 
 $("#boost-placeholder")
-.load("../htmlImports/tabs/boost.html", loadBoost) //load boost tab
+.load("../htmlImports/tabs/boost.html", () => {
+    document.querySelectorAll("#boost-placeholder .split-settings").forEach(watchSections)
+    return loadBoost()
+}) //load boost tab
+.on("change", "input[role=switch]", refreshTaskCards)
 .on("click", ".boost-tab-item", (event) => {
-    switchSubtab("boost", event.currentTarget)
+    openSplitPage("boost", event.currentTarget)
     if (event.currentTarget.id === "boost-tad-alt-sync") refreshTadAltStatus()
 }) //navigate between tabs

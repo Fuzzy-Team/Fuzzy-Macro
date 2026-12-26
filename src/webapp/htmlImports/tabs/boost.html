@@ -1,56 +1,74 @@
-<div class="page">
-  <div id="boost-nav" class="sub-nav-bar">
-    <div id="boost-hotbar" class="boost-tab-item">Hotbar</div>
-    <div id="boost-buffs" class="boost-tab-item">Buffs</div>
-    <div id="boost-tad-alt-sync" class="boost-tab-item">Alt Sync</div>
-    <div id="boost-account-role" class="boost-tab-item">Account Role</div>
-    <div id="boost-pattern-sync" class="boost-tab-item">Pattern Sync</div>
+<div class="split-page">
+  <div class="split-list">
+    <h2>Boost</h2>
+    <div class="split-cards">
+      <button type="button" id="boost-hotbar" class="boost-tab-item split-card">
+        <img class="item-icon" src="assets/icons/super_smoothie.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Hotbar</span><small></small></div>
+      </button>
+      <button type="button" id="boost-item-slots" class="boost-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/goo.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Item Slots</span><small>Sprinkler, goo, glitter</small></div>
+      </button>
+      <button type="button" id="boost-boosters" class="boost-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/blue_booster.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Field Boosters</span><small></small></div>
+      </button>
+      <button type="button" id="boost-guiding-stars" class="boost-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/stump_field.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Guiding Stars</span><small></small></div>
+      </button>
+      <button type="button" id="boost-auto-field-boost" class="boost-tab-item split-card" data-task="Auto_Field_Boost">
+        <img class="item-icon" src="assets/items/tasks/field_dice.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Auto Field Boost</span><small></small></div>
+      </button>
+      <button type="button" id="boost-sticker-stack" class="boost-tab-item split-card" data-task="sticker_stack">
+        <img class="item-icon" src="assets/items/tasks/sticker_stack.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Sticker Stack</span><small></small></div>
+      </button>
+      <button type="button" id="boost-tad-alt-sync" class="boost-tab-item split-card" data-task="tad_alt_sync_enabled">
+        <img class="item-icon" src="assets/items/tasks/honey_bee.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Alt Sync</span><small></small></div>
+      </button>
+      <button type="button" id="boost-account-role" class="boost-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/bucko_bee.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Account Role</span><small></small></div>
+      </button>
+      <button type="button" id="boost-pattern-sync" class="boost-tab-item split-card" data-task="pattern_sync_enabled">
+        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Pattern Sync</span><small></small></div>
+      </button>
+    </div>
   </div>
-  <div id="boost-hotbar-tab" class="sub-tab-panel active">
+
+  <div id="boost-hotbar-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Hotbar</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="game-hotbar" role="group" aria-label="Hotbar slots"></div>
+    <div class="split-settings"></div>
     <script>
-      const hotbarParent = document.getElementById("boost-hotbar-tab");
+      const hotbarParent = document.querySelector("#boost-hotbar-tab .split-settings");
+      const hotbarStrip = document.querySelector("#boost-hotbar-tab .game-hotbar");
       const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
       // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
 
-      hotbarParent.innerHTML = `
-        <div class="poppins-medium standard-container boost-hotbar-shell">
-          <h2 id="hotbar">Hotbar</h2>
-          <p style="font-weight:500; font-size:1rem;">Choose a slot from the bar and configure when it should activate.</p>
-          <div class="boost-hotbar-strip" id="boost-hotbar-strip"></div>
-          <div class="boost-hotbar-panels" id="boost-hotbar-panels"></div>
-        </div>
-      `;
-
-      const strip = document.getElementById("boost-hotbar-strip");
-      const panels = document.getElementById("boost-hotbar-panels");
-
-      for (let slot = 1; slot <= 7; slot++) {
-        strip.innerHTML += `
-          <button type="button" id="boost-slot-${slot}" class="boost-hotbar-slot" onclick="switchBoostHotbarSlot(${slot})" title="Slot ${slot}">
-            <span class="boost-hotbar-slot-number">[${slot}]</span>
-            <span class="boost-hotbar-slot-frame">
-              <span class="boost-hotbar-slot-empty"></span>
-            </span>
-          </button>
-        `;
-
-        panels.innerHTML += `
-          <div id="boost-hotbar-slot-${slot}-panel" class="boost-hotbar-panel">
-            <div class="boost-hotbar-panel-header">
-              <div class="boost-hotbar-panel-icon boost-hotbar-panel-icon-empty">
-                <span class="boost-hotbar-slot-empty"></span>
-              </div>
-              <div>
-                <h3 class="poppins-semibold">Slot ${slot}</h3>
-                <p class="poppins-regular">Configure when this hotbar slot should be used.</p>
-              </div>
-            </div>
+      for (const slot of slotArray) {
+        hotbarStrip.insertAdjacentHTML("beforeend", `
+          <button type="button" id="boost-slot-${slot}" class="game-hotbar-slot" onclick="switchBoostHotbarSlot(${slot})">
+            <span class="game-slot-frame"><span class="game-slot-item"></span><b>${slot}</b><i></i></span>
+            <span class="game-slot-name"></span>
+            <small></small>
+          </button>`);
+        hotbarParent.insertAdjacentHTML("beforeend", `
+          <div id="boost-hotbar-slot-${slot}-panel" class="standard-container game-hotbar-panel">
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
                 <label>Item</label>
-                <p>Choose what is in this slot. Picking one sets Use Every to its usual interval.</p>
+                <p>Choose what is in this slot. Picking one sets Use Every to its usual interval. Slot settings on other pages follow. To move Sprinkler Builder or Gumdrops, pick it in another slot.</p>
               </div>
               ${buildInput(`hotbar${slot}_item`, {
                 name: "dropdown",
@@ -91,13 +109,13 @@
                 ${buildInput(`hotbar${slot}_use_every_value`, {
                   name: "textbox",
                   inputType: "float",
-                  triggerFunction: saveProfileTriggerFunction,
+                  triggerFunction: `${saveProfileTriggerFunction}; updateBoostHotbarIcons()`,
                   length: 8,
                 })}
                 ${buildInput(`hotbar${slot}_use_every_format`, {
                   name: "dropdown",
                   data: useEveryOptions,
-                  triggerFunction: saveProfileTriggerFunction,
+                  triggerFunction: `${saveProfileTriggerFunction}; updateBoostHotbarIcons()`,
                   length: 6,
                 }).replace("0.6rem", "0")}
               </div>
@@ -116,36 +134,83 @@
               </div>
               ${buildInput(`hotbar${slot}_from_inventory`, {
                 name: "checkbox",
-                triggerFunction: saveProfileTriggerFunction,
+                triggerFunction: "toggleHotbarInventory(this)",
               })}
             </form>
             ${buildHotbarBuffConditionsRow(`hotbar${slot}_buff_conditions`)}
-          </div>
-        `;
+          </div>`);
       }
-
-      if (topNav) buildStandardContainer(hotbarParent, "Hotbar Item Slots", "", hotbarItemSettings());
     </script>
   </div>
-  <div id="boost-buffs-tab" class="sub-tab-panel">
+
+  <div id="boost-item-slots-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Item Slots</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings untitled"></div>
     <script>
-      const buffsParent = document.getElementById("boost-buffs-tab");
-      buildStandardContainer(buffsParent, "Field Boosters", "", [
-        settingCheckbox("gather_boosted", "Gather in boosted fields", "Gather in fields boosted by the field boosters"),
-        settingTextbox("boost_seperate", "Seperate boosts by X mins", "Seperate the collection of field boosters by X mins", "int", 4),
-        settingCheckbox("field_booster_glitter_extend_enabled", "Glitter Extending", "Use Glitter at 14:30 to extend each detected field booster. Uses the Glitter Slot " + (topNav ? "under Hotbar Item Slots" : "in Config") + "."),
+      // with the sidebar these settings are in Config
+      if (topNav) buildStandardContainer(document.querySelector("#boost-item-slots-tab .split-settings"), "Item Slots", "", hotbarItemSettings());
+      else document.querySelectorAll("#boost-item-slots, #boost-item-slots-tab").forEach((x) => x.remove());
+    </script>
+  </div>
+
+  <div id="boost-boosters-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Field Boosters</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings untitled"></div>
+    <script>
+      buildTaskTiles(document.querySelector("#boost-boosters-tab .split-settings"), "Field Boosters", "", [
         settingCheckbox("blue_booster", "Blue Booster", "Collect the blue field booster in the blue HQ"),
         settingCheckbox("red_booster", "Red Booster", "Collect the red field booster in the red HQ"),
         settingCheckbox("mountain_booster", "Mountain Booster", "Collect the white field booster at mountain top field"),
-      ]);
-      buildStandardContainer(buffsParent, "Guiding Star Tapping", "", [
-        settingCheckbox("stump_tap", "Stump Tap", "Visit the Stump Field when it has a Guiding Star"),
+      ], [
+        settingCheckbox("gather_boosted", "Gather in boosted fields", "Gather in fields boosted by the field boosters"),
+        settingTextbox("boost_seperate", "Seperate boosts by X mins", "Seperate the collection of field boosters by X mins", "int", 4),
+        settingCheckbox("field_booster_glitter_extend_enabled", "Glitter Extending", "Use Glitter at 14:30 to extend each detected field booster. Uses the Glitter Slot " + (topNav ? "under Item Slots" : "in Config") + "."),
+      ], "names-only");
+    </script>
+  </div>
+
+  <div id="boost-guiding-stars-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Guiding Stars</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const guidingStarsParent = document.querySelector("#boost-guiding-stars-tab .split-settings");
+      buildTaskSection(guidingStarsParent, "Stump Tap", settingCheckbox("stump_tap", "Stump Tap", "Visit the Stump Field when it has a Guiding Star"), [
         settingTextbox("stump_tap_duration_mult", "Stump Tap Gather Multiplier", "How much longer gathers run after a Stump tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same", "float", 4),
-        settingCheckbox("pine_tap", "Pine Tap", "Visit the Pine Tree Forest after collecting a Blue Flower or Bamboo booster, at most every 15 minutes. Needs Gather in boosted fields and Glitter Extending"),
+      ]);
+      buildTaskSection(guidingStarsParent, "Pine Tap", settingCheckbox("pine_tap", "Pine Tap", "Visit the Pine Tree Forest after collecting a Blue Flower or Bamboo booster, at most every 15 minutes. Needs Gather in boosted fields and Glitter Extending"), [
         settingTextbox("pine_tap_duration_mult", "Pine Tap Gather Multiplier", "How much longer gathers run after a Pine tap. The extra fades out over the next 15 minutes. 1 keeps gathers the same", "float", 4),
       ]);
+    </script>
+  </div>
+
+  <div id="boost-auto-field-boost-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Auto Field Boost</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings"></div>
+    <script>
       const diceIconsArray = toImgArray(diceIcons);
-      buildStandardContainer(buffsParent, "Automatic Field Boost ⬆️ 🎲", "Automatically maintains glitter and dice boosts. Created by Sev", [
+      buildTaskSection(document.querySelector("#boost-auto-field-boost-tab .split-settings"), "Auto Field Boost", settingCheckbox("Auto_Field_Boost", "Enable AFB", "Automatically maintains glitter and dice boosts. Turning off tasks other than gathering is recommended. Created by Sev"), [
+        settingDropdown("AFB_field", "Field", "Activate AFB for the following field", fields, saveProfileTriggerFunction, 13),
+        settingTextbox("AFB_wait", "Wait", "How long the Macro waits to begin AFB after a gather interrupt", "int", 3),
+        settingTextbox("AFB_rebuff", "Re-Buff", "Re-Buff every X mins <br> DO NOT set to 0", "float", 4),
+        settingDropdown("AFB_dice", "Field Dice", "Type of Field Dice to use", diceIconsArray),
+        settingDropdown("AFB_slotD", "Dice Slot", "Hotbar of dice <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingTextbox("AFB_attempts", "Dice Attempts", "Maximum number of times to roll the field dice", "int", 3),
+        settingCheckbox("AFB_glitter", "Glitter", "Allow Glitter to maintain buff"),
+        settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar of Glitter <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingCheckbox("AFB_limit_on", "Enable Time Limit", "Enable to stop using AFB after a set amount of hours"),
+        settingTextbox("AFB_limit", "Time Limit Length", "Deactivate AFB after X hours", "float", 4),
         {
           id: "AFB-reset",
           title: "Reset Dice and Glitter timings",
@@ -156,21 +221,20 @@
             triggerFunction: "clearAFBData(this)",
           },
         },
-        settingCheckbox("Auto_Field_Boost", "AFB", "Enable Auto Field Boost <br> Recommend that tasks other than gathering are disabled"),
-        settingTextbox("AFB_wait", "Wait", "How long the Macro waits to begin AFB after a gather interrupt", "int", 3),
-        settingTextbox("AFB_rebuff", "Re-Buff", "Re-Buff every X mins <br> DO NOT set to 0", "float", 4),
-        settingDropdown("AFB_field", "Field", "Activate AFB for the following field", fields, saveProfileTriggerFunction, 13),
-        settingDropdown("AFB_dice", "Field Dice", "Type of Field Dice to use", diceIconsArray),
-        settingDropdown("AFB_slotD", "Dice Slot", "Hotbar of dice <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
-        settingTextbox("AFB_attempts", "Dice Attempts", "Maximum number of times to roll the field dice", "int", 3),
-        settingCheckbox("AFB_glitter", "Glitter", "Allow Glitter to maintain buff"),
-        settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar of Glitter <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
-        settingCheckbox("AFB_limit_on", "Enable Time Limit", "Enable to stop using AFB after a set amount of hours"),
-        settingTextbox("AFB_limit", "Time Limit Length", "Deactivate AFB after X hours", "float", 4),
       ]);
-      buildStandardContainer(buffsParent, "Sticker Stack <img src='./assets/icons/sticker_stack.png' style='margin-left:0.4rem; height: 1.3rem;'>", "", [
-        settingCheckbox("sticker_stack", "Enable Task", "Activate the sticker stack"),
+    </script>
+  </div>
+
+  <div id="boost-sticker-stack-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Sticker Stack</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/boosts-and-hotbar" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      buildTaskSection(document.querySelector("#boost-sticker-stack-tab .split-settings"), "Sticker Stack", settingCheckbox("sticker_stack", "Enable Task", "Activate the sticker stack"), [
         settingDropdown("sticker_stack_item", "Item", "Which item (sticker/ticket) the macro should use to activate the sticker stack.<br>Note: If sticker is selected, it is recommended to trade any valuable stickers to an alt account to prevent them from being used by the macro", ["Sticker", "Ticket", "Sticker/Ticket"]),
+        settingCheckbox("sticker_stack_interrupt_gathering", "Sticker Stack Interrupts gathering", "If sticker stack is ready while gathering, stop and activate it"),
         {
           id: "sticker_stack_keep",
           title: "Keep These Stickers",
@@ -181,21 +245,27 @@
             variant: "chips stickers",
           },
         },
-        settingCheckbox("sticker_stack_interrupt_gathering", "Sticker Stack Interrupts gathering", "If sticker stack is ready while gathering, stop and activate it"),
       ]);
     </script>
   </div>
-  <div id="boost-tad-alt-sync-tab" class="sub-tab-panel">
+
+  <div id="boost-tad-alt-sync-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Alt Sync</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/multiple-accounts" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button type="button" data-section="alt-sync">Alts</button>
+      <button type="button" data-section="send-to-field">Send To Field</button>
+      <button type="button" data-section="boost-field-alt-patterns" title="Boost Field Alt Patterns"><span class="long-label">Boost Patterns</span><span class="short-label">Boost</span></button>
+      <button type="button" data-section="default-alt-gather-pattern" title="Default Alt Gather Pattern"><span class="long-label">Default Pattern</span><span class="short-label">Default</span></button>
+      <button type="button" data-section="timing-&amp;-glitter-extending" title="Timing &amp; Glitter Extending"><span class="long-label">Timing &amp; Glitter</span><span class="short-label">Timing</span></button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const tadAltSyncParent = document.getElementById("boost-tad-alt-sync-tab");
-      buildStandardContainer(tadAltSyncParent, "Alt Sync", "Start up to three Alt Mode accounts in the default field, then move them with detected field boosts.", [
-        settingCheckbox("tad_alt_sync_enabled", "Enable Alt Sync", "Move enabled alts to the field detected after collecting a booster."),
-        settingCheckbox("tad_alt_1_enabled", "Alt 1", "Enable the first alt."),
-        settingTextbox("tad_alt_1_webhook", "Alt 1 Remote-Control Webhook", "A webhook in a channel visible to the first alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
-        settingCheckbox("tad_alt_2_enabled", "Alt 2", "Enable the second alt."),
-        settingTextbox("tad_alt_2_webhook", "Alt 2 Remote-Control Webhook", "A webhook in a channel visible to the second alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
-        settingCheckbox("tad_alt_3_enabled", "Alt 3", "Enable the third alt."),
-        settingTextbox("tad_alt_3_webhook", "Alt 3 Remote-Control Webhook", "A webhook in a channel visible to the third alt's Fuzzy Discord bot.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+      const tadAltSyncParent = document.querySelector("#boost-tad-alt-sync-tab .split-settings");
+      buildTaskSection(tadAltSyncParent, "Alt Sync", settingCheckbox("tad_alt_sync_enabled", "Enable Alt Sync", "Start up to three Alt Mode accounts in the default field, then move the enabled ones to the field detected after collecting a booster."), [
+        ...[1, 2, 3].map((number) => settingTextbox(`tad_alt_${number}_webhook`, `Alt ${number}`, "Remote-control webhook, in a channel visible to this alt's Fuzzy Discord bot. The switch turns the alt on.", "string", undefined, saveProfileTriggerFunction, { length: 24 })),
         settingDropdown("tad_alt_default_field", "Default Alt Field", "Field restored after the boost expires.", hotbarFields, saveProfileTriggerFunction, 13),
         {
           id: "tad_alt_copy_field_settings",
@@ -204,6 +274,9 @@
           type: { name: "button", text: "Copy Settings", triggerFunction: "copyHostFieldSettingsToTadAlt(this)" },
         },
       ]);
+      for (const number of [1, 2, 3]) {
+        document.getElementById(`tad_alt_${number}_webhook`).insertAdjacentHTML("afterend", switchHTML(`tad_alt_${number}_enabled`, `Enable Alt ${number}`));
+      }
       buildStandardContainer(tadAltSyncParent, "Send To Field", "Move an alt right now. It stays in that field until the next boost, and the restore after the current boost skips it. Alts cannot reply over a webhook, so the status only shows what the host last sent.", [
         settingDropdown("tad_alt_send_field", "Field", "Field to send the alt to.", hotbarFields, "", 13),
         {
@@ -262,19 +335,30 @@
       ]);
     </script>
   </div>
-  <div id="boost-account-role-tab" class="standard-container sub-tab-panel">
+
+  <div id="boost-account-role-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Account Role</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/multiple-accounts" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings untitled"></div>
     <script>
-      buildStandardContainer(document.getElementById("boost-account-role-tab"), "Account Role", "Run several accounts together. Field alts gather their own field and join the main in its boosted field.", [
-        settingDropdown("account_role", "Role", "Solo works on its own. Main tells the field alts which boosted field to gather in, and asks them to pre-pollinate that colour's fields when a booster is ready. Field Alt 1 to 3 follow the main for 15 minutes after each message, then go back to their first gather field. Field alts don't gather in their own boosted fields.", ["Solo", "Main", "Field Alt 1", "Field Alt 2", "Field Alt 3"]),
+      buildStandardContainer(document.querySelector("#boost-account-role-tab .split-settings"), "Account Role", "Run several accounts together. Field alts gather their own field and join the main in its boosted field.", [
+        settingDropdown("account_role", "Role", "Solo works on its own. Main tells the field alts which boosted field to gather in, and asks them to pre-pollinate that colour's fields when a booster is ready. Field Alt 1 to 3 follow the main for 15 minutes after each message, then go back to their first gather field. Field alts don't gather in their own boosted fields.", ["Solo", "Main", "Field Alt 1", "Field Alt 2", "Field Alt 3"], `${saveProfileTriggerFunction}; updateBoostHotbarIcons()`),
         settingTextbox("field_alt_webhook", "Field Alt Webhook", "Main only. A webhook in a channel that every field alt's Fuzzy Discord bot can read. Each field alt needs its own Discord bot running.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
       ]);
     </script>
   </div>
-  <div id="boost-pattern-sync-tab" class="standard-container sub-tab-panel">
+
+  <div id="boost-pattern-sync-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Pattern Sync</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/multiple-accounts" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      buildStandardContainer(document.getElementById("boost-pattern-sync-tab"), "Pattern Sync", "Alts sent to the same field wait for each other and start their gather patterns together. Turn this on for the main and every alt. Each account needs a webhook in one shared channel and its own Fuzzy Discord bot running in a server that can read that channel. Alts usually start within a second of each other.", [
-        settingCheckbox("pattern_sync_enabled", "Pattern Run Sync", "On a TAD alt or a field alt, wait in the field until the main says go. On the main, tell alts sent with TAD Alt Sync or the Main role when to start."),
-        settingTextbox("pattern_sync_webhook", "Pattern Sync Webhook", "A webhook in the channel every synced account's Fuzzy Discord bot can read. Use the same channel on all accounts.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
+      buildTaskSection(document.querySelector("#boost-pattern-sync-tab .split-settings"), "Pattern Sync", settingCheckbox("pattern_sync_enabled", "Pattern Run Sync", "Alts sent to the same field wait for each other and start their gather patterns together, usually within a second. Turn this on for the main and every alt. The main tells alts sent with Alt Sync or the Main role when to start."), [
+        settingTextbox("pattern_sync_webhook", "Pattern Sync Webhook", "A webhook in the channel every synced account's Fuzzy Discord bot can read. Use the same channel on all accounts. Each account needs its own Fuzzy Discord bot running in a server that can read that channel.", "string", undefined, saveProfileTriggerFunction, { length: 24 }),
         settingTextbox("pattern_sync_timeout", "Sync Timeout", "Main only. Seconds to wait after the first alt arrives before the alts start without the rest. Also the longest Delay Start Until Alt Arrival holds. Alts start on their own if the main hasn't answered after 45 seconds.", "int", 3),
         settingCheckbox("pattern_sync_delay_main", "Delay Start Until Alt Arrival", "Main only. Hold hotbar slots set to Boost Start until the alts sent to the boosted field arrive, or until the Sync Timeout runs out."),
         settingTextbox("pattern_sync_field_alts", "Field Alts to Wait For", "Main only. How many field alts follow you into a boosted field. TAD alts are counted for you.", "int", 1),

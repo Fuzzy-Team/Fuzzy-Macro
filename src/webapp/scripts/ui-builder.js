@@ -266,8 +266,6 @@ function buildInput(id, type) {
 // Sections with a matching docs page get a Guide button in their heading.
 const SECTION_GUIDES = {
   "Gather Field": "using-the-macro/gathering-and-converting",
-  "Field Boosters": "using-the-macro/boosts-and-hotbar",
-  "Account Role": "using-the-macro/multiple-accounts",
   "Quest Scheduling": "using-the-macro/quests",
   "Converting": "using-the-macro/gathering-and-converting",
   "AI Models": "using-the-macro/ai-gathering",
@@ -344,9 +342,25 @@ function buildStandardContainer(parentElement, title, desc, settings) {
   parentElement.insertAdjacentHTML("beforeend", parts.join(""));
 }
 
+// an on/off switch without a row of its own
+function switchHTML(id, name, triggerFunction = saveProfileTriggerFunction) {
+  return `<label class="checkbox-container switch">
+                <input type="checkbox" role="switch" id="${id}" aria-label="${name}" onchange="${triggerFunction}">
+                <span class="checkmark"></span>
+            </label>`;
+}
+
 // a task's row: its picture, name, description and on/off switch. Tasks with settings of their own get a heading.
 function taskRowHTML({ id, title, desc, type }, heading) {
-  const special = { sprouts_enable: "collect_sprouts", sticker_sprout_watch: "collect_sticker_sprout" }[id];
+  const special = {
+    sprouts_enable: "collect_sprouts",
+    sticker_sprout_watch: "collect_sticker_sprout",
+    Auto_Field_Boost: "auto_field_boost",
+    stump_tap: "gather_stump",
+    pine_tap: "gather_pine_tree",
+    tad_alt_sync_enabled: "quest_honey_bee",
+    pattern_sync_enabled: "collect_wealth_clock",
+  }[id];
   const keys = [
     special,
     id,
@@ -365,10 +379,7 @@ function taskRowHTML({ id, title, desc, type }, heading) {
                 <label for="${id}">${title}</label>
                 <p>${desc}</p>
             </div>
-            <label class="checkbox-container switch">
-                <input type="checkbox" role="switch" id="${id}" aria-label="${heading || title}" onchange="${type.triggerFunction}">
-                <span class="checkmark"></span>
-            </label>
+            ${switchHTML(id, heading || title, type.triggerFunction)}
         </form>`;
 }
 

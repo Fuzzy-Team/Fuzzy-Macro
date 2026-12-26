@@ -491,6 +491,7 @@ async function saveSetting(ele, type) {
       }
     });
   }
+  if (typeof syncHotbarSlots === "function") await syncHotbarSlots(id);
   return true;
 }
 
@@ -618,6 +619,7 @@ function loadInputs(obj, save = "") {
         }
       }
     }
+    if (typeof fillHotbarItems === "function") fillHotbarItems();
   });
   syncMemoryMatchBoardRewardTiles();
   showBeesmasStatus();

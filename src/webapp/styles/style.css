@@ -606,7 +606,6 @@ select:focus {
   align-items: center;
 }
 
-.sub-nav-bar .boost-tab-item,
 .sub-nav-bar .quests-tab-item,
 .sub-nav-bar .config-tab-item,
 .sub-nav-bar .tools-tab-item {
@@ -620,7 +619,6 @@ select:focus {
   border: 1px solid transparent;
 }
 
-.sub-nav-bar .boost-tab-item:hover,
 .sub-nav-bar .quests-tab-item:hover,
 .sub-nav-bar .config-tab-item:hover,
 .sub-nav-bar .tools-tab-item:hover {
@@ -629,7 +627,6 @@ select:focus {
   border-color: var(--border);
 }
 
-.sub-nav-bar .boost-tab-item.active,
 .sub-nav-bar .quests-tab-item.active,
 .sub-nav-bar .config-tab-item.active,
 .sub-nav-bar .tools-tab-item.active {
@@ -708,10 +705,11 @@ select:focus {
   font-size: 1.02rem;
 }
 
-/* Gather, Collect and Kill fill the window like Home: a list of cards on the left, the open one's settings beside it */
+/* Gather, Collect, Kill and Boost fill the window like Home: a list of cards on the left, the open one's settings beside it */
 #gather-placeholder,
 #collect-placeholder,
-#kill-placeholder {
+#kill-placeholder,
+#boost-placeholder {
   flex: 1;
   min-height: 0;
 }
@@ -1071,7 +1069,7 @@ select:focus {
   border-top: 1px solid var(--border);
 }
 
-/* Collect and Kill tasks: side by side when they are only on or off, a heading when settings follow */
+/* Collect, Kill and Boost tasks: side by side when they are only on or off, a heading when settings follow */
 .task-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1403,6 +1401,244 @@ select:focus {
     width: 100%;
     flex-wrap: wrap;
   }
+}
+
+/* Boost's hotbar looks like the one in the game, so its greys stay the same in every theme */
+.game-hotbar {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  padding: 0.75rem 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-hotbar-slot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.game-slot-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 5rem;
+  height: 5rem;
+  border: 0.5rem solid #9b9b9d;
+  border-radius: 1.05rem;
+  background: #e6e8ea;
+  box-shadow: inset 0 0 0 1px #85868a, inset 0 2px 3px rgba(0, 0, 0, 0.25);
+}
+
+/* the light and dark edges of the frame */
+.game-slot-frame::before {
+  content: "";
+  position: absolute;
+  top: -0.5rem;
+  right: -0.5rem;
+  bottom: -0.5rem;
+  left: -0.5rem;
+  border-radius: 1.05rem;
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.35), inset 0 -2px 1px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.game-slot-item img {
+  display: block;
+  width: 3.3rem;
+  height: 3.3rem;
+  object-fit: contain;
+}
+
+.game-slot-frame b,
+.game-slot-frame i {
+  position: absolute;
+  color: #ffffff;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  text-shadow: 1px 0 #26262a, -1px 0 #26262a, 0 1px #26262a, 0 -1px #26262a, 1px 1px #26262a, -1px -1px #26262a, 1px -1px #26262a, -1px 1px #26262a, 0 2px 2px rgba(0, 0, 0, 0.4);
+}
+
+.game-slot-frame b {
+  top: -0.1rem;
+  left: 0.05rem;
+  font-size: 0.85rem;
+}
+
+.game-slot-frame i {
+  right: -0.15rem;
+  bottom: -0.1rem;
+  font-size: 1rem;
+}
+
+.game-slot-name {
+  max-width: 100%;
+  margin-top: 0.5rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-hotbar-slot small {
+  min-height: 0.95rem;
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.game-hotbar-slot.active .game-slot-frame {
+  border-color: var(--primary);
+}
+
+.game-hotbar-slot.active .game-slot-name {
+  color: var(--primary);
+}
+
+.game-hotbar-slot.off .game-slot-frame {
+  background: #b9bbbe;
+}
+
+.game-hotbar-slot.off .game-slot-item {
+  opacity: 0.45;
+}
+
+.game-hotbar-slot.off .game-slot-name,
+.game-hotbar-slot.off small {
+  opacity: 0.55;
+}
+
+.game-hotbar-panel:not(.active) {
+  display: none;
+}
+
+.split-settings .boost-hotbar-form-row {
+  flex-direction: row;
+}
+
+.split-settings .boost-hotbar-form-row + .boost-hotbar-form-row {
+  margin-top: 0.85rem;
+}
+
+.split-settings .boost-hotbar-form-row:first-child {
+  margin-top: 0 !important;
+}
+
+.split-settings .boost-hotbar-activity-row,
+.split-settings .boost-hotbar-buffs-row {
+  flex-direction: column;
+}
+
+.split-settings .boost-hotbar-frequency {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  width: 12rem;
+}
+
+.split-settings .boost-hotbar-frequency > * {
+  flex: 1;
+  box-sizing: border-box;
+  width: 50% !important;
+  min-width: 0;
+  margin: 0 !important;
+}
+
+/* narrower windows: smaller slots, then no names beside the open sidebar */
+.narrow .game-hotbar {
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+.narrow .game-slot-frame {
+  width: 4.25rem;
+  height: 4.25rem;
+  border-width: 0.4rem;
+}
+
+.narrow .game-slot-frame::before {
+  top: -0.4rem;
+  right: -0.4rem;
+  bottom: -0.4rem;
+  left: -0.4rem;
+}
+
+.narrow .game-slot-item img {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-width: 0.3rem;
+  border-radius: 0.75rem;
+}
+
+.icon-tabs:not(.sidebar-collapsed) .game-slot-frame {
+  width: 3rem;
+  height: 3rem;
+}
+
+.very-narrow:not(.sidebar-collapsed) .game-slot-frame {
+  width: 2.7rem;
+  height: 2.7rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame::before {
+  top: -0.3rem;
+  right: -0.3rem;
+  bottom: -0.3rem;
+  left: -0.3rem;
+  border-radius: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-item img {
+  width: 2.1rem;
+  height: 2.1rem;
+}
+
+.very-narrow:not(.sidebar-collapsed) .game-slot-item img {
+  width: 1.9rem;
+  height: 1.9rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame b,
+.narrow:not(.sidebar-collapsed) .game-slot-frame i {
+  font-size: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-name,
+.narrow:not(.sidebar-collapsed) .game-hotbar-slot small {
+  display: none;
+}
+
+.narrow .split-settings .boost-hotbar-frequency {
+  width: 9.5rem;
+}
+
+/* an alt's webhook and its switch share a row */
+.split-settings form > .textbox + .switch {
+  flex-shrink: 0;
+  margin-left: -0.5rem;
+}
+
+/* the panel's heading already names its only section */
+.split-settings.untitled h2 {
+  display: none;
 }
 
 .import-export-button {

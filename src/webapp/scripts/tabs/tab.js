@@ -100,10 +100,10 @@ function openSplitPage(prefix, card) {
     updateSections(settings)
 }
 
-//Collect and Kill: what each card says is on, and which pictures are dimmed.
+//Collect, Kill and Boost: what each card says is on, and which pictures are dimmed.
 //a card with data-task stands for that one task, whatever other switches its page has
 function refreshTaskCards() {
-    document.querySelectorAll(".collect-tab-item, .kill-tab-item").forEach((card) => {
+    document.querySelectorAll(".collect-tab-item, .kill-tab-item, .boost-tab-item").forEach((card) => {
         const switches = Array.from(document.querySelectorAll(`#${card.id}-tab input[role="switch"]`))
         if (!switches.length) return // a page of settings with no tasks says what it is instead
         switches.forEach((input) => input.closest("form").classList.toggle("off", !input.checked))
