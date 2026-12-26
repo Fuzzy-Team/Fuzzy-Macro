@@ -1787,6 +1787,35 @@ class QuestMixin:
                 self.reset()
         return False
 
+    def findTalkChoice(self):
+        """Look for the "Give Present" / "Talk to" choice a quest giver can open. Returns where to
+        click "Talk to", False if the choice is up but that line can't be read, or None without one.
+        "Give Present" uses up the player's item, so it is never clicked."""
+        # wider on big screens, never wider than the window
+        w, h = min(self.robloxWindow.mw, max(600, self.robloxWindow.mw // 3)), self.robloxWindow.mh // 2
+        x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - w // 2
+        y = self.robloxWindow.my + self.robloxWindow.mh // 2
+        img = mssScreenshot(x, y, w, h)
+        give, talks = None, []
+        for box, (text, _) in ocr.ocrRead(img):
+            line = re.sub("[^a-z]", "", text.lower())
+            # some readers turn the bullet into a letter or two
+            if re.match(".{0,2}givepresent", line):
+                give = box
+            elif re.match(".{0,2}talkto", line):
+                talks.append(box)
+        if not give:
+            return None
+        # "Talk to" is the button right under "Give Present", whatever order the lines were read in
+        reach = 3 * (give[2][1] - give[0][1])
+        talk = min((box for box in talks if 0 < box[0][1] - give[0][1] <= reach),
+                   key=lambda box: box[0][1], default=None)
+        if talk is None:
+            return False
+        scale = w / img.width  # retina captures have two pixels per point
+        return (x + int((talk[0][0] + talk[2][0]) / 2 * scale),
+                y + int((talk[0][1] + talk[2][1]) / 2 * scale))
+
     def clickdialog(self, mustFindDialog=False):
         if is_stopped():
             return
@@ -1830,17 +1859,43 @@ class QuestMixin:
                 except Exception:
                     return average_hash(mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my, 1, 1))
 
-        # Move cursor away before taking baseline to avoid cursor overlay affecting the hash
-        mouse.moveTo(self.robloxWindow.mx + 10, self.robloxWindow.my + 10)
-        time.sleep(0.12)
-        baseline = screenshotDialog()
+        def startClicking():
+            # Move cursor away before taking baseline to avoid cursor overlay affecting the hash
+            mouse.moveTo(self.robloxWindow.mx + 10, self.robloxWindow.my + 10)
+            time.sleep(0.12)
+            baseline = screenshotDialog()
+            mouse.moveTo(self.robloxWindow.mx + (self.robloxWindow.mw // 2), self.robloxWindow.my + (y + yr - 20))
+            return baseline
 
         # Move to dialog click point and click repeatedly until a stable visible change is detected
-        mouse.moveTo(self.robloxWindow.mx + (self.robloxWindow.mw // 2), self.robloxWindow.my + (y + yr - 20))
+        baseline = startClicking()
         change_threshold = 30
-        for _ in range(80):
+        checkChoice = True
+        for clicks in range(80):
             if is_stopped():
                 break
+            if checkChoice or clicks % 5 == 0:
+                checkChoice = False
+                talk = self.findTalkChoice()
+                if talk is False:
+                    print("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
+                    return False
+                if is_stopped():
+                    break
+                if talk:
+                    print("Give Present choice: picking Talk to")
+                    # not a Yes click, which can be refused while a quest giver is talking
+                    mouse.moveTo(*talk)
+                    time.sleep(0.2)
+                    mouse.moveBy(2, 2)
+                    time.sleep(0.1)
+                    if is_stopped():
+                        break
+                    mouse.click()
+                    time.sleep(1)
+                    baseline = startClicking()
+                    checkChoice = True  # still open if the click didn't take
+                    continue
             mouse.click()
             time.sleep(0.12)
             img = screenshotDialog()
@@ -1849,7 +1904,10 @@ class QuestMixin:
                 # confirm the change with a second sample to avoid transient false positives
                 time.sleep(0.05)
                 if abs(screenshotDialog() - baseline) > change_threshold:
-                    break
+                    # the choice opening changes the box too
+                    if self.findTalkChoice() is None:
+                        break
+                    checkChoice = True
 
     def getNewQuest(self, questGiver, submitQuest):
         # False: never reached the giver. None: reached, but no quest came out of it.
@@ -1857,11 +1915,15 @@ class QuestMixin:
             return False
         if is_stopped():
             return False
-        self.clickdialog()
+        answered = self.clickdialog()
         # When submitting, the first dialog click hands in the completed quest.
         # If Stop lands before it finishes, the submission may not have
         # completed, so report failure.
         if is_stopped():
+            return False
+        if answered is False:
+            # The talk never got past the present choice, so nothing was handed in
+            self.reset(convert=False)
             return False
         #player submitted a quest, then get a new one
         sleep(1)
