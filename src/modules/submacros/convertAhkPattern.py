@@ -306,11 +306,9 @@ def convertCondition(text):
     while index < len(text):
         char = text[index]
         if char == '"':
-            end = index + 1
-            while end < len(text) and text[end] != '"':
-                end += 1
-            out.append(text[index:min(end + 1, len(text))])
-            index = min(end + 1, len(text))
+            end = _readConditionOperand(text, index)
+            out.append(text[index:end])
+            index = end
         elif text.startswith("<>", index):
             out.append("!=")
             index += 2
@@ -337,17 +335,6 @@ def convertCondition(text):
 
 def ahkPatternToPython(ahk):
 
-    def checkOrder(string, pattern):
-        i, j = 0, 0
-        for char in string:
-            if char == pattern[j]:
-                j += 1
-            if j == len(pattern):
-                return True
-            i += 1
-     
-        return False
-    
     ahk = ahk.lower()
     
     for k, v in generalReplace.items():
@@ -361,8 +348,7 @@ def ahkPatternToPython(ahk):
 
     #convert into lines
     #strip indentation (comments were turned into # above and are kept)
-    ahkCleaned = [x.split(";")[0].strip() for x in ahk.split("\n")]
-    ahkCleaned = [x for x in ahkCleaned if x]
+    ahkCleaned = [x.strip() for x in ahk.split("\n") if x.strip()]
     #auto indent
     #remove single close brackets
     out = []
@@ -506,11 +492,8 @@ def ahkPatternToPython(ahk):
                     key = key[1:-1]
                     #check for weird variable string thing that ahk can do
                     if key.count("%") == 2:
-                        # Use regex to find text between %%
                         varNames = re.findall(r'%([^%]+)%', key)
-                        # Remove the varNames from the input string
                         nonVarString = re.sub(r'%[^%]+%', '', key)
-                        #use locals to access variables as a string
                         key = "locals[f'" + nonVarString + ''.join(["{" + x + "}" for x in varNames]) + "']"
                 else:
                     key = f'"{key}"'
@@ -534,15 +517,11 @@ def ahkPatternToPython(ahk):
         #if/else statements
         elif code.startswith("if"):
             #a braced if drops its brace, an unbraced one controls the next statement
-            head = code[:-1].rstrip() if code.endswith("{") else code
-            condition = re.sub(r"^if\b", "", head, count=1).strip()
+            condition = re.sub(r"^if\b|\{$", "", code).strip()
             out[i] = indent + "if " + convertCondition(condition) + ":" + comment
 
         elif re.match(r"^\}?\s*(?:else\s+if|elseif)\b", code):
-            elifLine = re.sub(r"^\}?\s*(?:else\s+if|elseif)\b", "elif", code, count=1)
-            if elifLine.endswith("{"):
-                elifLine = elifLine[:-1].rstrip()
-            condition = re.sub(r"^elif\b", "", elifLine, count=1).strip()
+            condition = re.sub(r"^\}?\s*(?:else\s+if|elseif)\b|\{$", "", code).strip()
             out[i] = indent + "elif " + convertCondition(condition) + ":" + comment
 
         elif "else" in code and not "if" in code:
@@ -550,9 +529,7 @@ def ahkPatternToPython(ahk):
         #while loops use the same expression syntax as if, so normalise the
         #condition instead of emitting AHK operators into Python
         elif re.match(r"^\}?\s*while\b", code):
-            condition = re.sub(r"^\}?\s*while\b", "", code, count=1).strip()
-            if condition.endswith("{"):
-                condition = condition[:-1].rstrip()
+            condition = re.sub(r"^\}?\s*while\b|\{$", "", code).strip()
             #`while := ...` is an assignment to a variable named while, not a loop
             if condition and not condition.startswith("𑑛"):
                 out[i] = indent + f"while {convertCondition(condition)}:" + comment
@@ -564,68 +541,9 @@ def ahkPatternToPython(ahk):
                 replacement = f"{lhs}{separator} {replacement}"
             out[i] = indent + replacement + comment
         #function definition
-        elif checkOrder(line, "(){") and not checkOrder(line, "𑑛(){"):
+        elif re.search(r"\(.*\).*\{", line) and not re.search(r"𑑛.*\(.*\).*\{", line):
             out[i] = "def " + out[i].replace("{", ":")
             
         
     out.insert(0, "#Ahk code converted by Fuzzy Macro\n\n")
     return "\n".join(out).replace("𑑛", "=")
-
-test = '''
-
-;@NoInterrupt
-CameraRot(Dir, Num) {
-	Static rot := false
-	Static LRNum := 0
-	Static LRDir := "Right"
-	Init := OnExit((*) => rot && send("{" Rot%LRDir% " " Abs(LRNum) "}"), -1) 
-	send "{" Rot%Dir% " " Num "}"
-	rot := (dir = "Up" || dir = "Down" || dir = "Left" || dir = "Right")
-	if (Dir="Left" || Dir="Right") {
-		LRNum := (Dir="Left") ? LRNum+Num : LRNum-Num
-		LRDir := (LRNum<0) ? "Right" : "Left"
-	}
-}
-;function created by Kuruni and SP
-
-Move(Dir, Dis, Dir2:="") {
-	DirType := (Dir2!="")
-	send "{" Dir " down}"
-	if (DirType)
-		send "{" Dir2 " down}"
-	Walk(Dis)
-	send "{" Dir " up}"
-	if (DirType)
-		send "{" Dir2 " up}"
-}
-;function created by Kuruni
-
-loop reps {
-	Move("s", 4)
-	Move("d", 12)
-	Move("w", 4, "a")
-	Move("a", 8)
-	Move("s", 4, "d")
-	Move("a", 1)
-
-	CameraRot("Right", 1)
-	
-	Move("w", 7)
-	Move("s", 7, "d")
-	Move("w", 5, "d")
-	Move("a", 7)
-	Move("w", 5, "d")
-	Move("s", 7)
-	Move("a", 10, "s")
-	
-	CameraRot("Right", 1)
-	
-	Move("w", 10)
-	Move("a", 5, "s")
-	Move("d", 5, "s")
-	
-	CameraRot("Left", 2)
-	
-}
-'''
-
