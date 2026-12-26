@@ -14,7 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
-from modules.macro.game_data import quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
+from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -125,10 +125,6 @@ def matchQuestTitle(giver, text):
     if head and last in DIGIT_LOOKALIKES and f"{head} {DIGIT_LOOKALIKES[last]}" in titles:
         return f"{head} {DIGIT_LOOKALIKES[last]}"
     return fuzzywuzzy.process.extractOne(text, titles.keys())[0]
-
-
-# getNewQuest result: the giver asked to take stickers or items, and the macro said No
-HAND_IN_DECLINED = "hand in declined"
 
 
 class QuestMixin:
@@ -1704,6 +1700,8 @@ class QuestMixin:
                 self.logger.webhook("",f"Reached {questGiver}","light green", "screen")
                 if is_stopped():
                     return False
+                # Set before the giver is spoken to: its box can open while a timer is about to press Yes
+                self.talkingToQuestGiver = True
                 self.keyboard.press("e")
                 sleep(0.2)
                 if is_stopped():
@@ -1821,7 +1819,6 @@ class QuestMixin:
             return False
         if is_stopped():
             return False
-        self.talkingToQuestGiver = True
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
             resetAfterTalking()
             return HAND_IN_DECLINED

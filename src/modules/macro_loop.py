@@ -9,8 +9,7 @@ from modules.screen import virtual_display
 import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
-from modules.macro.game_data import quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
-from modules.macro.quests import HAND_IN_DECLINED
+from modules.macro.game_data import HAND_IN_DECLINED, quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
 from modules.gather_session import gather_entries
 from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics

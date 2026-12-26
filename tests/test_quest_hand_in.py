@@ -1,4 +1,7 @@
 import contextlib
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -226,9 +229,17 @@ def test_a_click_that_leaves_the_box_up_is_not_a_hand_in(monkeypatch):
 def test_the_reset_after_a_visit_may_use_items_again(monkeypatch):
     for popupAfterDialog in (0, 1, 2, None):
         macro, events = giver(monkeypatch, popupAfterDialog)
-        duringReset = []
-        macro.reset = lambda: duringReset.append(macro.talkingToQuestGiver)
-        macro.getNewQuest("mother bear", True)
+        del macro.goToQuestGiver  # the real one starts the visit
+        monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
+        macro.travelToField = macro.isBesideE = lambda *args, **kwargs: True
+        macro.runPath = lambda path: None
+        duringVisit, duringReset = [], []
+        press, dialog = macro.keyboard.press, macro.clickdialog
+        macro.keyboard.press = lambda key: (duringVisit.append(macro.talkingToQuestGiver), press(key))
+        macro.clickdialog = lambda: (duringVisit.append(macro.talkingToQuestGiver), dialog())
+        macro.reset = lambda **kwargs: duringReset.append(macro.talkingToQuestGiver)
+        macro.getNewQuest("polar bear", True)
+        assert duringVisit and all(duringVisit)
         assert duringReset == [False]
 
 
@@ -260,7 +271,8 @@ def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, 
     saved = []
     macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
     macro.findItemInInventory = lambda name: coords
-    macro.useItemInInventory = lambda *args, **kwargs: True
+    used = []
+    macro.useItemInInventory = lambda *args, **kwargs: not used.append("glitter")
     macro.travelToField = lambda *args: True
     macro.goToField = lambda field: True
     macro.toggleInventory = lambda state: None
@@ -269,4 +281,10 @@ def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, 
     macro.reset = lambda **kwargs: None
     macro.afb = False
     macro._AFBApplyGlitter("clover", 0)
+    assert used == ["glitter"]
     assert "AFB_glitter_cd" in saved
+
+
+def test_the_gui_does_not_load_the_ocr_code():
+    code = "import sys, modules.macro_loop; sys.exit('modules.screen.ocr' in sys.modules)"
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1] / "src", check=True, timeout=60)
