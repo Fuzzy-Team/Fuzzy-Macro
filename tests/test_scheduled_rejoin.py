@@ -201,7 +201,7 @@ class ScheduledRejoinTest(unittest.TestCase):
         self.macro.logger = SimpleNamespace(webhook=lambda *_args, **_kwargs: None)
         error = self.macro._joinErrorFromText("Too Many Requests (Error Code: 429)")
         self.assertFalse(self.macro._applyJoinError(error, False, None, set()))
-        self.assertEqual(self.sleeps, [30])
+        self.assertEqual(sum(self.sleeps), 30)  # one sleep, or one per second
 
 
 if __name__ == "__main__":
