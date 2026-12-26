@@ -1,6 +1,8 @@
 import ast
 import json
 import random
+import shutil
+import subprocess
 import types
 from pathlib import Path
 
@@ -258,3 +260,33 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
     macro.setdat["macro_mode"] = "alt"
     with pytest.raises(NotCompared):
         run(ENTRY)
+
+
+# Loads each profile's settings with the page's real loadInputs, then reports whether Patterns to Try is shown.
+PAGE = """
+const source = require("fs").readFileSync(process.argv[1], "utf8");
+const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+const form = { style: {} };
+const elements = {
+  compare_patterns_mode: { tagName: "SELECT", value: "" },
+  compare_patterns_candidates: { tagName: "SELECT", value: "", closest: () => form },
+};
+globalThis.document = { getElementById: (id) => elements[id] || null, querySelectorAll: () => [] };
+for (const name of ["updateReturnDependentFields", "updateScheduledRejoinDependentFields", "updateHiveSlotFields",
+  "updateQuestProgressFields", "updateBoostHotbarIcons", "syncMemoryMatchBoardRewardTiles", "showBeesmasStatus",
+  "loadCustomColors"]) globalThis[name] = () => {};
+eval(part("function getInputValueFromElement", "async function loadSettings")
+  + part("function loadInputs", "function updateReturnDependentFields")
+  + part("function updateComparePatternFields", "// With Always Rejoin off")
+  + `console.log(JSON.stringify(process.argv.slice(2).map((mode) => {
+       loadInputs({ compare_patterns_mode: mode });
+       return form.style.display;
+     })));`);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_switching_profiles_shows_patterns_to_try_only_for_pick_the_best():
+    script = Path(__file__).parents[1] / "src/webapp/scripts/script.js"
+    run = subprocess.run(["node", "-e", PAGE, str(script), "record", "auto", "record"], capture_output=True, text=True, check=True)
+    assert json.loads(run.stdout) == ["none", "flex", "none"]

@@ -1251,7 +1251,6 @@ async function initializeComparePatterns() {
     compare_patterns_mode: settings.compare_patterns_mode,
     compare_patterns_candidates: settings.compare_patterns_candidates,
   });
-  showComparePatternChoices();
 }
 
 //patterns hidden in Config are left out, except the ones already chosen
@@ -1267,13 +1266,8 @@ async function loadComparePatternChoices() {
   setDropdownValue(document.getElementById("compare_patterns_candidates"), chosen);
 }
 
-function showComparePatternChoices() {
-  document.getElementById("compare_patterns_candidates").closest("form").style.display =
-    getInputValue("compare_patterns_mode") === "auto" ? "flex" : "none";
-}
-
 async function saveComparePatternsMode(element) {
-  showComparePatternChoices();
+  updateComparePatternFields();
   await saveSetting(element, "general");
 }
 
