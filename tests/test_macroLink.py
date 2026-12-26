@@ -423,3 +423,25 @@ def test_a_find_is_remembered_while_its_fighter_is_still_on_it(network):
     assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
     network.hub.tick()
     assert not network.hub.finds
+
+
+@pytest.mark.parametrize("another", [True, False])
+def test_a_fighter_back_before_its_old_link_timed_out_loses_the_job(network, another):
+    hopper = network.join("Hopper")
+    old = network.join("Fighter", ["vicious"], ident="a" * 16)
+    assert sees(hopper, 2)
+    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    old.next_job()
+    spare = network.join("Spare", ["vicious"]) if another else None
+
+    def unreachable():
+        raise macroLink.LinkError("gone")
+
+    old._resolve = unreachable  # so it can't take the connection back once it's replaced
+    back = network.join("Fighter", ["vicious"], ident="a" * 16)  # the host never saw the old one drop
+
+    if spare:
+        assert until(spare.job_waiting)
+    else:
+        assert until(lambda: back.state == "connected" and not network.hub.finds)
+        assert hopper.offer("vicious", SERVER)[0] == "assigned"

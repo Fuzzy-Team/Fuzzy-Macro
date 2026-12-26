@@ -491,18 +491,23 @@ class Hub:
             if old is None and len(self.peers) >= MAX_PEERS:
                 raise LinkError("the host is full")
             self.peers[info["id"]] = {"channel": channel, "info": info}
-        if old and old["channel"] is not channel:
-            old["channel"].close()  # the same macro reconnected before its old link timed out
+            if old and old["channel"] is not channel:
+                # the same macro reconnected before its old link timed out
+                old["channel"].close()
+                self._release(info["id"])
 
     def _leave(self, ident, channel):
         with self.lock:
             if self.peers.get(ident, {}).get("channel") is not channel:
                 return
             del self.peers[ident]
-            # its unfinished jobs go to someone else
-            for find in list(self.finds.values()):
-                if find["fighter"] == ident and not find["closed"]:
-                    self._dispatch(find)
+            self._release(ident)
+
+    def _release(self, ident):
+        """A lost link's unfinished jobs go to someone else."""
+        for find in list(self.finds.values()):
+            if find["fighter"] == ident and not find["closed"]:
+                self._dispatch(find)
 
     def roster(self):
         with self.lock:
