@@ -412,7 +412,7 @@
           { label: "Badge Level", value: "badge_level" },
         ]),
         settingTextbox("badge_gather_mins", "Gather Until Mins", "Gather time when Gather Until is Time. Set to 0 to use the field time.", "float", 4),
-        settingDropdown("badge_gather_return", "Return To Hive", "Return behavior for badge gathers", ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"]),
+        settingDropdown("badge_gather_return", "Return To Hive", "Return behavior for badge gathers", ["No Override", { label: "💀 Reset (loses pollen)", value: "reset" }, "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"], saveProfileTriggerFunction, 16),
         settingCheckbox("badge_use_ai_gather", "Use AI Gathering", "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field"),
         settingCheckbox("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);
