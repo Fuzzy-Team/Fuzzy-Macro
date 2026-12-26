@@ -1,6 +1,9 @@
+import os
 import types
 
-from modules.reports import final
+import pytest
+
+from modules.reports import final, hourly
 
 SAVED = {"tabby_love": "1000", "polar_power": "50", "blessing": "40"}
 # Not the detector's order, so a stack drawn by position lands on the wrong buff.
@@ -73,3 +76,22 @@ def test_report_data_keeps_the_stacks_that_were_reported(monkeypatch):
     """The Vic Hop report saves this data after the session report, and /session falls back on it."""
     drawn, kept = runReport(monkeypatch, onScreen({"polar_power": "51"}), SAVED)
     assert kept == drawn == {"tabby_love": "1000", "polar_power": "51", "blessing": "0"}
+
+
+@pytest.mark.parametrize("elapsed", [60, 180], ids=["consecutive", "rejoin-gap"])
+def test_session_runtime_uses_the_saved_checkpoint_not_the_number_of_readings(monkeypatch, tmp_path, elapsed):
+    path = tmp_path / "hourly_report_stats.pkl"
+    monkeypatch.setattr(hourly.settingsManager, "getUserDataPath", lambda name: str(path))
+    start = 1_770_000_000
+    writer = hourly.HourlyReport()
+    writer.setSessionStats(1_000, start)
+    for honey, backpack in [(1_000, 72), (2_000, 1)]:
+        writer.addHourlyStat("honey_per_min", honey, save=False)
+        writer.addHourlyStat("backpack_per_min", backpack)
+    writer.saveHourlyReportData()
+    os.utime(path, (start + elapsed, start + elapsed))
+
+    report = final.FinalReport()
+    report.hourlyReport.loadHourlyReportData()
+    stats = report.hourlyReport.sessionReportStats
+    assert report._deriveSessionTime(stats, stats["honey_per_min"]) == elapsed
