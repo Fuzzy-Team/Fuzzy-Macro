@@ -12,16 +12,19 @@ SOURCE = Path(gather.__file__).read_text(encoding="utf-8")
 
 
 def end_of_gather(owner, returnType, walkToHive, readyAt):
-    """Run the real quest mob check and everything gather() does after its loop, without a field."""
+    """Run the real quest mob and death checks and everything gather() does after its loop, without a field."""
     function = next(node for node in ast.walk(ast.parse(SOURCE)) if isinstance(node, ast.FunctionDef) and node.name == "gather")
-    check = next(node for node in ast.walk(function) if isinstance(node, ast.If)
-                 and ast.unparse(node.test).startswith("respawnedQuestMobs"))
+    checks = sorted((node for node in ast.walk(function) if isinstance(node, ast.If)
+                     and ast.unparse(node.test) in ("respawnedQuestMobs and (not self.died)", "self.died")),
+                    key=lambda node: node.lineno)
+    assert len(checks) == 2
+    checks[1].orelse = []  # the other reasons to end a gather
     interrupted = next(index for index, node in enumerate(function.body)
                        if isinstance(node, ast.If) and ast.unparse(node.test) == "keepGathering")
     after = [node for node in function.body[interrupted:]
              if not (isinstance(node, ast.FunctionDef) and node.name == "walkToHive")]
     code = "\n".join(["def run():", "    keepGathering, readyQuestMobs = True, []", "    while True:",
-                      textwrap.indent(ast.unparse(check), " " * 8), "        break",
+                      *(textwrap.indent(ast.unparse(node), " " * 8) for node in checks), "        break",
                       *(textwrap.indent(ast.unparse(node), " " * 4) for node in after)])
     namespace = dict(vars(gather), self=owner, returnType=returnType, walkToHive=walkToHive,
                      respawnedQuestMobs=readyAt, stopGather=lambda: owner.events.append("stop gather"),
@@ -40,6 +43,8 @@ def macro(monkeypatch, **settings):
     owner.questGatherInterruptMobs = {"polar bear": {"ladybug"}}
     owner.isBalloonEveryDue = lambda: False
     owner.getBackpack = lambda: 60
+    owner.clear_task_status = lambda: None
+    monkeypatch.setattr(gather.time, "sleep", lambda seconds: None)
     owner.reset = lambda convert=True, **kwargs: events.append(("reset", convert)) or True
     owner.hasMobRespawned = lambda mob, field: True
     owner.killMob = lambda mob, field: events.append(("kill", mob, field))
@@ -54,22 +59,27 @@ FIGHT = [("kill", "ladybug", "strawberry"), ("kill", "ladybug", "clover"), ("rea
 @pytest.mark.parametrize("returnType, trip", [("walk", "walk home"), ("reset", ("reset", True))])
 def test_quest_mobs_wait_until_the_pollen_is_converted(monkeypatch, returnType, trip):
     owner, events = macro(monkeypatch)
-    end_of_gather(owner, returnType, lambda **kwargs: events.append("walk home") or True, LADYBUGS)
+    def walk_home(convertAtHive=True):
+        assert convertAtHive
+        events.append("walk home")
+        return True
+    end_of_gather(owner, returnType, walk_home, LADYBUGS)
     assert events == ["stop gather", trip, *FIGHT]
     assert owner.questGatherInterruptMobs == {"polar bear": set()}  # a finished quest stops interrupting
 
 
 def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):
     owner, events = macro(monkeypatch)
-    stop = lambda **kwargs: monkeypatch.setattr(gather, "is_stopped", lambda: True)
-    end_of_gather(owner, "walk", stop, LADYBUGS)
+    def stopped_at_the_hive():
+        monkeypatch.setattr(gather, "is_stopped", lambda: True)
+        return True
+    end_of_gather(owner, "walk", stopped_at_the_hive, LADYBUGS)
     assert events == ["stop gather"]
 
 
 @pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])
 def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, returnType):
     owner, events = macro(monkeypatch)
-    monkeypatch.setattr(gather.time, "sleep", lambda seconds: None, raising=False)
     owner.reset = owner.rejoin = lambda *args, **kwargs: False
     owner.useItemInInventory = lambda item: True
     owner._tryConvert = lambda **kwargs: False  # a conversion that timed out and could not rejoin
@@ -78,11 +88,20 @@ def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, retu
     assert owner.questGatherInterruptMobs == {"polar bear": {"ladybug"}}
 
 
-def test_a_dead_player_does_not_walk_home(monkeypatch):
+@pytest.mark.parametrize("converted", [True, False])
+def test_a_rejoin_only_counts_once_the_pollen_is_converted(monkeypatch, converted):
+    owner, events = macro(monkeypatch)
+    owner.alreadyConverted = converted  # False when the conversion timed out into a rejoin that failed
+    owner.rejoin = lambda **kwargs: events.append("rejoin") or True
+    end_of_gather(owner, "rejoin", None, LADYBUGS)
+    assert events == ["stop gather", "rejoin", *(FIGHT if converted else [])]
+
+
+def test_a_dead_player_resets_instead_of_walking_home_or_fighting(monkeypatch):
     owner, events = macro(monkeypatch)
     owner.died = True
     end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home"), LADYBUGS)
-    assert events == []
+    assert events == ["stop gather", ("reset", True)]
 
 
 def test_mobs_killed_on_the_way_are_not_visited_again(monkeypatch):
