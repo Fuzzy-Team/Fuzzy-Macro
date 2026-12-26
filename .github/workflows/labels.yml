@@ -1,0 +1,31 @@
+name: Labels
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+# Adding several labels at once starts several runs. Only the newest one matters.
+concurrency:
+  group: labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # The branch rules for main require this check by name, so renaming it means updating the rule too.
+  type:
+    name: Type label
+    runs-on: ubuntu-latest
+    steps:
+      # Reads the labels now, not from the event, so re-running an old run sees later changes
+      - name: Check for a type label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS_PATH: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        run: |
+          labels="$(gh api --paginate "$LABELS_PATH" --jq '.[].name')"
+          if ! grep -qxE 'bug|enhancement|performance|maintenance|documentation|dependencies' <<< "$labels"; then
+            echo "::error::Add a type label: bug, enhancement, performance, maintenance, documentation or dependencies. If you can't add labels, a maintainer will."
+            exit 1
+          fi
