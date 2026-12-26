@@ -1062,6 +1062,9 @@ def exportFieldSettings(field_name, entry_index=None):
 
 def _mergeGatherImport(existing, settings, supplied):
     shape = settings.get("shape")
+    if "shape" not in supplied:
+        # Normalization filled in the field's default, which the import never asked for.
+        shape = existing.get("shape", shape)
     presets = _getFieldPatternPresets(settings)
     supplied_presets = _getFieldPatternPresets(supplied)
     preset_name = shape

@@ -362,3 +362,18 @@ def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profi
     saved = settingsManager.loadGatherEntry(1)
     assert (saved["shape"], saved["width"]) == ("octo", 7)
     assert saved["pattern_presets"]["octo"]["width"] == 7
+
+
+def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    default_shape = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "lines", mins=16)
+
+    result = settingsManager.importFieldSettings(target, json.dumps({"width": 6}), 1)
+
+    assert result["success"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert default_shape != "lines"
+    assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
+    assert saved["pattern_presets"]["lines"]["width"] == 6
