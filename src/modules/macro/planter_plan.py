@@ -10,7 +10,7 @@ import re
 import time
 
 import modules.misc.settingsManager as settingsManager
-from modules.macro.game_data import nectarFields, nectarNames, planterNectarPercent
+from modules.macro.game_data import autoPlanterRankings, nectarFields, nectarNames, planterNectarPercent
 from modules.misc.planter_clock import heldSeconds
 
 # Rules: "always", "nectar" (only to protect a nectar) or "leftover" (only with spare time)
@@ -260,7 +260,27 @@ def forecast(reading, planters, now):
     return current, steps
 
 
-def placedPlanters(setdat):
+def estimateNectarGain(planter, growSeconds):
+    return min(100.0, round(max(0, growSeconds) * planter["nectar_bonus"] * planter["grow_bonus"] / 864, 1))
+
+
+def _autoForecastGain(slot, due, gain):
+    if not slot.get("scheduled") or slot.get("bonus"):
+        return gain
+    placed = _number(slot.get("placed_time"), 0)
+    duration = _number(slot.get("grow_duration"), 0)
+    natural = _number(slot.get("natural_grow_duration"), 0)
+    if placed <= 0 or duration <= 0 or natural <= 0 or due >= placed + duration:
+        return gain
+    # If the deadline passed without a harvest, the planter can outgrow its
+    # original scheduled duration. Only the natural grow time caps this gain.
+    seconds = max(due, time.time() - heldSeconds()) - placed
+    field = str(slot.get("field") or "").replace("_", " ")
+    ranking = next((row for row in autoPlanterRankings.get(field, ()) if row["name"] == slot["planter"]), None)
+    return estimateNectarGain(ranking, min(seconds, natural)) if ranking else gain
+
+
+def placedPlanters(setdat, *, projectGrowth=False):
     '''(name, field, planter clock harvest time, expected nectar percent) for each planted slot'''
     mode = int(setdat.get("planters_mode", 0) or 0)
     rows = []
@@ -285,6 +305,8 @@ def placedPlanters(setdat):
         slots, due = settingsManager.loadUserJson("auto_planters.json").get("planters", [])[:3], savedDueTimes(setdat)
         for i, slot in enumerate(slots):
             if slot.get("planter"):
-                rows.append((slot["planter"], slot.get("field", ""), due[i],
-                             _number(slot.get("nectar_est_percent"), 0)))
+                gain = _number(slot.get("nectar_est_percent"), 0)
+                if projectGrowth:
+                    gain = _autoForecastGain(slot, due[i], gain)
+                rows.append((slot["planter"], slot.get("field", ""), due[i], gain))
     return rows

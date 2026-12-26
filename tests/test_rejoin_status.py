@@ -18,8 +18,9 @@ def rejoining(monkeypatch):
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(active=lambda: False, DisplayError=OSError))
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
     monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: (3, None))
+    monkeypatch.setattr(rejoin, "robloxReachable", lambda: True, raising=False)
 
-    macro = MagicMock(setdat={}, skipServer=None, hiveClaimMisses=0)
+    macro = MagicMock(setdat={}, skipServer=None, hiveClaimMisses=0, offline=False, stuckPlayers=set())
     macro._getRejoinServerLinks.return_value = []
     macro._loadingScreenShowing.side_effect = itertools.chain([True], itertools.repeat(False))
     macro._robloxHomeShowing.return_value = False
