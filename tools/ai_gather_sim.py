@@ -605,7 +605,7 @@ def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifet
         rankings = game.defaults.DEFAULT_FUZZY_AI_TOKEN_RANKINGS
         patches.set(game.settings, "loadFuzzyAITokenRankings", lambda strict=False: rankings)
 
-        field_setting = dict(game.defaults.DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET)
+        field_setting = dict(game.defaults.DEFAULT_AI_PATTERN_PRESETS[PATTERN])
         variables = game.gather.GatherMixin.aiGatherPatternVariables(owner, field, field_setting)
         allowed = pattern_variables()
         for name, value in (overrides or {}).items():
