@@ -1,3 +1,4 @@
+import itertools
 import json
 import threading
 import types
@@ -19,6 +20,14 @@ from modules.submacros import walk_check
 from modules.submacros.walk_check import WalkBlocked, WalkCheck
 
 STILL = np.zeros((36, 64), np.uint8)
+_wing = itertools.cycle([0, 50])
+
+
+def view(shade=0):
+    """What the player sees. A bee moves in one corner, because two looks at the game are never exactly the same."""
+    image = STILL + np.uint8(shade)
+    image[0, 0] = next(_wing)
+    return image
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +49,7 @@ def walk(check, still, moving=0, amount=88):
     now = check.clock = getattr(check, "clock", 0) + 100
     shades = [100 * (i % 2) for i in range(int(moving * 4))] + [0] * (int(still * 4) + 2)
     for i, shade in enumerate(shades):
-        check._look = lambda: STILL + np.uint8(shade)
+        check._look = lambda: view(shade)
         check.look(now + i * 0.25)
         check.check()
 
@@ -85,7 +94,7 @@ def test_a_long_press_into_a_wall_is_learned():
 
 def test_a_long_press_over_several_waits_is_learned():
     def route(stillWaits):
-        with WalkCheck("field_to_hive/rose", None, look=lambda: STILL) as check:
+        with WalkCheck("field_to_hive/rose", None, look=view) as check:
             now = 0
             for _ in range(stillWaits):
                 check.begin(2)
@@ -104,8 +113,8 @@ def test_a_long_press_over_several_waits_is_learned():
 def looks(check, views):
     """One held step with a look at each view, 0.25s apart."""
     check.begin(88)
-    for i, view in enumerate(views):
-        check._look = lambda: view
+    for i, image in enumerate(views):
+        check._look = lambda: image
         check.look(i * 0.25)
         check.check()
 
@@ -122,10 +131,10 @@ def test_bees_flying_past_do_not_hide_a_stuck_player():
 def test_a_jump_does_not_restart_the_count():
     learn(2, still=0)
     # still for 2s, then a jump that moves the view for 1s
-    views = [STILL] * 9 + [STILL + np.uint8(100 * (i % 2)) for i in range(1, 5)]
+    views = [view() for _ in range(9)] + [view(100 * (i % 2)) for i in range(1, 5)]
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
-            looks(check, views * 2)
+            looks(check, views + views)
 
 
 def test_a_few_odd_looks_on_a_clear_walk_do_not_stop_it():
@@ -133,7 +142,7 @@ def test_a_few_odd_looks_on_a_clear_walk_do_not_stop_it():
     # one look in eight sees no change, over 15s
     shades = [100 * ((i - i // 8) % 2) for i in range(60)]
     with WalkCheck("field_to_hive/rose", None) as check:
-        looks(check, [STILL + np.uint8(shade) for shade in shades])
+        looks(check, [view(shade) for shade in shades])
 
 
 def test_other_keys_restart_the_count():
@@ -167,7 +176,7 @@ def test_a_pause_is_not_standing_still(monkeypatch):
     learn(2)
     with WalkCheck("field_to_hive/rose", None) as check:
         check.begin(88)
-        check._look = lambda: STILL
+        check._look = view
         for i in range(12):
             check.look(i * 0.25)
         monkeypatch.setattr(walk_check, "is_paused", lambda: True)
@@ -183,19 +192,126 @@ def test_a_display_stall_is_not_standing_still(monkeypatch):
     monkeypatch.setattr(virtual_display, "_stalls", 0)
     with WalkCheck("field_to_hive/rose", None) as check:
         check.begin(88)
-        check._look = lambda: STILL
+        check._look = view
         for i in range(12):
             check.look(i * 0.25)
 
         def look():
             virtual_display._stalls += 1  # this look only came back once the display recovered
-            return STILL
+            return view()
         check._look = look
         check.look(3)
-        check._look = lambda: STILL
+        check._look = view
         for i in range(12):
             check.look(13 + i * 0.25)
             check.check()
+
+
+def test_a_jump_at_a_wall_is_not_a_step_of_its_own(monkeypatch):
+    board = keyboardModule.keyboard(28, False, None)
+
+    def route(lookWhileJumping):
+        with WalkCheck("field_to_hive/rose", None, look=view) as check:
+            check.begin(7)
+            for i in range(13):  # 3s at the wall
+                check.look(i * 0.25)
+            if lookWhileJumping:
+                monkeypatch.setattr(keyboardModule.keys, "keyUp",
+                                    lambda key, _pause=True: check.look(3.25) if key == "space" else None)
+            board.press("space")
+            check.check()
+        check.arrived()
+    route(False)
+    route(False)
+    route(True)
+
+
+def test_a_wait_too_short_for_a_look_learns_the_time_before_it(setup):
+    with WalkCheck("field_to_hive/rose", None, look=view) as check:
+        check.begin(7)
+        for i in range(13):
+            check.look(i * 0.25)
+        check.begin(0.1)
+    check.arrived()
+    assert saved(setup)["steps"]["w:0.1"] == [2.75]
+
+
+def test_a_long_gap_between_two_looks_is_not_standing_still():
+    learn(2, still=0)
+    with WalkCheck("field_to_hive/rose", None, look=view) as check:
+        check.begin(88)
+        for now in (0, 0.25, 0.5, 4, 4.25, 9):
+            check.look(now)
+            check.check()
+
+
+def test_a_frozen_picture_is_not_standing_still():
+    learn(2, still=0)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, [STILL] * 80)
+
+
+@pytest.fixture
+def run(monkeypatch):
+    state = types.SimpleNamespace(value=2)
+    monkeypatch.setattr(sleepModule, "_run_state", state)
+    monkeypatch.setattr(sleepModule, "_resume_callback", None)
+    monkeypatch.setattr(walk_check, "is_paused", sleepModule.is_paused)
+    return state
+
+
+def test_a_pause_during_one_slow_look_is_not_standing_still(monkeypatch, setup, run):
+    """With the real watching thread. The view only stays the same from the slow look to the one after it."""
+    setup.write_text(json.dumps({"version": walk_check.VERSION, "routes": {
+        "field_to_hive/rose": {"stops": 0, "steps": {"w:1.2": [0, 0]}}}}))
+    monkeypatch.setattr(walk_check, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(walk_check, "EXTRA_SECONDS", 0.3)
+    count = itertools.count()
+    done = []
+
+    def look():
+        i = next(count)
+        if i == 5:
+            run.value = 6
+            real_sleep(0.5)
+            run.value = 2
+            real_sleep(0.02)
+        if i == 7:
+            done.append(True)
+        return view(0 if i in (5, 6) else 100 * (i % 2))
+
+    with WalkCheck("field_to_hive/rose", None, look=look):
+        sleepModule.sleep(1.2)
+    assert done
+
+
+def test_a_pause_clears_a_stop_that_was_about_to_happen(run):
+    with WalkCheck("field_to_hive/rose", None) as check:
+        sleepModule.sleep(0.01)
+        check._stuckFor = 9.0
+        run.value = 6
+        threading.Timer(0.15, setattr, (run, "value", 2)).start()
+        keyboardModule._holdFor(0.01)
+
+
+def test_slow_captures_end_the_check_and_teach_nothing(monkeypatch, setup, capsys):
+    monkeypatch.setattr(walk_check, "POLL_SECONDS", 0)
+    monkeypatch.setattr(walk_check, "SLOW_SECONDS", 0.001)
+    monkeypatch.setattr(walk_check, "_warnedSlow", False)
+
+    def look():
+        real_sleep(0.005)
+        return view()
+
+    for _ in range(2):
+        with WalkCheck("field_to_hive/rose", None, look=look) as check:
+            check.begin(88)
+            assert check._ended.wait(5)
+            real_sleep(0.02)
+            assert sleepModule.walkCheck is None
+        check.arrived()
+    assert not setup.exists()
+    assert capsys.readouterr().out.count("needs fast screen capture") == 1
 
 
 def test_only_the_walking_thread_is_stopped():
@@ -219,13 +335,17 @@ def test_only_the_walking_thread_is_stopped():
 
 def test_a_stopped_walk_lets_go_of_its_key(monkeypatch):
     sent = []
+
+    def press(key, _pause=True):
+        sent.append(("down", key))
+        check._stuckFor = 9.0
+
     monkeypatch.setattr(keyboardModule, "_held", [])
     monkeypatch.setattr(keyboardModule, "keys", types.SimpleNamespace(
-        keyDown=lambda key, _pause=True: sent.append(("down", key)), keyUp=lambda key, _pause=True: sent.append(("up", key))))
+        keyDown=press, keyUp=lambda key, _pause=True: sent.append(("up", key))))
     board = keyboardModule.keyboard(28, False, None)
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
-            check._stuckFor = 9.0
             board.tileWalk("w", 10)
     assert sent[-1] == ("up", "w") and keyboardModule._held == []
 
@@ -278,7 +398,7 @@ class Route:
         from modules.controls.sleep import pause_aware_time, sleep
         source = (Path(__file__).parents[1] / "paths" / f"{self.name}.py").read_text(encoding="utf-8")
         owner = types.SimpleNamespace(keyboard=keyboardModule.keyboard(28, False, None))
-        with WalkCheck(self.name, None, look=lambda: STILL + np.uint8(self.shade)) as check:
+        with WalkCheck(self.name, None, look=lambda: view(self.shade)) as check:
             exec(source, {"self": owner, "time": pause_aware_time, "sleep": sleep})
         check.arrived()
 
@@ -305,6 +425,7 @@ def test_route_steps_are_named_after_the_keys_that_were_held(monkeypatch, setup)
     steps = json.loads(setup.read_text())["routes"]["field_to_hive/dandelion"]["steps"]
     assert {"a:1.0", "ds:10.0", "d:2.5", "w:7.0", "w:2.0"} <= set(steps)
     assert all(max(times) < 0.5 for times in steps.values())
+    assert not [step for step in steps if step.endswith(":0.0")]  # the jumps in between are not steps
 
 
 @pytest.mark.parametrize("name", ["field_to_hive/dandelion", "field_to_hive/blue flower"])

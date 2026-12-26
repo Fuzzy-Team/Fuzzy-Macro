@@ -83,11 +83,13 @@ def _pausePoint(beforeResume=None):
     return time.perf_counter() - start
 
 
-def _holdFor(duration, until=None):
+def _holdFor(duration, until=None, walkStep=True):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
-    until() is checked every 10 ms and ends the wait early when it returns True."""
+    until() is checked every 10 ms and ends the wait early when it returns True.
+    walkStep=False is for a key press, which can happen in the middle of a walk without being a step of it."""
     end = time.perf_counter() + duration
-    begin_walk_step(duration)
+    if walkStep:
+        begin_walk_step(duration)
     while True:
         stopped, paused = check_run_state()
         if stopped:
@@ -238,7 +240,7 @@ class keyboard:
     def press(self,key, delay = 0.02, cleanup = False):
         try:
             keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
-            _holdFor(delay)
+            _holdFor(delay, walkStep=False)
         finally:
             keyboard.keyUp(key, False)
 

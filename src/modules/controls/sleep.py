@@ -92,6 +92,12 @@ def raise_if_walk_blocked():
         check.check()
 
 
+def walk_interrupted():
+    check = walkCheck
+    if check:
+        check.interrupted()
+
+
 def set_run_state(run):
     """Set the shared run state for pause checking"""
     global _run_state
@@ -293,7 +299,10 @@ def wait_while_paused():
             _resume_callback()
         except Exception:
             pass
+        walk_interrupted() # last, the callback can take seconds with the keys up
         return is_stopped()
+    if was_paused:
+        walk_interrupted()
     return False
 
 def sleep(duration, get_now=time.perf_counter):
@@ -341,6 +350,7 @@ class _PauseAwareTimeModule:
             while True:
                 stopped, paused = check_run_state()
                 if paused:
+                    walk_interrupted()
                     time.sleep(0.1)
                     continue
                 remaining = end - time.perf_counter()

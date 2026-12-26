@@ -13,7 +13,7 @@ import numpy as np
 
 from modules.controls import keyboard as keyboardModule
 from modules.controls import sleep as sleepModule
-from modules.controls.sleep import is_paused
+from modules.controls.sleep import is_paused, paused_seconds
 from modules.misc import settingsManager
 from modules.misc.macro_profile import readFile, replaceFile
 from modules.screen import screenshot, virtual_display
@@ -22,6 +22,11 @@ FILENAME = "walk_check.json"
 VERSION = 2
 MOVE_KEYS = frozenset("wasd")
 POLL_SECONDS = 0.25
+#two looks further apart than this don't count as standing still, nobody saw what happened in between
+MAX_GAP_SECONDS = 1.0
+#a look that takes longer than this is slow, and this many slow ones in a row end the check for this walk
+SLOW_SECONDS = 0.2
+MAX_SLOW_LOOKS = 5
 #median grey level change between two looks (0-255). Below this the view counts as standing still. The median ignores
 #bees and balloons, which change part of the view a lot while the player stands still
 STILL_CHANGE = 2.0
@@ -34,6 +39,16 @@ EXTRA_SECONDS = 2.5
 MAX_STOPS = 2
 #looks that may fail in a row before the check gives up on this walk
 MAX_FAILED_LOOKS = 5
+
+
+_warnedSlow = False
+
+
+def _warnSlow():
+    global _warnedSlow
+    if not _warnedSlow:
+        _warnedSlow = True
+        print("The blocked walk check needs fast screen capture, so walks are not checked while captures are slow")
 
 
 class WalkBlocked(Exception):
@@ -90,7 +105,7 @@ class WalkCheck:
         self._ended = threading.Event()
         self._view = None
         self._step = None
-        self._stalls = virtual_display.stall_count()
+        self._breaks = self._countBreaks()
         self._lookedAt = None
         self._still = 0.0  #time stood still since the held keys last changed
         self._stuckFor = None
@@ -111,7 +126,7 @@ class WalkCheck:
             return self
         #without fast capture one look takes too long to tell when the player stopped
         if screenshot.usePillow:
-            print("The blocked walk check needs fast screen capture, so this walk is not checked")
+            _warnSlow()
         else:
             sleepModule.walkCheck = self
             threading.Thread(target=self._loop, daemon=True).start()
@@ -133,7 +148,7 @@ class WalkCheck:
             saved["stops"] = 0
             for step, seconds in self._longest.items():
                 saved["steps"][step] = (saved["steps"].get(step, []) + [round(seconds, 2)])[-KEPT_WALKS:]
-        if self._longest:
+        if self._canLearn and self._longest:
             _change(self.route, edit)
 
     #called by the keyboard and by sleep() on the walking thread
@@ -145,9 +160,19 @@ class WalkCheck:
                 self._step = None
                 self._restart()
 
+    def interrupted(self):
+        """The walk waited out a pause with its keys up."""
+        with self._lock:
+            self._restart()
+
     def _restart(self):
-        self._lookedAt = None
+        self._lookedAt = self._stuckFor = None
         self._still = 0.0
+
+    @staticmethod
+    def _countBreaks():
+        """Changes with every pause and Fuzzy Display stall. The walk lets go of its keys during both."""
+        return paused_seconds(), virtual_display.stall_count()
 
     def begin(self, amount):
         """A new wait starts. The same keys held for the same distance or time are the same step. Time already spent
@@ -157,30 +182,45 @@ class WalkCheck:
         held = "".join(sorted(MOVE_KEYS.intersection(keyboardModule._held)))
         with self._lock:
             self._step = f"{held}:{amount:.1f}" if held else None
-            if held:
-                self._longest.setdefault(self._step, 0.0)
+            if held: #a step can be over before the next look, so what carries over is learned here
+                self._longest[self._step] = max(self._longest.get(self._step, 0.0), self._still)
 
     def check(self):
-        if self._stuckFor is not None and threading.get_ident() == self._owner:
+        stuckFor = self._stuckFor #the watching thread may clear it in between
+        if stuckFor is not None and threading.get_ident() == self._owner:
             self.cancel() #once, so the cleanup on the way out can still sleep
-            raise WalkBlocked(self._stuckFor)
+            raise WalkBlocked(stuckFor)
 
     #the watching thread
 
     def _loop(self):
-        failed = 0
+        failed = slow = 0
         while not self._ended.wait(POLL_SECONDS):
             try:
-                self.look(time.monotonic())
+                started = time.monotonic()
+                self.look(started)
                 failed = 0
+                slow = slow + 1 if time.monotonic() - started > SLOW_SECONDS else 0
+                if slow >= MAX_SLOW_LOOKS:
+                    self._giveUp()
+                    _warnSlow()
+                    return
             except Exception as error:
                 with self._lock:
                     self._view = None
                     self._restart()
                 failed += 1
                 if failed >= MAX_FAILED_LOOKS:
+                    self._giveUp()
                     print(f"Stopped checking for a blocked walk: {error}")
                     return
+
+    def _giveUp(self):
+        #only part of the walk was seen, so its times would be too short to learn from
+        self._canLearn = False
+        self.cancel()
+        with self._lock:
+            self._restart()
 
     def look(self, now):
         if is_paused():
@@ -189,12 +229,11 @@ class WalkCheck:
                 self._restart()
             return
         view = self._look()
-        stalls = virtual_display.stall_count()
+        breaks = self._countBreaks()
         with self._lock:
             last, self._view = self._view, view
-            #while Fuzzy Display stalls, the look waits and the walk lets go of its keys
-            if stalls != self._stalls:
-                self._stalls = stalls
+            if breaks != self._breaks:
+                self._breaks = breaks
                 self._restart()
                 return
             #between steps no movement key is held
@@ -203,8 +242,11 @@ class WalkCheck:
                 return
             before, self._lookedAt = self._lookedAt, now
             #added up, because a jump or one odd look in between doesn't mean the player got past
-            if before is not None and float(np.median(cv2.absdiff(view, last))) < STILL_CHANGE:
-                self._still += now - before
+            if before is not None and now - before <= MAX_GAP_SECONDS:
+                change = cv2.absdiff(view, last)
+                #something always moves in the game, so the exact same view is a frozen or minimised window
+                if change.any() and float(np.median(change)) < STILL_CHANGE:
+                    self._still += now - before
             self._longest[self._step] = max(self._longest[self._step], self._still)
             learned = self._learned.get(self._step, [])
             if self._mayStop and len(learned) >= MIN_WALKS and self._still > max(learned) + EXTRA_SECONDS:
