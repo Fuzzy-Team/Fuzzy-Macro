@@ -140,3 +140,15 @@ def test_the_present_choice_is_left_alone_when_talk_to_cannot_be_read(monkeypatc
     macro, clicks = dialogMacro(monkeypatch, [[GIVE]])
     macro.clickdialog()
     assert clicks == []
+
+
+def test_only_the_line_right_under_give_present_is_talk_to(monkeypatch):
+    later = [[[117, 420], [301, 420], [301, 440], [117, 440]], ("Go talk to Mother Bear", 1.0)]
+    nearer = [[[117, 330], [301, 330], [301, 350], [117, 350]], ("To talk to me again", 1.0)]
+    macro, clicks = dialogMacro(monkeypatch, [[nearer, GIVE, TALK], []])
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
+
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, later]])
+    macro.clickdialog()
+    assert clicks == []

@@ -1732,8 +1732,10 @@ class QuestMixin:
                 talks.append(box)
         if not give:
             return None
-        # "Talk to" is the button under "Give Present"
-        talk = next((box for box in talks if box[0][1] > give[0][1]), None)
+        # "Talk to" is the button right under "Give Present", whatever order the lines were read in
+        reach = 3 * (give[2][1] - give[0][1])
+        talk = min((box for box in talks if 0 < box[0][1] - give[0][1] <= reach),
+                   key=lambda box: box[0][1], default=None)
         if talk is None:
             return False
         scale = w / img.width  # retina captures have two pixels per point
