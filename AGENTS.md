@@ -27,6 +27,10 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 
 - Releases ship every tracked file except those in `.fuzzignore`. When you add a file or folder that users don't need, such as tests, tooling, docs or dev assets, add it to `.fuzzignore`. Never list anything the macro reads at runtime.
 
+## Pull requests
+
+- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, and any platform, event or status label that fits, such as `needs live test`. `gh label list --limit 100` describes them all.
+
 ## Verification
 
 - Run `python check.py` at the repo root. It includes the Eel bridge check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
