@@ -1323,6 +1323,104 @@ function toggleLinkKey() {
   document.getElementById("link-key-show").textContent = hidden ? "Hide" : "Show";
 }
 
+let patternResultsKey = "";
+let patternResultsRequest = 0;
+let comparePatternList = [];
+
+async function initializeComparePatterns() {
+  const settings = await loadAllSettings();
+  const field = (settings.fields || [])[0];
+  if (field) setDropdownValue(document.getElementById("compare-patterns-field"), field.replaceAll("_", " "));
+  await loadComparePatternChoices();
+  loadInputs({
+    compare_patterns: settings.compare_patterns,
+    compare_patterns_mode: settings.compare_patterns_mode,
+    compare_patterns_candidates: settings.compare_patterns_candidates,
+  });
+}
+
+//patterns hidden in Config are left out, except the ones already chosen
+async function loadComparePatternChoices() {
+  const settings = await loadAllSettings();
+  const chosen = settings.compare_patterns_candidates || [];
+  const hidden = settings.hidden_patterns || [];
+  comparePatternList = ((await eel.getPatterns()()) || []).filter((pattern) => pattern.type === "py");
+  setDropdownData("compare_patterns_candidates", comparePatternList.filter((pattern) => {
+    const value = pattern.value.toLowerCase();
+    return !hidden.includes(value) || chosen.includes(value);
+  }));
+  setDropdownValue(document.getElementById("compare_patterns_candidates"), chosen);
+}
+
+async function saveComparePatternsMode(element) {
+  updateComparePatternFields();
+  await saveSetting(element, "general");
+}
+
+async function refreshPatternResults() {
+  const field = getInputValue("compare-patterns-field");
+  const request = ++patternResultsRequest;
+  const box = document.getElementById("pattern-results");
+  let rows;
+  try {
+    rows = (await eel.getPatternResults(field)()) || [];
+  } catch (error) {
+    if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+    patternResultsKey = "";
+    const message = document.createElement("p");
+    message.textContent = `Could not load the pattern results: ${error?.errorText || error}`;
+    box.replaceChildren(message);
+    return;
+  }
+  //a newer request, or another field, replaced this one while it loaded
+  if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+  const labels = new Map(comparePatternList.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
+  const key = JSON.stringify([field, rows, [...labels]]);
+  if (key === patternResultsKey) return;
+  patternResultsKey = key;
+  if (!rows.length) {
+    const message = document.createElement("p");
+    message.textContent = "No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey. Resetting empties the bag without making honey, so trips that reset on the way home don't count.";
+    box.replaceChildren(message);
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "bond-calc-table-wrap";
+  const table = document.createElement("table");
+  table.className = "bond-calc-table";
+  const header = table.createTHead().insertRow();
+  for (const title of ["Pattern", "Size", "Width", "Honey per minute", "Trip length", "Trips"]) {
+    const cell = document.createElement("th");
+    cell.textContent = title;
+    header.appendChild(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const value of [labels.get(row.pattern) || row.pattern, String(row.size).toUpperCase(), row.width,
+      formatCompactHoney(row.honey_per_minute), `${row.minutes} min`, row.trips]) {
+      line.insertCell().textContent = String(value);
+    }
+  }
+  wrap.appendChild(table);
+  const clear = document.createElement("button");
+  clear.id = "clear-pattern-results";
+  clear.className = "import-export-button";
+  clear.textContent = "Clear Results";
+  box.replaceChildren(wrap, clear);
+}
+
+async function clearPatternResults() {
+  const field = getInputValue("compare-patterns-field");
+  if (!confirm(`Clear every pattern result for ${field}?`)) return;
+  try {
+    await eel.clearPatternResults(field)();
+  } catch (error) {
+    alert(`The results were not cleared: ${error?.errorText || error}`);
+  }
+  refreshPatternResults();
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -1332,6 +1430,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-autoclicker-tab", refreshAutoClickerStatus],
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-alarms-tab", refreshAlarmStatus],
+  ["tools-compare-patterns-tab", refreshPatternResults],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-server-hop-tab", refreshServerHopStatus],
   ["tools-linked-tab", refreshLinkStatus],
@@ -1363,6 +1462,7 @@ async function loadTools() {
   initializeSsaRollerTool();
   initializeHotbarBuffTool();
   initializeAlarms();
+  initializeComparePatterns().catch((error) => console.error("Failed to load Compare Patterns:", error));
 
   switchToolsTab(
     document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))
@@ -1377,6 +1477,12 @@ $("#tools-placeholder")
   .on("click", ".tools-tab-item", (event) => {
     switchToolsTab(event.currentTarget);
     syncToolStatusPollers();
+  })
+  //patterns may have been imported or hidden since the page loaded
+  .on("click", "#tools-compare-patterns", loadComparePatternChoices)
+  .on("click", "#clear-pattern-results", (event) => {
+    event.preventDefault();
+    clearPatternResults();
   });
 //runs after the sidebar's own switchTab handler, which tab.js registers first
 $("#tabs-placeholder").on("click", ".sidebar-item", syncToolStatusPollers);

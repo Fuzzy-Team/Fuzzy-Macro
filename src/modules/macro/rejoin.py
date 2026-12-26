@@ -231,17 +231,34 @@ class RejoinMixin:
                 return False
 
             timeZone = str(self.setdat.get("rejoin_timezone", "local")).strip().lower()
-            now = datetime.now(timezone.utc) if timeZone == "utc" else datetime.now().astimezone()
+            now = datetime.now(timezone.utc)
+            nowStamp = now.timestamp()
+            localTime = timeZone != "utc"
+            if localTime:
+                now = datetime.fromtimestamp(nowStamp)
+            # For Local, let the OS resolve the target's offset, not the poll's.
+            # A repeated wall time is due from its first occurrence (fold=0).
             target = now.replace(
                 hour=rejoinTime[0],
                 minute=rejoinTime[1],
                 second=rejoinTime[2],
                 microsecond=0,
+                fold=0,
             )
             lastRejoin = self.getTiming("rejoin_every")
             if isinstance(lastRejoin, bool) or not isinstance(lastRejoin, (int, float)):
                 lastRejoin = 0
-            return lastRejoin < target.timestamp() <= now.timestamp()
+            targetStamp = target.timestamp()
+            if localTime and datetime.fromtimestamp(targetStamp) != target:
+                # A skipped time round-trips to after the jump with fold=0,
+                # and before it with fold=1. Only a success between those
+                # bounds needs a wall-clock comparison to the skipped time.
+                beforeGap = target.replace(fold=1).timestamp()
+                return now >= target and (
+                    lastRejoin < beforeGap
+                    or (lastRejoin < targetStamp and datetime.fromtimestamp(lastRejoin) < target)
+                )
+            return lastRejoin < targetStamp <= nowStamp
 
         rejoinEvery = self.setdat.get("rejoin_every", 0)
         return bool(rejoinEvery) and self.hasRespawned("rejoin_every", rejoinEvery*60*60)
