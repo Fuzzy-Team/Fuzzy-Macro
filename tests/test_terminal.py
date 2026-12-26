@@ -277,6 +277,14 @@ def test_two_progress_bars_leave_each_other_alone(screen):
     assert sum("0/2 models" in line for line in lines) == sum("1/2 models" in line for line in lines) == 1
 
 
+def test_the_detection_overlays_window_still_starts_on_its_own(tmp_path):
+    """It is run as a file, so it can't import the macro's modules. Loading it must not open the window."""
+    path = os.path.join(SRC, "modules", "screen", "overlay.py")
+    script = "import runpy, sys; sys.path[:] = [p for p in sys.path if p]; runpy.run_path(sys.argv[1])"
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    subprocess.run([sys.executable, "-c", script, path], cwd=tmp_path, env=env, check=True, timeout=60)
+
+
 def test_two_downloads_saved_to_a_file_keep_their_own_steps(capsys):
     for percent in range(35, 65):
         terminal.progress(percent, 100, f"{percent}% Downloading update", "updater", step="Downloading update")

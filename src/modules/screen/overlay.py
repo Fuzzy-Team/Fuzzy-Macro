@@ -13,7 +13,6 @@ import sys
 import tempfile
 import threading
 import time
-from modules.logging import terminal
 
 # Seconds a box stays on screen after the last publish, so a stalled scanner clears the overlay.
 HOLD = 1.0
@@ -60,6 +59,7 @@ def publish(origin, size, boxes):
 
 def _fail(reason):
     """Stop publishing for the rest of the run and say why once. Gathering carries on without the overlay."""
+    from modules.logging import terminal  # not at the top: the helper runs this file alone, without the modules folder
     _helper["failed"] = True
     terminal.warn(f"Detection overlay turned off: {reason}")
 
