@@ -1,21 +1,27 @@
 """Keeps everything the terminal shows in a file, so the Home tab can export it.
 
-The app, the macro and the Discord bot are separate processes that add to the same file. terminal.py
-records its own messages. Anything else that prints, such as a library's error, is copied on its way out.
+The app sends its output to a small helper process, which shows it in the terminal and saves it. The processes
+the app starts inherit that, so messages from system components and other programs are saved too. The helper
+runs until the last of them has closed, so it still gets the final words of one that crashed.
 """
+import codecs
 import glob
 import os
 import re
+import signal
+import subprocess
 import sys
-import threading
 import time
 
-PATH_VARIABLE = "FUZZY_TERMINAL_LOG"  # tells the processes started by the app which file to use
+PATH_VARIABLE = "FUZZY_TERMINAL_LOG"  # the file, for the processes started by the app
+SCREEN_VARIABLE = "FUZZY_TERMINAL_SCREEN"  # what the real terminal can show: "color", "plain", or empty for a file
 KEEP = 5  # logs, one for each time the app was opened
 MAX_BYTES = 50 * 1024 * 1024  # weeks of messages; only stops a stuck loop from filling the disk
+START_SECONDS = 5
+SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 COLOR_CODES = re.compile(r"\033\[[\d;]*m")
 
-_file = None
+screen = None  # SCREEN_VARIABLE, once this process's output goes to the helper
 
 
 def start(folder):
@@ -25,30 +31,40 @@ def start(folder):
             os.remove(old)
     except OSError:
         pass
-    os.environ[PATH_VARIABLE] = os.path.join(folder, f"terminal-{time.strftime('%Y-%m-%d_%H-%M-%S')}-{os.getpid()}.log")
+    path = os.path.join(folder, f"terminal-{time.strftime('%Y-%m-%d_%H-%M-%S')}-{os.getpid()}.log")
+    os.environ.pop(PATH_VARIABLE, None)
+    try:
+        from modules.logging import terminal
+        shows = "color" if terminal.takesColor(sys.stdout) else "plain" if sys.stdout.isatty() else ""
+        sys.stdout.flush()
+        sys.stderr.flush()
+        helper = subprocess.Popen([sys.executable, "-m", __name__, path], cwd=SRC, stdin=subprocess.PIPE)
+        deadline = time.monotonic() + START_SECONDS
+        while not os.path.exists(path):  # created once the helper is ready
+            if helper.poll() is not None or time.monotonic() > deadline:
+                helper.kill()
+                return  # the terminal still shows everything
+            time.sleep(0.01)
+        os.dup2(helper.stdin.fileno(), 1)
+        os.dup2(helper.stdin.fileno(), 2)
+        helper.stdin.close()
+    except Exception:
+        return
+    os.environ[PATH_VARIABLE], os.environ[SCREEN_VARIABLE] = path, shows
     join()
 
 
 def join():
-    """Add this process's output to the log the app began."""
-    global _file
-    path = os.environ.get(PATH_VARIABLE)
-    if not path or _file is not None:
+    """Set up this process's output for the helper, if the app has started it."""
+    global screen
+    if not os.environ.get(PATH_VARIABLE):
         return
     try:
-        _file = _openToAppend(path)
-    except Exception:
-        return  # the terminal still shows everything
-    sys.stdout, sys.stderr = _copied(sys.stdout), _copied(sys.stderr)
-
-
-def record(text):
-    """Add finished lines. One write each, so lines from different processes don't run into each other."""
-    try:
-        if _file is not None and os.fstat(_file).st_size < MAX_BYTES:
-            os.write(_file, (text + "\n").encode("utf-8", "backslashreplace"))
-    except Exception:
-        pass  # the disk is full
+        sys.stdout, sys.stderr = (open(number, "w", buffering=1, encoding="utf-8", errors="backslashreplace", newline="\n", closefd=False)
+                                  for number in (1, 2))
+        screen = os.environ.get(SCREEN_VARIABLE, "")
+    except (OSError, ValueError):
+        pass
 
 
 def read():
@@ -65,45 +81,38 @@ def read():
     return re.sub(r"[\w-]+\.trycloudflare\.com", "[hidden].trycloudflare.com", text)
 
 
-def _openToAppend(path):
-    if sys.platform != "win32":
-        return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    # Python's own append mode on Windows moves to the end and then writes, so two processes can overwrite each other.
-    import _winapi
-    import msvcrt
-    appendOnly, shareAll, openOrCreate = 0x4, 0x7, 4
-    return msvcrt.open_osfhandle(_winapi.CreateFile(path, appendOnly, shareAll, 0, openOrCreate, 0, 0), 0)
+def _help(path):
+    """The helper process. It must keep reading whatever happens, or the macro would stop at its next message."""
+    from modules.logging import terminal
+    for name in ("SIGINT", "SIGHUP"):  # Ctrl+C and closing the terminal reach every process in it
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    unfinished, size = "", 0
+    with open(path, "w", encoding="utf-8", errors="backslashreplace", newline="\n",
+              opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
+        while True:
+            data = os.read(0, 65536)
+            text = decoder.decode(data, final=not data).replace("\r\n", "\n")
+            terminal.show(text, end="")
+            lines = (unfinished + text).split("\n")
+            unfinished = lines.pop()
+            if unfinished and not data:
+                lines.append(unfinished)
+            try:
+                for line in lines:
+                    # after a progress bar redraws its line, only the last version is left on the screen
+                    line = terminal.redact(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2]))
+                    size += len(line) + 1
+                    if size < MAX_BYTES:
+                        f.write(line + "\n")
+                f.flush()
+            except OSError:
+                pass  # the disk is full
+            if not data:
+                return
+            unfinished = unfinished[-MAX_BYTES // 100:]
 
 
-def _copied(stream):
-    return stream if stream is None else Copied(stream)
-
-
-class Copied:
-    """An output stream that also records what is written to it."""
-
-    def __init__(self, stream):
-        self.original = stream
-        self._line = ""  # the start of a line that isn't finished yet
-        self._lock = threading.Lock()
-
-    def write(self, text):
-        written = self.original.write(text)
-        with self._lock:
-            *lines, self._line = (self._line + text).split("\n")
-            self._line = self._line.rpartition("\r")[2]  # a progress bar that redraws its line
-        if lines:
-            from modules.logging import terminal
-            # after a redraw only the last version of the line is left on the screen
-            record(terminal.redact("\n".join(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2]) for line in lines)))
-        return written
-
-    def writelines(self, lines):
-        for line in lines:
-            self.write(line)
-
-    def __iter__(self):
-        return iter(self.original)
-
-    def __getattr__(self, name):
-        return getattr(self.original, name)
+if __name__ == "__main__":
+    _help(sys.argv[1])

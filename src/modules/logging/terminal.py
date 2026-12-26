@@ -137,18 +137,16 @@ def progress(done, total, message, source=None, step=None):
     try:
         step = step or message
         stream = sys.stdout
-        if stream is None or not stream.isatty():
+        if stream is None or not _redraws(stream):
             if step != _progress:
                 _emit(INFO, message, source)
                 _progress = step
             return
         filled = 24 * done // total if total else 24
-        columns = max(20, shutil.get_terminal_size().columns - 1)  # a line that wraps can't be redrawn
+        columns = max(20, _columns() - 1)  # a line that wraps can't be redrawn
         line = f"{_prefix(INFO, source)}[{'#' * filled}{'-' * (24 - filled)}] {redact(message)}"[:columns]
-        if step != _progress:
-            terminal_log.record(f"{_prefix(INFO, source)}{redact(message)}")
         _progress = step
-        _write("\r" + line.ljust(columns), end="")
+        show("\r" + line.ljust(columns), end="")
     except Exception:
         pass
 
@@ -158,8 +156,8 @@ def endProgress():
     global _progress
     active, _progress = _progress, None
     try:
-        if active is not None and sys.stdout is not None and sys.stdout.isatty():
-            _write("")
+        if active is not None and sys.stdout is not None and _redraws(sys.stdout):
+            show("")
     except Exception:
         pass
 
@@ -221,7 +219,6 @@ def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
             # The launcher's "Errors only" takes the first line that isn't indented as the end of a traceback.
             stack[-1] = stack[-1].strip()
             stack = "\n" + "\n".join(stack)
-        terminal_log.record(prefix + between.join(lines) + stack)
         if _hasColor(sys.stdout):
             stamp, name = prefix[:10], prefix[17:]
             label = f"\033[{LABEL_STYLES[level]}m{level}\033[0m{' ' * (5 - len(level))}" if level else " " * 5
@@ -230,19 +227,34 @@ def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
             if bold:
                 lines[0] = f"\033[{BOLD if level else style}m{lines[0][:bold]}\033[0m{lines[0][bold:]}"
         endProgress()
-        _write(prefix + between.join(lines) + stack)
+        show(prefix + between.join(lines) + stack)
     except Exception:
         pass
+
+
+def _redraws(stream):
+    """Whether the stream ends up in a terminal, where a line can be drawn again."""
+    return bool(terminal_log.screen) if terminal_log.screen is not None else stream.isatty()
+
+
+def _columns():
+    try:
+        columns = os.get_terminal_size(0).columns  # the output may go through terminal_log's helper
+    except (OSError, ValueError):
+        columns = 0
+    return columns or shutil.get_terminal_size().columns
 
 
 def _hasColor(stream):
     global _colorStream
     if stream is not _colorStream[0]:
-        _colorStream = (stream, _takesColor(stream))
+        _colorStream = (stream, takesColor(stream))
     return _colorStream[1]
 
 
-def _takesColor(stream):
+def takesColor(stream):
+    if terminal_log.screen is not None:
+        return terminal_log.screen == "color"
     try:
         if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb" or not stream.isatty():
             return False
@@ -260,11 +272,9 @@ def _takesColor(stream):
         return False
 
 
-def _write(text, end="\n"):
+def show(text, end="\n"):
     # One write per message, so lines from the app, macro and bot processes don't run into each other.
     stream = sys.stdout  # None when started with pythonw
-    if isinstance(stream, terminal_log.Copied):
-        stream = stream.original  # the caller has recorded the message
     if stream is None:
         return
     text += end
