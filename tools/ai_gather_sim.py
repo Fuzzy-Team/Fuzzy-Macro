@@ -737,6 +737,12 @@ def _average(runs):
     return out
 
 
+def _finite_number(text):
+    if not math.isfinite(float(text)):
+        raise SimulationError(f"'{text[:20]}' is not a finite number")
+    return json.loads(text)
+
+
 def _parse_pairs(items, option):
     out = {}
     for item in items or []:
@@ -744,9 +750,10 @@ def _parse_pairs(items, option):
         if not separator:
             raise SimulationError(f"{option} takes name=value, not '{item}'")
         try:
-            value = json.loads(value, parse_constant=str)  # NaN and Infinity stay text
-        except ValueError:
-            pass  # plain text, such as a token name, is kept as it is
+            value = json.loads(value, parse_constant=_finite_number, parse_float=_finite_number, parse_int=_finite_number)
+        except ValueError:  # plain text, such as a token name, is kept as it is
+            if value.strip().lower().lstrip("+-") in ("nan", "inf", "infinity"):
+                raise SimulationError(f"'{value}' is not a finite number") from None
         out[name.strip().replace("pattern_", "", 1)] = value
     return out
 

@@ -83,7 +83,9 @@ def test_nothing_counts_after_the_deadline(run):
 @pytest.mark.parametrize("arguments", [
     ["--miss", "2"], ["--miss", "nan"], ["--spawn-rate", "-3"], ["--spawn-rate", "inf"], ["--noise", "nan"],
     ["--seconds", "inf"], ["--movespeed", "nan"], ["--jobs", "0"], ["--mix", "Haste=-1"], ["--mix", "Haste=0"],
-    ["--mix", "Haste=many"], ["--set", "capture_backend=mss"]])
+    ["--mix", "Haste=many"], ["--set", "capture_backend=mss"],
+    ["--set", "confidence_threshold=1e999"], ["--set", "confidence_threshold=-Infinity"], ["--set", "confidence_threshold=nan"],
+    ["--set", "confidence_threshold=[1, 1e999]"], ["--versus", "confidence_threshold=1" + "0" * 400]])
 def test_bad_options_are_refused(arguments):
     command = [sys.executable, sim.__file__, "--json", "--seeds", "1", "--seconds", "1", *arguments]
     done = subprocess.run(command, capture_output=True, text=True)
