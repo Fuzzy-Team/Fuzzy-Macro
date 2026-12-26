@@ -517,11 +517,11 @@ def ahkPatternToPython(ahk):
         #if/else statements
         elif code.startswith("if"):
             #a braced if drops its brace, an unbraced one controls the next statement
-            condition = re.sub(r"^if\b", "", code.removesuffix("{"), count=1).strip()
+            condition = re.sub(r"^if\b|\{$", "", code).strip()
             out[i] = indent + "if " + convertCondition(condition) + ":" + comment
 
         elif re.match(r"^\}?\s*(?:else\s+if|elseif)\b", code):
-            condition = re.sub(r"^\}?\s*(?:else\s+if|elseif)\b", "", code, count=1).removesuffix("{").strip()
+            condition = re.sub(r"^\}?\s*(?:else\s+if|elseif)\b|\{$", "", code).strip()
             out[i] = indent + "elif " + convertCondition(condition) + ":" + comment
 
         elif "else" in code and not "if" in code:
@@ -529,13 +529,14 @@ def ahkPatternToPython(ahk):
         #while loops use the same expression syntax as if, so normalise the
         #condition instead of emitting AHK operators into Python
         elif re.match(r"^\}?\s*while\b", code):
-            condition = re.sub(r"^\}?\s*while\b", "", code, count=1).strip().removesuffix("{").rstrip()
+            condition = re.sub(r"^\}?\s*while\b|\{$", "", code).strip()
             #`while := ...` is an assignment to a variable named while, not a loop
             if condition and not condition.startswith("𑑛"):
                 out[i] = indent + f"while {convertCondition(condition)}:" + comment
         #one line if/else statements
-        elif (replacement := convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code)) is not None:
+        elif convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code) is not None:
             lhs, separator, _ = code.partition("𑑛")
+            replacement = convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code)
             if separator:
                 replacement = f"{lhs}{separator} {replacement}"
             out[i] = indent + replacement + comment
