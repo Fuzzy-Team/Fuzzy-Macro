@@ -111,6 +111,13 @@ def _isValidProfileName(name):
     except MacroProfileValidationError:
         return False
 
+def _newProfileNameError(name):
+    if not _isValidProfileName(name):
+        return "Invalid profile name"
+    if name.startswith("."):
+        return "Profile name cannot start with a dot"
+    return None
+
 def initializeMacroProfile(profile_name=None):
     """Create missing files and run pending migrations for a Macro Profile."""
     if profile_name is None:
@@ -744,8 +751,9 @@ def createProfile(name):
     name = name.strip().replace(' ', '_').lower()
     if not name:
         return False, "Profile name cannot be empty"
-    if not _isValidProfileName(name):
-        return False, "Invalid profile name"
+    error = _newProfileNameError(name)
+    if error:
+        return False, error
 
     new_profile_path = os.path.join(profiles_dir, name)
     if os.path.exists(new_profile_path):
@@ -790,8 +798,11 @@ def duplicateProfile(source_name, new_name):
     new_name = new_name.strip().replace(' ', '_').lower()
     if not new_name:
         return False, "New profile name cannot be empty"
-    if not _isValidProfileName(source_name) or not _isValidProfileName(new_name):
+    if not _isValidProfileName(source_name):
         return False, "Invalid profile name"
+    error = _newProfileNameError(new_name)
+    if error:
+        return False, error
 
     source_path = os.path.join(profiles_dir, source_name)
     new_path = os.path.join(profiles_dir, new_name)
@@ -1456,8 +1467,9 @@ def _importProfileData(import_data, new_profile_name=None):
         new_profile_name = new_profile_name.strip().replace(' ', '_').lower()
         if not new_profile_name:
             return False, "Profile name cannot be empty"
-        if not _isValidProfileName(new_profile_name):
-            return False, "Invalid profile name"
+        error = _newProfileNameError(new_profile_name)
+        if error:
+            return False, error
 
         new_profile_path = os.path.join(getProfilesDir(), new_profile_name)
         if os.path.exists(new_profile_path):
