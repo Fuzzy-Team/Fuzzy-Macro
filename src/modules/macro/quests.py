@@ -350,10 +350,11 @@ class QuestMixin:
         if reposition:
             # findQuest scrolls the open panel back to this giver's quest.
             found = self.findQuest(objective["giver"], keepQuestMenuOpen=True, logDetection=False)
-            if found is None:
-                # It closed the panel; the watch keeps reading, so open it again.
-                self.toggleQuest()
-            self.moveMouseToDefault()
+            if not is_stopped():
+                if found is None:
+                    # It closed the panel; the watch keeps reading, so open it again.
+                    self.toggleQuest()
+                self.moveMouseToDefault()
         else:
             found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False,
                                    wholeList=False)
@@ -572,7 +573,8 @@ class QuestMixin:
         before = last = listText(screen)
         scrolled = moved = 0
         # The game can miss a scroll, so the list has only ended when one more notch doesn't move it either
-        for turns in (abs(notches), 1):
+        for retry in (False, True):
+            turns = 1 if retry else abs(notches)
             for left in range(turns, 0, -1):
                 if wait_while_paused():
                     return screen, 0
@@ -581,9 +583,10 @@ class QuestMixin:
             scrolled += turns
             # The list glides to its place, and a screenshot can still show it from before the scroll.
             # It rests once two in a row match. If it moved less than it should have, it is at its end
-            # or the screenshots are behind, so a few more have to match.
-            matches = 0
-            for _ in range(20):
+            # or the screenshots are behind, so a few more have to match. Only a list that hasn't moved
+            # for about a second after the retry has ended: the game can stop drawing for a moment.
+            matches, rested = 0, False
+            for _ in range(25 if retry else 20):
                 if is_stopped():
                     return screen, 0
                 time.sleep(0.04)
@@ -592,12 +595,14 @@ class QuestMixin:
                 matches = 0 if listShift(*(last, text)[::direction]) else matches + 1
                 last = text
                 moved = listShift(*(before, text)[::direction])
-                if matches == 3 or matches and moved > 0.75 * scrolled * (self.questNotch or 0):
+                rested = matches >= 3 or matches and moved > 0.75 * scrolled * (self.questNotch or 0)
+                if rested and (moved or not retry):
                     break
             if moved:
-                self.questNotch = max(self.questNotch or 0, moved / scrolled)
-                # One scroll can measure short, so don't trust it with a much longer one right away
-                self.questMostNotches = min(8, max(self.questMostNotches, 2 * abs(notches)))
+                if rested:  # a list that was still gliding doesn't tell how far a notch goes
+                    self.questNotch = max(self.questNotch or 0, moved / scrolled)
+                    # One scroll can measure short, so don't trust it with a much longer one right away
+                    self.questMostNotches = min(8, max(self.questMostNotches, 2 * abs(notches)))
                 break
         return screen, moved * direction
 
@@ -605,10 +610,19 @@ class QuestMixin:
         """Scroll to a place in the list, in pixels from its top. Each scroll is measured on the screen:
         counting notches instead drifts further off the longer the list is."""
         screen = screenshotQuest(self.robloxWindow)
+        closest, misses = None, 0
         for _ in range(150):
             distance = step - self.questMenuStep
             if is_stopped() or abs(distance) <= (self.questNotch or 0) / 2:
                 return
+            # A late screenshot makes a scroll go too far, and the way back can go too far as well.
+            # Two in a row that get no closer would go on like that, so stay near the place instead.
+            if closest is None or abs(distance) < closest:
+                closest, misses = abs(distance), 0
+            else:
+                misses += 1
+                if misses == 2:
+                    return
             most = self.questScrollStep(screen)
             notches = round(distance / self.questNotch) if self.questNotch else distance
             screen, moved = self.scrollQuestList(screen, max(-most, min(most, notches)))

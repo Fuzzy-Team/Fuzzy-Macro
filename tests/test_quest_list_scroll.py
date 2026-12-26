@@ -136,7 +136,7 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
 def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):
     game = Game(monkeypatch)
     assert len(scan(monkeypatch, macro, game)) < game.end / game.notch / 4
-    assert game.shots < 60
+    assert game.shots < 85  # about 25 of them to be sure that the list has ended
 
 
 def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):
@@ -145,6 +145,75 @@ def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):
     monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: (
         turns.append(clicks), None if len(turns) in (2, 9) else game.scroll(clicks)))
     scan(monkeypatch, macro, game)
+
+
+@pytest.mark.parametrize("stale", [3, 6, 12, 20])
+@pytest.mark.parametrize("scroll", [1, 2, 6])
+def test_a_game_that_stops_drawing_for_a_moment_does_not_end_the_scan(monkeypatch, macro, stale, scroll):
+    game, scrolls, frozen = Game(monkeypatch), [], []
+    scrollQuestList, screenshot = macro.scrollQuestList, game.screenshot
+
+    def countScroll(screen, notches):
+        scrolls.append(notches)
+        if len(scrolls) == scroll:
+            frozen.extend([screen] * stale)
+        return scrollQuestList(screen, notches)
+    monkeypatch.setattr(macro, "scrollQuestList", countScroll)
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: frozen.pop() if frozen else screenshot(*args))
+    scan(monkeypatch, macro, game)
+    assert len(scrolls) > 6
+
+
+def test_scrolls_that_keep_going_too_far_do_not_go_back_and_forth(monkeypatch, macro):
+    game = Game(monkeypatch)
+    game.position = macro.questMenuStep = 200
+    macro.questNotch, macro.questMostNotches = 50, 8
+    scrollQuestList, screenshot, places, frozen = macro.scrollQuestList, game.screenshot, [], []
+
+    def lateScroll(screen, notches):
+        frozen.extend([screen] * 3)  # so one more notch is sent, and both land together
+        result = scrollQuestList(screen, notches)
+        places.append(game.position)
+        return result
+    monkeypatch.setattr(macro, "scrollQuestList", lateScroll)
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: frozen.pop() if frozen else screenshot(*args))
+    frozen.append(game.screenshot())
+    macro.scrollQuestListTo(250)
+    assert places == [300, 200]
+    assert macro.questMenuStep == game.position
+
+
+def test_a_list_shorter_than_the_log_is_one_screen(monkeypatch, macro):
+    game = Game(monkeypatch, cards=2, view=400)
+    game.frames = [np.vstack([frame, np.full((300, 300, 3), LOG, np.uint8)]) for frame in game.frames]
+    game.view = 700
+    assert len(scan(monkeypatch, macro, game)) == 1
+
+
+def test_a_list_that_never_rests_does_not_set_the_scroll_length(monkeypatch, macro):
+    game = Game(monkeypatch)
+    screen, macro.questNotch, macro.questMostNotches = game.screenshot(), None, 1
+
+    def glide(*args):
+        game.position += 7
+        return game.screenshot()
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", glide)
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: None)
+    _, moved = macro.scrollQuestList(screen, 1)
+    assert moved == game.position and game.shots == 21
+    assert macro.questNotch is None and macro.questMostNotches == 1
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_stopped_watch_does_not_open_the_menu_again(monkeypatch, macro, stopped):
+    did = []
+    macro.questObservations = {}
+    macro.findQuest = lambda *args, **kwargs: None
+    macro.toggleQuest, macro.moveMouseToDefault = lambda: did.append("toggle"), lambda: did.append("mouse")
+    monkeypatch.setattr(quests, "is_stopped", lambda: stopped)
+    objective = {"giver": "onett", "id": 1}
+    assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
+    assert did == ([] if stopped else ["toggle", "mouse"])
 
 
 @pytest.mark.parametrize("scale", [1, 2])
