@@ -7,6 +7,7 @@
     <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
     <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
     <div id="tools-server-hop" class="tools-tab-item">Server Hop</div>
+    <div id="tools-server-finder" class="tools-tab-item">Server Finder</div>
     <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
   </div>
 
@@ -453,6 +454,157 @@
       <p id="server-list-status" class="server-hop-message" role="status"></p>
       <ul id="server-list" class="server-list"></ul>
       <button id="server-list-more" class="purple-button" onclick="refreshServerListTool(true)" style="display:none;">Load more</button>
+    </div>
+  </div>
+
+  <div id="tools-server-finder-tab" class="sub-tab-panel">
+    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+      <h2>Server Finder</h2>
+      <p>Private servers that players share on Fuzzy Servers. Open one to read its rules, then use it for rejoining or join it now.</p>
+
+      <div class="server-finder-filters">
+        <label>Hive colour
+          <select id="server_finder_hive_color" class="textbox" onchange="saveServerFinderFilter(this)">
+            <option value="any">Any</option>
+            <option value="Blue">Blue</option>
+            <option value="Red">Red</option>
+            <option value="White">White</option>
+            <option value="Mixed">Mixed</option>
+          </select>
+        </label>
+        <label>Field
+          <select id="server-finder-field" class="textbox" onchange="renderServerFinder()">
+            <option value="">Any</option>
+          </select>
+        </label>
+        <label>My bees
+          <input type="number" id="server_finder_bees" class="textbox" min="0" max="50" onchange="saveServerFinderFilter(this)" />
+        </label>
+        <label>My level
+          <input type="number" id="server_finder_level" class="textbox" min="0" max="30" onchange="saveServerFinderFilter(this)" />
+        </label>
+      </div>
+      <p class="server-finder-hint">Enter your bees and level to hide servers that ask for more. 0 shows everything.</p>
+      <details class="server-finder-more">
+        <summary>More filters</summary>
+        <div class="server-finder-filters">
+          <label>Region
+            <select id="server-finder-region" class="textbox" onchange="renderServerFinder()">
+              <option value="">Any</option>
+            </select>
+          </label>
+          <label class="server-finder-check">
+            <input type="checkbox" id="server-finder-no-ssa" onchange="renderServerFinder()" />
+            No Supreme Star Amulet needed
+          </label>
+          <label id="server-finder-qualify-label" class="server-finder-check" style="display:none;">
+            <input type="checkbox" id="server-finder-qualify" onchange="renderServerFinder()" />
+            Hide servers I don't qualify for
+          </label>
+        </div>
+      </details>
+
+      <div class="seperator"></div>
+      <div class="server-list-toolbar">
+        <p id="server-finder-status" class="server-finder-status" role="status"></p>
+        <button class="purple-button" onclick="openFinderProfile()">Game profile</button>
+        <button id="server-finder-refresh" class="purple-button" onclick="refreshServerFinder()">Refresh</button>
+      </div>
+      <ul id="server-finder-list" class="server-finder-list"></ul>
+      <div class="server-hop-actions">
+        <button id="server-finder-more" class="purple-button" onclick="showMoreFinderServers()" style="display:none;">Show more</button>
+        <button class="server-finder-link" onclick="eel.openFinderPage()">Add your server on the website</button>
+      </div>
+
+      <div id="server-finder-profile" class="modal-overlay" style="display:none;" onclick="if (event.target === this) closeFinderProfile()">
+        <div class="modal-dialog poppins-regular" role="dialog" aria-modal="true" aria-labelledby="server-finder-profile-title">
+          <h3 id="server-finder-profile-title">Game profile</h3>
+          <p>Each server is checked against this, so you can see which ones you qualify for. Leave anything blank to skip it.</p>
+          <div class="server-finder-filters">
+            <label>Hive colour
+              <select id="server-finder-profile-color" class="textbox">
+                <option value="any">Not set</option>
+                <option value="Blue">Blue</option>
+                <option value="Red">Red</option>
+                <option value="White">White</option>
+                <option value="Mixed">Mixed</option>
+              </select>
+            </label>
+            <label>Bees
+              <input type="number" id="server-finder-profile-bees" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>Level
+              <input type="number" id="server-finder-profile-level" class="textbox" min="0" max="30" placeholder="?" />
+            </label>
+            <label>Sprinkler
+              <select id="server-finder-sprinkler" class="textbox">
+                <option value="">Not set</option>
+                <option value="1">Basic Sprinkler</option>
+                <option value="2">Silver Soakers</option>
+                <option value="3">Golden Gushers</option>
+                <option value="4">Diamond Drenchers</option>
+                <option value="5">The Supreme Saturator</option>
+              </select>
+            </label>
+            <label>Supreme Star Amulet
+              <select id="server-finder-ssa" class="textbox">
+                <option value="">Not set</option>
+                <option value="yes">I have one</option>
+                <option value="no">I don't</option>
+              </select>
+            </label>
+            <label>Passive
+              <select id="server-finder-passive-1" class="textbox">
+                <option value="">None</option>
+                <option value="Pop Star">Pop Star</option>
+                <option value="Gummy Star">Gummy Star</option>
+                <option value="Scorching Star">Scorching Star</option>
+                <option value="Guiding Star">Guiding Star</option>
+                <option value="Star Shower">Star Shower</option>
+                <option value="Star Saw">Star Saw</option>
+              </select>
+            </label>
+            <label>Second passive
+              <select id="server-finder-passive-2" class="textbox">
+                <option value="">None</option>
+                <option value="Pop Star">Pop Star</option>
+                <option value="Gummy Star">Gummy Star</option>
+                <option value="Scorching Star">Scorching Star</option>
+                <option value="Guiding Star">Guiding Star</option>
+                <option value="Star Shower">Star Shower</option>
+                <option value="Star Saw">Star Saw</option>
+              </select>
+            </label>
+          </div>
+          <div class="server-finder-filters server-finder-bees">
+            <label>Buoyant Bees
+              <input type="number" id="server-finder-buoyant" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-buoyant-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>Tadpole Bees
+              <input type="number" id="server-finder-tadpole" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-tadpole-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>Fuzzy Bees
+              <input type="number" id="server-finder-fuzzy" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-fuzzy-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>Windy Bees
+              <input type="number" id="server-finder-windy" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="closeFinderProfile()">Cancel</button>
+            <button type="button" class="btn-confirm" onclick="saveFinderProfile()">Save profile</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 

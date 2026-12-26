@@ -12,6 +12,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
+import modules.private_servers as privateServers
 from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
 import os
@@ -729,6 +730,37 @@ def takeServerHopRequest():
     global _server_hop_request, _server_hop_run
     _server_hop_run, _server_hop_request = _server_hop_request, None
     return _server_hop_run
+
+_server_finder = privateServers.ServerFinder()
+
+@eel.expose
+def refreshServerFinder():
+    _server_finder.refresh()
+    return getServerFinderState()
+
+@eel.expose
+def getServerFinderState(version=None):
+    state = _server_finder.state(version)
+    state["busy"] = run.value != 3 or isAnyToolRunning()
+    return state
+
+@eel.expose
+def joinFinderServer(serverId):
+    if run.value != 3 or isAnyToolRunning():
+        return {"ok": False, "message": "Stop the macro and any running tool before joining."}
+    server = _server_finder.find(serverId)
+    if not server:
+        return {"ok": False, "message": "That server is no longer listed."}
+    from modules.misc import appManager
+    link = privateServers.deeplink(server["link"])
+    threading.Thread(target=appManager.openDeeplink, args=(link,), daemon=True).start()
+    return {"ok": True, "message": "Opening Roblox"}
+
+# Reporting and submitting need a Discord sign-in, so they happen on the website.
+@eel.expose
+def openFinderPage(serverId=None):
+    query = f"/?server={serverId}" if serverId and _server_finder.find(serverId) else "/"
+    webbrowser.open(privateServers.SITE + query, new=2)
 
 @eel.expose
 def stop():

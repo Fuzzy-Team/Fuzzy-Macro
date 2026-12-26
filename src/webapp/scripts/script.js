@@ -694,6 +694,7 @@ function loadInputs(obj, save = "") {
   } catch (e) {
     // ignore
   }
+  if (typeof renderServerFinder === "function" && document.getElementById("server-finder-list")) renderServerFinder();
 }
 
 let dependentFieldsBatchDepth = 0;
