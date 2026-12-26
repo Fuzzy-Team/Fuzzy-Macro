@@ -178,7 +178,7 @@ def isAppFocusedMac(app="Roblox"):
         return False
 
 def robloxInFrontMac():
-    """Whether Roblox owns the front window. None when it is closed or the windows can't be read.
+    """Whether Roblox owns the front window. None when it is closed.
     isAppFocusedMac can't follow changes in the macro process: NSWorkspace only updates on a run loop."""
     import Quartz
     windows = Quartz.CGWindowListCopyWindowInfo(
@@ -189,9 +189,11 @@ def robloxInFrontMac():
             continue
         if window.get("kCGWindowOwnerName") == "Roblox":
             return True
-        #a fullscreen Roblox on another Space isn't in this list, so ask for its process
-        return False if isAppOpenMac("RobloxPlayer") else None
-    return None
+        break
+    #Roblox on another Space or minimized isn't in this list, so ask for its process. Only this account's, by its
+    #exact name: isAppOpenMac also finds the installer.
+    player = subprocess.run(["pgrep", "-x", "-U", str(os.getuid()), "RobloxPlayer"], stdout=subprocess.DEVNULL, timeout=10)
+    return False if player.returncode == 0 else None
 
 def isRobloxPlayerFocusedMac():
     """Whether the Roblox player is in front. A failed query counts as yes, so the idle keepalive keeps working."""
@@ -437,9 +439,8 @@ def isAppFocusedWin(app="Roblox"):
     return _windowPid(foreground) in pids or any(user32.GetAncestor(hwnd, 2) == foreground for hwnd in _robloxWindows(pids))
 
 def robloxInFrontWin():
-    """Whether Roblox is the foreground window. None when it is closed or Windows is between windows."""
-    if not user32.GetForegroundWindow():
-        return None
+    """Whether Roblox is the foreground window. None when it is closed. The lock screen, a permission prompt and
+    Alt+Tab can leave no foreground window, which counts as not in front."""
     if isAppFocusedWin():
         return True
     return False if hasRobloxWindow() else None

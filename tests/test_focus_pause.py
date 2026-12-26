@@ -1,3 +1,4 @@
+import sys
 from collections import deque
 from types import SimpleNamespace
 
@@ -11,8 +12,10 @@ def watch():
     window = SimpleNamespace(front=True)
     run = SimpleNamespace(value=RUNNING)
     messages = []
-    watcher = FocusPauseWatcher(run, 10, messages.append, inFront=lambda: window.front)
-    return SimpleNamespace(window=window, run=run, messages=messages, watcher=watcher)
+    brought = []  # the run state each time Roblox was brought back
+    watcher = FocusPauseWatcher(run, 10, messages.append, inFront=lambda: window.front,
+                                bringBack=lambda: brought.append(run.value))
+    return SimpleNamespace(window=window, run=run, messages=messages, watcher=watcher, brought=brought)
 
 
 def leave(watch, now=0):
@@ -82,6 +85,36 @@ def test_stop_ends_its_own_pause_only(watch):
     watch.run.value = 0
     watch.watcher.stop()
     assert watch.run.value == 0
+
+
+def test_roblox_is_in_front_before_the_macro_carries_on(watch):
+    leave(watch)
+    watch.watcher.check(601)
+    assert watch.brought == [PAUSED] and watch.run.value == RUNNING
+    watch.window.front = True
+    watch.watcher.check(620)
+    leave(watch, 630)
+    watch.watcher.stop()  # the gather ended, for example because it was skipped
+    assert watch.brought == [PAUSED, PAUSED] and watch.run.value == RUNNING
+
+
+def test_stop_does_not_bring_roblox_back(watch):
+    leave(watch)
+    watch.run.value = 0
+    watch.watcher.stop()
+    assert watch.brought == [] and watch.run.value == 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads the macOS window list")
+@pytest.mark.parametrize("front, running, answer", [
+    ("Roblox", True, True), ("Safari", True, False), ("Safari", False, None), (None, True, False), (None, False, None)])
+def test_which_window_is_in_front_on_macos(monkeypatch, front, running, answer):
+    import Quartz
+    from modules.misc import appManager
+    window = {"kCGWindowBounds": {"Width": 800, "Height": 600}, "kCGWindowLayer": 0, "kCGWindowAlpha": 1, "kCGWindowOwnerName": front}
+    monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *args: [window] if front else [])
+    monkeypatch.setattr(appManager.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0 if running else 1))
+    assert appManager.robloxInFrontMac() is answer
 
 
 def test_no_limit_waits():
