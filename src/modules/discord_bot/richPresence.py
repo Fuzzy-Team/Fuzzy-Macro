@@ -243,7 +243,7 @@ class RichPresenceManager:
                     if presence_status and str(presence_status).strip().lower() not in ("", "none"):
                         current_status = presence_status
                     else:
-                        current_status = self.status.value
+                        current_status = self.status.value or "idle_main_menu"
                 
                 if current_status != self.last_activity:
                     activity_data = self.parse_activity(current_status)

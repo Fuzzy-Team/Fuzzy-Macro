@@ -1,5 +1,6 @@
 import ast
 import json
+import sys
 import time
 from collections import Counter
 import modules.controls.mouse as mouse
@@ -177,6 +178,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
+        rejoin = False
         try:
             # A tripped PyAutoGUI fail-safe must not hide the display error below.
             for release in (keyboard.releaseMovement, mouse.mouseUp):
@@ -184,19 +186,31 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                     release()
                 except Exception as releaseError:
                     print(f"Could not release input after the display error: {releaseError}")
-            settings = settingsManager.loadMacroProfile()["settings"]
-            logger = logModule.log(
-                logQueue, logModule.delivery_uses_webhook(settings),
-                logModule.get_default_delivery_route(settings), False,
-                enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
-                discordMessageQueue=discordMessageQueue,
-                routeSettings=logModule.build_route_settings(settings),
-                webhookTimeFormat=settings.get("webhook_time_format", 24),
-            )
-            logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
-            logModule.finishMessages()
+            if isinstance(error, virtual_display.DisplayWaitStopped):
+                return
+            # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
+            try:
+                rejoin = virtual_display.roblox_closed()
+            except virtual_display.DisplayWaitStopped:
+                return
+            if not rejoin:
+                settings = settingsManager.loadMacroProfile()["settings"]
+                logger = logModule.log(
+                    logQueue, logModule.delivery_uses_webhook(settings),
+                    logModule.get_default_delivery_route(settings), False,
+                    enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                    discordMessageQueue=discordMessageQueue,
+                    routeSettings=logModule.build_route_settings(settings),
+                    webhookTimeFormat=settings.get("webhook_time_format", 24),
+                )
+                logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+                logModule.finishMessages()
         finally:
-            run.value = 0
+            if not rejoin:
+                run.value = 0
+        if rejoin:
+            print(f"Roblox closed, rejoining: {error}")
+            sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     finally:
         statistics.flush()
 
@@ -674,8 +688,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
                 and macro.setdat["stinger_hunt"]
-                and ((getattr(macro, "_viciousAttackTarget", None)
-                      and time.time() - macro._viciousAttackTarget[1] <= 180)
+                # Read once: the background reader can clear it at any moment.
+                and (time.time() - (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1] <= 180
                      or (macro.night and macro.confirmNight()))
             ):
                 macro.closeQuestMenu()
@@ -730,7 +744,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if late_skip:
                 macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
-        macro.clear_task_status()
+        # A hop's status belongs to its rejoin, which keeps it up between two Server Hop joins.
+        if getattr(func, "__name__", "") != "nightHop":
+            macro.clear_task_status()
         return returnVal
     
 
