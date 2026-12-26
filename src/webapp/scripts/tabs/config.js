@@ -76,7 +76,7 @@ function hotbarItemSettings() {
     {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
-      desc: "The hotbar slot of the sprinkler",
+      desc: "The hotbar slot of the sprinkler. Gathering places it, so the hotbar timers never press this slot",
       type: { name: "dropdown", data: slotArray, triggerFunction: saveGeneralTriggerFunction },
     },
     {

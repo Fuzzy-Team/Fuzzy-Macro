@@ -470,6 +470,14 @@ async function saveSetting(ele, type) {
     return false;
   }
 
+  if (typeof sprinklerSlotConflict === "function" && /_slot$|^hotbar\d_item$|^AFB_slot/.test(id)) {
+    const conflict = sprinklerSlotConflict(await loadAllSettings(), id, valueToSave);
+    if (conflict) {
+      await rejectSettingChange(id, conflict);
+      return false;
+    }
+  }
+
   if ((type == "profile" || type == "general") && !(await saveSettingValue(type, id, valueToSave))) {
     return false;
   }

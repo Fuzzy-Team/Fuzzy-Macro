@@ -32,6 +32,7 @@ from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.macro.hotbar import isSprinklerSlot
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
@@ -541,7 +542,7 @@ class HotbarBuffRunner:
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break
-                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
+                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False) or isSprinklerSlot(settings, slot):
                         continue
                     enabled_count += 1
 

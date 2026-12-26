@@ -1346,6 +1346,13 @@ select:focus {
   display: none;
 }
 
+/* the sprinkler's slot has no timer settings, because gathering places it */
+.game-hotbar-panel:not(.sprinkler-slot) .sprinkler-note,
+.boost-hotbar-panel.sprinkler-slot > :not(:first-child),
+#tools-placeholder .hotbar-buff-tool-panel.sprinkler-slot > :not(p) {
+  display: none;
+}
+
 .split-settings .boost-hotbar-form-row {
   flex-direction: row;
 }

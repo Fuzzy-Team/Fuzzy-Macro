@@ -76,8 +76,9 @@ function showActivityTimers(ele, timers) {
 }
 
 //settings elsewhere that name the hotbar slot of an item. 0 means the item is found in the inventory
+const sprinklerItem = "sprinkler builder"
 const hotbarSlotLinks = [
-    { item: "sprinkler builder", settings: { sprinkler_slot: "general" } },
+    { item: sprinklerItem, settings: { sprinkler_slot: "general" } },
     { item: "gumdrops", settings: { goo_slot: "general" } },
     { item: "glitter", settings: { glitter_slot: "general", AFB_slotG: "profile", tad_alt_glitter_slot: "profile" }, inventory: true },
     { item: "field dice", settings: { AFB_slotD: "profile" }, inventory: true },
@@ -99,6 +100,9 @@ function hotbarSlotChanges(settings, changedId) {
         changes.set(id, [type, id, value])
     }
     const held = (slot) => (next[`hotbar${slot}_from_inventory`] ? "none" : String(next[`hotbar${slot}_item`] ?? "none"))
+    const clearOthers = (item, slot) => slotArray.forEach((other) => {
+        if (other !== slot && held(other) === item) set("profile", `hotbar${other}_item`, "none")
+    })
     const slotOf = (item) => slotArray.find((slot) => held(slot) === item)
     const point = (link, slot) => Object.entries(link.settings).forEach(([id, type]) => set(type, id, slot))
     //settings of other items that still name this slot move to where their item is
@@ -110,12 +114,20 @@ function hotbarSlotChanges(settings, changedId) {
             if (String(next[id]) === String(slot)) set(type, id, slotNow)
         }
     })
+    //a planter can't be in the sprinkler's slot, so it is found in the inventory instead
+    const releasePlanters = (slot) => Object.keys(next).forEach((id) => {
+        if (/^planter_hotbar_.+_slot$/.test(id) && String(next[id]) === String(slot)) set("profile", id, 0)
+    })
 
     const slotChanged = changedId.match(/^hotbar(\d)_(item|from_inventory)$/)
     if (slotChanged) {
         const slot = Number(slotChanged[1])
         const link = hotbarSlotLinks.find((x) => x.item === held(slot))
         if (link && isHotbarLinkActive(link, next)) point(link, slot)
+        if (held(slot) === sprinklerItem) {
+            clearOthers(sprinklerItem, slot)
+            releasePlanters(slot)
+        }
         release(slot, held(slot))
         return [...changes.values()]
     }
@@ -131,9 +143,8 @@ function hotbarSlotChanges(settings, changedId) {
     if (!link || !isHotbarLinkActive(link, next)) return []
     const slot = Number(next[changedId])
     point(link, slot)
-    for (const other of slotArray) {
-        if (other !== slot && held(other) === link.item) set("profile", `hotbar${other}_item`, "none")
-    }
+    clearOthers(link.item, slot)
+    if (link.item === sprinklerItem) releasePlanters(slot)
     if (slot && held(slot) !== link.item) {
         set("profile", `hotbar${slot}_item`, link.item)
         if (next[`hotbar${slot}_from_inventory`]) set("profile", `hotbar${slot}_from_inventory`, false)
@@ -147,6 +158,33 @@ function hotbarSlotChanges(settings, changedId) {
     return [...changes.values()]
 }
 
+//the slot gathering places the sprinkler from. Every page reads it from this one setting
+function sprinklerSlot() {
+    const setting = document.getElementById("sprinkler_slot")
+    return setting ? Number(getDropdownValue(setting)) : 0
+}
+
+//why a setting can't be saved because it would put something else in the sprinkler's slot, or ""
+function sprinklerSlotConflict(settings, id, value) {
+    const itemSlot = id.match(/^hotbar(\d)_item$/)
+    const namesSlot = id === "sprouts_magic_bean_slot" || /^planter_hotbar_.+_slot$/.test(id)
+        || hotbarSlotLinks.some((link) => link.item !== sprinklerItem && id in link.settings)
+    if (!itemSlot && !namesSlot) return ""
+    if (itemSlot && (value === sprinklerItem || settings[`hotbar${itemSlot[1]}_from_inventory`])) return ""
+    const slot = Number(itemSlot ? itemSlot[1] : value)
+    if (slot !== Number(settings.sprinkler_slot)) return ""
+    return `slot ${slot} is your Sprinkler Slot. Move the sprinkler to another slot first.`
+}
+
+//Gumdrops and Magic Beans can only be used from the hotbar, so the user has to say where they went
+function warnSprinklerOverlap(settings) {
+    const slot = Number(settings.sprinkler_slot)
+    const names = []
+    if (Number(settings.goo_slot) === slot) names.push("Gumdrop Slot")
+    if (settings.sprouts_enable && Number(settings.sprouts_magic_bean_slot) === slot) names.push("Magic Bean Slot")
+    if (names.length) alert(`Your sprinkler is now in slot ${slot}, but ${names.join(" and ")} still ${names.length > 1 ? "say" : "says"} ${slot} too. Change ${names.length > 1 ? "them" : "it"} to the right slot.`)
+}
+
 let hotbarSlotSync = Promise.resolve()
 
 //called after every save, one at a time so two quick changes can't read each other's half-saved slots
@@ -155,11 +193,13 @@ function syncHotbarSlots(id) {
     if (!linked) return
     hotbarSlotSync = hotbarSlotSync.then(async () => {
         const saved = {}
-        for (const [type, key, value] of hotbarSlotChanges(await loadAllSettings(), id)) {
+        const settings = await loadAllSettings()
+        for (const [type, key, value] of hotbarSlotChanges(settings, id)) {
             if (!(await saveSettingValue(type, key, value))) break
             saved[key] = value
         }
         loadInputs(saved)
+        if (id === "sprinkler_slot" || "sprinkler_slot" in saved) warnSprinklerOverlap({ ...settings, ...saved })
     }).catch((error) => console.error("Could not match the hotbar slots", error))
     return hotbarSlotSync
 }
@@ -170,20 +210,38 @@ function fillHotbarItems() {
     const dropdowns = slotArray.map((slot) => document.getElementById(`hotbar${slot}_item`))
     if (dropdowns.some((x) => !x)) return
     dropdowns.forEach((dropdown) => {
-        if (dropdown.dataset.filled && dropdown.dataset.filled === getDropdownValue(dropdown)) setDropdownValue(dropdown, "none")
+        if (dropdown.dataset.filled && dropdown.dataset.filled === getDropdownValue(dropdown)) setDropdownValue(dropdown, dropdown.dataset.saved)
         delete dropdown.dataset.filled
+    })
+    const fill = (dropdown, item) => {
+        if (!dropdown.dataset.filled) dropdown.dataset.saved = getDropdownValue(dropdown)
+        setDropdownValue(dropdown, item)
+        dropdown.dataset.filled = item
+    }
+    //gathering uses the Sprinkler Slot setting, so the sprinkler is shown there and nowhere else
+    dropdowns.forEach((dropdown, i) => {
+        const shown = getDropdownValue(dropdown)
+        if (isSprinklerSlot(i + 1)) {
+            if (shown !== sprinklerItem) fill(dropdown, sprinklerItem)
+        } else if (shown === sprinklerItem) fill(dropdown, "none")
     })
     const AFB_dice = document.getElementById("AFB_dice")
     for (const link of hotbarSlotLinks) {
-        if (!isHotbarLinkActive(link, { AFB_dice: AFB_dice && getDropdownValue(AFB_dice) })) continue
+        if (link.item === sprinklerItem || !isHotbarLinkActive(link, { AFB_dice: AFB_dice && getDropdownValue(AFB_dice) })) continue
         const heldAlready = dropdowns.some((x, i) =>
             getDropdownValue(x) === link.item && !document.getElementById(`hotbar${i + 1}_from_inventory`).checked)
         const setting = document.getElementById(Object.keys(link.settings)[0])
         const dropdown = setting && dropdowns[Number(getDropdownValue(setting)) - 1]
         if (heldAlready || !dropdown || getDropdownValue(dropdown) !== "none") continue
-        setDropdownValue(dropdown, link.item)
-        dropdown.dataset.filled = link.item
+        fill(dropdown, link.item)
     }
+}
+
+//an item from the inventory is not on the hotbar, so its row can share the sprinkler's number
+function isSprinklerSlot(slot) {
+    const item = getDropdownValue(document.getElementById(`hotbar${slot}_item`))
+    const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`).checked && !hasNoInventoryName(item)
+    return slot === sprinklerSlot() && !fromInventory
 }
 
 //the macro uses these slots through another setting, whatever Use When says
@@ -223,14 +281,17 @@ function updateBoostHotbarIcons() {
         const whenValue = getDropdownValue(when)
         const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)
         const linked = !fromInventory.checked && isHotbarSlotLinked(slot, itemValue)
-        const never = whenValue === "never"
+        const sprinkler = isSprinklerSlot(slot)
+        const never = sprinkler || whenValue === "never"
         if (!never || linked) used++
 
         const name = item ? item.name : never ? "Empty" : "No item set"
-        const whenText = !never ? when.querySelector(".select-area").children[0].textContent.trim() : linked ? "Item slot" : item ? "Never" : ""
+        const whenText = !never ? when.querySelector(".select-area").children[0].textContent.trim() : sprinkler ? "Used by Gather" : linked ? "Item slot" : item ? "Never" : ""
         const every = document.getElementById(`hotbar${slot}_use_every_value`).value
         const unit = getDropdownValue(document.getElementById(`hotbar${slot}_use_every_format`)).charAt(0)
         drawGameSlot(button, slot, item, name, whenText, never || whenValue === "boost" ? "" : `${every}${unit}`, never && !linked)
+
+        document.getElementById(`boost-hotbar-slot-${slot}-panel`).classList.toggle("sprinkler-slot", sprinkler)
 
         //the Field row only matters for In Field, and From Inventory needs an item that can be searched for by name
         document.getElementById(`hotbar${slot}_field`).closest("form").style.display = whenValue === "field" ? "" : "none"
