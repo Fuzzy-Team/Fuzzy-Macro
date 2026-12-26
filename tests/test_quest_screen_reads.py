@@ -1,6 +1,8 @@
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from modules.macro import quests
 
 
@@ -81,3 +83,85 @@ def test_onnx_and_easyocr_reads_run_one_at_a_time(monkeypatch):
         thread.join(10)
 
     assert state["worst"] == 1
+
+
+# lines as read from a 1920x1080 game window showing Black Bear's choice, relative to the capture
+GIVE = [[[119, 234], [372, 234], [372, 260], [119, 260]], ("• Give Present to Black Bear.", 1.0)]
+TALK = [[[117, 281], [301, 281], [301, 301], [117, 301]], ("• Talk to Black Bear.", 1.0)]
+TALK_LINE = (640 + (117 + 301) // 2, 540 + (281 + 301) // 2)
+
+
+def dialogMacro(monkeypatch, screens, multi=1):
+    """A macro whose dialog area reads as screens[0], moving to the next screen on each click."""
+    clicks, position = [], [(0, 0)]
+
+    def click():
+        clicks.append(position[0])
+        if len(screens) > 1:
+            screens.pop(0)
+
+    monkeypatch.setattr(quests, "mssScreenshot", lambda x, y, w, h: SimpleNamespace(width=w * multi))
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda img: [
+        [[[px * multi, py * multi] for px, py in box], text] for box, text in screens[0]])
+    monkeypatch.setattr(quests, "average_hash", lambda img: 0 if screens[0] else 100)
+    monkeypatch.setattr(quests, "locateImageOnScreen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
+    monkeypatch.setattr(quests.mouse, "moveTo", lambda x, y: position.__setitem__(0, (x, y)))
+    monkeypatch.setattr(quests.mouse, "moveBy", lambda *args: None)
+    monkeypatch.setattr(quests.mouse, "click", click)
+    macro = quests.QuestMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=multi)
+    macro.adjustImage = lambda *args: None
+    # Yes clicks can be refused during a quest visit, so the choice can't rely on them
+    macro._clickYesAt = lambda *args, **kwargs: None
+    return macro, clicks
+
+
+@pytest.mark.parametrize("multi", [1, 2])
+def test_the_present_choice_is_answered_with_talk_to(monkeypatch, multi):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, TALK], []], multi)
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
+    assert clicks[1:] and all(spot == (960, clicks[-1][1]) for spot in clicks[1:])
+
+
+def test_a_talk_to_click_that_does_not_take_is_tried_again_before_anything_else(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, TALK], [GIVE, TALK], []])
+    macro.clickdialog()
+    assert clicks[:2] == [TALK_LINE, TALK_LINE]
+
+
+def test_a_bullet_read_as_a_letter_is_still_the_choice(monkeypatch):
+    lines = [[box, (text.replace("•", "o"), 1.0)] for box, (text, _) in (GIVE, TALK)]
+    macro, clicks = dialogMacro(monkeypatch, [lines, []])
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
+
+
+def test_the_present_choice_is_left_alone_when_talk_to_cannot_be_read(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE]])
+    macro.clickdialog()
+    assert clicks == []
+
+
+def test_only_the_line_right_under_give_present_is_talk_to(monkeypatch):
+    later = [[[117, 420], [301, 420], [301, 440], [117, 440]], ("Go talk to Mother Bear", 1.0)]
+    nearer = [[[117, 330], [301, 330], [301, 350], [117, 350]], ("To talk to me again", 1.0)]
+    macro, clicks = dialogMacro(monkeypatch, [[nearer, GIVE, TALK], []])
+    macro.clickdialog()
+    assert clicks[0] == TALK_LINE
+
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE, later]])
+    macro.clickdialog()
+    assert clicks == []
+
+
+def test_a_choice_that_cannot_be_read_is_not_a_hand_in(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[GIVE]])
+    resets = []
+    macro.goToQuestGiver = lambda *args: True
+    macro.reset = lambda **kwargs: resets.append(kwargs)
+    macro.setdat, macro.clickNo = {}, lambda: False
+    assert macro.getNewQuest("black bear", True) is False
+    assert clicks == [] and resets == [{"convert": False}]

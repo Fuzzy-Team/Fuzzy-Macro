@@ -13,19 +13,13 @@ import time
 from datetime import datetime
 
 from modules.misc import settingsManager
-from modules.reports.buffs import (BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
+from modules.reports.buffs import (BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
                                    normalizeUptimeBuffSelection, uptimeChartMax)
-from modules.reports.theme import DEFAULT_THEME, THEMES, resolveReportTheme
+from modules.reports.theme import THEMES, resolveReportTheme
 
 ASSET_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "hourly_report", "assets"))
 
-BUFF_NAMES = {
-    "jb_share": "Jelly Bean Share",
-    "reindeerfetch": "Reindeer Fetch",
-    "pine_tree_boost": "Pine Tree Boost",
-    "bamboo_boost": "Bamboo Boost",
-    "blue_flower_boost": "Blue Flower Boost",
-}
+BUFF_NAMES = {key: BUFF_LABELS[key] for key in ("jb_share", "reindeerfetch", "pine_tree_boost", "bamboo_boost", "blue_flower_boost")}
 
 # Seconds between uptime samples; the macro records one every 6 seconds.
 UPTIME_STEP = 6
@@ -43,7 +37,7 @@ def _hex(rgb):
 
 def _themeColors(setdat):
     name = resolveReportTheme(setdat.get("gui_theme", "Brown"), setdat)
-    palette = THEMES.get(name) or THEMES[DEFAULT_THEME]
+    palette = THEMES[name]
     keys = {
         "bg": "canvas", "panel": "panel", "outline": "panel_outline", "graph": "graph_bg",
         "grid": "graph_grid", "text": "text_primary", "dim": "text_secondary", "accent": "accent",
@@ -82,7 +76,6 @@ def _number(value):
 
 def _honeySeries(raw, baseline):
     from modules.reports.final import FinalReport
-    raw = [value for value in (raw or [])]
     if not raw:
         return [], 0
     return FinalReport._normalizeHoney(raw, baseline=baseline or None)
@@ -156,17 +149,15 @@ def _pad(values, length):
     return [None] * (length - len(values)) + list(values)
 
 
-def _buffGrid(selection, valuesByKey, gather, endTime, step, floor=None):
+def _buffGrid(selection, valuesByKey, gather, endTime, step, floor):
     """All buff rows on one shared time grid that ends at endTime."""
     length = max([len(gather)] + [len(valuesByKey(key) or []) for key in expandUptimeBuffDataKeys(selection)])
     if length == 0:
         return {"t0": 0, "step": step, "gather": [], "rows": []}
     t0 = endTime - (length - 1) * step
     drop = 0
-    if floor is not None and t0 < floor:
+    if t0 < floor:
         drop = min(length - 1, int(-(-(floor - t0) // step)))
-    elif t0 < 0:
-        drop = min(length - 1, int(-(-(0 - t0) // step)))
 
     def series(key):
         values = [None if v is None else _number(v) for v in _pad(valuesByKey(key) or [], length)]
@@ -177,7 +168,7 @@ def _buffGrid(selection, valuesByKey, gather, endTime, step, floor=None):
     return {"t0": t0 + drop * step, "step": step, "gather": gatherPadded, "rows": rows}
 
 
-def _hourly(report, setdat, savedAt, selection):
+def _hourly(report, savedAt, selection):
     stats = report.hourlyReportStats
     hourStart = datetime.fromtimestamp(savedAt).replace(minute=0, second=0, microsecond=0).timestamp()
     elapsed = max(0, savedAt - hourStart)
@@ -207,7 +198,7 @@ def _hourly(report, setdat, savedAt, selection):
     }
 
 
-def _session(report, setdat, savedAt, selection):
+def _session(report, savedAt, selection):
     hourly = report.hourlyReportStats
     stats = report.sessionReportStats if report.sessionReportStats.get("honey_per_min") else hourly
     startTime = _number(hourly.get("start_time", 0))
@@ -281,8 +272,8 @@ def buildReportPayload(setdat=None):
             try:
                 report = _loadReport()
                 selection = normalizeUptimeBuffSelection(setdat.get("hourly_report_uptime_buffs", ""), DEFAULT_UPTIME_BUFFS)
-                session = _session(report, setdat, savedAt, selection)
-                hourly = _hourly(report, setdat, savedAt, selection)
+                session = _session(report, savedAt, selection)
+                hourly = _hourly(report, savedAt, selection)
                 payload["reports"] = {
                     "hourly": _finish("hourly", hourly, session),
                     "session": _finish("session", session, session),
@@ -367,10 +358,11 @@ def archiveSession(report, setdat=None):
     try:
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
         path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
-        if not os.path.exists(path):
+        try:
+            savedAt = os.path.getmtime(path)
+        except FileNotFoundError:
             return  # nothing has been recorded yet, as on a new install
-        savedAt = os.path.getmtime(path)
-        session = _session(report, setdat, savedAt, _selectionFor(setdat))
+        session = _session(report, savedAt, _selectionFor(setdat))
         if session["duration"] < MIN_SESSION_SECONDS or len(session["honey"]["total"]) < 5:
             return
         entry = _finish("session", session, session)
@@ -386,10 +378,10 @@ def archiveHour(report, setdat=None):
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
         selection = _selectionFor(setdat)
         hourEnd = datetime.fromtimestamp(time.time()).replace(minute=0, second=0, microsecond=0).timestamp()
-        hourly = _hourly(report, setdat, hourEnd - 1, selection)
+        hourly = _hourly(report, hourEnd - 1, selection)
         if len(hourly["honey"]["total"]) < 2:
             return
-        entry = _finish("hourly", hourly, _session(report, setdat, time.time(), selection))
+        entry = _finish("hourly", hourly, _session(report, time.time(), selection))
         entry["end"] = hourEnd
         _saveEntry("hourly", entry)
     except Exception as error:

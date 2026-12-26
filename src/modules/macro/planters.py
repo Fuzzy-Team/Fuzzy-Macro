@@ -8,8 +8,9 @@ from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
 from modules.macro.game_data import planterFullGrowSeconds
-from modules.macro.planter_plan import formatDuration, scheduledHarvest
+from modules.macro.planter_plan import scheduledHarvest
 from modules.misc.docs import guide
+from modules.misc.formatting import formatHMS
 from modules.misc.planter_clock import planterTime
 from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
@@ -123,11 +124,8 @@ class PlanterMixin:
             if res:
                 self.planterCoords = res
                 return
-            if is_stopped() or (stop_event is not None and stop_event.is_set()):
-                return
             help_line = guide("troubleshooting/planters") if attempt else ""
             self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
-            self.planterCoords = None
             time.sleep(1)
 
     def refindPlanterInInventory(self, name):
@@ -197,8 +195,6 @@ class PlanterMixin:
                 return False
             findPlanterInventoryThread = None
             stopInventorySearch = threading.Event()
-            # Invalidate cached planter coordinates before each attempt
-            self.planterCoords = None
             # The blue text log keeps a message up for several seconds, so remember what was
             # already there: only a max-planters message that appears after this point is
             # about this placement.
@@ -502,7 +498,6 @@ class PlanterMixin:
                     return False
                 # If we cannot find the planter in-field, verify inventory before failing.
                 # If it is already in inventory, treat this as collected so callers reset timers/state.
-                self.planterCoords = None
                 self.findPlanterInInventory(name)
                 if not is_stopped():
                     self.toggleInventory("close")
@@ -544,7 +539,6 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 #no harvest message: the planter being back in the inventory also proves it
-                self.planterCoords = None
                 self.findPlanterInInventory(name)
                 if not is_stopped():
                     self.toggleInventory("close")
@@ -580,7 +574,6 @@ class PlanterMixin:
 
             # Planter-check enabled: verify the planter is now in inventory
             # findPlanterInInventory will set self.planterCoords if found
-            self.planterCoords = None
             self.findPlanterInInventory(name)
             if not is_stopped():
                 self.toggleInventory("close")
@@ -648,7 +641,7 @@ class PlanterMixin:
         scheduled = scheduledHarvest(self.setdat, slot)
         if scheduled is not None:
             planterGrowthTime = max(0, scheduled - planterTime())
-        planterReady = formatDuration(planterGrowthTime)
+        planterReady = formatHMS(planterGrowthTime)
         self.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
 
         planterCompleteTime = planterTime() + planterGrowthTime
