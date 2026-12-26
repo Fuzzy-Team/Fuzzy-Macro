@@ -472,7 +472,7 @@ function updateGatherPatternUI() {
   document.querySelector('#gather-sections [data-section="ai-gathering"]').hidden = !isFuzzyAI;
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateInfiniteGatherUI();
-  updateGatherSections();
+  updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();
 }
 
@@ -585,7 +585,7 @@ function drawGatherCard(number, field, enabled, data) {
   if (!card) return;
   const name = toTitleCase(String(field || ""));
   const [details, time] = gatherCardDetails(number, enabled, data);
-  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="gather-card-text gather-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
+  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text gather-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
   if (card.drawn !== html) card.innerHTML = html;
   card.drawn = html;
   card.title = `${name} (${details}${time})`;
@@ -604,7 +604,7 @@ function renderGatherTabs(settings) {
       const card = document.createElement("button");
       card.type = "button";
       card.id = `field-${i}`;
-      card.className = "gather-tab-item";
+      card.className = "gather-tab-item split-card";
       list.appendChild(card);
     }
     const field = settings.fields[i - 1];
@@ -623,55 +623,6 @@ function renderGatherTabs(settings) {
 //redraw the open field's card from the settings on the page
 function drawOpenGatherCard() {
   drawGatherCard(fieldNo, getSelectedGatherField(), document.getElementById("field_enable").checked, activeGatherFieldData);
-}
-
-/*
-Section shortcuts above the settings
-*/
-let gatherJumpSection = "";
-
-function gatherSection(id) {
-  const section = document.getElementById("gather-settings")?.querySelector(`#${id}`)?.closest(".standard-container");
-  return section?.offsetParent ? section : null;
-}
-
-//mark the section at the top of the settings; one that was jumped to stays marked until the user scrolls,
-//because the last sections are too short to reach the top
-function updateGatherSections() {
-  const settings = document.getElementById("gather-settings");
-  if (!settings?.offsetParent) return;
-  const buttons = Array.from(document.querySelectorAll("#gather-sections button"));
-  const top = settings.getBoundingClientRect().top + 24;
-  let current = "";
-  for (const button of buttons) {
-    const section = gatherSection(button.dataset.section);
-    if (section && (!current || section.getBoundingClientRect().top <= top)) current = button.dataset.section;
-  }
-  if (gatherJumpSection && gatherSection(gatherJumpSection)) current = gatherJumpSection;
-  buttons.forEach((button) => {
-    if (button.dataset.section === current) button.setAttribute("aria-current", "true");
-    else button.removeAttribute("aria-current");
-  });
-}
-
-function jumpToGatherSection(id) {
-  const settings = document.getElementById("gather-settings");
-  const section = gatherSection(id);
-  if (!section) return;
-  gatherJumpSection = id;
-  updateGatherSections();
-  settings.scrollTo({
-    top: settings.scrollTop + section.getBoundingClientRect().top - settings.getBoundingClientRect().top,
-    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-  });
-}
-
-function watchGatherScroll() {
-  const settings = document.getElementById("gather-settings");
-  settings.addEventListener("scroll", updateGatherSections, { passive: true });
-  for (const type of ["wheel", "touchmove", "mousedown", "keydown", "focusin"]) {
-    settings.addEventListener(type, () => { gatherJumpSection = ""; }, { passive: true });
-  }
 }
 
 //the lists are saved in one write so a running macro never reads them with different lengths
@@ -751,7 +702,7 @@ async function runFieldOperation(operation) {
 
 $("#gather-placeholder")
   .load("../htmlImports/tabs/gather.html", async () => {
-    watchGatherScroll();
+    watchSections(document.getElementById("gather-settings"));
     await loadGatherPatterns();
     renderGatherTabs(await loadSettings());
     await switchGatherTab(
@@ -764,7 +715,6 @@ $("#gather-placeholder")
     if (!confirm(`Remove Field ${number} (${toTitleCase(getSelectedGatherField())}) and its settings? This can't be undone.`)) return;
     runFieldOperation(() => removeGatherField(number));
   })
-  .on("click", "#gather-sections button", (event) => jumpToGatherSection(event.currentTarget.dataset.section))
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
   ) //navigate between fields

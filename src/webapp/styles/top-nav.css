@@ -214,8 +214,13 @@
   }
 }
 
-.narrow:not(.very-narrow):not(.sidebar-collapsed) .gather-page {
+.narrow:not(.very-narrow):not(.sidebar-collapsed) .split-page {
   grid-template-columns: 17.5rem minmax(0, 1fr);
+}
+
+/* no open sidebar to make room for */
+.narrow:not(.sidebar-collapsed) .task-tiles:not(.names-only) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* .snug, .narrow and .very-narrow are set by themes.js, so they follow the text size as well as the window */

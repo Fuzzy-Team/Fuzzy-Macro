@@ -35,9 +35,59 @@ function switchSubtab(prefix, target) {
     target.classList.add("active")
     const tab = document.getElementById(`${target.id}-tab`)
     if (tab) {
-        tab.style.display = "block"
+        tab.style.display = tab.classList.contains("split-panel") ? "flex" : "block"
         tab.scrollTo(0, 0)
     }
+}
+
+/*
+Section shortcuts: a .split-sections row whose [data-section] buttons jump to the headings with those ids
+in the .split-settings beside it
+*/
+function findSection(settings, id) {
+    const section = settings.querySelector(`#${CSS.escape(id)}`)?.closest(".standard-container")
+    return section?.offsetParent ? section : null
+}
+
+//mark the section at the top of the settings; one that was jumped to stays marked until the user scrolls,
+//because the last sections are too short to reach the top
+function updateSections(settings) {
+    if (!settings?.offsetParent) return
+    const buttons = Array.from(settings.parentElement.querySelectorAll(".split-sections button"))
+    const top = settings.getBoundingClientRect().top + 24
+    let current = ""
+    for (const button of buttons) {
+        const section = findSection(settings, button.dataset.section)
+        if (section && (!current || section.getBoundingClientRect().top <= top)) current = button.dataset.section
+    }
+    const jumped = settings.dataset.jumped
+    if (jumped && findSection(settings, jumped)) current = jumped
+    buttons.forEach((button) => {
+        if (button.dataset.section === current) button.setAttribute("aria-current", "true")
+        else button.removeAttribute("aria-current")
+    })
+}
+
+function jumpToSection(settings, id) {
+    const section = findSection(settings, id)
+    if (!section) return
+    settings.dataset.jumped = id
+    updateSections(settings)
+    settings.scrollTo({
+        top: settings.scrollTop + section.getBoundingClientRect().top - settings.getBoundingClientRect().top,
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    })
+}
+
+function watchSections(settings) {
+    settings.addEventListener("scroll", () => updateSections(settings), { passive: true })
+    for (const type of ["wheel", "touchmove", "mousedown", "keydown", "focusin"]) {
+        settings.addEventListener(type, () => { settings.dataset.jumped = "" }, { passive: true })
+    }
+    settings.parentElement.querySelector(".split-sections")?.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-section]")
+        if (button) jumpToSection(settings, button.dataset.section)
+    })
 }
 
 //highlight a hotbar slot button and show its panel

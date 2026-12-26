@@ -35,7 +35,8 @@ function searchRowPath(row, subTabCache) {
     panel,
     mainTab,
     subTab,
-    names: [mainTab, subTab, section].map((el) => el?.textContent.trim()).filter(Boolean),
+    // a card also says how many tasks are on, which is not part of its name
+    names: [mainTab, subTab?.querySelector(".tab-name") || subTab, section].map((el) => el?.textContent.trim()).filter(Boolean),
   };
 }
 

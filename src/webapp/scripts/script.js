@@ -478,6 +478,7 @@ async function saveSetting(ele, type) {
     // Keep the saved-list cache in step, then re-derive the board tiles from it and the global list.
     cachedSettings[id] = valueToSave;
     syncMemoryMatchBoardRewardTiles();
+    refreshRewardPicker();
   }
 
   if (ele.dataset && ele.dataset.settingId) {
@@ -620,6 +621,7 @@ function loadInputs(obj, save = "") {
   });
   syncMemoryMatchBoardRewardTiles();
   showBeesmasStatus();
+  if (typeof refreshCollect === "function") refreshCollect();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }

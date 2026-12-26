@@ -1,14 +1,14 @@
-<div class="gather-page">
-  <div class="gather-list">
+<div class="split-page">
+  <div class="split-list">
     <h2>Fields</h2>
-    <div id="gather-field-list" class="gather-field-list"></div>
-    <button id="add-field-button" class="gather-add-field" title="Add Field" aria-label="Add Field"><span>+</span><span class="gather-wide">Add Field</span></button>
-    <button id="import-patterns-button" class="bar-button" title="Import Patterns" aria-label="Import Patterns"><span>Import</span><span class="gather-wide">Patterns</span></button>
+    <div id="gather-field-list" class="split-cards"></div>
+    <button id="add-field-button" class="gather-add-field" title="Add Field" aria-label="Add Field"><span>+</span><span class="split-wide">Add Field</span></button>
+    <button id="import-patterns-button" class="bar-button" title="Import Patterns" aria-label="Import Patterns"><span>Import</span><span class="split-wide">Patterns</span></button>
   </div>
-  <div id="gather" class="gather-panel">
-    <div class="gather-panel-header">
+  <div id="gather" class="split-panel">
+    <div class="split-header">
       <h2 id="gather-title">Gather Field 1</h2>
-      <form class="gather-enable" title="Enable gathering in this field" onsubmit="return false">
+      <form class="task-enable" title="Enable gathering in this field" onsubmit="return false">
         <label for="field_enable">Enable Task</label>
         <p>Enable gathering in this field</p>
         <label class="checkbox-container switch">
@@ -20,7 +20,7 @@
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /></svg>
       </button>
     </div>
-    <div id="gather-sections" class="log-filters" role="group" aria-label="Jump to a section">
+    <div id="gather-sections" class="log-filters split-sections" role="group" aria-label="Jump to a section">
       <button data-section="gather-field" aria-current="true">Field</button>
       <button data-section="pattern">Pattern</button>
       <button data-section="camera">Camera</button>
@@ -30,7 +30,7 @@
       <button data-section="ai-gathering" title="AI Gathering" hidden><span class="long-label">AI Gathering</span><span class="short-label">AI</span></button>
       <button data-section="pinedupe" hidden>PineDupe</button>
     </div>
-    <div id="gather-settings" class="gather-settings"></div>
+    <div id="gather-settings" class="split-settings"></div>
     <div class="gather-actions">
       <button id="export-field-button" class="bar-button" title="Export Settings"><span class="long-label">Export Settings</span><span class="short-label">Export</span></button>
       <button id="import-field-button" class="bar-button" title="Import Settings"><span class="long-label">Import Settings</span><span class="short-label">Import</span></button>

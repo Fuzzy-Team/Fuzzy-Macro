@@ -64,6 +64,7 @@ function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTri
         triggerFunction: "func()",
         text: "reset" //button text
         length: 10, //button width in rem
+        plain: true //grey instead of the accent colour
     }
     color: (#RRGGBB hex textbox plus a picker, for the Custom theme)
     type: {
@@ -181,7 +182,7 @@ function buildInput(id, type) {
     return html;
   } else if (type.name == "button") {
     // fixed control height for buttons to align with inputs
-    let html = `<button type="button" id = "${id}" class="purple-button" onclick="${type.triggerFunction
+    let html = `<button type="button" id = "${id}" class="${type.plain ? "bar-button" : "purple-button"}" onclick="${type.triggerFunction
       }" style="width: ${type.length ? type.length : 'auto'}rem; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; height: 2.2rem; padding: 0 0.6rem; box-sizing: border-box; cursor: pointer;">${type.text
       }</button>`;
     return html;
@@ -201,7 +202,7 @@ function buildInput(id, type) {
     const variantClass = type.variant
       ? ` ${String(type.variant).split(/\s+/).filter(Boolean).map((x) => `multi-checklist-${x}`).join(" ")}`
       : "";
-    const showTileLabel = /(^|\s)(report-buffs|stickers)(\s|$)/.test(type.variant || "");
+    const showTileLabel = /(^|\s)(report-buffs|stickers|rewards)(\s|$)/.test(type.variant || "");
     const maxSelectionsAttr = type.maxSelections ? ` data-max-selections="${type.maxSelections}"` : "";
     // inverted: a lit tile means enabled, and the saved list holds the tiles left unlit
     const invertAttr = type.inverted ? ` data-inverted="true"` : "";
@@ -269,8 +270,6 @@ const SECTION_GUIDES = {
   "Stinger Hunt 🌙": "using-the-macro/mobs-and-bosses",
   "Field Boosters": "using-the-macro/boosts-and-hotbar",
   "Account Role": "using-the-macro/multiple-accounts",
-  "Regular ⏳": "using-the-macro/collect",
-  "Blender": "using-the-macro/blender-craft-queue",
   "Quest Scheduling": "using-the-macro/quests",
   "Converting": "using-the-macro/gathering-and-converting",
   "AI Models": "using-the-macro/ai-gathering",

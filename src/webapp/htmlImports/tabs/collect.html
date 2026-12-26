@@ -1,29 +1,43 @@
-<div class="page">
-  <div id="collect-nav" class="sub-nav-bar">
-    <div id="collect-dispensers" class="collect-tab-item active">
-      Dispensers
-    </div>
-    <div id="collect-activities" class="collect-tab-item">
-      Activities
-    </div>
-    <div id="collect-seasonal" class="collect-tab-item">
-      Seasonal
-    </div>
-    <div id="collect-sprouts" class="collect-tab-item">
-      Sprouts
-    </div>
-    <div id="collect-blender" class="collect-tab-item">
-      Blender
-    </div>
-    <div id="collect-badges" class="collect-tab-item">
-      Badges
+<div class="split-page">
+  <div class="split-list">
+    <h2>Collect</h2>
+    <div class="split-cards">
+      <button type="button" id="collect-dispensers" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Dispensers</span><small></small></div>
+      </button>
+      <button type="button" id="collect-activities" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/memory_match.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Activities</span><small></small></div>
+      </button>
+      <button type="button" id="collect-seasonal" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/festive_wreath.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Seasonal</span><small></small></div>
+      </button>
+      <button type="button" id="collect-sprouts" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/sprout.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Sprouts</span><small></small></div>
+      </button>
+      <button type="button" id="collect-blender" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/blender.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Blender</span><small></small></div>
+      </button>
+      <button type="button" id="collect-badges" class="collect-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Badges</span><small></small></div>
+      </button>
     </div>
   </div>
 
-  <div id="collect-dispensers-tab" class="sub-tab-panel active">
+  <div id="collect-dispensers-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Dispensers</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/collect" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectDispensers = document.getElementById("collect-dispensers-tab");
-      buildStandardContainer(parentCollectDispensers, "Regular ⏳", "", [
+      const parentCollectDispensers = document.querySelector("#collect-dispensers-tab .split-settings");
+      buildCollectTiles(parentCollectDispensers, "", "", [
         settingCheckbox("wealth_clock", "Wealth Clock", "Collect the wealth clock"),
         settingCheckbox("honey_dispenser", "Honey Dispenser", "Collect the honey dispenser near your hive"),
         settingCheckbox("blueberry_dispenser", "Blueberry Dispenser", "Collect the blueberry dispenser in the blue HQ"),
@@ -34,22 +48,32 @@
         settingCheckbox("buy_ant_pass", "Buy Ant Pass", "Spend tickets at the ant pass dispenser (same inventory limit as free)"),
         settingCheckbox("robo_pass_dispenser", "(Free) Robo Pass Dispenser", "Collect the free Robo Pass dispenser"),
         settingCheckbox("treat_dispenser", "Treat Dispenser", "Collect the treat dispenser in front the pro shop"),
-        settingCheckbox("honeystorm", "Honey Storm", "Summon a Honey Storm"),
+      ]);
+
+      buildCollectTask(parentCollectDispensers, "Honey Storm", settingCheckbox("honeystorm", "Honey Storm", "Summon a Honey Storm"), [
         settingCheckbox("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with AI Gathering"),
       ]);
 
-      buildStandardContainer(parentCollectDispensers, "Glue Dispenser", "", [
-        settingCheckbox("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"),
+      buildCollectTask(parentCollectDispensers, "Glue Dispenser", settingCheckbox("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
         settingCheckbox("glue_dispenser_use_gumdrop_slot", "Use Gumdrop Slot", "Use the gumdrop quickslot instead of searching the inventory when using gumdrops"),
       ]);
     </script>
   </div>
 
-  <div id="collect-activities-tab" class="sub-tab-panel">
+  <div id="collect-activities-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Activities</h2>
+    </div>
+    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button type="button" data-section="sticker-printer" title="Sticker Printer"><span class="long-label">Sticker Printer</span><span class="short-label">Printer</span></button>
+      <button type="button" data-section="memory-match">Memory Match</button>
+      <button type="button" data-section="wind-shrine">Wind Shrine</button>
+      <button type="button" data-section="ant-challenge" title="Ant Challenge"><span class="long-label">Ant Challenge</span><span class="short-label">Challenge</span></button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectActivities = document.getElementById("collect-activities-tab");
-      buildStandardContainer(parentCollectActivities, "Sticker Printer 🖨️", "", [
-        settingCheckbox("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"),
+      const parentCollectActivities = document.querySelector("#collect-activities-tab .split-settings");
+      buildCollectTask(parentCollectActivities, "Sticker Printer", settingCheckbox("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"), [
         settingDropdown("sticker_printer_egg", "Egg", "The type of egg to donate to the printer", ["Basic", "Silver", "Gold", "Diamond", "Mythic"]),
       ]);
 
@@ -110,63 +134,93 @@
         ["winter", "Winter Memory Match"],
       ];
 
-      buildStandardContainer(parentCollectActivities, "Memory Match 💭", "", [
-        settingCheckbox("memory_match", "Memory Match", "Complete the memory match in front of pro shop"),
-        settingCheckbox("mega_memory_match", "Mega Memory Match", "Complete the memory match inside the badge bearer guild"),
-        settingCheckbox("extreme_memory_match", "Extreme Memory Match", "Complete the memory match near pepper field"),
-        settingCheckbox("winter_memory_match", "Winter Memory Match", "Collect the memory match near honey bee"),
+      const memoryMatchRewardLists = [
         {
           id: "memory_match_rewards",
           title: "High-Priority Rewards",
-          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
-          type: {
-            name: "multicheck",
-            data: memoryMatchRewardOptions,
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          summary: "Claimed first when a pair is known",
+          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. The letters show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
         },
         {
           id: "memory_match_disabled_rewards",
           title: "Disabled Rewards",
+          summary: "Never claimed on any board",
           desc: "Known matching pairs for the selected rewards are never claimed on any board, even on the last chance. Rewards the macro cannot recognize on a tile can still be matched. Quests that need pairs follow this too.",
-          type: {
-            name: "multicheck",
-            data: memoryMatchRewardOptions,
-            triggerFunction: saveProfileTriggerFunction,
-          },
         },
         ...memoryMatchBoards.map(([board, name]) => ({
           id: `memory_match_disabled_rewards_${board}`,
           title: `${name} Rewards`,
-          desc: `Rewards this board may claim. Click a tile to turn it off for this board only. Rewards disabled for all boards stay off here too.`,
-          type: {
-            name: "multicheck",
-            inverted: true,
-            data: memoryMatchRewardOptions.filter((reward) => reward.types && reward.types.includes(board)),
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          summary: "Rewards this board may claim",
+          desc: "Rewards this board may claim. Click a reward to turn it off for this board only. Rewards disabled for all boards stay off here too.",
+          board,
         })),
-      ]);
+      ];
+
+      buildCollectTiles(parentCollectActivities, "Memory Match", "", [
+        settingCheckbox("memory_match", "Memory Match", "Complete the memory match in front of pro shop"),
+        settingCheckbox("mega_memory_match", "Mega Memory Match", "Complete the memory match inside the badge bearer guild"),
+        settingCheckbox("extreme_memory_match", "Extreme Memory Match", "Complete the memory match near pepper field"),
+        settingCheckbox("winter_memory_match", "Winter Memory Match", "Collect the memory match near honey bee"),
+      ], memoryMatchRewardLists.map(({ id, title, summary }) => ({
+        id: `choose_${id}`,
+        title,
+        desc: summary,
+        type: { name: "button", plain: true, text: "Choose", triggerFunction: `openRewardPicker('${id}', this)` },
+      })));
 
       const windShrineItemsArray = toImgArray(blenderIcons);
-      buildStandardContainer(parentCollectActivities, "Wind Shrine", "", [
-        settingCheckbox("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"),
+      buildCollectTask(parentCollectActivities, "Wind Shrine", settingCheckbox("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
         settingDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
         settingTextbox("wind_shrine_quantity", "Quantity", "Quantity to offer", "int", 4),
       ]);
 
-      buildStandardContainer(parentCollectActivities, "Ant Challenge 🎯", "", [
-        settingCheckbox("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"),
-      ]);
+      buildCollectTask(parentCollectActivities, "Ant Challenge", settingCheckbox("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"), []);
+
+      parentCollectActivities.insertAdjacentHTML("beforeend", `
+        <div id="memory-match-reward-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="memory-match-reward-title" style="display: none">
+          <div class="modal-dialog reward-dialog poppins-regular">
+            <h3 id="memory-match-reward-title"></h3>
+            <p id="memory-match-reward-desc"></p>
+            <div class="reward-toolbar">
+              <input type="search" id="memory-match-reward-search" class="textbox poppins-regular" placeholder="Search rewards" aria-label="Search rewards" autocomplete="off" spellcheck="false">
+              <span id="memory-match-reward-count" class="profiles-count" role="status"></span>
+            </div>
+            ${memoryMatchRewardLists.map(({ id, board }) => buildInput(id, {
+              name: "multicheck",
+              variant: "rewards",
+              inverted: !!board,
+              data: board ? memoryMatchRewardOptions.filter((reward) => reward.types.includes(board)) : memoryMatchRewardOptions,
+              triggerFunction: saveProfileTriggerFunction,
+            })).join("")}
+            <p id="memory-match-reward-none" hidden>No rewards found</p>
+            <div class="modal-actions">
+              <button type="button" id="reset-memory-match-rewards" class="btn-cancel"></button>
+              <button type="button" id="close-memory-match-rewards" class="btn-confirm">Done</button>
+            </div>
+          </div>
+        </div>`);
+      // the cards are checkboxes, so Tab and Space reach them too
+      document.querySelectorAll("#memory-match-reward-modal .multi-check-option input").forEach((input) => {
+        input.removeAttribute("tabindex");
+        input.setAttribute("aria-label", input.nextElementSibling.title);
+      });
     </script>
   </div>
 
-  <div id="collect-seasonal-tab" class="sub-tab-panel">
+  <div id="collect-seasonal-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Seasonal</h2>
+    </div>
+    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button type="button" data-section="beesmas">Beesmas</button>
+      <button type="button" data-section="petals-&amp;-blooms">Petals &amp; Blooms</button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectSeasonal = document.getElementById("collect-seasonal-tab");
-      buildStandardContainer(parentCollectSeasonal, "Beesmas 🎅🏻", BEESMAS_STATUS, [
+      const parentCollectSeasonal = document.querySelector("#collect-seasonal-tab .split-settings");
+      buildCollectTiles(parentCollectSeasonal, "Beesmas", BEESMAS_STATUS, [
         settingCheckbox("stockings", "Stockings", "Collect the stockings near clover field"),
-        settingCheckbox("feast", "Feast", "Collect the stockings near polar bear"),
+        settingCheckbox("feast", "Feast", "Collect the feast near polar bear"),
         settingCheckbox("gingerbread", "Gingerbread House", "Collect the gingerbread house"),
         settingCheckbox("samovar", "Samovar", "Collect the samovar outside dapper bear's shop"),
         settingCheckbox("snow_machine", "Snow Machine", "Collect the snow machine on top of blue HQ"),
@@ -195,9 +249,18 @@
     </script>
   </div>
 
-  <div id="collect-sprouts-tab" class="sub-tab-panel">
+  <div id="collect-sprouts-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Sprouts</h2>
+    </div>
+    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button type="button" data-section="sprouts">Sprouts</button>
+      <button type="button" data-section="sticker-sprout">Sticker Sprout</button>
+      <button type="button" data-section="drop-guide">Drop Guide</button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectSprouts = document.getElementById("collect-sprouts-tab");
+      const parentCollectSprouts = document.querySelector("#collect-sprouts-tab .split-settings");
       const sproutFields = [
         "sunflower",
         "dandelion",
@@ -223,8 +286,7 @@
         value: field,
       }));
 
-      buildStandardContainer(parentCollectSprouts, "Sprouts", "", [
-        settingCheckbox("sprouts_enable", "Enable Task", "Plant Magic Beans in the selected field and gather sprout drops with AI token targeting."),
+      buildCollectTask(parentCollectSprouts, "Sprouts", settingCheckbox("sprouts_enable", "Enable Task", "Plant Magic Beans in the selected field and gather sprout drops with AI token targeting."), [
         settingDropdown("sprouts_magic_bean_slot", "Magic Bean Slot", "Hotbar slot containing Magic Beans.", slotArray),
         settingTextbox("sprouts_max_beans", "Max Per Session", "How many Magic Beans the macro may use this session.", "int", 3, saveProfileTriggerFunction, { length: 6 }),
         settingTextbox("sprouts_max_beans_per_gather", "Max Per Gather", "How many Magic Beans the macro may use during one Sprouts gather before moving on.", "int", 3, saveProfileTriggerFunction, { length: 6 }),
@@ -247,8 +309,7 @@
         },
       ]);
 
-      buildStandardContainer(parentCollectSprouts, "Sticker Sprout", "", [
-        settingCheckbox("sticker_sprout_watch", "Watch For Sticker Sprout", "Watch blue text for Sticker Sprout Hive Hub spawn messages, then travel to Hive Hub and collect drops."),
+      buildCollectTask(parentCollectSprouts, "Sticker Sprout", settingCheckbox("sticker_sprout_watch", "Watch For Sticker Sprout", "Watch blue text for Sticker Sprout Hive Hub spawn messages, then travel to Hive Hub and collect drops."), [
         settingTextbox("sticker_sprout_gather_minutes", "Gather Time", "Minutes to gather in Hive Hub after a Sticker Sprout spawn is detected.", "int", 2, saveProfileTriggerFunction, { length: 6 }),
       ]);
 
@@ -307,11 +368,24 @@
     </script>
   </div>
 
-  <div id="collect-blender-tab" class="sub-tab-panel">
+  <div id="collect-blender-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Blender</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/blender-craft-queue" aria-label="Open the guide" title="Open the guide"></button>
+      <form class="task-enable" title="Craft and collect items from the blender" onsubmit="return false">
+        <label for="blender_enable">Enable Task</label>
+        <p>Craft and collect items from the blender</p>
+        <label class="checkbox-container switch">
+          <input type="checkbox" role="switch" id="blender_enable" aria-label="Blender" onchange="saveSetting(this, 'profile')">
+          <span class="checkmark"></span>
+        </label>
+      </form>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectBlender = document.getElementById("collect-blender-tab");
-      buildStandardContainer(parentCollectBlender, "Blender", "", [
-        settingCheckbox("blender_enable", "Enable Task", "Craft and collect items from the blender"),
+      const parentCollectBlender = document.querySelector("#collect-blender-tab .split-settings");
+      buildStandardContainer(parentCollectBlender, "Craft Queue", "Crafts each slot in order, then starts over at slot 1. Empty slots and slots with 0 repeats are skipped.", []);
+      buildStandardContainer(parentCollectBlender, "", "", [
         {
           id: "blender-reset",
           title: "Reset Blender Timers",
@@ -321,11 +395,6 @@
             text: "Reset",
             triggerFunction: "clearBlenderData(this)",
           },
-        },
-        {
-          title: "Craft Queue",
-          desc: "Crafts each slot in order, then starts over at slot 1. Empty slots and slots with 0 repeats are skipped.",
-          type: { name: "separator" },
         },
       ]);
 
@@ -360,7 +429,7 @@
             <button type="button" class="blender-slot-remove" title="Remove this slot" onclick="removeBlenderSlot(this)">×</button>
           </div>`;
       }
-      document.getElementById("blender").parentElement.insertAdjacentHTML("beforeend", `
+      document.getElementById("craft-queue").parentElement.insertAdjacentHTML("beforeend", `
         <div class="blender-queue-box">
           <div class="blender-queue-head" aria-hidden="true"><span></span><span>Item</span><span>Amount</span><span>Repeat</span><span></span></div>
           <div class="blender-queue"></div>
@@ -368,9 +437,19 @@
         </div>`);
     </script>
   </div>
-  <div id="collect-badges-tab" class="standard-container sub-tab-panel">
+
+  <div id="collect-badges-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Badges</h2>
+    </div>
+    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button type="button" data-section="field-badges">Field Badges</button>
+      <button type="button" data-section="special-badges">Special Badges</button>
+      <button type="button" data-section="badge-gathering">Badge Gathering</button>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentCollectBadges = document.getElementById("collect-badges-tab");
+      const parentCollectBadges = document.querySelector("#collect-badges-tab .split-settings");
       const fieldBadgeOptions = [
         ["sunflower_badge", "Sunflower"],
         ["dandelion_badge", "Dandelion"],
@@ -392,16 +471,19 @@
         ["mountain_top_badge", "Mountain Top"],
       ];
 
-      buildStandardContainer(
+      buildCollectTiles(
         parentCollectBadges,
         "Field Badges",
         "Gather in a field until its badge tier is complete, then claim it. Enabled badges run in their order on the Home page Tasks list. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
-        fieldBadgeOptions.map(([id, name]) => settingCheckbox(id, `${name} Badge`, `Gather in ${name} for this badge`))
+        fieldBadgeOptions.map(([id, name]) => settingCheckbox(id, `${name} Badge`, `Gather in ${name} for this badge`)),
+        [],
+        "names-only"
       );
 
-      buildStandardContainer(parentCollectBadges, "Special Badges", "", [
+      buildCollectTiles(parentCollectBadges, "Special Badges", "", [
         settingCheckbox("goo_badge", "Goo Badge", "Gather in Pine Tree with goo on"),
         settingCheckbox("honey_badge", "Honey Badge", "Make honey in the field chosen by Hive Color"),
+      ], [
         settingDropdown("badge_honey_hive_color", "Hive Color", "Blue and Mixed use Pine Tree, Red uses Pepper, White uses Pineapple", ["Blue", "Red", "White", "Mixed"]),
       ]);
 
