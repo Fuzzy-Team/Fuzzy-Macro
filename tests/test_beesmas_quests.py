@@ -223,6 +223,7 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
     class ListEnd:  # like the real one, it takes scrolls past the end to notice it
         last, still = None, 0
         ended = property(lambda self: self.still >= 2)
+        shift = property(lambda self: 0 if self.still else 50)  # one notch, in pixels
 
         def moved(self, screen):
             self.still = self.still + 1 if screen is self.last else 0
@@ -235,7 +236,7 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
         pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
     macro.findQuest("panda bear", keepQuestMenuOpen=True)
     assert macro._last_quest_title["panda bear"] == wanted
-    assert macro.questGiverSteps["panda bear"] == endsAt
+    assert macro.questGiverSteps["panda bear"] == endsAt * 50
     assert pickedAt == [endsAt]
 
 
@@ -277,6 +278,6 @@ def test_a_stop_on_the_way_back_to_the_beesmas_card_records_nothing(monkeypatch)
     monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
         0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(ended=False, moved=lambda screen: True))
+    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(ended=False, shift=50, moved=lambda screen: True))
     assert macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False) is None
     assert len(trips) == 2 and macro.questGiverSteps == {}
