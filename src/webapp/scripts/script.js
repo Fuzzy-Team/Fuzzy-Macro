@@ -651,13 +651,14 @@ function runWithBatchedDependentFields(fn) {
   }
 }
 
-// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar)
+// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar, Compare Patterns)
 function updateDependentFields() {
   if (dependentFieldsBatchDepth > 0) return;
   updateReturnDependentFields();
   updateScheduledRejoinDependentFields();
   updateHiveSlotFields();
   updateQuestProgressFields();
+  updateComparePatternFields();
   updateBoostHotbarIcons();
 }
 
@@ -674,6 +675,12 @@ function updateReturnDependentFields() {
   } else {
     form.style.display = "none";
   }
+}
+
+// Patterns to Try only matters while Compare Patterns picks the pattern
+function updateComparePatternFields() {
+  const form = document.getElementById("compare_patterns_candidates")?.closest("form");
+  if (form) form.style.display = getInputValue("compare_patterns_mode") === "auto" ? "flex" : "none";
 }
 
 // With Always Rejoin off the macro never claims a hive at startup, so the user sets their hive slot instead of a preferred one

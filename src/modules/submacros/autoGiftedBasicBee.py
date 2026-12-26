@@ -527,6 +527,8 @@ class AutoGiftedBasicBeeRunner:
             "next_item": "basicegg",
             "result_code": "other",
             "message": "",
+            "is_gifted": is_gifted,
+            "is_legendary": is_legendary,
         }
 
         if is_gifted and is_basic:
@@ -641,7 +643,9 @@ class AutoGiftedBasicBeeRunner:
                     return
 
                 if inspection["result_code"] == "mythic":
-                    if self._should_pause_for("mythic"):
+                    if self._should_pause_for("mythic") or (
+                        inspection["is_gifted"] and self._should_pause_for("gifted_other")
+                    ):
                         if self._prompt_pause_decision(
                             "Auto Gifted Basic Bee Tool",
                             "Mythic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
@@ -663,7 +667,9 @@ class AutoGiftedBasicBeeRunner:
                     self._update_status(message=inspection["message"])
 
                 if inspection["result_code"] == "gifted_other":
-                    if self._should_pause_for("gifted_other"):
+                    if self._should_pause_for("gifted_other") or (
+                        inspection["is_legendary"] and self._should_pause_for("legendary")
+                    ):
                         if self._prompt_pause_decision(
                             "Auto Gifted Basic Bee Tool",
                             "Gifted non-Basic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
