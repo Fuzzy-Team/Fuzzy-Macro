@@ -6,6 +6,7 @@ from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
+from modules.logging import terminal
 from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -173,7 +174,7 @@ class ReportMixin:
                 #instead of using time.sleep, we want to run the code at the start of the min
                 if currMin != self.prevMin:
                     honey = self.getSettledHoney()
-                    print(honey)
+                    terminal.debug(f"Honey reads: {honey}")
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin

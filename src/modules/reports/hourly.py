@@ -6,6 +6,7 @@ import pickle
 import tempfile
 import threading
 import time
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports import statistics
 from modules.misc.formatting import millify
@@ -68,7 +69,7 @@ def loadReportPlanterData(setdat):
                 "fields": [p["field"] for p in planters],
             }
     except Exception as e:
-        print(f"Error loading planter data: {e}")
+        terminal.warn(f"Error loading planter data: {e}")
     return ""
 
 
@@ -462,7 +463,7 @@ class HourlyReport():
         try:
             self.loadHourlyReportData()
         except Exception as exc:
-            print(f"Could not load previous report statistics: {exc}")
+            terminal.warn(f"Could not load previous report statistics: {exc}")
         from modules.reports.interactive import archiveSession
         archiveSession(self)
         from modules.reports.vicious import METRICS
@@ -618,13 +619,13 @@ class HourlyReport():
                     series[key] = [capUptimeStacks(key, value) for value in values]
             self.snapshotSavedAt = savedAt
         except Exception as exc:
-            print(f"Warning: Could not load hourly report data: {exc}")
+            terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
                 # a reader that is not the writer must not move a file the macro may just have replaced
                 if quarantine:
                     os.replace(path, corruptPath)
-                    print(f"Moved corrupt hourly report data to {corruptPath}")
+                    terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
-                print(f"Warning: Could not quarantine hourly report data: {moveError}")
+                terminal.warn(f"Could not quarantine hourly report data: {moveError}")
             self._resetStats()

@@ -16,6 +16,7 @@ from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, pa
 from modules.hive_acquisition import acquire_hive
 from modules.logging.log import finishMessages
 from modules import server_list
+from modules.logging import terminal
 from modules.macro.game_data import (
     LOADING_SCREEN_COLOR,
     LOADING_SCREEN_PERCENT,
@@ -97,7 +98,7 @@ class RejoinMixin:
         if scheduleType == "daily":
             rejoinTime = self._parseRejoinAtTime()
             if rejoinTime is None:
-                print(f"Invalid rejoin_at_time setting: {self.setdat.get('rejoin_at_time')}")
+                terminal.warn(f"Invalid rejoin_at_time setting: {self.setdat.get('rejoin_at_time')}")
                 return False
 
             timeZone = str(self.setdat.get("rejoin_timezone", "local")).strip().lower()

@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.screen.ocr as ocr
+from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
 from modules.macro.planters import compactText
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
@@ -354,7 +355,7 @@ class InventoryMixin:
         itemOCRText = _normalizeItemOCRText(
             ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]), stripPlanter)
         if itemOCRName in itemOCRText or self.getStringSimilarity(itemOCRName, itemOCRText) > 0.7:
-            print(itemOCRText)
+            terminal.debug(f"Inventory row reads: {itemOCRText}")
             return True
         return False
 

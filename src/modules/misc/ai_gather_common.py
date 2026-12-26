@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from modules.controls.sleep import is_stopped
+from modules.logging import terminal
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
@@ -159,12 +160,12 @@ def check_missing_models(tag, model_names):
 
         result = ensure_missing_models(model_names)
         if result.get("downloaded"):
-            print(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
+            terminal.info(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
         elif result.get("missing_remote"):
-            print(f"[{tag}] Missing AI model(s) were not found remotely: {', '.join(result['missing_remote'])}")
+            terminal.warn(f"[{tag}] Missing AI model(s) were not found remotely: {', '.join(result['missing_remote'])}")
         return result
     except Exception as exc:
-        print(f"[{tag}] Could not check missing AI models: {exc}")
+        terminal.warn(f"[{tag}] Could not check missing AI models: {exc}")
         return {"failures": {"model download": str(exc)}}
 
 
@@ -181,7 +182,7 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
         return
 
     log_times[log_key] = now
-    print(f"[{tag}][debug] {message}", flush=True)
+    terminal.info(f"[{tag}][debug] {message}")
 
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
@@ -2158,7 +2159,7 @@ def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey,
     dist = math.hypot(x, y)
     if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
         return False
-    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    terminal.info(f"Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot", "ai")
     moved = False
     for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
         if is_stopped is not None and is_stopped():

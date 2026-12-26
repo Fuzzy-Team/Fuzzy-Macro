@@ -1,6 +1,5 @@
 import contextlib
 import threading
-import traceback
 from datetime import datetime, timedelta, timezone
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
@@ -8,6 +7,7 @@ from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pa
 from modules.misc.docs import guide
 from modules.reports import statistics
 from modules.gather_session import field_pattern_variables, GatherPatternRunner
+from modules.logging import terminal
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
     mobRespawnTimes,
@@ -371,7 +371,7 @@ class MobMixin:
         runner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
             "fuzzy_ai_gather",
-            alert=lambda failedPattern, error: print(f"[loot] {failedPattern}: {error}. Using the fixed loot walk."),
+            alert=lambda failedPattern, error: terminal.warn(f"Loot pattern {failedPattern} failed: {error}. Using the fixed loot walk."),
             fatal_exceptions=(InterruptRequested,),
         )
         self.gatherStartTiles = None
@@ -678,7 +678,7 @@ class MobMixin:
                     except InterruptRequested:
                         raise
                     except Exception:
-                        print(traceback.format_exc())
+                        terminal.exception("The pattern failed during a fight")
                         break
                     mouse.mouseUp()
             finally:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from modules.logging import terminal
 
 # Laptops list the built-in graphics first, so ask for the fast card. Without this option Windows' first one is used.
 DML_OPTIONS = ({"performance_preference": "high_performance", "device_filter": "gpu"}, {})
@@ -23,7 +24,7 @@ _gpu_lock = threading.Lock()
 
 @functools.lru_cache(maxsize=None)
 def _print_once(message):
-    print(message)
+    terminal.info(message, "ai")
 
 
 def read_settings():
@@ -109,7 +110,7 @@ class OrtNet:
                 return end2end_to_head(output) if head is not None and self.end2end else output
             except Exception as exc:
                 # A driver reset or a full card loses the session for good, so the rest runs on the CPU.
-                print(f"[Inference] {Path(self.path).name} failed on the GPU ({exc}); using the CPU.")
+                terminal.warn(f"{Path(self.path).name} failed on the GPU ({exc}); using the CPU.", "ai")
                 self.cpu_net = cv2.dnn.readNetFromONNX(self.path)
                 self.session = None  # frees the graphics card's memory
                 self.interval = 0  # the cap is only for the graphics card
@@ -138,9 +139,9 @@ def read_net(path):
         name = Path(path).name
         try:
             session = _directml_session(path)
-            _print_once(f"[Inference] {name} runs on the {'GPU (DirectML)' if session else 'CPU, DirectML is not available'}")
+            _print_once(f"{name} runs on the {'GPU (DirectML)' if session else 'CPU, DirectML is not available'}")
             if session:
                 return OrtNet(path, session, max_fps)
         except Exception as exc:
-            _print_once(f"[Inference] Could not load {name} on the GPU ({exc}); using the CPU.")
+            _print_once(f"Could not load {name} on the GPU ({exc}); using the CPU.")
     return cv2.dnn.readNetFromONNX(str(path))

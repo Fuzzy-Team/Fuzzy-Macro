@@ -1,5 +1,6 @@
 import requests
 from discord_webhook import DiscordEmbed, DiscordWebhook
+from modules.logging import terminal
 from modules.misc.formatting import timestampedEmbedText
 from modules.misc.settingsManager import getMacroVersion
 
@@ -14,7 +15,7 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
     global last_channel_id
 
     if not url or not url.strip():
-        print(f"Warning: Webhook URL is empty. Skipping webhook message: {title} {desc}")
+        terminal.warn(f"Webhook URL is empty. Skipping webhook message: {title} {desc}")
         return None
 
     webhook = DiscordWebhook(url = url,rate_limit_retry=True,timeout=10)
@@ -39,7 +40,7 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         webhook.add_embed(embed)
         response = webhook.execute()
         if response is not None and not response.ok:
-            print(f"Webhook Error: Discord rejected the message (HTTP {response.status_code}). Check the webhook URL.")
+            terminal.warn(f"Webhook error: Discord rejected the message (HTTP {response.status_code}). Check the webhook URL.")
             return None
         # Store the channel ID for potential pinning
         if response and hasattr(response, 'json'):
@@ -48,5 +49,5 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         return response
     except Exception as e:
         # Connection errors embed the webhook URL (and its token) in their text.
-        print(f"Webhook Error: {type(e).__name__ if isinstance(e, requests.RequestException) else e}")
+        terminal.warn(f"Webhook error: {type(e).__name__ if isinstance(e, requests.RequestException) else e}")
         return None

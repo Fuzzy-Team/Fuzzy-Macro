@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+from modules.logging import terminal
 
 ENV = "FUZZY_DISPLAY_SESSION"
 # Published by DisplaySession so a child started before the session can find it.
@@ -75,7 +76,7 @@ def publish_session(directory):
         os.replace(temporary, POINTER)
     except OSError as error:
         # The display is already running; a failed publish only costs children the session.
-        print("Could not publish the Fuzzy Display session: {}".format(error))
+        terminal.warn("Could not publish the Fuzzy Display session: {}".format(error))
 
 
 def unpublish_session(directory):

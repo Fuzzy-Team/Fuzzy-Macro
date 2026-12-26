@@ -2,6 +2,7 @@ from modules.screen.screenshot import mssScreenshotNP
 import modules.misc.settingsManager as settingsManager
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, is_stopped
+from modules.logging import terminal
 import numpy as np
 import cv2
 import time
@@ -91,7 +92,7 @@ class fieldDriftCompensation():
     def _warn_sprinkler_model(self, message):
         if self._sprinkler_warning_shown:
             return
-        print(f"[field drift compensation] {message}. Falling back to the current drift compensation method.")
+        terminal.warn(f"Field drift compensation: {message}. Falling back to the current drift compensation method.")
         self._sprinkler_warning_shown = True
 
     def _load_sprinkler_model(self):
@@ -321,7 +322,7 @@ class fieldDriftCompensation():
                     time.sleep(0.02)
                     #taking too long, just give up
                     if time.monotonic() >= deadline:
-                        print("give up")
+                        terminal.warn("Gave up lining up with the sprinkler")
                         keyboard.releaseMovement()
                         break
                     saturatorLocation = locator()

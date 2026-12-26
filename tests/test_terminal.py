@@ -1,0 +1,231 @@
+import io
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+from modules.logging import terminal
+
+SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+
+
+class Screen(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def screen(monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("this only stands in for a macOS terminal")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    def show():
+        monkeypatch.setattr(sys, "stdout", Screen())
+        return sys.stdout
+
+    return show  # called inside the test, because pytest replaces sys.stdout after the fixtures ran
+
+
+def test_a_normal_message_is_one_timestamped_line(capsys):
+    terminal.info("Text reading: ONNX models")
+    line = capsys.readouterr().out
+    assert line[0] == "[" and line[9:] == "]       app      Text reading: ONNX models\n"
+
+
+def test_problems_say_how_bad_they_are_and_where_they_came_from(capsys):
+    terminal.warn("Could not save", "models")
+    terminal.error("Could not start")
+    warning, error = capsys.readouterr().out.splitlines()
+    assert warning[11:].startswith("WARN  models   Could not save (test_terminal.py:")
+    assert error[11:].startswith("ERROR app      Could not start (test_terminal.py:")
+
+
+def test_an_exception_names_the_failing_line_and_keeps_its_stack_together(capsys):
+    try:
+        os.stat("no-such-file")
+    except OSError:
+        terminal.exception("Could not read the quest")
+    lines = capsys.readouterr().out.splitlines()
+    assert "Could not read the quest: FileNotFoundError" in lines[0] and "(test_terminal.py:" in lines[0]
+    assert lines[1] == "    Traceback (most recent call last):"
+    assert all(line.startswith("    ") for line in lines[1:])
+    assert terminal.PROJECT_ROOT not in "\n".join(lines)
+
+
+@pytest.mark.parametrize("title, desc, color, level", [
+    ("Gathering: Pine Tree", "Limit: 10m", "light green", ""),
+    ("", "Can't find hive, resetting", "orange", "WARN"),
+    ("", "Player died", "red", "WARN"),
+    ("Virtual Display Error", "no answer", "red", "ERROR"),
+    # part of every run, although Discord shows them in red or orange
+    ("Macro Stopped", "Fuzzy Macro", "red", ""),
+    ("Gathering: interrupted", "Mondo Buff", "orange", ""),
+    ("", "Resetting character, Attempt: 1", "orange", ""),
+    ("", "Resetting character, Attempt: 2", "orange", "WARN"),
+])
+def test_discord_messages_only_stand_out_when_something_is_wrong(capsys, title, desc, color, level):
+    terminal.activity(title, desc, color)
+    line = capsys.readouterr().out
+    assert line[11:16].strip() == level
+    assert (f"{title} - {desc}" if title else desc) in line
+
+
+def test_a_message_with_several_lines_stays_aligned(capsys):
+    terminal.activity("Macro Started", "Fuzzy Macro v1.5.0\nMode: Normal Mode", "purple")
+    first, second = capsys.readouterr().out.splitlines()
+    assert first.index("Macro Started") == second.index("Mode:")
+
+
+def test_a_repeating_warning_is_counted_instead_of_printed_again(capsys, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(terminal.time, "monotonic", lambda: now[0])
+    for _ in range(5):
+        terminal.warn("No frame", key="frame")
+    now[0] += terminal.REPEAT_SECONDS
+    terminal.warn("No frame", key="frame")
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert "4 more like it" in lines[1]
+
+
+@pytest.mark.parametrize("secret, text", [
+    ("aBc-123_token", "https://discord.com/api/webhooks/123456/aBc-123_token"),
+    ("9876543210", "https://www.roblox.com/games/1537690962?privateServerLinkCode=9876543210"),
+    ("abcdef012345", "https://www.roblox.com/share?code=abcdef012345&type=Server"),
+    ("a" * 24, "token " + ".".join(("a" * 24, "b" * 6, "c" * 38))),
+])
+def test_secrets_are_hidden(capsys, secret, text):
+    terminal.warn(text)
+    try:
+        raise ValueError(text)
+    except ValueError:
+        terminal.exception("Failed")
+    out = capsys.readouterr().out
+    assert "[hidden]" in out and secret not in out
+
+
+def test_only_a_terminal_gets_color(screen, monkeypatch):
+    stream = screen()
+    terminal.warn("in color")
+    assert "\033[" in stream.getvalue()
+    monkeypatch.setenv("NO_COLOR", "1")
+    stream = screen()
+    terminal.warn("in plain text")
+    assert "in plain text" in stream.getvalue() and "\033[" not in stream.getvalue()
+
+
+def test_color_leaves_the_text_the_same(screen, monkeypatch):
+    monkeypatch.setattr(terminal.time, "strftime", lambda _format: "12:00:00")
+
+    def show():
+        stream = screen()
+        terminal.activity("Gathering: Ended", "Time: 9m", "light green")
+        terminal.activity("Virtual Display Error", "no answer", "red")
+        return stream.getvalue()
+
+    texts = []
+    for noColor in ("", "1"):
+        monkeypatch.setenv("NO_COLOR", noColor)
+        texts.append(show())
+    colored, plain = texts
+    assert colored != plain and re.sub(r"\033\[[\d;]*m", "", colored) == plain
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii"])
+def test_text_the_console_cannot_show_is_escaped(monkeypatch, encoding):
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding=encoding))
+    terminal.info("Найдено 🐝 bees")
+    assert b"\\U0001f41d bees" in raw.getvalue()
+
+
+def test_a_missing_or_closed_terminal_does_not_raise(monkeypatch):
+    closed = io.StringIO()
+    closed.close()
+    for stream in (None, closed):
+        monkeypatch.setattr(sys, "stdout", stream)
+        terminal.info("text")
+        terminal.error("text")
+        terminal.activity("title", None, "red")
+        terminal.progress(1, 2, "text")
+        terminal.endProgress()
+
+
+def test_a_message_that_cannot_be_turned_into_text_does_not_raise():
+    class Broken:
+        def __str__(self):
+            raise RuntimeError
+
+    terminal.info(Broken())
+    terminal.warn(Broken())
+    terminal.activity(Broken(), "", "red")
+
+
+def test_progress_redraws_one_line_and_a_message_gets_its_own(screen):
+    stream = screen()
+    terminal.progress(1, 4, "1/4 a.onnx", "models")
+    terminal.progress(2, 4, "2/4 b.onnx", "models")
+    terminal.info("Something else")
+    out = stream.getvalue()
+    assert out.count("\r") == 2 and out.count("\n") == 2
+    assert out.splitlines()[-1].endswith("Something else")
+
+
+def test_progress_saved_to_a_file_is_one_line_per_step(capsys):
+    for percent in range(35, 65):
+        terminal.progress(percent, 100, f"{percent}% Downloading update", step="Downloading update")
+    terminal.progress(84, 100, "84% Checking AI models", step="Checking AI models")
+    terminal.endProgress()
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and "\r" not in "".join(lines)
+
+
+def test_developer_details_are_off_unless_asked_for(capsys, monkeypatch):
+    monkeypatch.delenv("FUZZY_DEBUG", raising=False)
+    terminal.debug("Quest title at y 40")
+    assert capsys.readouterr().out == ""
+    monkeypatch.setenv("FUZZY_DEBUG", "1")
+    terminal.debug("Quest title at y 40")
+    assert "Quest title at y 40" in capsys.readouterr().out
+
+
+def test_startup_reports_what_support_needs(capsys):
+    terminal.startup("1.5.0")
+    line = capsys.readouterr().out
+    assert "Fuzzy Macro 1.5.0" in line and f"Python {sys.version.split()[0]}" in line
+
+
+@pytest.mark.parametrize("seconds, text", [(0.84, "0.8s"), (45, "45s"), (612, "10m 12s"), (7500, "2h 5m")])
+def test_durations_are_short(seconds, text):
+    assert terminal.duration(seconds) == text
+
+
+def test_lines_from_several_processes_stay_whole(tmp_path):
+    script = ("import sys; from modules.logging import terminal; terminal.setSource(sys.argv[1])\n"
+              "for i in range(300): terminal.info('x' * 60)")
+    path = tmp_path / "output.txt"
+    with open(path, "ab") as output:
+        workers = [subprocess.Popen([sys.executable, "-c", script, name], cwd=SRC, stdout=output)
+                   for name in ("app", "macro", "discord")]
+        assert [worker.wait(30) for worker in workers] == [0, 0, 0]
+    lines = path.read_text().splitlines()
+    assert len(lines) == 900
+    assert all(line.endswith(" " + "x" * 60) and len(line) == terminal.MESSAGE_COLUMN + 60 for line in lines)
+
+
+def test_the_updater_still_runs_inside_a_version_without_this_module(monkeypatch, capsys):
+    import importlib.util
+    path = os.path.join(SRC, "modules", "misc", "update.py")
+    spec = importlib.util.spec_from_file_location("old_install_update", path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.delattr(sys.modules["modules.logging"], "terminal")
+    monkeypatch.setitem(sys.modules, "modules.logging.terminal", None)
+    spec.loader.exec_module(module)
+    module.terminal.warn("Backup failed", "updater")
+    module._report_update_progress(None, 100, "Update complete")
+    out = capsys.readouterr().out
+    assert "[updater] Backup failed" in out and "Update complete" in out

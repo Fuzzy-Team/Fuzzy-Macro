@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import datetime
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports.buffs import (BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
                                    normalizeUptimeBuffSelection, uptimeChartMax)
@@ -50,7 +51,7 @@ def _loadSettings():
     try:
         return settingsManager.loadAllSettings()
     except Exception as error:
-        print(f"Interactive report could not load settings: {error}")
+        terminal.warn(f"Interactive report could not load settings: {error}")
         return {}
 
 
@@ -279,10 +280,8 @@ def buildReportPayload(setdat=None):
                     "session": _finish("session", session, session),
                 }
                 payload["hasData"] = bool(report.hourlyReportStats.get("honey_per_min") or session["honey"]["total"])
-            except Exception as error:
-                import traceback
-                traceback.print_exc()
-                print(f"Interactive report could not read the saved data: {error}")
+            except Exception:
+                terminal.exception("Interactive report could not read the saved data")
         _cache = (time.monotonic(), payload)
         return payload
 
@@ -369,7 +368,7 @@ def archiveSession(report, setdat=None):
         entry["end"] = savedAt
         _saveEntry("session", entry)
     except Exception as error:
-        print(f"Could not save the session to the report history: {error}")
+        terminal.warn(f"Could not save the session to the report history: {error}")
 
 
 def archiveHour(report, setdat=None):
@@ -385,7 +384,7 @@ def archiveHour(report, setdat=None):
         entry["end"] = hourEnd
         _saveEntry("hourly", entry)
     except Exception as error:
-        print(f"Could not save the hour to the report history: {error}")
+        terminal.warn(f"Could not save the hour to the report history: {error}")
 
 
 def listHistory():

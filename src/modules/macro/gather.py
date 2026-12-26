@@ -1,7 +1,7 @@
 import os
 import threading
-import traceback
 import modules.controls.mouse as mouse
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
@@ -355,7 +355,7 @@ class GatherMixin:
             except InterruptRequested:
                 raise
             except Exception as error:
-                print(traceback.format_exc())
+                terminal.exception("The AI Gather warm-up failed")
                 patternRunner.mark_failed(error)
                 pattern = patternRunner.active_pattern
 
@@ -610,7 +610,7 @@ class GatherMixin:
                         gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching the quest")
                 self.questGatherOutcome = "unreadable"
                 keepGathering = False
 
@@ -638,7 +638,7 @@ class GatherMixin:
                         gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching the badge")
                 self.closeQuestMenu()
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
@@ -867,7 +867,7 @@ class GatherMixin:
                     except InterruptRequested:
                         raise
                     except Exception:
-                        print(traceback.format_exc())
+                        terminal.exception("Could not check the badge")
 
                 if questMenuKeptOpen and quest_check_due(self.setdat, time.time() - lastQuestProgressCheck):
                     lastQuestProgressCheck = time.time()
@@ -887,7 +887,7 @@ class GatherMixin:
                         raise
                     except Exception:
                         questWatchFailures += 1
-                        print(traceback.format_exc())
+                        terminal.exception("Could not check the quest")
                     if questWatchFailures >= 3:
                         self.questGatherOutcome = "unreadable"
                         self.logger.webhook("Quest progress unreadable",

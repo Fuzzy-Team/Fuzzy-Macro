@@ -6,6 +6,7 @@ from PIL import Image
 import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
+from modules.logging import terminal
 from modules.macro.game_data import allPlanters, cyrillicToLatin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImage, locateTransparentImageOnScreen
@@ -61,7 +62,7 @@ class ScreenMixin:
     def isBesideE(self, includeList = [], excludeList = [], log=False):
         text = self.getTextBesideE()
 
-        if log: print(f"output text: {text}")
+        if log: terminal.debug(f"output text: {text}")
         for i in excludeList:
             if i in text: return False
         for i in includeList:
@@ -147,7 +148,7 @@ class ScreenMixin:
 
     def isMakeHoneyPrompt(self, log=False):
         text = self.getTextBesideE()
-        if log: print(f"output text: {text}")
+        if log: terminal.debug(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
     def _clickYesByColor(self, screen, detectOnly=False, clickOnce=False, handIn=False):

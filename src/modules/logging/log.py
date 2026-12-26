@@ -11,6 +11,7 @@ import tempfile
 import queue
 from collections import deque
 from datetime import datetime
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
@@ -281,6 +282,7 @@ def logException(excType, exc, tb):
         header = f"#### {datetime.now():%Y-%m-%d %H:%M:%S} (pid {os.getpid()}) ####\n"
         with open(os.path.join(getLogDir(), "errors.log"), "a", encoding="utf-8") as f:
             f.write(header + "".join(traceback.format_exception(excType, exc, tb)) + "\n")
+        terminal.error(f"Crashed: {excType.__name__}: {exc}. Saved to errors.log (Config tab, Open Log Folder)", where=terminal.raisedAt(tb))
     except Exception:
         pass  # if the log can't be written there is nothing more to do
 
@@ -322,6 +324,7 @@ def runLogged(target, *args, stoppingPid=None):
     """Process target wrapper. multiprocessing prints a child's crash without calling sys.excepthook."""
     global _stoppingPid
     _stoppingPid = stoppingPid
+    terminal.setSource("macro")
     installCrashLog()
     if sys.platform == "win32":
         # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
@@ -342,7 +345,7 @@ def _attach_image(data, image):
         image.save(path, "PNG")
         data["imagePath"] = data["_temporaryImage"] = path
     except Exception as exc:
-        print(f"Warning: Could not save webhook screenshot: {exc}")
+        terminal.warn(f"Could not save webhook screenshot: {exc}")
         log._cleanup_temp_image(path)
 
 
@@ -393,7 +396,7 @@ class _Outbox:
                     _attach_image(data, image)
                 put(data)
             except Exception as exc:
-                print(f"Webhook queue error: {exc}")
+                terminal.warn(f"Webhook queue error: {exc}")
             with self._lock:
                 self._jobs.popleft()
 
@@ -437,7 +440,7 @@ class webhookQueue:
                 cleanupImage = data.pop("_temporaryImage", None)
                 logWebhook.webhook(**data)
             except Exception as exc:
-                print(f"Webhook queue error: {exc}")
+                terminal.warn(f"Webhook queue error: {exc}")
             finally:
                 if cleanupImage:
                     try:
@@ -483,8 +486,8 @@ class log:
         self.webhookQueue = webhookQueue()
 
     def log(self, msg):
-        # Display in GUI or macro logs (to be implemented)
-        pass
+        """Print a message without adding it to the app's log or Discord."""
+        terminal.info(msg)
 
     def _capture_image(self, ss=None, imagePath=None):
         if not self.sendScreenshots:
@@ -531,7 +534,7 @@ class log:
             shutil.copyfile(imagePath, snapshotPath)
             return snapshotPath
         except Exception as exc:
-            print(f"Warning: Could not snapshot webhook image: {exc}")
+            terminal.warn(f"Could not snapshot webhook image: {exc}")
             try:
                 os.remove(snapshotPath)
             except OSError:
@@ -576,7 +579,12 @@ class log:
 
     @staticmethod
     def _warn_bot_unavailable(title, desc):
-        print(f"Warning: Discord bot is off or its queue is full. Skipping message: {title} {desc}")
+        terminal.warn(f"Discord bot is off or its queue is full. Skipping message: {title} {desc}", key="bot-unavailable")
+
+    def _warn_no_route(self, title, desc):
+        # Without Discord set up this is true of every message, and each is already on its own line.
+        if self.enableWebhook or self.enableDiscordBot:
+            terminal.warn(f"No Discord channel is set for this message. Skipping message: {title} {desc}", key="no-route", every=3600)
 
     def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, fallbackWebhook="", image=None):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
@@ -611,7 +619,7 @@ class log:
         try:
             self.discordMessageQueue.put(data)
         except Exception as e:
-            print(f"Discord bot queue error: {e}")
+            terminal.warn(f"Discord bot queue error: {e}")
             self._cleanup_temp_image(data.get("_temporaryImage"))
 
     def _can_deliver_route(self, route, resolved_type):
@@ -666,7 +674,7 @@ class log:
         time_format = time_format if time_format is not None else self.webhookTimeFormat
 
         if not route:
-            print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+            self._warn_no_route(title, desc)
             return
         if resolved_type == "webhook":
             if not self.enableWebhook:
@@ -696,7 +704,7 @@ class log:
                 fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
             self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, fallbackWebhook=fallbackWebhook, image=image)
             return
-        print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
+        terminal.warn(f"Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
     def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None):
         # Update logs
@@ -713,7 +721,7 @@ class log:
         except (EOFError, OSError):
             pass  # the app's manager is gone; stdout and Discord delivery still work
 
-        print(f"[{time}] {title} {desc}")
+        terminal.activity(title, desc, color)
 
         if self.hourlyReportOnly:
             return
@@ -721,7 +729,7 @@ class log:
             route, _, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category)
             if not self._can_deliver_route(route, resolved_type):
                 if not route:
-                    print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+                    self._warn_no_route(title, desc)
                 elif resolved_type == "bot":
                     self._warn_bot_unavailable(title, desc)
                 return

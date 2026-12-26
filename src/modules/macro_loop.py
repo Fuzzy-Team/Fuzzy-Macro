@@ -2,6 +2,7 @@ import ast
 import json
 import time
 from collections import Counter
+import re
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
@@ -38,6 +39,7 @@ from modules.controls.sleep import (
     paused_seconds,
     start_hang_watchdog,
 )
+from modules.logging import terminal
 
 
 # Quest titles that are primarily bloom-petal objectives and can be skipped by setting.
@@ -133,7 +135,7 @@ def canClaimTimedBearQuest(name, read_timings=None):
     timing = timings.get(timing_key)
     # Debug info to help diagnose state issues
     try:
-        print(f"canClaimTimedBearQuest: name={name}, state={state}, timing={timing}")
+        terminal.debug(f"canClaimTimedBearQuest: name={name}, state={state}, timing={timing}")
     except Exception:
         pass
     # If state is 1, we should not check until timer expires
@@ -151,6 +153,13 @@ def canClaimTimedBearQuest(name, read_timings=None):
         return False
     # state == 0 -> allow claiming
     return True
+
+
+def taskLabel(func, args):
+    """The name of a task for the terminal, such as "kill mob (ladybug, strawberry)"."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", getattr(func, "__name__", "task")).lower()
+    details = ", ".join(str(arg).replace("_", " ") for arg in args[:2] if isinstance(arg, str))
+    return f"{name} ({details})" if details else name
 
 
 def idle_wait(seconds, run_state):
@@ -264,6 +273,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     except (OSError, ValueError):
         ruleHistory = {}
     ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
+    heldBy = {}  # task -> the rule last printed as holding it
     countedRuns = Counter()  # runs of each queue task; one Stop cuts off before it did anything is left out
     finishedCalls = set()  # (function name, args) of the collects that ran to the end
     runningTask = None  # the queue task being run, so its run can be recorded while it is still going
@@ -286,8 +296,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if isQuestRequired(taskId) or not rulesFor(taskId):
             return False
         clock = time.localtime(time.time())
-        return ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
-                                  night=bool(macro.night), conversions=getattr(macro, "conversions", 0)) is not None
+        reason = ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
+                                    night=bool(macro.night), conversions=getattr(macro, "conversions", 0))
+        if reason and heldBy.get(taskId) != reason:
+            terminal.info(f"Holding {taskId.replace('_', ' ')} back: {reason}")
+        heldBy[taskId] = reason
+        return reason is not None
 
     def waitsForGather(taskId):
         # Bug Run and Resources never gather, so the rule would stop the task from ever running there.
@@ -309,7 +323,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         try:
             settingsManager.saveUserJson("task_rule_history.json", ruleTracker.history)
         except OSError as error:
-            print(f"Could not save the task rule history: {error}")
+            terminal.warn(f"Could not save the task rule history: {error}")
 
     def noteTaskRun(taskId):
         """A gather ran this task on the side, and its limits count that like a queued run."""
@@ -633,6 +647,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # a task run from inside another one hands the outer task its note back
                 outerNote = getattr(macro, "noteWork", lambda name: None)
                 macro.noteWork = noteWork
+                label = taskLabel(func, args)
+                terminal.info(f"Task started: {label}")
+                startedAt = time.time()
                 try:
                     returnVal = func(*args)
                 finally:
@@ -642,6 +659,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         countedRuns[runningTask] += 1
                         recordRunningTask()
                 funcFinished = True
+                terminal.info(f"Task ended: {label}, after {terminal.duration(time.time() - startedAt)}")
                 funcName = getattr(func, "__name__", "")
                 if funcName.startswith("collect"):  # other tasks take arguments a set cannot hold
                     finishedCalls.add((funcName, args[:1]))
@@ -657,6 +675,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     taskFailures.pop(failureKey, None)
                 elif failureKey and not is_stopped():
                     taskFailures[failureKey] = taskFailures.get(failureKey, 0) + 1
+                    terminal.warn(f"{label} did not work, failure {taskFailures[failureKey]} of {MAX_TASK_FAILURES}")
                     if taskFailures[failureKey] == MAX_TASK_FAILURES:
                         macro.logger.webhook("", f"{func.__name__} failed {MAX_TASK_FAILURES} times in a row, skipping it until the next gather", "orange")
             else:
@@ -1172,12 +1191,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             values = planterPlan.readNectar(macro.buffDetector)
             lastNectarRead = (time.time(), values)
         except Exception as error:
-            print(f"Could not read nectar: {error}")
+            terminal.warn(f"Could not read nectar: {error}")
             return None
         try:
             planterPlan.saveNectarReading(values)
         except Exception as error:
-            print(f"Could not save the nectar reading: {error}")
+            terminal.warn(f"Could not save the nectar reading: {error}")
         return values
 
     def refreshNectarReading():
@@ -1191,7 +1210,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if readNectar() is not None:
                     plantersAtLastReading = planters
         except Exception as error:
-            print(f"Could not update the nectar forecast: {error}")
+            terminal.warn(f"Could not update the nectar forecast: {error}")
 
     def slotMayAct(slot, field, placing):
         '''Whether the slot's rule lets the macro harvest from it, or place into it, now'''
@@ -1215,7 +1234,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 percent += sum(gain for _, otherField, _, gain in planterPlan.placedPlanters(macro.setdat)
                                if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
             except Exception as error:
-                print(f"Could not count the planted nectar: {error}")
+                terminal.warn(f"Could not count the planted nectar: {error}")
         if percent < planterPlan.nectarThreshold(macro.setdat):
             return True
         if planterWaitUntil.get(slot, 0) <= time.time():
@@ -2177,7 +2196,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 currentNectarCache[nectar] = macro.buffDetector.getNectar(nectar, nectarBatchScreen)
                             except Exception:
                                 currentNectarCache[nectar] = 0.0
-                            print(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
+                            terminal.info(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
                         return currentNectarCache[nectar]
 
                     def getPriorityInfo(nectar):

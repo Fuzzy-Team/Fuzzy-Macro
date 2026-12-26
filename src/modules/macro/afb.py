@@ -3,6 +3,7 @@ import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
+from modules.logging import terminal
 from modules.macro.game_data import startLocationDimensions
 
 
@@ -69,7 +70,7 @@ class AFBMixin:
             time.sleep(0.1)
         data = data or {}
         if not name in data:
-            print(f"could not find timing for {name}, setting a new one")
+            terminal.debug(f"No saved time for {name} yet, starting a new one")
             self.saveAFB(name)
             return time.time()
         return data[name]
@@ -77,7 +78,7 @@ class AFBMixin:
     def hasAFBRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getAFBtiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
-            print(f"Timing is not a valid number? {timing}")
+            terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
         return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
 

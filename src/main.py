@@ -86,9 +86,10 @@ if __name__ == "__main__":
         try:
             ensure_missing_supported_models()
         except Exception as exc:
-            print(f"[models] Could not download missing models: {exc}")
+            terminal.warn(f"Could not download missing models: {exc}", "models")
 
     import threading
+    from modules.logging import terminal
     from modules.misc.modelManager import ensure_missing_supported_models
     threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 
