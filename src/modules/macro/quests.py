@@ -981,6 +981,10 @@ class QuestMixin:
                 if any(phrase in line for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
                     continue
                 hasColon = ":" in line
+                # The end of a wrapped row, e.g. "science bear. 0/1" from "...to give to Science Bear. 0/1", is not a title
+                if not hasColon and (re.search(r"\d/\d", line) or (hasBeesmasQuest and line.startswith(questGiver)
+                                                                   and not re.search("[a-z]{2}", line[len(questGiver):]))):
+                    continue
                 if any(noise in line for noise in questTitleNoise) and not hasColon:
                     continue
                 if questGiver in line:

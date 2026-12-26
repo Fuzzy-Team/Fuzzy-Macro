@@ -173,6 +173,17 @@ def test_the_beesmas_card_is_only_read_when_the_giver_has_no_other(monkeypatch, 
 
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("ending", [". 0/1", ".", "", " 0/1", ". 3/6"])
+def test_the_end_of_a_wrapped_row_is_not_a_title(monkeypatch, giver, normal, beesmas, ending):
+    macro = questReader(monkeypatch, [])
+    for title in (beesmas, normal):
+        for screens in ([logScreen(title, giver + ending)], [logScreen(title), logScreen(giver + ending)]):
+            macro.readQuestScreen = lambda screen, texts={id(image): boxes for image, boxes in screens}: texts[id(screen)]
+            macro.beesmasOnlyGivers = set()
+            assert titleRead(macro, giver, screens) == quests.matchQuestTitle(giver, title.split(": ")[-1])
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
 def test_a_normal_title_cut_down_to_the_givers_name_is_not_the_beesmas_one(giver, normal, beesmas):
     for text in (giver, giver[:-1], giver + ":", giver + " les", giver + "'s"):
         assert quests.matchQuestTitle(giver, text) != beesmas
