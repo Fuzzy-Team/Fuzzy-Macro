@@ -183,6 +183,46 @@ def test_a_game_that_stops_drawing_for_a_moment_does_not_end_the_scan(monkeypatc
     assert len(scrolls) > 6
 
 
+@pytest.mark.parametrize("stale", [4, 10, 16])
+@pytest.mark.parametrize("scroll", [2, 5, 9])
+def test_a_stutter_does_not_skip_cards_when_one_notch_is_almost_half_the_log(monkeypatch, macro, stale, scroll):
+    game, scrolls, frozen = Game(monkeypatch, view=400, notch=170), [], []
+    scrollQuestList, screenshot = macro.scrollQuestList, game.screenshot
+
+    def countScroll(screen, notches):
+        scrolls.append(notches)
+        if len(scrolls) == scroll:
+            frozen.extend([screen] * stale)
+        return scrollQuestList(screen, notches)
+    monkeypatch.setattr(macro, "scrollQuestList", countScroll)
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: frozen.pop() if frozen else screenshot(*args))
+    scan(monkeypatch, macro, game)
+    assert len(scrolls) > 9
+
+
+def test_a_scroll_still_gliding_at_the_end_of_its_wait_does_not_count_for_the_next_one(monkeypatch, macro):
+    game, speed = Game(monkeypatch), [7]
+    macro.questNotch, macro.questMostNotches = 50, 8
+
+    def glide(*args):
+        step = min(speed[0], game.pending * game.notch - glide.done)
+        glide.done += step
+        game.position += step
+        game.shots += 1
+        return Image.fromarray(np.vstack([game.frames[0][game.position:game.position + game.view],
+                                          np.full((150, 300, 3), WORLD, np.uint8)])).convert("RGBA")
+    glide.done = 0
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", glide)
+    screen, first = macro.scrollQuestList(glide(), 6)
+    assert first < 200  # it was still gliding
+    speed[0] = 1000
+    screen, second = macro.scrollQuestList(screen, 1)
+    assert first + second == game.position == 350 and second > 150
+    assert macro.questNotch == 50
+    macro.questNotch = None
+    assert macro.scrollQuestList(screen, 1)[1] == macro.questNotch == 50  # the next one measures again
+
+
 def test_scrolls_that_keep_going_too_far_do_not_go_back_and_forth(monkeypatch, macro):
     game = Game(monkeypatch)
     game.position = macro.questMenuStep = 200
@@ -190,7 +230,7 @@ def test_scrolls_that_keep_going_too_far_do_not_go_back_and_forth(monkeypatch, m
     scrollQuestList, screenshot, places, frozen = macro.scrollQuestList, game.screenshot, [], []
 
     def lateScroll(screen, notches):
-        frozen.extend([screen] * 3)  # so one more notch is sent, and both land together
+        frozen.extend([screen] * 20)  # so one more notch is sent, and both land together
         result = scrollQuestList(screen, notches)
         places.append(game.position)
         return result

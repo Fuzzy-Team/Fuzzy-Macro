@@ -572,6 +572,8 @@ class QuestMixin:
         direction = 1 if notches > 0 else -1
         before = last = listText(screen)
         scrolled = moved = 0
+        # Movement left over from a scroll that was still gliding would count as this one's
+        restedBefore, self.questListRested = getattr(self, "questListRested", True), False
         # The game can miss a scroll, so the list has only ended when one more notch doesn't move it either
         for retry in (False, True):
             turns = 1 if retry else abs(notches)
@@ -583,8 +585,8 @@ class QuestMixin:
             scrolled += turns
             # The list glides to its place, and a screenshot can still show it from before the scroll.
             # It rests once two in a row match. If it moved less than it should have, it is at its end
-            # or the screenshots are behind, so a few more have to match. Only a list that hasn't moved
-            # for about a second after the retry has ended: the game can stop drawing for a moment.
+            # or the screenshots are behind, so a few more have to match. One that hasn't moved at all
+            # gets the whole wait, before the retry and after it: the game can stop drawing for a moment.
             matches, rested = 0, False
             for _ in range(25 if retry else 20):
                 if is_stopped():
@@ -596,14 +598,17 @@ class QuestMixin:
                 last = text
                 moved = listShift(*(before, text)[::direction])
                 rested = matches >= 3 or matches and moved > 0.75 * scrolled * (self.questNotch or 0)
-                if rested and (moved or not retry):
+                if rested and moved:
                     break
             if moved:
-                if rested:  # a list that was still gliding doesn't tell how far a notch goes
+                self.questListRested = rested
+                if rested and restedBefore:  # a list that was still gliding doesn't tell how far a notch goes
                     self.questNotch = max(self.questNotch or 0, moved / scrolled)
                     # One scroll can measure short, so don't trust it with a much longer one right away
                     self.questMostNotches = min(8, max(self.questMostNotches, 2 * abs(notches)))
                 break
+        else:
+            self.questListRested = rested
         return screen, moved * direction
 
     def scrollQuestListTo(self, step):
@@ -1910,6 +1915,10 @@ class QuestMixin:
                                 for action, status in zip(objectives, observedStatuses)]
 
         if questScreens is not None and "unknown" in observedStatuses:
+            if usedBeesmas and wholeList:
+                # The caller's own read has to look for a normal card again: this one may have missed its title
+                self.beesmasOnlyGivers.discard(questGiver)
+                self.questGiverSteps.pop(questGiver, None)
             return None  # the captured screens never showed all the rows; the caller reads this giver on its own
 
         completedObjectives = [action for action, status in zip(objectives, observedStatuses) if status == "complete"]

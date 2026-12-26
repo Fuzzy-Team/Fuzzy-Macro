@@ -195,11 +195,12 @@ def test_a_normal_title_cut_down_to_the_givers_name_is_not_the_beesmas_one(giver
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
 def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, giver, normal, beesmas):
-    watched, whole = [logScreen(beesmas)], [logScreen(beesmas), logScreen()]
-    macro = questReader(monkeypatch, watched + whole)
+    macro, setCards, find = openList(monkeypatch, [beesmas], [])
+    watched, readLive = [logScreen(beesmas)], macro.readQuestScreen
+    macro.readQuestScreen = lambda screen: watched[0][1] if screen is watched[0][0] else readLive(screen)
     assert titleRead(macro, giver, watched, wholeList=False) is None
-    # once the whole list has shown only the Beesmas card, the watched screen is enough
-    assert titleRead(macro, giver, whole) == beesmas
+    # once a search of the whole list has shown only the Beesmas card, the watched screen is enough
+    assert find(giver)[0] == beesmas
     assert titleRead(macro, giver, watched, wholeList=False) == beesmas
 
 
@@ -298,6 +299,17 @@ def test_a_normal_quest_taken_after_the_beesmas_card_was_recorded_is_found(monke
     cards[where] = [normal]
     setCards(*cards)
     assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), where)
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_saved_screens_that_miss_the_normal_title_do_not_hide_it_from_the_live_read(monkeypatch, giver, normal, beesmas):
+    macro, setCards, find = openList(monkeypatch, [normal], [], [beesmas], [])
+    saved = [logScreen(), logScreen(), logScreen(beesmas), logScreen()]  # no title read on the first, and no rows
+    texts, readLive = {id(image): boxes for image, boxes in saved}, macro.readQuestScreen
+    macro.readQuestScreen = lambda screen: texts[id(screen)] if id(screen) in texts else readLive(screen)
+    macro.questMenuOpen, macro.questMenuStep, macro.questScanSteps = True, 0, [0, 50, 100, 150]
+    assert macro.findQuest(giver, questScreens=[image for image, _ in saved], logDetection=False) is None
+    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 0)
 
 
 def test_a_beesmas_card_that_moved_is_searched_for_from_the_top(monkeypatch):
