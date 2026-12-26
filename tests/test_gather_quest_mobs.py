@@ -80,6 +80,7 @@ def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):
 @pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])
 def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, returnType):
     owner, events = macro(monkeypatch)
+    owner.conversions = 0
     owner.reset = owner.rejoin = lambda *args, **kwargs: False
     owner.useItemInInventory = lambda item: True
     owner._tryConvert = lambda **kwargs: False  # a conversion that timed out and could not rejoin
@@ -91,8 +92,12 @@ def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, retu
 @pytest.mark.parametrize("converted", [True, False])
 def test_a_rejoin_only_counts_once_the_pollen_is_converted(monkeypatch, converted):
     owner, events = macro(monkeypatch)
-    owner.alreadyConverted = converted  # False when the conversion timed out into a rejoin that failed
-    owner.rejoin = lambda **kwargs: events.append("rejoin") or True
+    owner.conversions, owner.alreadyConverted = 3, True
+    def rejoin(**kwargs):  # reports success even when the conversion after the claim timed out
+        events.append("rejoin")
+        owner.conversions += converted
+        return True
+    owner.rejoin = rejoin
     end_of_gather(owner, "rejoin", None, LADYBUGS)
     assert events == ["stop gather", "rejoin", *(FIGHT if converted else [])]
 

@@ -1233,8 +1233,9 @@ class GatherMixin:
             if returnType == "reset":
                 return self.reset()
             elif returnType == "rejoin":
-                #the conversion after the claim can time out into another rejoin that fails
-                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True) and self.alreadyConverted
+                #the conversion after the claim can time out and lose the server, and rejoin() doesn't report that
+                conversions = self.conversions
+                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True) and self.conversions > conversions
             elif returnType == "whirligig":
                 whirligigUsed = self.useItemInInventory("whirligig")
                 time.sleep(1)
