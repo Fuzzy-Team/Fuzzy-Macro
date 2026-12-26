@@ -17,7 +17,7 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 ## UI
 
 - Before building or changing UI, read [DESIGN.md](DESIGN.md).
-- Show UI work as screenshots inside the full macro window, never as a panel on its own, so the user can judge whether it fits its surroundings. Treat drafts as ideas only until the user picks one to build.
+- Show UI work as screenshots inside the full macro window, never as a panel on its own, so the user can judge whether it fits its surroundings. Show reports as the full image or browser page they open as. Treat drafts as ideas only until the user picks one to build.
 
 ## Searching history
 

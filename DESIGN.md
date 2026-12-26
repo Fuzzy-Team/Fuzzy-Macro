@@ -15,7 +15,7 @@ Rules for the app UI in `src/webapp` and the hourly and session reports.
 
 ## Color
 
-- **Text, icon and surface colors come from the theme variables in `styles/style.css`, never a fixed hex value. Check new UI on a light custom theme.**
+- **Text, icon and surface colors in the app come from the theme variables in `styles/style.css`, never a fixed hex value. Check new UI on a light custom theme.** Reports take their colors from the palette in `src/modules/reports/theme.py`.
   Why: fixed light colors disappear on light themes.
 
 ## Spacing & layout
