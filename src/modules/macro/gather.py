@@ -1165,7 +1165,7 @@ class GatherMixin:
                 if is_stopped():
                     return False
                 self.logger.webhook("","Can't find hive, resetting", "orange", "screen")
-                self.reset()
+                self.hiveRecovered = self.reset()
                 return False
 
             for _ in range(7):
@@ -1192,14 +1192,14 @@ class GatherMixin:
                     return False
                 if not converted:
                     self.logger.webhook("","Whirligig fallback failed, resetting", "orange", "screen")
-                    self.reset(forced_convert_balloon=True)
+                    self.hiveRecovered = self.reset(forced_convert_balloon=True)
                 else:
                     # whirligig succeeded — perform non-converting reset behavior
-                    self.reset(convert=False)
+                    self.hiveRecovered = self.reset(convert=False)
             else:
                 self.logger.webhook("","Can't find hive, resetting", "orange", "screen")
                 # The reset empties the backpack, so wait on the balloon instead of leaving at once.
-                self.reset(forced_convert_balloon=True)
+                self.hiveRecovered = self.reset(forced_convert_balloon=True)
             return False
 
         def goHome():
@@ -1252,7 +1252,9 @@ class GatherMixin:
                 return walkToHive()
 
         server, conversions = self.serverGeneration, self.conversions
-        if goHome() and readyQuestMobs and not is_stopped():
+        #walkToHive() is False after its recovery reset or whirligig, even when that got home
+        self.hiveRecovered = False
+        if (goHome() or self.hiveRecovered) and readyQuestMobs and not is_stopped():
             #rejoin() ignores a conversion that times out and loses the server again, so a trip that rejoined must have converted
             if self.serverGeneration == server or self.conversions > conversions:
                 self.killReadyQuestMobs(readyQuestMobs)
