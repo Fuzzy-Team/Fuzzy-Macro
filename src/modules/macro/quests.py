@@ -43,7 +43,8 @@ def findLogEnd(scanScreen):
     """Return the y offset where the quest log ends and the game world starts, or None when no log is on screen."""
     height = scanScreen.shape[0]
     pixels = scanScreen[:, :, :3]
-    logColors = ([222, 195, 150], [247, 240, 229])  # BGR: the log's background and its title bars
+    # BGR: the log's background and its title bars, then a Beesmas card's body and title bar
+    logColors = ([222, 195, 150], [247, 240, 229], BEESMAS_BODY_BGR, BEESMAS_TITLE_BGR)
     isLog = np.zeros(pixels.shape[:2], dtype=bool)
     for color in logColors:
         lower = np.array([max(0, c - 10) for c in color], dtype=np.uint8)
@@ -52,12 +53,28 @@ def findLogEnd(scanScreen):
     hasLog = np.mean(isLog, axis=1) > 0.005
     if not hasLog.any():
         return None
+    scale = pixels.shape[1] / 300  # the log is 300 points wide
+    # Cards are about 10 see-through pixels apart at 1x
+    cardGap = 14 * scale
+    # The game world shows behind the "Quest Menu" header, so a stray matching row or two is not the log's start
+    solid = np.convolve(hasLog, np.ones(int(5 * scale)), "valid") == int(5 * scale)
+    start = int(np.argmax(solid)) if solid.any() else int(np.argmax(hasLog))
     gap = 0
-    for row in range(int(np.argmax(hasLog)), height):
+    for row in range(start, height):
         gap = 0 if hasLog[row] else gap + 1
-        if gap > 3:
+        if gap > cardGap:
             return row - gap + 1
     return height
+
+
+# Beesmas quest cards: a green title bar, and a solid red body behind the red and green rows
+BEESMAS_TITLE_BGR = np.array([88, 176, 59], dtype=np.int16)
+BEESMAS_BODY_BGR = np.array([29, 47, 208], dtype=np.int16)
+
+
+def beesmasCardBody(pixels):
+    """Pixels of a Beesmas card's body, which is as red as an unfinished row but is not one."""
+    return np.all(np.abs(pixels - BEESMAS_BODY_BGR) <= 8, axis=2)
 
 
 class ListEnd:
@@ -577,10 +594,10 @@ class QuestMixin:
             "honey bee": ["honey wreath"],
             "brown bear": ["stockings"],
             "black bear": ["honey wreath"],
-            "panda bear": ["snowbear", "ornament"],
-            "science bear": ["beesmas lights", "ornament"],
+            "panda bear": ["ornament"],
+            "science bear": ["ornament"],
             "mother bear": ["gingerbread house", "ornament"],
-            "onett": ["yard art", "lid art", "ornament"],
+            "onett": ["lid art", "ornament"],
             "spirit bear": ["galentine", "ornament"]
         }
 
@@ -646,6 +663,8 @@ class QuestMixin:
                 return None
 
             titleMask = np.all(np.abs(rows - titleTargetColor) <= titleTolerance, axis=2)
+            # Beesmas quests have a green title bar
+            titleMask |= np.all(np.abs(rows - BEESMAS_TITLE_BGR) <= titleTolerance, axis=2)
             titleFractions = np.mean(titleMask, axis=1)
 
             rowMeans = np.mean(rows, axis=1)
@@ -722,7 +741,7 @@ class QuestMixin:
 
             rows = region[:, :, :3].astype(np.int16)
             blue, green, red = rows[:, :, 0], rows[:, :, 1], rows[:, :, 2]
-            redMask = (red > 120) & (red > green + 20) & (red > blue + 20)
+            redMask = (red > 120) & (red > green + 20) & (red > blue + 20) & ~beesmasCardBody(rows)
             if redMask.size == 0:
                 return False
 
@@ -753,7 +772,7 @@ class QuestMixin:
             rows = scanScreen[:, :, :3].astype(np.int16)
             blue, green, red = rows[:, :, 0], rows[:, :, 1], rows[:, :, 2]
             greenMask = (green > 120) & (green > red + 20) & (green > blue + 20)
-            redMask = (red > 120) & (red > green + 20) & (red > blue + 20)
+            redMask = (red > 120) & (red > green + 20) & (red > blue + 20) & ~beesmasCardBody(rows)
             greenFractions = np.mean(greenMask, axis=1)
             redFractions = np.mean(redMask, axis=1)
 
@@ -1387,6 +1406,9 @@ class QuestMixin:
         upper = np.array([c + cropColorTolerance for c in cropTargetColor], dtype=np.uint8)
 
         cropMask = cv2.inRange(screen, lower, upper)
+        # A Beesmas title bar is green, so left in place it would read as a finished row
+        cropMask |= cv2.inRange(screen, np.clip(BEESMAS_TITLE_BGR - 5, 0, 255).astype(np.uint8),
+                                np.clip(BEESMAS_TITLE_BGR + 5, 0, 255).astype(np.uint8))
         cropRows = np.any(cropMask > 0, axis=1)
         startIndex = None
         endIndex = 0
