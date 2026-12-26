@@ -18,9 +18,15 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
     """Runs in the macro process. Each process takes the next step of the plan."""
     plan = Path(os.environ[PLAN])
     steps = json.loads(plan.read_text())
+    started = plan.with_name("started")  # the status each macro process began with
+    started.write_text(json.dumps([*(json.loads(started.read_text()) if started.exists() else []), status.value]))
     plan.write_text(json.dumps(steps[1:]))
     if not steps or steps[0] == "play":
         status.value = "playing"
+    elif steps[0].startswith("rejoining"):
+        status.value = "rejoining"
+        if steps[0] == "rejoining crash":
+            os._exit(1)
     elif steps[0] == "disconnect":
         status.value = "popup"
     elif steps[0] == "still saving":
@@ -186,13 +192,34 @@ def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, mo
     assert closed == 0
 
 
-def test_a_stopped_macro_does_not_leave_its_status_behind(runPlan, monkeypatch):
+@pytest.mark.parametrize("ending", ["stop", "crash", "crashes in a row", "/rejoin"])
+def test_a_new_macro_process_does_not_start_as_rejoining(runPlan, monkeypatch, tmp_path, ending):
     import modules.misc.settingsManager as settingsManager
+    from modules import app
     # Discord presence would set its own idle status.
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
         "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False})
-    runPlan(["join error", "play"], lambda run, left: run.value == 3)
-    assert sys.modules["gui"].remoteStatus.value == ""
+    sys.modules["modules.misc.appManager"].closeApp.side_effect = None  # it only sets a status in these tests
+    gui = sys.modules["gui"]
+    steps = ["rejoining", "play"]
+    if ending == "crash":
+        steps = ["rejoining crash", "play"]
+    elif ending == "crashes in a row":
+        monkeypatch.setattr(app, "CRASH_RESTART_DELAYS", (1,))
+        steps = ["rejoining crash", "rejoining crash", "play"]
+    asked = []
+
+    def finished(run, left):
+        if run.value == 3 and left == ["play"]:
+            run.value = 1  # the user presses Start
+        elif not asked and gui.remoteStatus.value == "rejoining" and ending in ("stop", "/rejoin"):
+            asked.append(True)
+            run.value = 0 if ending == "stop" else 4
+        return not left
+
+    runPlan(steps, finished)
+    started = json.loads((tmp_path / "started").read_text())
+    assert len(started) == len(steps) and "rejoining" not in started
 
 
 def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):

@@ -312,9 +312,11 @@ def runApp(macroTarget):
     
     def startMacroProcess():
         nonlocal disconnectDetected
-        # both belong to the previous process
+        # all belong to the previous process, and one that ended around a rejoin left
+        # "rejoining", which would hide this one's disconnects
         disconnectDetected = False
         stoppingPid.value = 0
+        status.value = ""
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
@@ -982,8 +984,6 @@ def runApp(macroTarget):
             finally:
                 run.value = 3
                 showRunState(3)
-                # A macro stopped around a rejoin leaves this on "rejoining", which would hide the next run's disconnects.
-                status.value = ""
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
