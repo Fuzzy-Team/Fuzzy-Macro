@@ -53,10 +53,14 @@ def findLogEnd(scanScreen):
     hasLog = np.mean(isLog, axis=1) > 0.005
     if not hasLog.any():
         return None
-    # Cards are about 10 see-through pixels apart, twice that on Retina (the log is 300 points wide)
-    cardGap = 14 * pixels.shape[1] / 300
+    scale = pixels.shape[1] / 300  # the log is 300 points wide
+    # Cards are about 10 see-through pixels apart at 1x
+    cardGap = 14 * scale
+    # The game world shows behind the "Quest Menu" header, so a stray matching row or two is not the log's start
+    solid = np.convolve(hasLog, np.ones(int(5 * scale)), "valid") == int(5 * scale)
+    start = int(np.argmax(solid)) if solid.any() else int(np.argmax(hasLog))
     gap = 0
-    for row in range(int(np.argmax(hasLog)), height):
+    for row in range(start, height):
         gap = 0 if hasLog[row] else gap + 1
         if gap > cardGap:
             return row - gap + 1

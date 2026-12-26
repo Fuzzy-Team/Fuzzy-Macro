@@ -64,3 +64,9 @@ def test_the_log_carries_on_past_the_gap_between_cards(scale):
     log[110 * scale:200 * scale] = (247, 240, 229)
     log[260 * scale:] = (247, 240, 229)  # something in the game world, well below the log
     assert quests.findLogEnd(log) == 200 * scale
+
+
+def test_a_stray_world_row_above_the_log_is_not_its_start():
+    log = np.zeros((300, 300, 3), np.uint8)
+    log[0] = log[80:200] = (247, 240, 229)
+    assert quests.findLogEnd(log) == 200
