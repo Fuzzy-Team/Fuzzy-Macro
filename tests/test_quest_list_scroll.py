@@ -88,7 +88,26 @@ def macro():
 def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch, macro):
     game = Game(monkeypatch)
     assert macro._scrollQuestsToTop()
-    assert game.shots == 3
+    assert game.shots == 13
+
+
+@pytest.mark.parametrize("stale", [3, 6, 11])
+@pytest.mark.parametrize("seen", [0, 1, 4])
+def test_a_game_that_stops_drawing_on_the_way_up_does_not_start_the_scan_early(monkeypatch, macro, stale, seen):
+    game, shots = Game(monkeypatch), []
+    game.position = 3000
+    # a scroll goes 5 notches up, so the way up takes a while
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: game.scroll(min(clicks, 5)))
+    screenshot, last = game.screenshot, [game.screenshot()]
+
+    def freeze(*args):
+        shots.append(1)
+        if not seen < len(shots) <= seen + stale:
+            last[0] = screenshot(*args)
+        return last[0]
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", freeze)
+    assert macro._scrollQuestsToTop()
+    assert game.position == 0 and not game.pending
 
 
 def test_title_bars_are_found_whole_or_not_at_all(monkeypatch):
@@ -136,7 +155,7 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
 def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):
     game = Game(monkeypatch)
     assert len(scan(monkeypatch, macro, game)) < game.end / game.notch / 4
-    assert game.shots < 85  # about 25 of them to be sure that the list has ended
+    assert game.shots < 95  # about 35 of them to be sure that the list is at its top and at its end
 
 
 def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):
@@ -318,3 +337,28 @@ def test_a_giver_found_by_the_scan_is_returned_to_without_searching(monkeypatch,
 
 def test_an_empty_crop_has_no_quest_log():
     assert quests.findLogEnd(np.zeros((0, 300, 3), np.uint8)) is None
+
+
+def test_a_stop_at_the_end_of_a_search_leaves_the_mouse_alone_on_the_next_one(monkeypatch, macro, cardFinder):
+    game, did, scrolls = Game(monkeypatch, cards=6), [], []
+    stopped = [False]
+    monkeypatch.setattr(quests, "is_stopped", lambda: stopped[0])
+    monkeypatch.setattr(quests.mouse, "moveTo", lambda *args: did.append("move"))
+    macro.moveMouseToDefault = lambda: did.append("default")
+    toggleQuest = macro.toggleQuest
+    macro.toggleQuest = lambda: (did.append("toggle"), toggleQuest())
+
+    def scroll(clicks, pause=False):
+        did.append("scroll")
+        game.scroll(clicks)
+        if clicks < 0 and game.position == game.end:
+            scrolls.append(clicks)
+            stopped[0] = len(scrolls) >= 2  # while it checks that the list has ended
+    monkeypatch.setattr(quests.mouse, "scroll", scroll)
+    assert cardFinder(game, 0, "onett", "no quest") == []
+    assert stopped[0] and macro.questMenuOpen
+    did.clear()
+    assert macro.findQuest("onett", keepQuestMenuOpen=True) is None
+    objective = {"giver": "onett", "id": 1}
+    assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
+    assert did == []

@@ -675,8 +675,9 @@ class QuestMixin:
             text = listText(screenshotQuest(self.robloxWindow))
             still = still + 1 if last is not None and not listShift(text, last) else 0
             last = text
-            # A run of near-identical rows can look unchanged for one scroll
-            if still == 2:
+            # A run of near-identical rows can look unchanged for one scroll, and the game can stop
+            # drawing for a moment, so the list has to stay in place for about a second
+            if still == 12:
                 break
         return True
 
@@ -1120,6 +1121,8 @@ class QuestMixin:
             return bestMatches
         
         manageQuestUi = questScreens is None
+        if manageQuestUi and is_stopped():
+            return None  # a caller can try again right after a stop, and must not move the mouse
         # A scan or watcher may have left the menu open; only open it when it is not.
         reuseMenu = manageQuestUi and self.questMenuOpen
         if manageQuestUi and not reuseMenu:
