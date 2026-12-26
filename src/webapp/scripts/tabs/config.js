@@ -1104,7 +1104,8 @@ async function confirmImportProfile() {
     if (success) {
       hideImportModal(false);
       // a Natro import lists what the player still has to set up, so it stays until the next message
-      showProfileStatus("profile-status-banner", message, "success", fromNatro);
+      const stay = fromNatro || message.includes("Left out invalid settings");
+      showProfileStatus("profile-status-banner", message, "success", stay);
       await loadProfileList();
       document.getElementById("new-profile-name")?.focus?.();
     } else {

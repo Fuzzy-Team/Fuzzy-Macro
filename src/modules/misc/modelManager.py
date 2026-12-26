@@ -200,9 +200,11 @@ class CoreMLModel:
 
 def onnx_text_reading():
     """True where text is read with TEXT_MODELS: onnxruntime is installed and Apple Vision (ocrmac)
-    isn't. Checked without importing either."""
+    can't be used. Checked without importing either."""
     import importlib.util
-    if importlib.util.find_spec("ocrmac") is not None:
+    # ocr.py only uses ocrmac from macOS 11 (10.16 to Python 3.8), so a copy left on 10.15 doesn't count
+    macVersion = tuple(int(part) for part in platform.mac_ver()[0].split(".")[:2] if part.isdigit())
+    if macVersion >= (10, 16) and importlib.util.find_spec("ocrmac") is not None:
         return False
     return importlib.util.find_spec("onnxruntime") is not None
 

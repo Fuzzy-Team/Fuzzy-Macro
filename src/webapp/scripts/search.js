@@ -9,7 +9,7 @@ Rows the macro has hidden because they don't apply (like a return option that is
 */
 
 const SEARCH_RESULT_LIMIT = 30;
-const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
+const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .multi-checklist, .purple-button";
 
 //where a row lives: its main tab, the sub-tab inside it, and the section heading above it
 function searchRowPath(row, subTabCache) {
