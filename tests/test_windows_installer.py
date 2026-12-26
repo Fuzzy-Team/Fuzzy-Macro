@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 INSTALLER = Path(__file__).resolve().parents[1] / "install_dependencies.bat"
 
@@ -61,6 +62,17 @@ class WindowsInstallerProbeTests(unittest.TestCase):
             with self.subTest(minor=minor):
                 self.check_probe(minor, "AMD64", "AMD64", 1)
 
+
+class WindowsBitmapMatcherTests(unittest.TestCase):
+    def test_x64_python_on_an_arm_pc_loads_the_x64_matcher(self):
+        from modules import bitmap_matcher
+
+        minor = sys.version_info.minor
+        with patch.object(sys, "platform", "win32"), patch.object(bitmap_matcher, "EXTENSION", ".pyd"), \
+                patch("sysconfig.get_platform", return_value="win-amd64"), \
+                patch("platform.machine", return_value="ARM64"):
+            found = bitmap_matcher.find_compatible_so()
+        self.assertEqual(found and found.name, f"bitmap_matcher_py3{minor}_x86_64.pyd")
 
 if __name__ == "__main__":
     unittest.main()
