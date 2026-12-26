@@ -6,7 +6,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
-from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
@@ -205,11 +205,13 @@ class GatherMixin:
 
     def holdGatherClick(self):
         """Hold the gather click. False when the virtual display refused it."""
-        if mouse.mouseDown() is not False or is_paused():
+        if mouse.mouseDown() is not False:
+            return True
+        if self.checkPauseAndWait(): # a pause refuses the press too
             return True
         # The user's pointer can still be on their own screen after a pause.
         self.moveMouseToDefault()
-        return mouse.mouseDown() is not False
+        return mouse.mouseDown() is not False or is_stopped()
 
     def waitForBees(self):
         if self.alreadyConverted:

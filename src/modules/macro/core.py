@@ -689,6 +689,8 @@ class macro(
         while True:
             try:
                 self.backgroundOnce()
+            except virtual_display.DisplayWaitStopped:
+                return
             except virtual_display.DisplayError as error:
                 self.keyboard.releaseMovement()
                 mouse.mouseUp()

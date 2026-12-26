@@ -36,6 +36,10 @@ class DisplayStalled(DisplayError):
     """The status is old, but not yet old enough to give up on the helper."""
 
 
+class DisplayWaitStopped(DisplayError):
+    """Stop was pressed while waiting out a stall. Not a display failure."""
+
+
 # Counts old statuses. A thread's keys need Roblox confirmed in front after any it hasn't confirmed since.
 # Kept per thread, so one thread's check can't clear another's.
 _stalls = 0
@@ -183,17 +187,16 @@ def input_allowed(kind):
         if not (left <= x < left + width and top <= y < top + height):
             return False
     stalls = _stalls
-    if stalls == getattr(_confirmed, "stalls", 0):
-        return True
-    if kind == "key":
+    unconfirmed = kind == "key" and stalls != getattr(_confirmed, "stalls", 0)
+    if unconfirmed:
         from modules.misc.appManager import isRobloxPlayerFocusedMac
         if not isRobloxPlayerFocusedMac(assumeOnFailure=False):
             print("Key held back: Roblox is not confirmed in front after Fuzzy Display stalled.")
             return False
-    # Last, since the wait and the focus check both give the user time to pause and go elsewhere.
+    # Last: Stop must hold back the very next input, and the checks above give the user time to pause.
     if any(check_run_state()):
         return False
-    if kind == "key":
+    if unconfirmed:
         _confirmed.stalls = stalls
     return True
 
@@ -225,12 +228,32 @@ def command(action, timeout=8, wait=True):
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
+    if wait and action != "quit":
+        _wait_for_current_status(directory)
     with open(os.path.join(directory, "command.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
         return _command(directory, action, timeout, wait)
+
+
+def _wait_for_current_status(directory):
+    """Wait out a stall before sending, so it doesn't use up the command's deadline. Stop ends the wait."""
+    global _stalls
+    while True:
+        try:
+            with open(os.path.join(directory, "status.json")) as handle:
+                age = time.time() - json.load(handle)["updated"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return # the command reports it
+        # The helper writes every 0.2 s. Past the limit, the command reports that it stopped.
+        if not 1 < age <= STALL_LIMIT_SECONDS:
+            return
+        _stalls += age > STALE_SECONDS
+        if check_run_state()[0]:
+            raise DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
+        time.sleep(0.1)
 
 
 def _command(directory, action, timeout=8, wait=True):

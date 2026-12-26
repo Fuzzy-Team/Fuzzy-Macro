@@ -407,6 +407,65 @@ def test_a_roblox_reopened_after_it_was_seen_closed_is_left_open(runPlan):
     assert closed == 0
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS checks for the Roblox process")
+def test_a_roblox_that_exited_is_not_closed_again_after_it_is_reopened(runPlan, monkeypatch):
+    """The app itself notices the process is gone, as the user pauses and then opens Roblox again."""
+    from modules import app
+    running, checks, ticks = [True], [], []
+
+    def isRunning():
+        checks.append(running[0])
+        return running[0]
+
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
+
+    def finished(run, left):
+        if len(left) != 1:
+            return not left
+        if running[0] and True in checks and not ticks:
+            running[0] = False
+        elif checks.count(False) >= 2:
+            ticks.append(run.value)
+            if len(ticks) == 1:
+                run.value, running[0] = 6, True
+            elif len(ticks) == 30:
+                run.value = 2
+        return False
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert closed == 0
+
+
+def test_pausing_again_during_a_stall_still_hides_the_preview(runPlan, monkeypatch):
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayStalled
+    calls, seen = [], {"ticks": 0, "busy": True, "stalls": None}
+
+    def command(action, **kwargs):
+        if seen["busy"]:
+            return False
+        calls.append(action)
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["ticks"]:
+            seen["stalls"] = onTheFuzzyDisplay(monkeypatch, [])
+            monkeypatch.setattr(virtual_display, "command", command)
+            run.value = 6
+        seen["ticks"] += 1
+        if seen["ticks"] == 4:
+            seen["stalls"].extend([DisplayStalled("slow")] * 100)
+            run.value = 2  # held by the stall
+        elif seen["ticks"] == 8:
+            run.value, seen["busy"] = 6, False
+        return seen["ticks"] == 12
+
+    runPlan(["play"], finished)
+    assert calls == ["hide"]
+
+
 @pytest.mark.parametrize("resume", [False, True])
 def test_a_pause_hides_the_preview_once_the_other_command_ends(runPlan, monkeypatch, resume):
     import modules.screen.virtual_display as virtual_display

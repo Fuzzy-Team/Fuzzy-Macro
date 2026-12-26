@@ -809,6 +809,7 @@ def runApp(macroTarget):
         if run_value != prevRunState and not resumeHeld:
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
+                hidePending = False # a hide sent from here on would land after the show
                 try:
                     appManager.openApp("Roblox")
                 except Exception:
@@ -840,16 +841,15 @@ def runApp(macroTarget):
 
         # The bundled helper only implements prepare/hide/show/quit; sending release is answered with
         # "Unknown helper command.", which stops the macro, so a pause hides the preview instead.
-        # Retried here rather than waited on, and dropped on resume so it can't land after the show.
-        if hidePending:
-            hidePending = False
-            if run.value == 6 and virtual_display.active():
-                try:
-                    hidePending = virtual_display.command("hide", wait=False) is False
-                except virtual_display.DisplayError as error:
-                    logger.webhook("Virtual Display Error", str(error), "red")
-                    run.value = 0
-                    run_value = 0
+        # Retried here rather than waited on. A resume drops it, once it is no longer held by a stall.
+        if hidePending and run.value == 6 and virtual_display.active():
+            try:
+                hidePending = virtual_display.command("hide", wait=False) is False
+            except virtual_display.DisplayError as error:
+                hidePending = False
+                logger.webhook("Virtual Display Error", str(error), "red")
+                run.value = 0
+                run_value = 0
 
         if run_value == 1:
             # Taken first so a start that fails below can't leave the request for the next start.
@@ -1254,6 +1254,7 @@ def runApp(macroTarget):
             # checking every few seconds is enough to catch a disconnect
             disconnectCheckAt = time.time() + 5
             disconnected = False
+            robloxExited = False
             # A rejoin reads the pop-ups it gets itself, and can wait minutes with one open.
             # A resume since the presence update above leaves the status on "paused" until the next tick.
             rejoining = (statusBeforePause if status.value == "paused" else status.value) == "rejoining"
@@ -1282,9 +1283,17 @@ def runApp(macroTarget):
                     robloxWindowMisses += 1
                     if robloxWindowMisses >= 2:
                         robloxWindowSeenBy = None
-                        disconnected = True
-            if disconnected:
+                        # On macOS the process is gone, so there is nothing to close. On Windows a
+                        # client without a window can still be running.
+                        if sys.platform == "darwin":
+                            robloxExited = True
+                        else:
+                            disconnected = True
+            if disconnected or robloxExited:
                 print("disconnected")
-                disconnectDetected = True
+                if robloxExited:
+                    rejoinAfterRobloxClosed()
+                else:
+                    disconnectDetected = True
                 # Keep the detection local so it cannot overwrite a concurrent Stop.
                 disconnectPopupIgnoredUntil = time.time() + 120

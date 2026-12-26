@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import json
 import os
+import time as raw_time
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 from modules.logging.log import finishMessages
@@ -358,9 +359,10 @@ class ViciousMixin:
             return
         mouse.pynputMouse.press(mouse.Button.right)
         try:
-            sleep(0.1)
+            # Not pause-aware: a pause or Stop must not find the right button still held.
+            raw_time.sleep(0.1)
             mouse.rightDragBy(dx, dy)
-            sleep(0.1)
+            raw_time.sleep(0.1)
         finally:
             mouse.pynputMouse.release(mouse.Button.right)
 

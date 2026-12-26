@@ -7,7 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from modules.macro.core import macro as Macro
 from modules.macro.gather import GatherMixin
+from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.screen.virtual_display as virtual_display
 
 
@@ -164,6 +166,7 @@ def test_the_gather_click_brings_the_pointer_back_to_the_game(monkeypatch, sessi
     inputs.pointer = (10, 10)
     macro = GatherMixin()
     macro.moveMouseToDefault = lambda: inputs.mouse.moveTo(370, 110)
+    macro.checkPauseAndWait = lambda: False
     assert macro.holdGatherClick() is True
     assert inputs.pointer == (2370, 210) and inputs.sent == ["button"]
 
@@ -174,8 +177,80 @@ def test_a_gather_click_that_still_cannot_be_held_is_reported(monkeypatch, sessi
     inputs.pointer = (10, 10)
     macro = GatherMixin()
     macro.moveMouseToDefault = lambda: None
+    macro.checkPauseAndWait = lambda: False
     assert macro.holdGatherClick() is False
     assert inputs.sent == []
+
+
+@pytest.mark.parametrize("state", [0, 6])
+def test_no_walk_presses_a_key_after_pause_or_stop(session, inputs, state):
+    write(session, content=AREA)
+    inputs.run.value = state  # no stall pending
+    if state:
+        inputs.keyboard.keyboard.keyDown("w")  # a walk would wait here for the resume
+    else:
+        inputs.keyboard.keyboard(16, False, None).walk("w", 1)
+    inputs.keyboard.keyboard.pagPress("1")
+    inputs.mouse.mouseDown()
+    assert [event for event in inputs.sent if not event.startswith("up ")] == []
+
+
+def test_a_pause_during_a_gather_press_is_waited_out(session, inputs):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    inputs.run.value = 6
+    macro = GatherMixin()
+    macro.checkPauseAndWait = lambda: setattr(inputs.run, "value", 2)
+    macro.moveMouseToDefault = lambda: None
+    assert macro.holdGatherClick() is True
+    assert inputs.sent == ["button"]
+
+
+def stalledHelper(monkeypatch, session, seconds, meanwhile=lambda: None):
+    """A helper 4 s into a stall, on a fake clock. It answers commands once it has been waited on for seconds."""
+    start = time.time()
+    clock = [start]
+    write(session, age=4, content=AREA)
+
+    def sleep(duration):
+        clock[0] += duration
+        meanwhile()
+        if clock[0] - start >= seconds:
+            request = session / "command.json"
+            command = json.loads(request.read_text())["id"] if request.exists() else None
+            status = {"protocol": 1, "updated": clock[0], "window_ready": True, "window_pid": 7, "error": "",
+                      "command": command, "content": AREA}
+            (session / "status.json").write_text(json.dumps(status))
+
+    monkeypatch.setattr(virtual_display, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0], sleep=sleep))
+
+
+def pausedMacro(inputs):
+    """The real resume path: checkPauseAndWait, then the window is redetected."""
+    macro = Macro.__new__(Macro)
+    macro.run, macro.robloxWindow = inputs.run, RobloxWindowBounds()
+    macro._gatherInputLock = threading.Lock()
+    macro.isGathering, macro._gatherShiftLockEnabled = False, False
+    macro.keyboard = MagicMock()
+    macro.keyboard.releaseMovement.side_effect = lambda: setattr(inputs.run, "value", 2)  # the user resumes
+    inputs.run.value = 6
+    return macro
+
+
+def test_resuming_during_a_stall_waits_before_placing_the_window(monkeypatch, session, inputs):
+    (session / "size").write_text("1920x1080")
+    stalledHelper(monkeypatch, session, 10)  # 14 s in all
+    macro = pausedMacro(inputs)
+    assert macro.checkPauseAndWait() is False
+    assert (macro.robloxWindow.mw, macro.robloxWindow.mh) == (1920, 1080)
+
+
+def test_stop_ends_the_wait_before_a_placement_command(monkeypatch, session, inputs):
+    stalledHelper(monkeypatch, session, 10, lambda: setattr(inputs.run, "value", 0))
+    with pytest.raises(virtual_display.DisplayWaitStopped):
+        virtual_display.prepare_window()
+    assert not (session / "command.json").exists()
 
 
 def test_a_walk_lets_go_of_its_keys_during_a_stall(monkeypatch, session, inputs):
@@ -284,7 +359,7 @@ def test_roblox_is_closed_only_without_its_process_on_a_working_display(monkeypa
     assert virtual_display.roblox_closed(wait=0) is closed
 
 
-@pytest.mark.parametrize("closed", [True, False])
+@pytest.mark.parametrize("closed", [True, False, "stopped"])
 def test_the_macro_rejoins_instead_of_stopping_when_roblox_closed(monkeypatch, closed):
     from modules import macro_loop
     import modules.controls.keyboard as keyboard
@@ -292,6 +367,8 @@ def test_the_macro_rejoins_instead_of_stopping_when_roblox_closed(monkeypatch, c
 
     error = virtual_display.DisplayError("Roblox has no verified game area on Fuzzy Display.")
     logger = MagicMock()
+    if closed == "stopped":
+        error = virtual_display.DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
     monkeypatch.setattr(macro_loop, "_run_macro", MagicMock(side_effect=error))
     monkeypatch.setattr(macro_loop, "statistics", MagicMock())
     monkeypatch.setattr(macro_loop, "mouse", MagicMock())
@@ -303,8 +380,11 @@ def test_the_macro_rejoins_instead_of_stopping_when_roblox_closed(monkeypatch, c
         monkeypatch.setattr(logModule, name, MagicMock())
     monkeypatch.setattr(virtual_display, "roblox_closed", lambda: closed)
     run = SimpleNamespace(value=2)
-
-    if closed:
+    if closed == "stopped":
+        run.value = 0
+        macro_loop.macro(None, None, None, run, None)
+        assert not logger.webhook.called
+    elif closed:
         with pytest.raises(SystemExit) as exited:
             macro_loop.macro(None, None, None, run, None)
         assert exited.value.code == virtual_display.ROBLOX_CLOSED_EXIT

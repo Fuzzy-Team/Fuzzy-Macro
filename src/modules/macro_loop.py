@@ -186,6 +186,8 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                     release()
                 except Exception as releaseError:
                     print(f"Could not release input after the display error: {releaseError}")
+            if isinstance(error, virtual_display.DisplayWaitStopped):
+                return
             # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
             rejoin = virtual_display.roblox_closed()
             if not rejoin:
