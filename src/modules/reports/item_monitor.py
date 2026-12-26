@@ -296,6 +296,7 @@ class ItemMonitor:
         # (digest, rows, poll ms, capture ms) or (digest, None, next retry ms, delay ms)
         self._last_ocr_banner = None
         self._ocr_series = {}  # (key, source) -> (high total, visible amounts tuple, last seen ms, missed rows)
+        self._template_seen = {}  # key -> (ms, amount) of a pop-up the templates counted and OCR hasn't read yet
         self._ocr_job = None
         self._ocr_blank = False
         self._ocr_unavailable = False
@@ -682,12 +683,47 @@ class ItemMonitor:
             if canonical not in extra:
                 extra.append(canonical)
             by_source.setdefault((key, canonical), []).append(n)
+        self._continue_template_series(by_source, now)
         recorded = None
         for (key, source), amounts in by_source.items():
             result = self._record_ocr_series(key, source, amounts, now, continuous)
             if recorded is None and result is not None:
                 recorded = result
         return recorded
+
+    def _continue_template_series(self, by_source, now):
+        """OCR can read a pop-up the templates already counted. Continue its series from their
+        amount, so only growth is added."""
+        for key in {key for key, _source in by_source}:
+            at, n = self._template_seen.get(key, (0, 0))
+            if not n or abs(now - at) >= QUICK_DETECTION_WINDOW_MS:
+                continue
+            # A pop-up's total only grows: a later read shows at least n, an earlier one at most n.
+            close = [
+                (abs(amount - n), source)
+                for (row_key, source), amounts in by_source.items() if row_key == key
+                for amount in amounts if (amount >= n if now >= at else amount <= n)
+            ]
+            if not close:
+                continue
+            source = min(close)[1]
+            high, prev, seen, missed = self._ocr_series.get((key, source), (0, (), None, ()))
+            if seen is None or at - seen >= OCR_ABSENT_MS:
+                prev, missed = (), ()
+            if n not in prev:
+                grown = [amount for amount in prev if amount < n][-1:]
+                prev = tuple(sorted([amount for amount in prev if amount not in grown] + [n]))
+            self._ocr_series[(key, source)] = (max(high, n), prev, at, missed)
+            del self._template_seen[key]
+
+    def _ocr_shown(self, key, n, now):
+        """The amount OCR already counted for a pop-up that now shows n, or 0."""
+        return max((
+            amount
+            for (row_key, _source), (_high, prev, seen, _missed) in self._ocr_series.items()
+            if row_key == key and abs(now - seen) < QUICK_DETECTION_WINDOW_MS
+            for amount in prev if amount <= n
+        ), default=0)
 
     def _poll_ocr_job(self):
         job = self._ocr_job
@@ -699,6 +735,7 @@ class ItemMonitor:
             # this pre-gap result. Keep at most one new crop behind a slow read.
             result = self._record_ocr_rows(job["rows"] or (), continuous=True, now=job["captured"])
             self._ocr_series.clear()
+            self._template_seen.clear()
             self._last_ocr_banner = None
             if "next_banner" in job:
                 self._ocr_fallback(None, *job["next_banner"])
@@ -797,14 +834,15 @@ class ItemMonitor:
             # to 0 here would let the next +4 read of the same toast count four more.
             return None
         now = time.time() * 1000
+        shown = self._ocr_shown(key, n, now)
         last_t = self.last_detection_time.get(key)
         if last_t is not None and (now - last_t) < QUICK_DETECTION_WINDOW_MS:
-            amount = max(0, n - self.last_detected_value.get(key, 0))
-        else:
-            amount = n
+            shown = max(shown, self.last_detected_value.get(key, 0))
+        amount = max(0, n - shown)
 
         self.last_detection_time[key] = now
         self.last_detected_value[key] = n
+        self._template_seen[key] = (now, n)
 
         if amount <= 0:
             return None
@@ -864,6 +902,7 @@ class ItemMonitor:
                 if previous_blank:
                     if self._ocr_job is None:
                         self._ocr_series.clear()
+                        self._template_seen.clear()
                     else:
                         self._ocr_job["ended"] = True
                         self._ocr_job["next_ended"] = "next_banner" in self._ocr_job

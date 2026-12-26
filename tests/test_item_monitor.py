@@ -1,0 +1,66 @@
+"""On Retina Macs one item pop-up can be read by the templates and by OCR. It must count once."""
+from types import SimpleNamespace
+
+import pytest
+
+from modules.reports import item_monitor
+
+KEY, SOURCE = "Treat", "pinetreeforest"
+
+
+@pytest.fixture
+def monitor(monkeypatch):
+    result = item_monitor.ItemMonitor(SimpleNamespace(isRetina=True, multi=2))
+    result.now = 1_000_000.0
+    monkeypatch.setattr(item_monitor.time, "time", lambda: result.now)
+    return result
+
+
+def _template(monitor, n):
+    monitor._record_detection(KEY, n)
+
+
+def _ocr(monitor, n, source=SOURCE):
+    monitor._record_ocr_rows([(KEY, source, n)], now=monitor.now * 1000)
+
+
+@pytest.mark.parametrize("gap, reads", [
+    (1, [_template, _ocr, _template]), (1, [_ocr, _template, _ocr]), (1, [_template, _ocr, _ocr]),
+    (3, [_template, _ocr]), (3, [_ocr, _template]),
+])
+def test_one_pop_up_counts_once(monitor, gap, reads):
+    for read in reads:
+        read(monitor, 5)
+        monitor.now += gap
+    assert monitor.collected_items == {KEY: 5}
+
+
+@pytest.mark.parametrize("first, second", [(_template, _ocr), (_ocr, _template)])
+def test_a_growing_pop_up_adds_only_the_growth(monitor, first, second):
+    for read, n in ((first, 5), (second, 8), (first, 12), (second, 12)):
+        read(monitor, n)
+        monitor.now += 1
+    assert monitor.collected_items == {KEY: 12}
+
+
+@pytest.mark.parametrize("first, second", [(_template, _ocr), (_ocr, _template)])
+def test_a_later_pop_up_counts_again(monitor, first, second):
+    first(monitor, 5)
+    monitor.now += 7
+    second(monitor, 5)
+    assert monitor.collected_items == {KEY: 10}
+
+
+def test_a_slow_ocr_read_of_an_older_frame_is_not_added(monitor):
+    captured = monitor.now * 1000
+    monitor.now += 1
+    _template(monitor, 5)
+    monitor._record_ocr_rows([(KEY, SOURCE, 3)], now=captured)
+    assert monitor.collected_items == {KEY: 5}
+
+
+def test_another_source_beside_a_counted_pop_up_counts_in_full(monitor):
+    _template(monitor, 5)
+    monitor.now += 1
+    monitor._record_ocr_rows([(KEY, SOURCE, 5), (KEY, "cloverfield", 20)], now=monitor.now * 1000)
+    assert monitor.collected_items == {KEY: 25}
