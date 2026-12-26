@@ -1197,6 +1197,7 @@ class GatherMixin:
             return False
 
         def goHome():
+            """True once back at the hive."""
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
             balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
@@ -1215,9 +1216,9 @@ class GatherMixin:
                         if walkToHive(convertAtHive=False):
                             self.location = "spawn"
                             self.clear_task_status()
-                    else:
-                        self.reset(convert=False)
-                    return
+                            return True
+                        return False
+                    return self.reset(convert=False)
 
             if honeyWreathPending:
                 if walkToHive(convertAtHive=False):
@@ -1226,25 +1227,24 @@ class GatherMixin:
                     self.location = "spawn"
                     self.collect("wreath")
                     getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
-                    self.reset(convert=True)
-                return
+                    return self.reset(convert=True)
+                return False
 
             if returnType == "reset":
-                self.reset()
+                return self.reset()
             elif returnType == "rejoin":
-                self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
+                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             elif returnType == "whirligig":
                 whirligigUsed = self.useItemInInventory("whirligig")
                 time.sleep(1)
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
                 if converted is None:
                     self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
-                    walkToHive(returnToSprinkler=not whirligigUsed)
-                elif converted:
-                    self.reset(convert=False)
+                    return walkToHive(returnToSprinkler=not whirligigUsed)
+                return converted and self.reset(convert=False)
             elif returnType == "walk":
-                walkToHive()
+                return walkToHive()
 
-        goHome()
-        if readyQuestMobs and not is_stopped():
+        #after a failed trip home the main loop fights them on its next pass
+        if goHome() and readyQuestMobs and not is_stopped():
             self.killReadyQuestMobs(readyQuestMobs)

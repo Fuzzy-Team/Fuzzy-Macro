@@ -40,7 +40,7 @@ def macro(monkeypatch, **settings):
     owner.questGatherInterruptMobs = {"polar bear": {"ladybug"}}
     owner.isBalloonEveryDue = lambda: False
     owner.getBackpack = lambda: 60
-    owner.reset = lambda convert=True, **kwargs: events.append(("reset", convert))
+    owner.reset = lambda convert=True, **kwargs: events.append(("reset", convert)) or True
     owner.hasMobRespawned = lambda mob, field: True
     owner.killMob = lambda mob, field: events.append(("kill", mob, field))
     owner.findQuest = lambda giver, **kwargs: events.append(("read", giver)) or []
@@ -54,7 +54,7 @@ FIGHT = [("kill", "ladybug", "strawberry"), ("kill", "ladybug", "clover"), ("rea
 @pytest.mark.parametrize("returnType, trip", [("walk", "walk home"), ("reset", ("reset", True))])
 def test_quest_mobs_wait_until_the_pollen_is_converted(monkeypatch, returnType, trip):
     owner, events = macro(monkeypatch)
-    end_of_gather(owner, returnType, lambda **kwargs: events.append("walk home"), LADYBUGS)
+    end_of_gather(owner, returnType, lambda **kwargs: events.append("walk home") or True, LADYBUGS)
     assert events == ["stop gather", trip, *FIGHT]
     assert owner.questGatherInterruptMobs == {"polar bear": set()}  # a finished quest stops interrupting
 
@@ -64,6 +64,18 @@ def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):
     stop = lambda **kwargs: monkeypatch.setattr(gather, "is_stopped", lambda: True)
     end_of_gather(owner, "walk", stop, LADYBUGS)
     assert events == ["stop gather"]
+
+
+@pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])
+def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, returnType):
+    owner, events = macro(monkeypatch)
+    monkeypatch.setattr(gather.time, "sleep", lambda seconds: None, raising=False)
+    owner.reset = owner.rejoin = lambda *args, **kwargs: False
+    owner.useItemInInventory = lambda item: True
+    owner._tryConvert = lambda **kwargs: False  # a conversion that timed out and could not rejoin
+    end_of_gather(owner, returnType, lambda **kwargs: False, LADYBUGS)
+    assert events == ["stop gather"]
+    assert owner.questGatherInterruptMobs == {"polar bear": {"ladybug"}}
 
 
 def test_a_dead_player_does_not_walk_home(monkeypatch):
