@@ -69,6 +69,7 @@ class FocusPauseWatcher:
         self.run = run
         self.notify = notify
         self.limitMinutes = limitMinutes
+        self._limitText = f"{limitMinutes:g} minute{'' if limitMinutes == 1 else 's'}"
         self._inFront = inFront
         self._bringBack = bringBack
         self._rule = FocusPause(limitMinutes * 60)
@@ -143,11 +144,11 @@ class FocusPauseWatcher:
                 return
         if action == "pause":
             self._noticed = False
-            limit = f", and the macro brings it back after {self.limitMinutes:g} minutes" if self.limitMinutes > 0 else ""
+            limit = f", and the macro brings it back after {self._limitText}" if self.limitMinutes > 0 else ""
             self.notify(f"Another window is in front of Roblox. Gathering continues when Roblox is back in front{limit}")
         elif action == "bring":
             if not self._noticed:
                 self._noticed = True
-                self.notify(f"Roblox was not in front for {self.limitMinutes:g} minutes, so the macro is bringing it back")
+                self.notify(f"Roblox was not in front for {self._limitText}, so the macro is bringing it back")
             if self.run.value == PAUSED and not self._stopped.is_set(): #either can change while the message is sent
                 self._bringBack()

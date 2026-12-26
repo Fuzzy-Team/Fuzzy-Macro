@@ -57,6 +57,15 @@ def test_the_limit_brings_roblox_back_before_the_macro_carries_on(watch):
     assert watch.run.value == RUNNING
 
 
+@pytest.mark.parametrize("limit, text", [(1, "1 minute"), (1.5, "1.5 minutes"), (10, "10 minutes")])
+def test_the_messages_name_the_limit(watch, limit, text):
+    watcher = FocusPauseWatcher(watch.run, limit, watch.messages.append, inFront=lambda: False, bringBack=lambda: None)
+    for now in (0, 1, 1 + limit * 60):
+        watcher.check(now)
+    assert [f"after {text}" in watch.messages[0], f"for {text}," in watch.messages[1]] == [True, True]
+    assert watch.messages[0].endswith(text)
+
+
 def test_the_limit_keeps_trying_when_roblox_does_not_come(watch):
     """Windows can refuse to change the front window. No key may go to the other one."""
     watch.window.obeys = False
