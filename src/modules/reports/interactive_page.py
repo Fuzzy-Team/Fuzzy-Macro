@@ -1289,8 +1289,9 @@ const ocharts = [];
 const liveKey = () => (cmp.scope === "sessions" ? "session" : "hourly");
 const dateFmt = {};
 function dateLabel(epoch) {
-  dateFmt.f = dateFmt.f || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: DATA.timeFormat === 12 ? "h12" : "h23" });
-  return dateFmt.f.format(new Date(epoch * 1000));
+  const hourCycle = DATA.timeFormat === 12 ? "h12" : "h23";
+  dateFmt[hourCycle] = dateFmt[hourCycle] || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle });
+  return dateFmt[hourCycle].format(new Date(epoch * 1000));
 }
 function liveSummary(key) {
   const r = DATA && DATA.hasData ? DATA.reports[key] : null;
