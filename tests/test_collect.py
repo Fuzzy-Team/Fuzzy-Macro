@@ -48,3 +48,27 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
     assert macro.collectBackedOff == "coconut_dispenser"
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time
+
+
+@pytest.mark.parametrize("stickerFound", [True, False])
+def test_sticker_stack_only_runs_out_of_tickets_when_it_used_one(monkeypatch, stickerFound):
+    """With Sticker/Ticket, a sticker whose confirm box was missed turned Sticker Stack off with "No Tickets left"."""
+    host = MagicMock()
+    host.setdat = {"sticker_stack_item": "sticker/ticket", "sticker_stack": True, "sticker_stack_keep": ""}
+    host.robloxWindow = MagicMock(mx=0, my=0, mw=1000, mh=800, multi=1)
+    host.stickerOnKeepList.return_value = ""
+    host.clickYes.return_value = False
+    host.cdTextToSecs.return_value = 20 * 60
+    saved = {}
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles, "time", MagicMock(time=lambda: 0))
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "mssScreenshot", lambda *_args: None)
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda _screen: [(None, ("(0:20:00)", 1))])
+    monkeypatch.setattr(collectibles, "locateTransparentImagesOnScreen",
+                        lambda *_args: [(1, (50, 50))] if stickerFound else [])
+    monkeypatch.setattr(collectibles.settingsManager, "saveProfileSetting", saved.__setitem__)
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserText", lambda *_args: None)
+
+    assert collectibles.CollectiblesMixin.claimStickerStack(host) is stickerFound
+    assert saved == ({} if stickerFound else {"sticker_stack": False})
