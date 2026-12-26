@@ -137,13 +137,13 @@ def app_manager_functions(*wanted, **namespace):
     return namespace
 
 
-def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=()):
-    """Run appManager.quitRobloxPlayers with a fake Roblox and return the commands and signals it sent."""
-    sent, processes, now, held = [], set(running), [0], list(holds)
+def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=(), stop_at=None, clock=None, survives_force=False):
+    """Run appManager.quitRobloxPlayers with a fake Roblox and return what it asked, forced and signalled."""
+    sent, processes, now, held = [], set(running), clock if clock is not None else [0], list(holds)
 
     def run(args, **kwargs):
         sent.append(args)
-        if not ignores_quit or "/F" in args:
+        if not ignores_quit or ("/F" in args and not survives_force):
             processes.difference_update(set(players))
 
     def kill(pid, signum):
@@ -153,6 +153,16 @@ def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0)
     def sleep(seconds):
         now[0] += seconds
 
+    def application(pid):
+        def terminate():
+            sent.append(["terminate", pid])
+            if not ignores_quit:
+                processes.difference_update(set(players))
+
+        return SimpleNamespace(terminate=terminate) if pid in {running_pid for running_pid, _ in processes} else None
+
+    appkit = SimpleNamespace(NSRunningApplication=SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=application))
     namespace = app_manager_functions(
         "quitRobloxPlayers",
         sys=SimpleNamespace(platform=platform),
@@ -164,11 +174,13 @@ def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0)
         noteOpenRoblox=lambda: None,
         robloxPlayers=lambda: set(processes),
     )
-    namespace["quitRobloxPlayers"](set(players), lambda: held.pop(0) if held else False)
+    with patch.dict(sys.modules, {"AppKit": appkit}):
+        namespace["quitRobloxPlayers"](set(players), lambda: held.pop(0) if held else False,
+                                       lambda: stop_at is not None and now[0] >= stop_at)
     return sent
 
 
-QUIT = ["osascript", "-e", 'quit application "Roblox"']
+QUIT = ["terminate", 42]
 
 
 @pytest.mark.parametrize("platform, ignores_quit, expected", [
@@ -179,6 +191,36 @@ QUIT = ["osascript", "-e", 'quit application "Roblox"']
 ])
 def test_roblox_is_asked_to_quit_before_it_is_forced(platform, ignores_quit, expected):
     assert quit_roblox(platform, ignores_quit) == expected
+
+
+def test_a_roblox_opened_beside_the_stuck_one_is_never_asked():
+    assert quit_roblox("darwin", True, running={(42, 1.0), (43, 2.0)}) == [QUIT, ["kill", 42, 9]]
+
+
+@pytest.mark.parametrize("stop_at, forced", [(1, False), (6, True)])
+def test_stop_cuts_the_wait_for_roblox_short(stop_at, forced):
+    clock = [0]
+    # Stop during the wait after asking, then during the wait after forcing
+    sent = quit_roblox("win32", True, players=((42, 1.0),), stop_at=stop_at, clock=clock,
+                       holds=[False, stop_at == 1], survives_force=True)
+    assert (["taskkill", "/F", "/PID", "42"] in sent) is forced
+    assert clock[0] <= stop_at + 0.25
+
+
+def test_an_unreadable_session_picks_no_roblox():
+    def process(pid):
+        raise AssertionError("no process should be looked at")
+
+    psutil = SimpleNamespace(pids=lambda: [1], Process=process, Error=RuntimeError)
+    namespace = app_manager_functions(
+        "robloxPlayers",
+        sys=SimpleNamespace(platform="win32"),
+        os=SimpleNamespace(getpid=lambda: 100),
+        ROBLOX_EXES=("RobloxPlayerBeta.exe",),
+        _sessionIdWin=lambda pid: None,
+    )
+    with patch.dict(sys.modules, {"psutil": psutil}):
+        assert namespace["robloxPlayers"]() == set()
 
 
 def test_a_roblox_started_since_the_failed_try_is_left_alone():
@@ -284,6 +326,7 @@ def test_a_join_that_works_during_a_blocked_check_ends_the_outage(monkeypatch):
 
 @pytest.mark.parametrize("text, home", [
     ("connect", True), ("charts", True), ("home\ncharts\nconnect\nchat", True), ("Connections (12)", True),
+    ("chartsx", False),
     ("connecting...", False), ("please check your internet connection", False),
     # what the cut-off error box was read as during the failed joins
     ("internet connectio", False), ("internet connectic", False),

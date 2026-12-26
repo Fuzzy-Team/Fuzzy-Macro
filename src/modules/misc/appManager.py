@@ -266,6 +266,8 @@ def robloxPlayers():
     elif sys.platform == "win32":
         names = {exe.lower() for exe in ROBLOX_EXES}
         session = _sessionIdWin(os.getpid())
+        if session is None:
+            return set() # unknown would match every process whose session can't be read either
         mine = lambda process: _sessionIdWin(process.pid) == session
     else:
         return set()
@@ -280,12 +282,17 @@ def robloxPlayers():
             pass # it closed, or belongs to someone else
     return players
 
-def quitRobloxPlayers(players, hold):
+def quitRobloxPlayers(players, hold, stopped):
     """Close these robloxPlayers(): ask them to quit, wait briefly, then force them.
-    hold() waits out a pause and returns True on Stop, which leaves them open."""
+    hold() waits out a pause and returns True on Stop, which leaves them open; stopped() cuts a wait short."""
     if sys.platform == "darwin":
         def ask(pids):
-            subprocess.run(["osascript", "-e", 'quit application "Roblox"'], capture_output=True, timeout=5)
+            #by pid: "quit application" would also reach a Roblox the user has opened since
+            from AppKit import NSRunningApplication
+            for pid in pids:
+                app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+                if app is not None:
+                    app.terminate()
         def force(pid):
             os.kill(pid, signal.SIGKILL)
     elif sys.platform == "win32":
@@ -307,7 +314,7 @@ def quitRobloxPlayers(players, hold):
     def exited():
         deadline = time.monotonic() + 5
         while left():
-            if time.monotonic() >= deadline:
+            if stopped() or time.monotonic() >= deadline:
                 return False
             time.sleep(0.25)
         return True
@@ -326,7 +333,7 @@ def quitRobloxPlayers(players, hold):
                 force(pid)
             except ProcessLookupError:
                 pass
-        if not exited():
+        if not exited() and not stopped():
             print("Roblox did not exit")
     except (OSError, subprocess.SubprocessError) as error:
         print(f"Could not close Roblox: {error}")

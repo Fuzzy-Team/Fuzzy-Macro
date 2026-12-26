@@ -123,7 +123,7 @@ def _closeStuckRoblox(macro):
     players, macro.stuckPlayers = macro.stuckPlayers, set()
     if not players:
         return
-    appManager.quitRobloxPlayers(players, wait_while_paused)
+    appManager.quitRobloxPlayers(players, wait_while_paused, is_stopped)
     if virtual_display.active():
         #the app may be checking an error from the closing window; a new Roblox during that check stops the macro
         time.sleep(2)
@@ -158,7 +158,7 @@ class RejoinMixin:
             return True
         text = "\n".join(x[1][0].lower() for x in ocr.ocrRead(mssScreenshot(*region)))
         # whole words: an error box's "internet connection", often cut off, and "Connecting" are not the home menu
-        return bool(re.search(r"\b(connect(ions)?\b|charts)", text))
+        return bool(re.search(r"\b(connect(ions)?|charts)\b", text))
 
     def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
