@@ -766,7 +766,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if late_skip:
                 macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
-        macro.clear_task_status()
+        # A hop's status belongs to its rejoin, which keeps it up between two Server Hop joins.
+        if getattr(func, "__name__", "") != "nightHop":
+            macro.clear_task_status()
         return returnVal
     
 

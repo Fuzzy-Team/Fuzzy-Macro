@@ -109,6 +109,8 @@ def test_a_kick_seen_only_after_the_hive_claim_fails_still_waits(monkeypatch):
 
 def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(monkeypatch):
     macro, waits = rejoining(monkeypatch)
+    waitedBefore = []
+    rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: waitedBefore.append(sum(waits))
     macro.adjustImage.side_effect = lambda path, name: name
     macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
@@ -118,7 +120,49 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
                         lambda image, *a: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True)
-    assert 120 <= sum(waits) < 240 and macro.joinWasSaving
+    # The wait belongs to the first join, so it is over before the second one starts.
+    assert len(waitedBefore) == 2 and 120 <= waitedBefore[1] < 240 and macro.joinWasSaving
+
+
+def test_a_kick_on_a_vic_hop_is_not_taken_for_daytime(monkeypatch):
+    macro, waits = rejoining(monkeypatch)
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    macro._joinErrorFromDialog.side_effect = itertools.chain([saving], itertools.repeat(None))
+    macro.viciousSkyIsNight.side_effect = lambda: sum(waits) >= 120  # the first join only shows the dialog
+
+    assert rejoin.RejoinMixin._rejoin(macro, "Vic Hop", rejoin.MAIN_GAME_PLACE_ID, True, False, True, True)
+    assert macro.viciousSkyIsNight.call_count == 1
+
+
+@pytest.mark.parametrize("claimHive", [True, False])
+def test_skipserver_works_when_the_kick_is_only_seen_after_loading(monkeypatch, claimHive):
+    macro, waits = rejoining(monkeypatch)
+    macro.skipServer = SimpleNamespace(value=0)
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    claims = iter([(None, "not found"), (3, None)])
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: next(claims))
+    saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    macro._joinErrorFromDialog.side_effect = itertools.chain([saving], itertools.repeat(None))
+    apply, skipped = macro._applyJoinError.side_effect, []
+
+    def applyThenSkip(joinError, joinPS, psLink, invalidServerLinks):
+        def sleep(seconds):
+            waits.append(seconds)
+            if macro.skipServer.value == -1:  # what Discord needs to accept /skipserver
+                macro.skipServer.value = 1
+
+        monkeypatch.setattr(rejoin.time, "sleep", sleep)
+        before = len(waits)
+        result = apply(joinError, joinPS, psLink, invalidServerLinks)
+        skipped.append((len(waits) - before, set(invalidServerLinks)))
+        monkeypatch.setattr(rejoin.time, "sleep", waits.append)
+        return result
+
+    macro._applyJoinError.side_effect = applyThenSkip
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, claimHive, True, False, True)
+    assert skipped == [(1, {"link"})]
 
 
 @pytest.mark.parametrize("serverId, status", [("server0", "rejoining"), (None, "")])

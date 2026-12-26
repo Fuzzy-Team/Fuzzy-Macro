@@ -312,6 +312,8 @@ class RejoinMixin:
             return True
         if action in ("cooldown", "saving"):
             self.joinWasSaving = action == "saving"
+            if joinPS and self.skipServer is not None and self.skipServer.value == 0:
+                self.skipServer.value = -1  # a check after loading has already ended skipping
             for _ in range(30 if action == "cooldown" else 120):
                 time.sleep(1)
                 if is_stopped():
@@ -633,8 +635,9 @@ class RejoinMixin:
                     time.sleep(1)
 
             # Both load paths skip the loop's join-error and disconnect checks.
-            # Only re-check when no hive claim follows to catch a dialog instead.
-            if gameLoaded and rejoinSuccess and not claimHive and not is_stopped():
+            # Only re-check when no hive claim follows to catch a dialog instead. A night
+            # hop can leave before its claim, because a dialog hides the sky like daytime does.
+            if gameLoaded and rejoinSuccess and (nightOnly or not claimHive) and not is_stopped():
                 # The join has finished, so a late /skipserver must not be acknowledged.
                 if self.skipServer is not None:
                     self.skipServer.value = 0
