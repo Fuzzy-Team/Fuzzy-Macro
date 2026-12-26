@@ -116,12 +116,10 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
-            answered = self.clickYes()
+            self.clickYes()
             if is_stopped():
                 return False
             self.toggleInventory("close")
-            if answered is None:
-                return False
         elif glitterslot == 0:
             results = {}
             def runInThread(name, func, *args):
@@ -157,8 +155,7 @@ class AFBMixin:
                 if not is_stopped():
                     self.reset(convert=not getattr(self, "converting", False))
                 return False
-            if self.clickYes() is None:
-                return False
+            self.clickYes()
             if is_stopped():
                 return False
         else:

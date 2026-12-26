@@ -293,7 +293,11 @@ class ScreenMixin:
             except Exception:
                 text = ""
             if f"{name}willtake" in text and "tocompletethequest" in text:
-                return bool(self._clickYesByColor(frame[120 * multi:], clickOnce=True, handIn=True))
+                if not self._clickYesByColor(frame[120 * multi:], clickOnce=True, handIn=True):
+                    return False
+                time.sleep(0.7)
+                # Only the colour says that was Yes, so a box still up means it wasn't
+                return not self._noButton()
             time.sleep(0.3)
         return False
 

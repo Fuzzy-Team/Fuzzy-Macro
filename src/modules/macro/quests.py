@@ -1811,6 +1811,11 @@ class QuestMixin:
             self.talkingToQuestGiver = False
 
     def _visitQuestGiver(self, questGiver, submitQuest):
+        def resetAfterTalking():
+            # The reset converts, which can use items: their Yes boxes aren't the giver's
+            self.talkingToQuestGiver = False
+            self.reset()
+
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
             return False
@@ -1818,7 +1823,7 @@ class QuestMixin:
             return False
         self.talkingToQuestGiver = True
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
-            self.reset()
+            resetAfterTalking()
             return HAND_IN_DECLINED
         self.clickdialog()
         # When submitting, the first dialog click hands in the completed quest.
@@ -1830,7 +1835,7 @@ class QuestMixin:
         sleep(1)
         if is_stopped(): return
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
-            self.reset()
+            resetAfterTalking()
             return HAND_IN_DECLINED
         self.keyboard.press("e")
         sleep(0.2)
@@ -1840,9 +1845,9 @@ class QuestMixin:
         if is_stopped(): return
         sleep(1)  # the box can finish appearing after the last click
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
-            self.reset()
+            resetAfterTalking()
             return HAND_IN_DECLINED
-        self.reset()
+        resetAfterTalking()
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         # Timed bear quests: when the bear has no quest to give after talking to it

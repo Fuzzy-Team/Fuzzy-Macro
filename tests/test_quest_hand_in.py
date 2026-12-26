@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from modules.macro import collectibles, inventory, quests, screen
+from modules.macro import afb, collectibles, inventory, quests, screen
 
 
 def giver(monkeypatch, popupAfterDialog):
@@ -103,7 +103,7 @@ def test_allowing_items_presses_yes_only_on_that_givers_hand_in(monkeypatch, lin
     button[270:320, 60:200, :3] = (60, 160, 40)
     monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: button)
     macro.talkingToQuestGiver = True
-    macro._noButton = lambda: (500, 300)
+    macro._noButton = lambda: None if clicks else (500, 300)
     assert macro.acceptHandIn("mother bear") is clicked
     assert bool(clicks) is clicked
 
@@ -212,3 +212,61 @@ def test_an_item_is_not_reported_used_when_yes_is_left_alone(monkeypatch, answer
     macro.toggleInventory = lambda state: None
     assert macro.useItemInInventory(x=1, y=1) is used
     assert events == ([] if used else ["no"])
+
+
+def test_a_click_that_leaves_the_box_up_is_not_a_hand_in(monkeypatch):
+    macro, clicks = yesBox(monkeypatch, ["Mother Bear will take these", "stickers to complete the quest."])
+    button = np.zeros((385, 580, 4), np.uint8)
+    button[270:320, 60:200, :3] = (60, 160, 40)
+    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: button)
+    macro._noButton = lambda: (500, 300)
+    assert not macro.acceptHandIn("mother bear")
+
+
+def test_the_reset_after_a_visit_may_use_items_again(monkeypatch):
+    for popupAfterDialog in (0, 1, 2, None):
+        macro, events = giver(monkeypatch, popupAfterDialog)
+        duringReset = []
+        macro.reset = lambda: duringReset.append(macro.talkingToQuestGiver)
+        macro.getNewQuest("mother bear", True)
+        assert duringReset == [False]
+
+
+def test_no_item_is_used_while_a_giver_is_talking():
+    macro = inventory.InventoryMixin()
+    macro.talkingToQuestGiver = True
+    # anything it touched would raise: the macro has no window, mouse target or No button
+    assert macro.useItemInInventory("glitter") is None
+
+
+def test_green_scenery_after_the_sticker_stack_confirms_is_not_a_failure(monkeypatch, tmp_path):
+    cooldown = tmp_path / "sticker_stack.txt"
+    cooldown.write_text("0")
+    macro, saved, events, _ = collectible(monkeypatch, [""], sticker_stack=True, sticker_stack_item="ticket")
+    answers = iter([True, None])
+    macro.clickYes = lambda **kwargs: next(answers)
+    macro._noButton = lambda: None
+    monkeypatch.setattr(collectibles, "mssScreenshot", lambda *args: None)
+    monkeypatch.setattr(collectibles.settingsManager, "ensureUserFile", lambda name: str(cooldown))
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserText", lambda *args: None)
+    assert macro.claimStickerStack() is True
+    assert "no" not in events and saved == []
+
+
+@pytest.mark.parametrize("coords", [(1, 1), None])
+def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, coords):
+    monkeypatch.setattr(afb, "is_stopped", lambda: False)
+    macro = afb.AFBMixin()
+    saved = []
+    macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    macro.findItemInInventory = lambda name: coords
+    macro.useItemInInventory = lambda *args, **kwargs: True
+    macro.travelToField = lambda *args: True
+    macro.goToField = lambda field: True
+    macro.toggleInventory = lambda state: None
+    macro.clickYes = lambda: None
+    macro.saveAFB = saved.append
+    macro.reset = lambda **kwargs: None
+    macro.afb = False
+    macro._AFBApplyGlitter("clover", 0)
+    assert "AFB_glitter_cd" in saved

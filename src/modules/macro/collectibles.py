@@ -1263,6 +1263,8 @@ class CollectiblesMixin:
             if is_stopped():
                 return False
             answered = self.clickYes(detect=True, clickOnce=True)
+            if answered is None and yesPopup and not self._noButton():
+                break  # the confirms are answered; this was only green scenery behind them
             if answered is None:
                 if is_stopped():
                     return False
