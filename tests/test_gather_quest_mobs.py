@@ -47,7 +47,7 @@ def macro(monkeypatch, **settings):
     monkeypatch.setattr(gather.time, "sleep", lambda seconds: None)
     owner.reset = lambda convert=True, **kwargs: events.append(("reset", convert)) or True
     owner.hasMobRespawned = lambda mob, field: True
-    owner.location = "spawn"
+    owner.location, owner.serverGeneration, owner.conversions = "spawn", 4, 3
     def kill(mob, field):
         events.append(("kill", mob, field))
         owner.location = field
@@ -84,7 +84,6 @@ def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):
 @pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])
 def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, returnType):
     owner, events = macro(monkeypatch)
-    owner.conversions = 0
     owner.reset = owner.rejoin = lambda *args, **kwargs: False
     owner.useItemInInventory = lambda item: True
     owner._tryConvert = lambda **kwargs: False  # a conversion that timed out and could not rejoin
@@ -93,17 +92,21 @@ def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, retu
     assert owner.questGatherInterruptMobs == {"polar bear": {"ladybug"}}
 
 
+@pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])
 @pytest.mark.parametrize("converted", [True, False])
-def test_a_rejoin_only_counts_once_the_pollen_is_converted(monkeypatch, converted):
+def test_a_trip_home_that_rejoined_only_counts_once_the_pollen_is_converted(monkeypatch, returnType, converted):
     owner, events = macro(monkeypatch)
-    owner.conversions, owner.alreadyConverted = 3, True
-    def rejoin(**kwargs):  # reports success even when the conversion after the claim timed out
-        events.append("rejoin")
+    def trip(*args, **kwargs):  # reports success even when the conversion after the rejoin lost the server again
+        owner.serverGeneration += 1
         owner.conversions += converted
         return True
-    owner.rejoin = rejoin
-    end_of_gather(owner, "rejoin", None, LADYBUGS)
-    assert events == ["stop gather", "rejoin", *(FIGHT if converted else [])]
+    owner.killReadyQuestMobs = lambda mobs: events.append("fight")
+    owner.useItemInInventory = lambda item: True
+    owner.rejoin = owner._tryConvert = trip
+    if returnType == "reset":
+        owner.reset = trip
+    end_of_gather(owner, returnType, trip, LADYBUGS)
+    assert ("fight" in events) == converted
 
 
 def test_a_dead_player_resets_instead_of_walking_home_or_fighting(monkeypatch):

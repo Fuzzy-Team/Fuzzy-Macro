@@ -462,7 +462,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from modules.macro import hive
 
     class Host(_FakeOwner, hive.HiveMixin):
-        pass
+        serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
@@ -518,7 +518,7 @@ def test_wreath_claim_keeps_the_full_backpack():
     from modules.macro import navigation
 
     class Host(_FakeOwner, navigation.NavigationMixin):
-        pass
+        serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host.location = "pine tree"

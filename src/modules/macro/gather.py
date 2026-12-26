@@ -1236,9 +1236,7 @@ class GatherMixin:
             if returnType == "reset":
                 return self.reset()
             elif returnType == "rejoin":
-                #the conversion after the claim can time out and lose the server, and rejoin() doesn't report that
-                conversions = self.conversions
-                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True) and self.conversions > conversions
+                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
             elif returnType == "whirligig":
                 whirligigUsed = self.useItemInInventory("whirligig")
                 time.sleep(1)
@@ -1250,6 +1248,9 @@ class GatherMixin:
             elif returnType == "walk":
                 return walkToHive()
 
-        #after a failed trip home the main loop fights them on its next pass
+        server, conversions = self.serverGeneration, self.conversions
         if goHome() and readyQuestMobs and not is_stopped():
-            self.killReadyQuestMobs(readyQuestMobs)
+            #rejoin() ignores a conversion that times out and loses the server again, so a trip that rejoined must have converted
+            if self.serverGeneration == server or self.conversions > conversions:
+                self.killReadyQuestMobs(readyQuestMobs)
+        #after a failed trip home the main loop fights them on its next pass
