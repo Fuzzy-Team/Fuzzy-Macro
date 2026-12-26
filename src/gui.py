@@ -773,6 +773,12 @@ def getQuestGatherDefaults(objective, settings):
 
 
 @eel.expose
+def getGatherPreview(field, fieldSetting):
+    from modules.gather_preview import buildPreview
+    return buildPreview(field, fieldSetting, settingsManager.loadAllSettings(), settingsManager.getPatternsDir())
+
+
+@eel.expose
 def getPatterns():
     labels = {"fuzzy_ai_gather": "AI Gathering", "blooms_ai": "BloomsAI"}
     patterns = []
