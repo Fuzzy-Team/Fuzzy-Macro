@@ -128,11 +128,11 @@ class MobMixin:
                 # Shift Lock on, since only the returns below turn it back off. Keep the original
                 # error even if the press fails in this cleanup path.
                 with contextlib.suppress(Exception):
-                    self.keyboard.press("shift")
+                    self.releaseShiftLock()
                 raise
             if result == "died":
                 self.died = True
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
                 self.reset(convert=False)
                 if is_stopped():
@@ -150,12 +150,12 @@ class MobMixin:
                 self.keyboard.press(",")
                 time.sleep(0.5)
                 self.logger.webhook("", "Time Limit (15 minutes)\n Mondo may have despawned. Resetting", "light green", "screen")
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.saveTiming("mondo")
                 self.reset(convert=True)
                 return False
             if is_stopped():
-                self.keyboard.press("shift")   # the loot exits below turn Shift Lock off; a stop returns before them
+                self.releaseShiftLock()   # the loot exits below turn Shift Lock off; a stop returns before them
                 self.clear_task_status()
                 return False
             if result == "defeated":
@@ -169,7 +169,7 @@ class MobMixin:
                 time.sleep(0.1)
                 self.keyboard.walk("d",1,False)
                 time.sleep(0.1)
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.keyboard.walk("s",3.15,False)
                 self.logger.webhook("", "Looting: Mondo Chick", "yellow", "screen")
                 if mondo_loot_times == 1:
