@@ -10,6 +10,8 @@ from modules.server_list import HopHistory, ServerListError
 
 
 class Macro(vicious.ViciousMixin):
+    offline = False
+
     def __init__(self, outcomes, targets=None):
         self.outcomes = list(outcomes)  # per join: "day", "night", "failed" or "saving"
         self.joins = []
@@ -151,3 +153,11 @@ def test_server_list_failures_during_an_outage_are_not_counted(monkeypatch):
     macro = Macro(["day"], targets)
     assert hop(macro)["message"] == "Hopped to a new server"
     assert macro._serverHopFailures == 0 and not macro.waits
+
+
+def test_a_server_list_that_loads_during_a_blocked_check_ends_the_outage():
+    macro = Macro(["day"])
+    macro.offline = True
+    hop(macro)
+    assert macro.offline is False
+    assert sum("can be reached again" in message for message in macro.messages) == 1

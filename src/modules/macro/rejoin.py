@@ -40,7 +40,7 @@ def robloxReachable():
     """False only when no connection to any Roblox address can be made. The requests carry no cookies or user data."""
     for url in INTERNET_CHECK_URLS:
         try:
-            requests.head(url, timeout=5, allow_redirects=False)
+            requests.head(url, timeout=5, allow_redirects=False, auth=lambda request: request) # no netrc login
         except requests.exceptions.SSLError:
             return True # something answered, such as a filter whose certificate only Roblox trusts
         except (requests.ConnectionError, requests.Timeout):
@@ -94,18 +94,24 @@ def waitOutOffline(macro):
             if is_stopped() or time.time() - (paused_seconds() - pausedBefore) >= nextJoin:
                 return True
             reachable = _checkRoblox()
-    macro.offline = False
-    macro.logger.webhook("", "Roblox can be reached again. Rejoining.", "dark brown")
+    backOnline(macro)
     return True
+
+
+def backOnline(macro):
+    """End an outage: the check, a join or a server list got through."""
+    if macro.offline:
+        macro.offline = False
+        macro.logger.webhook("", "Roblox can be reached again. Rejoining.", "dark brown")
 
 
 def joinTargets(macro, attempts):
     """The rejoin's tries as (index, target, again). The caller sets macro.joinFailed for a try that didn't get into the game.
 
     A try that failed while offline is handed out again with again=True, so it isn't counted. The players open
-    when a try failed are left in macro.stuckPlayers, to be closed before the next join link is opened.
+    when a try failed are left in macro.stuckPlayers, to be closed before the next join link is opened, in this
+    rejoin or a later one. Server Hop and the Mondo hop give each rejoin one try.
     """
-    macro.stuckPlayers = set()
     for i, target in enumerate(attempts):
         again = False
         while True:
@@ -153,6 +159,7 @@ def _noWindowWhileJoining():
 
 class RejoinMixin:
     offline = False #an outage is being waited out
+    stuckPlayers = frozenset() #Roblox players open at a failed join, until the next link closes them
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
 
     def _loadingScreenShowing(self):
@@ -894,7 +901,7 @@ class RejoinMixin:
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
             self.lastJoinLoaded = True
-            self.offline = False
+            backOnline(self)
 
             self.startDetect()
             if nightOnly:

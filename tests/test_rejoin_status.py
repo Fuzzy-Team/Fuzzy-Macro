@@ -20,7 +20,7 @@ def rejoining(monkeypatch):
     monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: (3, None))
     monkeypatch.setattr(rejoin, "robloxReachable", lambda: True, raising=False)
 
-    macro = MagicMock(setdat={}, skipServer=None, hiveClaimMisses=0, offline=False)
+    macro = MagicMock(setdat={}, skipServer=None, hiveClaimMisses=0, offline=False, stuckPlayers=set())
     macro._getRejoinServerLinks.return_value = []
     macro._loadingScreenShowing.side_effect = itertools.chain([True], itertools.repeat(False))
     macro._robloxHomeShowing.return_value = False

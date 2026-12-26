@@ -35,7 +35,7 @@ def rejoining(monkeypatch, online, joins=None):
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(active=lambda: False, DisplayError=OSError))
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
 
-    macro = MagicMock(setdat={}, skipServer=None, offline=False)
+    macro = MagicMock(setdat={}, skipServer=None, offline=False, stuckPlayers=set())
     rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
     monkeypatch.setattr(rejoin, "wait_while_paused", lambda: False)
     monkeypatch.setattr(rejoin, "_check", None)
@@ -215,7 +215,7 @@ def test_stop_cuts_the_wait_for_roblox_short(stop_at, forced):
     clock = [0]
     # Stop during the wait after asking, then during the wait after forcing
     sent = quit_roblox("win32", True, players=((42, 1.0),), stop_at=stop_at, clock=clock,
-                       holds=[False, stop_at == 1], survives_force=True)
+                       holds=[False, False, stop_at == 1], survives_force=True)
     assert (["taskkill", "/F", "/PID", "42"] in sent) is forced
     assert clock[0] <= stop_at + 0.25
 
@@ -241,7 +241,7 @@ def test_a_roblox_started_since_the_failed_try_is_left_alone():
     assert quit_roblox("darwin", True, running={(42, 2.0), (43, 2.0)}) == []
 
 
-@pytest.mark.parametrize("holds, expected", [([True], []), ([False, True], [QUIT])])
+@pytest.mark.parametrize("holds, expected", [([True], []), ([False, True], []), ([False, False, True], [QUIT])])
 def test_stop_leaves_roblox_open(holds, expected):
     assert quit_roblox("darwin", True, holds=holds) == expected
 
@@ -489,7 +489,7 @@ def test_an_error_on_one_roblox_does_not_leave_the_others_open(platform, expecte
 
 
 def test_stop_between_sigterm_and_sigkill_leaves_roblox_running():
-    sent = quit_roblox("darwin", True, ignores_term=True, holds=[False, False, True])
+    sent = quit_roblox("darwin", True, ignores_term=True, holds=[False, False, False, False, True])
     assert sent == [QUIT, ["kill", 42, 15]]
 
 
@@ -538,3 +538,59 @@ def test_after_stop_a_failure_is_not_checked_or_counted(monkeypatch):
 
     assert rejoin.waitOutOffline(macro)  # so the server hop doesn't count it either
     assert not checks
+
+
+def hop_once(macro):
+    """A rejoin with one try, as Server Hop makes them."""
+    return rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True, "server")
+
+
+def test_a_stuck_roblox_from_one_rejoin_is_closed_by_the_next(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True, joins=lambda t: False)
+
+    assert not hop_once(macro)
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+    assert not hop_once(macro)
+    assert rejoin.appManager.quitRobloxPlayers.call_args.args[0] == {(42, 1.0)}
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 1
+
+
+def test_a_roblox_that_got_in_is_not_closed_for_an_earlier_failure(monkeypatch):
+    works = [False]
+    macro, _ = rejoining(monkeypatch, online=lambda t: True, joins=lambda t: works[0])
+
+    assert not hop_once(macro)
+    works[0] = True
+    assert hop_once(macro)  # closes the failed one, then gets in
+    assert hop_once(macro)
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 1
+
+
+def test_a_join_that_works_during_a_blocked_check_says_roblox_is_back(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: False, joins=lambda t: t >= 100)
+
+    assert rejoin_once(macro)
+    assert sum("can be reached again" in text for text in messages(macro)) == 1
+
+
+def test_stop_or_pause_is_checked_before_each_roblox():
+    two = ((42, 1.0), (43, 1.0))
+    sent = quit_roblox("win32", False, players=two, running=two, holds=[False, False, True])
+    assert len(sent) == 1
+
+
+def test_the_check_sends_no_netrc_login(monkeypatch, tmp_path):
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login someone password secret\n")
+    monkeypatch.setenv("NETRC", str(netrc))
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append(request.headers)
+        response = requests.Response()
+        response.status_code, response.request, response.url = 200, request, request.url
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    assert rejoin.robloxReachable()
+    assert sent and "Authorization" not in sent[0]

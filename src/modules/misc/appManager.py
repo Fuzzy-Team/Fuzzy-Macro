@@ -382,6 +382,10 @@ def quitRobloxPlayers(players, hold, stopped):
             noteOpenRoblox()
         for step in (ask, *forces):
             for pid in left():
+                if hold():
+                    return
+                if pid not in left(): # it closed during a pause
+                    continue
                 #one process refusing, such as a reused pid, must not leave the others open
                 try:
                     step(pid)
