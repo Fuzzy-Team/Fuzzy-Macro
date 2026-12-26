@@ -276,6 +276,8 @@ def test_a_file_that_cannot_be_opened_is_not_replaced(setup, monkeypatch):
     monkeypatch.setattr(walk_check, "readFile", refuse)
     learn(1)
     assert setup.read_text() == before
+    with WalkCheck("field_to_hive/rose", None):
+        assert sleepModule.walkCheck is None  # nothing to compare with, so the screen isn't read either
 
 
 @pytest.mark.parametrize("failures, watching", [(4, True), (5, False)])

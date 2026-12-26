@@ -97,13 +97,16 @@ class WalkCheck:
             routes = _load()
         except OSError as error:
             print(f"Could not open {FILENAME}, so this walk is not checked: {error}")
-            routes = {}
-        saved = routes.get(route, {"stops": 0, "steps": {}})
+            routes = None
+        self._canLearn = routes is not None
+        saved = (routes or {}).get(route, {"stops": 0, "steps": {}})
         self._learned = saved["steps"]
         self._mayStop = saved["stops"] < MAX_STOPS
 
     def __enter__(self):
         self._owner = threading.get_ident()
+        if not self._canLearn:
+            return self
         #without fast capture one look takes too long to tell when the player stopped
         if screenshot.usePillow:
             print("The blocked walk check needs fast screen capture, so this walk is not checked")
