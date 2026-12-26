@@ -79,12 +79,11 @@ def _helper_errors():
 
 def _start():
     _helper["directory"] = tempfile.mkdtemp(prefix="fuzzy-overlay-")
-    with open(os.path.join(_helper["directory"], LOG), "w") as log:
-        _helper["process"] = subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), _helper["directory"], str(os.getpid())],
-            stdout=subprocess.DEVNULL, stderr=log,
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        )
+    _helper["process"] = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), _helper["directory"], str(os.getpid())],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
     atexit.register(_stop)
 
 
@@ -93,10 +92,17 @@ def _stop():
     if process is not None and process.poll() is None:
         process.terminate()
         try:
-            process.wait(2)  # Windows can't delete the helper's files while it runs
+            process.wait(2)
         except subprocess.TimeoutExpired:
             pass
-    shutil.rmtree(_helper["directory"] or "", ignore_errors=True)
+    directory = _helper["directory"] or ""
+    for _ in range(20):
+        shutil.rmtree(directory, ignore_errors=True)
+        if not os.path.exists(directory):
+            break
+        # Windows can't delete the log until the helper is gone, which can be just after the
+        # python.exe of a virtual environment that started it.
+        time.sleep(0.05)
 
 
 def _label_font(size):
@@ -172,6 +178,8 @@ def _frames(directory, tick, parent_alive):
             # No file yet, or it was read mid-replace. Keep the last boxes and try again next tick.
             pass
         yield None if data is None or time.time() - data["time"] > HOLD else data
+    log, sys.stderr = sys.stderr, None
+    log.close()  # Windows can't delete an open file
     shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -284,6 +292,7 @@ def _run_windows(directory, parent):
         wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
         ctypes.c_int, ctypes.c_int, HANDLE, HANDLE, HANDLE, wintypes.LPVOID]
     user32.SetWindowDisplayAffinity.argtypes = [HANDLE, wintypes.DWORD]
+    user32.SetWindowLongW.argtypes = [HANDLE, ctypes.c_int, wintypes.LONG]
     user32.ShowWindow.argtypes = [HANDLE, ctypes.c_int]
     user32.SetWindowPos.argtypes = [HANDLE, HANDLE, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
     user32.UpdateLayeredWindow.argtypes = [
@@ -300,15 +309,21 @@ def _run_windows(directory, parent):
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.WaitForSingleObject.argtypes = [HANDLE, wintypes.DWORD]
 
-    # WS_EX_LAYERED | WS_EX_TRANSPARENT (clicks go through) | WS_EX_TOPMOST | WS_EX_TOOLWINDOW (no taskbar
+    # WDA_EXCLUDEFROMCAPTURE makes screen capture skip the window, so the macro never detects its own
+    # drawing. Before this version Windows can only black it out.
+    if sys.getwindowsversion().build < 19041:
+        sys.exit("it needs Windows 10 version 2004 or newer")
+    # WS_EX_TRANSPARENT (clicks go through) | WS_EX_TOPMOST | WS_EX_TOOLWINDOW (no taskbar
     # button) | WS_EX_NOACTIVATE, and WS_POPUP
-    window = user32.CreateWindowExW(0x80000 | 0x20 | 0x8 | 0x80 | 0x8000000, "STATIC", WINDOW_TITLE, 0x80000000,
+    style = 0x20 | 0x8 | 0x80 | 0x8000000
+    window = user32.CreateWindowExW(style, "STATIC", WINDOW_TITLE, 0x80000000,
                                     0, 0, 1, 1, None, None, None, None)
     if not window:
         raise ctypes.WinError(ctypes.get_last_error())
-    # WDA_EXCLUDEFROMCAPTURE: screen capture skips the window, so the macro never detects its own drawing.
     if not user32.SetWindowDisplayAffinity(window, 0x11):
-        sys.exit("it needs Windows 10 version 2004 or newer")
+        raise ctypes.WinError(ctypes.get_last_error())
+    # GWL_EXSTYLE, WS_EX_LAYERED. Windows 10 refuses the call above on a window that is layered already.
+    user32.SetWindowLongW(window, -20, style | 0x80000)
     macro = kernel32.OpenProcess(0x100000, False, parent)  # SYNCHRONIZE
     message = wintypes.MSG()
 
@@ -352,6 +367,7 @@ def _run_windows(directory, parent):
 
 
 if __name__ == "__main__":
+    sys.stderr = open(os.path.join(sys.argv[1], LOG), "w")
     if sys.platform == "darwin":
         _run_mac(sys.argv[1], int(sys.argv[2]))
     elif sys.platform == "win32":

@@ -87,3 +87,5 @@ def test_the_window_shows_over_everything_but_not_in_a_screenshot(helper):
     assert ImageChops.difference(edge, drawn).getbbox() is not None
     time.sleep(overlay.HOLD + 0.5)
     assert shown() is None  # no new boxes, so it hides
+    overlay._stop()
+    assert not os.path.exists(helper["directory"])
