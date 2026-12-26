@@ -105,6 +105,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mob_target_sense': False,
  'coconut_crab': False,
  'king_beetle': False,
+ 'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
  'manual_planters_collect_every': 1,
