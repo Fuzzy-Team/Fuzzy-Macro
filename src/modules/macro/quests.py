@@ -1353,6 +1353,14 @@ class QuestMixin:
 
         titleScreenRows = set()  # objective rows already drawn on the title's screen
 
+        def itemsLeft(text):
+            """How many a row still asks for, from its "49/50", or None."""
+            progress = re.search(r"(\d[\d,.]*)\s*/\s*(\d[\d,.]*)", text)
+            if not progress:
+                return None
+            done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
+            return max(0, total - done)
+
         def observeRow(index, text, status, fullRow=True):
             """Record a row's status and return the objective it belongs to, or None when it could not be told."""
             if not fullRow:
@@ -1376,10 +1384,9 @@ class QuestMixin:
             else:
                 return None
             observedStatuses[row] = status
-            progress = re.search(r"(\d[\d,.]*)\s*/\s*(\d[\d,.]*)", text)
-            if progress:
-                done, total = (int(re.sub(r"\D", "", part)) for part in progress.groups())
-                observedRemaining[row] = max(0, total - done)
+            left = itemsLeft(text)
+            if left is not None:
+                observedRemaining[row] = left
             if index is not None:
                 # A call carrying the panel's position comes from the title's screen;
                 # rows read below it pass index=None.
@@ -1430,13 +1437,14 @@ class QuestMixin:
         # ("Catch 50 Green Bloom Petals") name no field, so only their place tells which they are.
         cardRows = []
 
-        def addCardRow(position, height, row, status, pixels):
+        def addCardRow(position, height, row, status, text, pixels):
             """Returns whether this is the quest's next row, not one that was already read."""
             if cardRows:
                 last = cardRows[-1]
                 if position < last["position"] + last["height"] / 2:
                     return False
-            cardRows.append({"position": position, "height": height, "row": row, "status": status, "pixels": pixels})
+            cardRows.append({"position": position, "height": height, "row": row, "status": status,
+                             "left": itemsLeft(text), "pixels": pixels})
             return True
 
         def placeRowsByOrder():
@@ -1456,6 +1464,7 @@ class QuestMixin:
             for place, card in enumerate(cardRows):
                 if card["row"] is None and observedStatuses[place] == "unknown":
                     observedStatuses[place] = card["status"]
+                    observedRemaining[place] = card["left"]
                     if card["pixels"] is None:
                         titleScreenRows.add(place)
                     else:
@@ -1510,7 +1519,7 @@ class QuestMixin:
                     if objectiveTextShowsIncompleteProgress(''.join(lines)):
                         status = "incomplete"
                     row = observeRow(None, text, status)
-                    if addCardRow(y - rowsTop, h, row, status, panelPixels):
+                    if addCardRow(y - rowsTop, h, row, status, text, panelPixels):
                         addedRow = True
                     if row is None:
                         unidentifiedPanels += 1
@@ -1575,7 +1584,7 @@ class QuestMixin:
                 if cutOffTop is not None and y >= cutOffTop:
                     continue
                 observedRow = observeRow(i, completionText, panel["status"], bottomIsQuestEnd or y + h < screen.shape[0])
-                addCardRow(y, h, observedRow, panel["status"], None)
+                addCardRow(y, h, observedRow, panel["status"], completionText, None)
                 if observedRow is None:
                     unidentifiedPanels += 1
                 label = objectives[observedRow] if observedRow is not None else completionText

@@ -46,6 +46,15 @@ def fakeOcr(offsets, view=VIEW):
     return read
 
 
+def rowsShown(picture):
+    """The top of each of the quest's rows in the picture, by where the inside of the row matches the log exactly."""
+    found = []
+    for top in ROWS:
+        inside = LOG_BGR[top + 10:top + 32, 10:290]
+        found.append([y for y in range(len(picture) - 21) if np.array_equal(picture[y:y + 22, 10:290], inside)])
+    return found
+
+
 @pytest.fixture
 def macro(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
@@ -67,9 +76,12 @@ def test_rows_that_name_no_field_are_read_below_the_screen(monkeypatch, macro, o
     assert found is not None
     assert {row["action"]: row["status"] for row in macro.questObservations["polar bear"]} == {
         "gatherpetal_clover": "incomplete", "gatherpetal_strawberry": "complete", "kill_4_rhinobeetle": "complete"}
+    assert macro.questObservations["polar bear"][0]["remaining"] == 1  # 49/50
     # the picture is the title and each row once, with no game world under it
     picture = cv2.imread("latest-quest.png")
     assert picture.shape[0] < 170
+    shown = rowsShown(picture)
+    assert [len(tops) for tops in shown] == [1, 1, 1] and shown == sorted(shown)
 
 
 def test_a_title_cut_off_by_the_bottom_edge_is_shown_whole(monkeypatch, macro):
@@ -77,9 +89,11 @@ def test_a_title_cut_off_by_the_bottom_edge_is_shown_whole(monkeypatch, macro):
     monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets, view))
     assert macro.findQuest("polar bear", questScreens=[screenAt(offset, view) for offset in offsets]) is not None
     picture = cv2.imread("latest-quest.png")
-    # the first 20 pixels of the title bar and its text, exactly as in the log
-    assert np.array_equal(picture[:20], LOG_BGR[TITLE:TITLE + 20])
+    # the whole title bar exactly as in the log, then each row once
+    assert np.array_equal(picture[:34], LOG_BGR[TITLE:TITLE + 34])
     assert picture.shape[0] < 170
+    shown = rowsShown(picture)
+    assert [len(tops) for tops in shown] == [1, 1, 1] and shown == sorted(shown)
 
 
 def test_rows_are_not_told_by_place_across_a_missed_row(monkeypatch, macro):
