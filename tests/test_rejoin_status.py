@@ -6,11 +6,12 @@ from unittest.mock import MagicMock
 from modules.macro import rejoin
 
 
-def test_the_rejoin_status_says_at_the_hive_once_the_hive_is_claimed(monkeypatch):
+def rejoining(monkeypatch):
     for name in ("mouse", "keyboard", "ocr", "appManager", "settingsManager", "heartbeat"):
         monkeypatch.setattr(rejoin, name, MagicMock())
     clock = itertools.count()
-    monkeypatch.setattr(rejoin, "time", SimpleNamespace(time=lambda: next(clock), sleep=lambda seconds: None))
+    waits = []
+    monkeypatch.setattr(rejoin, "time", SimpleNamespace(time=lambda: next(clock), sleep=waits.append))
     monkeypatch.setattr(rejoin, "is_stopped", lambda: False)
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(active=lambda: False, DisplayError=OSError))
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
@@ -24,6 +25,11 @@ def test_the_rejoin_status_says_at_the_hive_once_the_hive_is_claimed(monkeypatch
     macro.checkPauseAndWait.return_value = False
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600)
     macro._finish_rejoin.side_effect = lambda result: result
+    return macro, waits
+
+
+def test_the_rejoin_status_says_at_the_hive_once_the_hive_is_claimed(monkeypatch):
+    macro, _ = rejoining(monkeypatch)
     shown = []
     macro.set_task_status.side_effect = lambda key, **presence: shown.append((key, presence.get("state")))
     macro.convert.side_effect = lambda **kwargs: shown.append("convert")
@@ -52,3 +58,18 @@ def test_a_kick_while_the_last_server_saves_waits_and_rejoins(monkeypatch):
 def test_any_other_kick_still_stops_the_macro():
     kicked = STILL_SAVING.replace("This file is still saving on the previous server. Please rejoin in a few minutes.", "Goodbye")
     assert rejoin.RejoinMixin._joinErrorFromText(kicked)["action"] == "abort"
+
+
+def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypatch):
+    macro, waits = rejoining(monkeypatch)
+    macro._loadingScreenShowing.side_effect = None
+    macro._loadingScreenShowing.return_value = False
+    macro.adjustImage.side_effect = lambda path, name: name
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a: image == "disconnect")
+    saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    macro._detectJoinError.side_effect = itertools.chain([None, saving], itertools.repeat(None))
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+
+    rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
+    assert waits.count(120) == 1
+    assert rejoin.appManager.openDeeplink.call_count > 1

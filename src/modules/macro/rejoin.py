@@ -573,7 +573,17 @@ class RejoinMixin:
                             rejoinSuccess = False
                             break
 
-                    if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                    if time.time() >= joinErrorScanAfter and locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                        # The dialog may have opened after the read above, and its message decides what to do.
+                        try:
+                            joinError = self._detectJoinError()
+                        except Exception:
+                            joinError = None
+                        if joinError:
+                            if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                                return self._finish_rejoin(False)
+                            rejoinSuccess = False
+                            break
                         self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
                         rejoinSuccess = False
                         break
