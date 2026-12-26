@@ -980,6 +980,8 @@ def runApp(macroTarget):
                 except Exception:
                     pass
             finally:
+                # A macro stopped around a rejoin leaves this on "rejoining", which would hide the next run's disconnects.
+                status.value = ""
                 run.value = 3
                 showRunState(3)
 

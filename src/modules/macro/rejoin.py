@@ -223,8 +223,9 @@ class RejoinMixin:
             "256": ("server data failure or active ban", "retry"),
             "429": ("too many requests", "cooldown"),
         }
-        if code == "267" and "stillsaving" in text.replace(" ", ""):
+        if code == "267" and "stillsaving" in text.replace(" ", "") and "previous" in text:
             # Every kick is 267. This one only means the last server has not finished saving.
+            # Both words, because player chat can be in the text too.
             return {"code": code, "reason": "your game still saving on the last server", "action": "saving"}
         if code in errors:
             reason, action = errors[code]

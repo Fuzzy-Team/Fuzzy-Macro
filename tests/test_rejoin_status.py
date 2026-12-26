@@ -63,6 +63,11 @@ def test_any_other_kick_still_stops_the_macro():
     assert rejoin.RejoinMixin._joinErrorFromText(kicked)["action"] == "abort"
 
 
+def test_chat_about_saving_does_not_turn_a_ban_into_a_retry():
+    text = "Player: is it still saving? You have been kicked by this experience or its moderators. (Error Code: 267) Leave"
+    assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
 def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypatch):
     macro, waits = rejoining(monkeypatch)
     macro._loadingScreenShowing.side_effect = None

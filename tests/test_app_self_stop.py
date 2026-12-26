@@ -186,6 +186,15 @@ def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, mo
     assert closed == 0
 
 
+def test_a_stopped_macro_does_not_leave_its_status_behind(runPlan, monkeypatch):
+    import modules.misc.settingsManager as settingsManager
+    # Discord presence would set its own idle status.
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False})
+    runPlan(["join error", "play"], lambda run, left: run.value == 3)
+    assert sys.modules["gui"].remoteStatus.value == ""
+
+
 def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
     titles, closed = runPlan(["crash while stopping", "play"], lambda run, left: not left)
     assert titles == ["Macro Started", "Macro Crashed"]
