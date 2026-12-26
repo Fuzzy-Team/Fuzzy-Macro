@@ -4,17 +4,21 @@ from types import SimpleNamespace
 
 import pytest
 
+from modules.submacros import focus_pause
 from modules.submacros.focus_pause import PAUSED, RUNNING, FocusPause, FocusPauseWatcher
 
 
 @pytest.fixture
 def watch():
-    window = SimpleNamespace(front=True)
+    window = SimpleNamespace(front=True, obeys=True)
     run = SimpleNamespace(value=RUNNING)
     messages = []
-    brought = []  # the run state each time Roblox was brought back
-    watcher = FocusPauseWatcher(run, 10, messages.append, inFront=lambda: window.front,
-                                bringBack=lambda: brought.append(run.value))
+    brought = []  # the run state each time the macro tried to bring Roblox back
+
+    def bringBack():
+        brought.append(run.value)
+        window.front = window.front or window.obeys
+    watcher = FocusPauseWatcher(run, 10, messages.append, inFront=lambda: window.front, bringBack=bringBack)
     return SimpleNamespace(window=window, run=run, messages=messages, watcher=watcher, brought=brought)
 
 
@@ -43,18 +47,27 @@ def test_leaves_a_pause_the_user_made(watch):
     assert watch.run.value == PAUSED
 
 
-def test_the_limit_resumes_once_until_roblox_is_back(watch):
+def test_the_limit_brings_roblox_back_before_the_macro_carries_on(watch):
     leave(watch)
     watch.watcher.check(600)
-    assert watch.run.value == PAUSED
+    assert watch.brought == []
     watch.watcher.check(601)
+    assert watch.brought == [PAUSED] and watch.run.value == PAUSED
+    watch.watcher.check(601.5)
     assert watch.run.value == RUNNING
-    leave(watch, 610)
-    assert watch.run.value == RUNNING  # Roblox never came to the front, so pausing again would loop
+
+
+def test_the_limit_keeps_trying_when_roblox_does_not_come(watch):
+    """Windows can refuse to change the front window. No key may go to the other one."""
+    watch.window.obeys = False
+    leave(watch)
+    for now in (601, 602, 606, 607, 611):
+        watch.watcher.check(now)
+    assert watch.brought == [PAUSED] * 3 and watch.run.value == PAUSED
+    assert len(watch.messages) == 2  # paused, and one about the limit
     watch.window.front = True
-    watch.watcher.check(620)
-    leave(watch, 630)
-    assert watch.run.value == PAUSED
+    watch.watcher.check(612)
+    assert watch.run.value == RUNNING
 
 
 def test_resuming_by_hand_is_not_undone(watch):
@@ -87,15 +100,25 @@ def test_stop_ends_its_own_pause_only(watch):
     assert watch.run.value == 0
 
 
-def test_roblox_is_in_front_before_the_macro_carries_on(watch):
+@pytest.mark.parametrize("ending, state", [("front", RUNNING), ("closed", RUNNING), ("stop", 0), ("by hand", RUNNING)])
+def test_a_gather_that_ends_while_paused_waits_for_roblox(watch, monkeypatch, ending, state):
+    """A skipped gather still presses keys on its way out."""
+    watch.window.obeys = False
     leave(watch)
-    watch.watcher.check(601)
-    assert watch.brought == [PAUSED] and watch.run.value == RUNNING
-    watch.window.front = True
-    watch.watcher.check(620)
-    leave(watch, 630)
-    watch.watcher.stop()  # the gather ended, for example because it was skipped
-    assert watch.brought == [PAUSED, PAUSED] and watch.run.value == RUNNING
+    waits = []
+
+    def wait(seconds):
+        assert watch.run.value == PAUSED
+        waits.append(seconds)
+        if len(waits) == 3:
+            if ending in ("stop", "by hand"):
+                watch.run.value = state
+            else:
+                watch.window.front = True if ending == "front" else None
+    monkeypatch.setattr(focus_pause, "time", SimpleNamespace(sleep=wait, monotonic=lambda: 100.0))
+    watch.watcher.stop()
+    assert len(waits) == 3 and watch.brought == [PAUSED]
+    assert watch.run.value == state
 
 
 def test_stop_does_not_bring_roblox_back(watch):

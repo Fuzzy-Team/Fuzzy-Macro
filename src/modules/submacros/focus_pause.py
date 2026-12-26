@@ -9,18 +9,11 @@ RUNNING = 2
 PAUSED = 6
 AWAY_SECONDS = 1 #a window that flashes up for a moment doesn't pause
 POLL_SECONDS = 0.5
-RETURN_SECONDS = 1 #how long to wait for Roblox to come to the front
+BRING_SECONDS = 5 #how often to try to put Roblox in front. Windows can refuse while someone is typing
 
 
 def bringRobloxBack():
-    """Put Roblox in front before a pause ends, so the first keys don't go to the window that was there."""
-    try:
-        appManager.openApp("Roblox")
-        end = time.monotonic() + RETURN_SECONDS
-        while appManager.robloxInFront() is False and time.monotonic() < end:
-            time.sleep(0.1)
-    except Exception as error:
-        print(f"Could not bring Roblox to the front: {error}")
+    appManager.openApp("Roblox")
 
 
 class FocusPause:
@@ -29,11 +22,13 @@ class FocusPause:
     def __init__(self, limitSeconds=0):
         self.limitSeconds = limitSeconds #0 waits for as long as it takes
         self.pausedAt = None
+        self._bringAt = None
         self._awaySince = None
         self._armed = True
 
     def update(self, inFront, state, now):
-        """inFront is None when Roblox is closed. Returns "pause", "back", "limit" or None."""
+        """inFront is None when Roblox is closed. Returns "pause", "back", "bring" or None. After the limit it asks for
+        Roblox to be brought to the front, and the pause ends once it is there, so no key goes to another window."""
         if self.pausedAt is not None:
             if state != PAUSED: #resumed by the user, who may not have clicked Roblox yet
                 self.pausedAt = self._awaySince = None
@@ -41,10 +36,9 @@ class FocusPause:
             elif inFront or inFront is None:
                 self.pausedAt = self._awaySince = None
                 return "back"
-            elif self.limitSeconds > 0 and now - self.pausedAt >= self.limitSeconds:
-                self.pausedAt = self._awaySince = None
-                self._armed = False
-                return "limit"
+            elif self.limitSeconds > 0 and now >= self._bringAt:
+                self._bringAt = now + BRING_SECONDS
+                return "bring"
             return None
         if inFront:
             self._armed = True
@@ -56,6 +50,7 @@ class FocusPause:
         if now - self._awaySince < AWAY_SECONDS:
             return None
         self.pausedAt = now
+        self._bringAt = now + self.limitSeconds
         return "pause"
 
 
@@ -71,6 +66,7 @@ class FocusPauseWatcher:
         self._rule = FocusPause(limitMinutes * 60)
         self._lock = threading.Lock()
         self._stopped = threading.Event()
+        self._noticed = False #whether this pause's limit was reported
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
@@ -84,19 +80,29 @@ class FocusPauseWatcher:
         is_paused() #notes when the pause starts or ends, so timers leave it out even while no one else is looking
         return True
 
-    def _resumeInFront(self):
-        if self.run.value != PAUSED:
-            return False
-        self._bringBack()
-        return self._setRun(PAUSED, RUNNING)
-
     def stop(self):
-        """End the watch. A pause it made ends too, because nothing else would resume it."""
+        """End the watch. A pause it made ends too, because nothing else would resume it. Ending a gather presses keys,
+        so this waits for Roblox to be in front, for Stop or for a resume by hand."""
         with self._lock:
             self._stopped.set()
-            if self._rule.pausedAt is not None:
-                self._resumeInFront() #ending a gather presses keys
-            self._rule.pausedAt = None
+            paused, self._rule.pausedAt = self._rule.pausedAt is not None, None
+        if not paused:
+            return
+        bringAt = 0
+        while self.run.value == PAUSED:
+            is_paused() #shows the hang check that the macro is only waiting
+            try:
+                if self._inFront() is not False:
+                    self._setRun(PAUSED, RUNNING)
+                    return
+                if time.monotonic() >= bringAt:
+                    self._bringBack()
+                    bringAt = time.monotonic() + BRING_SECONDS
+            except Exception as error:
+                print(f"Could not bring Roblox to the front: {error}")
+                self._setRun(PAUSED, RUNNING)
+                return
+            time.sleep(0.1)
 
     def _loop(self):
         while not self._stopped.wait(POLL_SECONDS):
@@ -116,10 +122,13 @@ class FocusPauseWatcher:
                 return
             if action == "back" and not self._setRun(PAUSED, RUNNING):
                 return
-            if action == "limit" and not self._resumeInFront():
-                return
         if action == "pause":
-            limit = f", or after {self.limitMinutes:g} minutes" if self.limitMinutes > 0 else ""
+            self._noticed = False
+            limit = f", and the macro brings it back after {self.limitMinutes:g} minutes" if self.limitMinutes > 0 else ""
             self.notify(f"Another window is in front of Roblox. Gathering continues when Roblox is back in front{limit}")
-        elif action == "limit":
-            self.notify(f"Roblox was not in front for {self.limitMinutes:g} minutes, so the macro brought it back")
+        elif action == "bring":
+            if not self._noticed:
+                self._noticed = True
+                self.notify(f"Roblox was not in front for {self.limitMinutes:g} minutes, so the macro is bringing it back")
+            if self.run.value == PAUSED: #Stop can arrive while the message is sent
+                self._bringBack()

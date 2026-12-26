@@ -178,12 +178,14 @@ def isAppFocusedMac(app="Roblox"):
         return False
 
 def robloxInFrontMac():
-    """Whether Roblox owns the front window. None when it is closed.
+    """Whether Roblox owns the front window. None when it is closed or macOS won't list the windows.
     isAppFocusedMac can't follow changes in the macro process: NSWorkspace only updates on a run loop."""
     import Quartz
     windows = Quartz.CGWindowListCopyWindowInfo(
         Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
-    for window in windows or []:
+    if windows is None:
+        return None
+    for window in windows:
         bounds = window.get("kCGWindowBounds", {})
         if window.get("kCGWindowLayer") != 0 or not window.get("kCGWindowAlpha", 1) or min(bounds.get("Width", 0), bounds.get("Height", 0)) < 50:
             continue
