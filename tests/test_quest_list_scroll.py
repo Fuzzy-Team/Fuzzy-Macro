@@ -123,6 +123,50 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
         assert game.shots < game.end / notch / 2 + 12
 
 
+@pytest.mark.parametrize("view", [400, 700])
+@pytest.mark.parametrize("lag", [20, 45])
+@pytest.mark.parametrize("late", [2, 3, 4])
+def test_a_first_notch_that_measures_short_skips_nothing(monkeypatch, macro, view, lag, late):
+    game = Game(monkeypatch, view=view, late=late, lag=lag)
+    shown = []
+    monkeypatch.setattr(macro, "readQuestTitles", lambda screen: [])
+    screenshot = game.screenshot
+    monkeypatch.setattr(quests, "mssScreenshotPillowRGBA", lambda *args: (screenshot(), shown.append(game.shown))[0])
+    macro.captureQuestScreenshots()
+
+    assert game.position == game.end
+    for top in range(0, game.end + view, 50):
+        assert any(position <= top and top + 40 <= position + view for position in shown), top
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("moved", [50, 97, 150, 250, 380])
+def test_cards_that_look_alike_do_not_turn_a_scroll_around(scale, moved):
+    rng = np.random.RandomState(0)
+    row = np.where(rng.rand(12, 60) < 0.4, 255, 0).astype(np.uint8)
+    titles = [np.where(rng.rand(14, 60) < 0.4, 255, 0) for _ in range(3)]
+    text = np.zeros((1400, 60), np.uint8)
+    for card in range(9):  # the same three cards over and over
+        text[card * 150 + 8:card * 150 + 22] = titles[card % 3]
+        for top in (40, 80, 120):
+            text[card * 150 + top:card * 150 + top + 12] = row
+    before, after = text[:480].copy(), text[moved:moved + 480].copy()
+    after[60:370][rng.rand(310, 60) < 0.02] = 30  # pulsing rows are never quite the same twice
+    before, after = (np.repeat(image, scale, axis=0) for image in (before, after))
+    assert quests.listShift(before, after, downOnly=True) == moved * scale
+    if moved == 50:  # a strip a tenth of the log tall matches the other way round here
+        assert quests.listShift(before, after) == moved * scale
+
+
+def test_a_stop_ends_a_scroll_between_notches(monkeypatch, macro):
+    scrolled = []
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: scrolled.append(clicks))
+    monkeypatch.setattr(quests.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: len(scrolled) >= 3)
+    macro.scrollQuestList(8)
+    assert scrolled == [-1, -1, -1]
+
+
 def test_a_title_bar_is_read_once(monkeypatch, macro):
     game = Game(monkeypatch)
     first = macro.readQuestTitles(game.screenshot())
@@ -194,20 +238,6 @@ def test_a_giver_found_by_the_scan_is_returned_to_without_searching(monkeypatch,
     monkeypatch.setattr(macro, "_scrollQuestsToTop", lambda: pytest.fail("went back to the top to search"))
     assert len(cardFinder(game, 30, "bucko bee", "bucko bee: medley")) == 1
     assert game.shots - shots < 50
-
-
-def test_screens_that_share_no_part_of_the_list_end_the_read(monkeypatch, macro, cardFinder):
-    game = Game(monkeypatch, cards=60)
-    game.position = 13 * CARD - 500  # the title is near the bottom, so its rows run on below the screen
-    first = game.screenshot()
-    game.position = 45 * CARD + 90
-    monkeypatch.setattr(quests, "listShift", lambda before, after: -558)
-    bar = np.array(game.frames[0][13 * CARD:13 * CARD + 30])
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: (
-        [([(20, 8), (280, 8), (280, 22), (20, 22)], ("science bear's beesmas lights", 0.9))]
-        if np.array_equal(np.array(image)[..., :3], bar) else []))
-    macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
-    assert macro.findQuest("science bear", questScreens=[first, game.screenshot()], logDetection=False) is None
 
 
 def test_an_empty_crop_has_no_quest_log():

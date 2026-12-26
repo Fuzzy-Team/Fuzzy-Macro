@@ -134,3 +134,14 @@ def test_half_a_beesmas_title_is_not_the_givers_own_quest(monkeypatch, macro):
     monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle("Black Bear's", "Honey Wreath"))
     assert macro.findQuest("black bear", questScreens=[screenAt(100)], logDetection=False) is None
     assert "black bear" not in getattr(macro, "_last_quest_title", {})
+
+
+@pytest.mark.parametrize("giver, left, right, title", [
+    ("science bear", "Science Bear's Beesmas", "Lights", "science bear's beesmas lights"),
+    ("onett", "Onett's Yard Art", "on the Lid", "onett's yard art on the lid"),
+    ("panda bear", "Panda Bear's", "Snowbear", "panda bear's snowbear"),
+])
+def test_half_a_beesmas_card_title_does_not_name_a_normal_quest(monkeypatch, macro, giver, left, right, title):
+    monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle(left, right))
+    macro.findQuest(giver, questScreens=[screenAt(100)], logDetection=False)
+    assert macro._last_quest_title[giver] == title
