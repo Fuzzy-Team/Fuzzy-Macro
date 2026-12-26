@@ -28,7 +28,7 @@ def test_prefix_replies_explain_unavailable_controls(monkeypatch, reply, legacy)
     if reply == "text":
         assert text == "Settings"
     else:
-        assert "Prefix mode" in text
+        assert "aren't available in Prefix mode" in text
         assert "macOS" not in text
         assert "GUI" in text and "`fuzz!help`" in text
         if reply == "view":
