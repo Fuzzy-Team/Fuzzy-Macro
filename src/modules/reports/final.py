@@ -3,7 +3,8 @@ import copy
 import statistics
 from modules.reports.hourly import HourlyReport, enabledFieldPatterns, loadReportPlanterData, saveReportCanvas, sideBuffDetectors
 from modules.reports.drawer import HourlyReportDrawer
-from modules.reports.buffs import BuffDetector
+from modules.reports.buffs import (BuffDetector, DEFAULT_HOURLY_BUFFS, DEFAULT_UPTIME_BUFFS,
+                                   normalizeHourlyBuffSelection, normalizeUptimeBuffSelection)
 from modules.reports.theme import resolveReportTheme
 
 # These never expire, so a "0" from the screen is a missed icon. For any other buff it can also mean the buff ended.
@@ -18,23 +19,16 @@ SHORT_SPENT_HONEY_READS = 15
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
 
-    def __init__(self, time_format=24, theme="brown", cardLayout=True):
-        super().__init__(time_format=time_format, theme=theme, cardLayout=cardLayout)
-
     def drawFinalReport(self, hourlyReportStats, sessionStats, honeyPerSec, sessionHoney, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None, configuredHourlyBuffs=None, enabled_fields=None, field_patterns=None):
         """Draw comprehensive final report with session statistics and trends"""
-        from modules.reports.buffs import DEFAULT_UPTIME_BUFFS, DEFAULT_HOURLY_BUFFS
-        uptimeBuff_list = configuredUptimeBuffs if configuredUptimeBuffs is not None else DEFAULT_UPTIME_BUFFS
-        hourlyBuff_list = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
-
         sessionTime = sessionStats.get("total_session_time", 0)
 
         return self._drawStatMonitorReport(
             "Session Report", hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
             sessionStats.get("total_honey", sessionHoney), onlyValidHourlyHoney,
             buffQuantity, nectarQuantity, planterData, uptimeBuffsValues,
-            buffGatherIntervals, configuredUptimeBuffs=uptimeBuff_list,
-            configuredHourlyBuffs=hourlyBuff_list, sessionStats=sessionStats,
+            buffGatherIntervals, configuredUptimeBuffs=configuredUptimeBuffs,
+            configuredHourlyBuffs=configuredHourlyBuffs, sessionStats=sessionStats,
         )
 
 
@@ -43,7 +37,6 @@ class FinalReport:
     
     def __init__(self, hourlyReport: HourlyReport = None):
         self.hourlyReport = hourlyReport if hourlyReport else HourlyReport()
-        self.drawer = FinalReportDrawer()
         self.lastEmbedFields = None
         self.lastItemReportPath = None
         self.lastItemEmbedFields = None
@@ -278,14 +271,14 @@ class FinalReport:
             "misc_time": miscTime,
         }
 
-    def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, originalHoneySampleCount=None, stop_time=None):
+    def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, stop_time=None):
         """Use stop_time - start_time when available (live stop); fall back to sample count for historical reports."""
         startTime = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         if startTime and stop_time:
             return max(0, stop_time - startTime)
 
         sampleCount = max(
-            originalHoneySampleCount if originalHoneySampleCount is not None else len(normalizedHoneyPerMin or []),
+            len(normalizedHoneyPerMin or []),
             len(sourceStats.get("backpack_per_min", []) or []),
         )
         if sampleCount > 1:
@@ -346,7 +339,6 @@ class FinalReport:
         
         raw_uptime = setdat.get("hourly_report_uptime_buffs", "") if isinstance(setdat, dict) else ""
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
-        from modules.reports.buffs import DEFAULT_UPTIME_BUFFS, DEFAULT_HOURLY_BUFFS, normalizeHourlyBuffSelection, normalizeUptimeBuffSelection
         uptime_buffs = normalizeUptimeBuffSelection(raw_uptime, DEFAULT_UPTIME_BUFFS)
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, DEFAULT_HOURLY_BUFFS)
         sideBuffDetectorMap = sideBuffDetectors(hourly_buffs)
@@ -359,29 +351,26 @@ class FinalReport:
         # or misses the icon of a permanent buff.
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
-        try:
-            detector = getattr(self.hourlyReport, "buffDetector", None)
-            if not detector:
-                try:
-                    from modules.screen.robloxWindow import RobloxWindowBounds
-                    robloxWindow = RobloxWindowBounds()
-                    robloxWindow.setRobloxWindowBounds()
-                    detector = BuffDetector(robloxWindow)
-                except Exception as de:
-                    print(f"Could not create BuffDetector for screen read: {de}")
-            if detector:
-                try:
-                    liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
-                    savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
-                    for key in PERMANENT_BUFFS:
-                        if liveBuffs.get(key) == "0":
-                            liveBuffs[key] = savedBuffs.get(key, "0")
-                    self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
-                    self.hourlyReport.latestBuffKeys = list(liveBuffs)
-                except Exception as se:
-                    print(f"Could not read buffs from screen: {se}")
-        except Exception as e:
-            print(f"Error refreshing final report buff snapshot: {e}")
+        detector = getattr(self.hourlyReport, "buffDetector", None)
+        if not detector:
+            try:
+                from modules.screen.robloxWindow import RobloxWindowBounds
+                robloxWindow = RobloxWindowBounds()
+                robloxWindow.setRobloxWindowBounds()
+                detector = BuffDetector(robloxWindow)
+            except Exception as de:
+                print(f"Could not create BuffDetector for screen read: {de}")
+        if detector:
+            try:
+                liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
+                savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
+                for key in PERMANENT_BUFFS:
+                    if liveBuffs.get(key) == "0":
+                        liveBuffs[key] = savedBuffs.get(key, "0")
+                self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
+                self.hourlyReport.latestBuffKeys = list(liveBuffs)
+            except Exception as se:
+                print(f"Could not read buffs from screen: {se}")
 
         # The saved values are positional, so keep the saved detector keys with them and
         # remap into the current display order before drawing.
@@ -407,7 +396,6 @@ class FinalReport:
         rawHoneyPerMin = sourceStats.get("honey_per_min", [])
         if not rawHoneyPerMin:
             rawHoneyPerMin = [0]
-        originalHoneySampleCount = len(rawHoneyPerMin)
 
         startHoney = self.hourlyReport.hourlyReportStats.get("start_honey", 0)
         normalizedHoneyPerMin, spentHoney = self._normalizeHoney(rawHoneyPerMin, baseline=startHoney)
@@ -420,11 +408,10 @@ class FinalReport:
         onlyValidHourlyHoney = [x for x in normalizedHoneyPerMin if x > 0] or normalizedHoneyPerMin.copy()
         
         sessionHoney = 0
-        sessionTime = 0
         if onlyValidHourlyHoney and startHoney:
             sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney)
         
-        sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, originalHoneySampleCount, stop_time)
+        sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, stop_time)
         
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
@@ -480,16 +467,14 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
-        if self.drawer is not None:
-            self.drawer.releaseCanvas()
-        self.drawer = FinalReportDrawer(
+        drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
         # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
-        self.drawer.sessionEndKnown = bool(stop_time)
+        drawer.sessionEndKnown = bool(stop_time)
 
         try:
-            canvas = self.drawer.drawFinalReport(
+            canvas = drawer.drawFinalReport(
                 hourlyReportStats, sessionStats, honeyPerSec,
                 sessionHoney, onlyValidHourlyHoney,
                 buffQuantity, nectarQuantity, planterData,
@@ -503,7 +488,7 @@ class FinalReport:
                 saveReportCanvas(canvas, "finalReport.png")
             finally:
                 canvas = None
-                self.drawer.releaseCanvas()
+                drawer.releaseCanvas()
             print("Final report saved successfully to finalReport.png")
 
             if send_embed_text:
@@ -528,7 +513,6 @@ class FinalReport:
                     session_timeline, timeline_is_session = self._session_item_timeline(snapshot)
                     item_snapshot = {
                         "collected_items": dict(session_items),
-                        "session_collected_items": dict(session_items),
                         "item_timeline": session_timeline,
                         "timeline_is_session": timeline_is_session,
                         "session_duration": sessionTime,

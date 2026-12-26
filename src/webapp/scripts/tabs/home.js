@@ -199,33 +199,6 @@ function secondsToMinsAndHours(time) {
 eel.expose(loadTasks);
 // Prevent updates while user is actively changing the dropdown
 let isUserChangingMode = false;
-let modeUpdateTimeout = null;
-
-eel.expose(updateMacroMode);
-async function updateMacroMode() {
-  if (isUserChangingMode) {
-    return;
-  }
-
-  if (modeUpdateTimeout) {
-    clearTimeout(modeUpdateTimeout);
-  }
-
-  // Debounce updates to prevent flashing
-  modeUpdateTimeout = setTimeout(async () => {
-    const settings = await loadAllSettings();
-    const macroModeDropdown = document.getElementById("macro_mode");
-    if (macroModeDropdown && !isUserChangingMode) {
-      const currentValue = settings.macro_mode || "normal";
-
-      // Only update if the value actually differs to prevent unnecessary DOM updates
-      if (macroModeDropdown.value !== currentValue) {
-        macroModeDropdown.value = currentValue;
-        refreshVicHopStats();
-      }
-    }
-  }, 50);
-}
 
 let lastTaskListEl = null;
 let lastTaskListOut = null;
