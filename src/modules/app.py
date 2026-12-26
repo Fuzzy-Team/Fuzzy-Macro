@@ -11,6 +11,7 @@ import sys
 import time
 from threading import Thread
 import modules.controls.mouse as mouse
+import modules.logging.session_log as sessionLog
 from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
@@ -1156,6 +1157,7 @@ def runApp(macroTarget):
         #show every log message queued since the last tick
         while not logQueue.empty():
             logData = logQueue.get()
+            sessionLog.add(logData)
             recentLogs.append({key: logData[key] for key in ("time", "title", "desc", "color")})
             gui.log(logData["time"], f"{logData['title']}<br>{logData['desc']}", logData["color"])
         # keep only the last 100 entries for the discord bot

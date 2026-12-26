@@ -65,51 +65,131 @@ const MAX_LOG_ENTRIES = 100;
 
 const DOCS_LINK = /https:\/\/www\.fuzzymacro\.com\/docs\/([a-z0-9/-]+)/;
 
-function createLogEntry(time = "", msg = "", color = "") {
-  const logEntry = document.createElement("div");
-  logEntry.className = "log-msg";
-  logEntry.innerHTML = `<span style="background-color: #${color}; align-self: start"></span>`;
-  const timeEl = document.createElement("span");
-  timeEl.className = "log-time";
-  timeEl.textContent = time;
-  const text = document.createElement("span");
-  // Python joins title and description with <br>; everything else is plain text.
-  msg.split("<br>").forEach((part, i) => {
-    if (i) text.append(document.createElement("br"));
-    // Only our own docs links become buttons; the rest stays plain text.
-    part.split(DOCS_LINK).forEach((piece, index) => {
-      if (index % 2 === 0) return text.append(piece);
-      const link = document.createElement("button");
-      link.type = "button";
-      link.className = "log-docs-link";
-      link.dataset.docs = piece;
-      link.textContent = `fuzzymacro.com/docs/${piece}`;
-      text.append(link);
-    });
-  });
-  if (time) logEntry.append(timeEl, " ");
-  logEntry.append(text);
-  return logEntry;
+const LOG_FILTERS = {
+  gathering: /^(Gathering|Sprouts|Fireflies|Pattern Sync|Cooldown gathering|Badge gathering|Walking back to hive)\b/,
+  collecting: /^(Collected|Collecting|Looting)\b/,
+  kills: /^(Attacking|Defeated|Damaging|Died to|Could not kill|Stump Snail|Stinger Hunt|Vicious Bee|Vic Hop)\b/,
+};
+// Red and orange mark problems, except on these routine messages.
+const PROBLEM_COLORS = ["D22B2B", "FFA500"];
+const NOT_A_PROBLEM = /on cooldown|interrupt|requested during|^(Macro (Stopped|Paused)|Macro Standby (Ended|Disabled)|Task (Skipped|Reset)|Stream Stopped|Server Hop)\b/i;
+
+let logFilter = "";
+let logEntryCount = 0;
+
+// Split a message into what happened, what it happened to and the details.
+function readLogMessage(title, desc) {
+  const text = title || desc;
+  const detail = title ? desc : "";
+  let match = text.match(/^([A-Z]\w+(?: \w+)?): ([\s\S]+)$/);
+  if (match && match[1].length <= 16) {
+    const [, action, rest] = match;
+    const details = title.startsWith("Gathering") ? detail.replace(/ - /g, ", ") : detail;
+    if (/^(ended|interrupted)$/i.test(rest)) return [`${action} ${rest.toLowerCase()}`, "", details];
+    const extra = rest.match(/^(.+?), (\w+(?: \w+)?: [\s\S]+)$/); // "Blue Booster, Boosted Field: Pine Tree"
+    return extra && !title ? [action, extra[1], extra[2]] : [action, rest, details];
+  }
+  if (title) return [title, "", desc];
+  match = text.match(/^(Placed|Placing|Planting|Collected|Claimed|Crafted|Reached|Found|Tapped|Fed|Used|Offered) ([\s\S]+)$/);
+  if (match) return [match[1], match[2], ""];
+  match = text.match(/^([^,;:.]{3,16})[,;] ([\s\S]+)$/); // "Can't find hive, resetting"
+  if (match) return [match[1], "", match[2][0].toUpperCase() + match[2].slice(1)];
+  return [text, "", ""];
 }
 
+function appendLogText(element, text) {
+  // Only our own docs links become buttons; the rest stays plain text.
+  text.split(DOCS_LINK).forEach((piece, index) => {
+    if (index % 2 === 0) return element.append(piece);
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "log-docs-link";
+    link.dataset.docs = piece;
+    link.textContent = `fuzzymacro.com/docs/${piece}`;
+    element.append(link);
+  });
+}
+
+// Message colors are picked for Discord, so move them toward the theme's text color until they can be read.
+function paintLogEntry(entry, theme = currentThemeColors()) {
+  const surface = luminance(theme.gui_color_section);
+  const color = "#" + entry.dataset.color;
+  let shown = color;
+  for (let mix = 0.1; mix <= 1; mix += 0.1) {
+    const [low, high] = [surface, luminance(shown)].sort((a, b) => a - b);
+    if ((high + 0.05) / (low + 0.05) >= 5) break;
+    shown = toHex(mixHex(color, theme.gui_color_text, mix));
+  }
+  entry.style.setProperty("--log-color", shown);
+}
+
+new MutationObserver(() => {
+  const theme = currentThemeColors();
+  document.querySelectorAll(".log-msg").forEach((entry) => paintLogEntry(entry, theme));
+}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+
+function toggleLogEntry(entry, open) {
+  entry.classList.toggle("open", open);
+  entry.querySelector(".log-time").setAttribute("aria-expanded", open);
+}
+
+function createLogEntry(time = "", msg = "", color = "") {
+  // Python joins title and description with <br>
+  const [title, ...rest] = msg.split("<br>");
+  const desc = rest.join("\n");
+  const text = [title, desc].filter(Boolean).join(" ");
+  const [action, target, detail] = readLogMessage(title, desc);
+
+  const entry = document.createElement("div");
+  entry.className = "log-msg";
+  entry.dataset.color = /^[0-9a-f]{6}$/i.test(color) ? color : "89CFF0";
+  entry.searchText = `${time} ${text}`.toLocaleLowerCase();
+  entry.stripe = logEntryCount++ % 2 === 1;
+  entry.filters = Object.keys(LOG_FILTERS).filter((name) => LOG_FILTERS[name].test(text));
+  if (PROBLEM_COLORS.includes(color) && !NOT_A_PROBLEM.test(text)) {
+    entry.filters.push("problem");
+    entry.classList.add("problem");
+  }
+
+  const timeEl = document.createElement("button");
+  timeEl.type = "button";
+  timeEl.className = "log-time";
+  timeEl.title = "Show the full message";
+  timeEl.textContent = time;
+  const actionEl = document.createElement("span");
+  actionEl.className = "log-action";
+  appendLogText(actionEl, action);
+  entry.append(timeEl, actionEl);
+  if (target || detail) {
+    const whatEl = document.createElement("span");
+    whatEl.className = "log-what";
+    if (target) {
+      const targetEl = document.createElement("b");
+      appendLogText(targetEl, target);
+      whatEl.append(targetEl, " ");
+    }
+    appendLogText(whatEl, detail);
+    entry.append(whatEl);
+  }
+  toggleLogEntry(entry, !!entry.querySelector(".log-docs-link")); // a guide link must not be cut off
+  paintLogEntry(entry);
+  return entry;
+}
+
+// Newest first
 function appendLogs(entries) {
   const logs = document.getElementById("logs");
   if (!logs || !Array.isArray(entries) || entries.length === 0) return;
 
-  const slice = entries.slice(-MAX_LOG_ENTRIES);
-  const fragment = document.createDocumentFragment();
-  const appended = slice.map((entry) => {
-    const node = createLogEntry(entry.time, entry.msg, entry.color);
-    fragment.appendChild(node);
-    return node;
-  });
-  logs.appendChild(fragment);
-  while (logs.childElementCount > MAX_LOG_ENTRIES) {
-    logs.firstElementChild.remove();
-  }
-
+  const { scrollTop, scrollHeight } = logs;
+  entries.slice(-MAX_LOG_ENTRIES).forEach((entry) => logs.prepend(createLogEntry(entry.time, entry.msg, entry.color)));
   filterLogs();
-  if (appended.some((node) => !node.hidden)) logs.scrollTop = logs.scrollHeight;
+  // Someone reading older entries stays where they are.
+  if (scrollTop > 0) logs.scrollTop = scrollTop + logs.scrollHeight - scrollHeight;
+  while (logs.childElementCount > MAX_LOG_ENTRIES) {
+    logs.lastElementChild.remove();
+  }
+  updateLogCounts();
 }
 
 eel.expose(log);
@@ -131,19 +211,48 @@ function filterLogs() {
   if (!logs) return;
 
   const terms = getLogSearchTerms();
-  const entries = Array.from(logs.querySelectorAll(".log-msg"));
-  let matchCount = 0;
-
-  entries.forEach((entry) => {
-    const text = entry.textContent.toLocaleLowerCase();
-    const matches = terms.every((term) => text.includes(term));
-    entry.hidden = !matches;
-    if (matches) matchCount += 1;
+  const filtering = terms.length > 0 || logFilter !== "";
+  let shown = 0;
+  Array.from(logs.children).forEach((entry) => {
+    entry.hidden = !(
+      terms.every((term) => entry.searchText.includes(term)) &&
+      (!logFilter || entry.filters.includes(logFilter))
+    );
+    if (!entry.hidden) shown += 1;
+    entry.classList.toggle("stripe", filtering ? shown % 2 === 1 : entry.stripe);
   });
+  updateLogCounts();
+}
 
-  const status = document.getElementById("log-search-status");
-  if (status) {
-    status.textContent = terms.length ? `${matchCount} of ${entries.length}` : "";
+function updateLogCounts() {
+  const logs = document.getElementById("logs");
+  const entries = Array.from(logs.children);
+  const shown = entries.filter((entry) => !entry.hidden).length;
+  document.getElementById("log-search-status").textContent =
+    getLogSearchTerms().length ? `${shown} of ${entries.length}` : "";
+  document.getElementById("log-problem-count").textContent =
+    entries.filter((entry) => entry.filters.includes("problem")).length || "";
+  if (shown) delete logs.dataset.empty;
+  else logs.dataset.empty = entries.length ? "No matching logs" : "No logs yet";
+}
+
+function toggleLogShareMenu(open) {
+  document.getElementById("log-share-menu").hidden = !open;
+  document.getElementById("share-logs-btn").setAttribute("aria-expanded", open);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    return copied;
   }
 }
 
@@ -1027,40 +1136,61 @@ $("#home-placeholder")
       filterLogs();
     }
   })
-  .on("click", "#export-logs-btn", async (event) => {
+  .on("click", "#share-logs-btn", () => {
+    toggleLogShareMenu(document.getElementById("log-share-menu").hidden);
+  })
+  .on("click", "#copy-logs-btn", async (event) => {
+    const label = event.currentTarget.querySelector("span");
     try {
-      const recentLogs = await eel.getRecentLogs()();
-      if (!recentLogs || recentLogs.length === 0) {
-        alert("No logs to export.");
-        return;
-      }
-
-      let logText = "Fuzzy Macro Logs\n";
-      logText += "================\n\n";
-
-      recentLogs.forEach((logEntry) => {
-        const time = logEntry.time || "";
-        const title = logEntry.title || "";
-        const desc = logEntry.desc ? logEntry.desc.replace(/<br>/g, "\n") : "";
-        logText += `[${time}] ${title}\n${desc}\n\n`;
-      });
-
-      const blob = new Blob([logText], { type: "text/plain" });
-      const url = window.URL.createObjectURL(blob);
+      if (!(await copyText(await eel.exportLogs()()))) throw new Error("the browser refused to copy");
+      label.textContent = "Copied";
+      setTimeout(() => {
+        toggleLogShareMenu(false);
+        label.textContent = "Copy logs";
+      }, 1000);
+    } catch (error) {
+      console.error("Error copying logs:", error);
+      alert("Could not copy the logs. Use Export as file instead.");
+    }
+  })
+  .on("click", "#export-logs-btn", async () => {
+    try {
+      const url = URL.createObjectURL(new Blob([await eel.exportLogs()()], { type: "text/plain" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `fuzzy_macro_logs_${new Date()
-        .toISOString()
-        .slice(0, 19)
-        .replace(/:/g, "-")}.log`;
+      a.download = `fuzzy_macro_logs_${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.log`;
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      a.remove();
+      URL.revokeObjectURL(url);
+      toggleLogShareMenu(false);
     } catch (error) {
       console.error("Error exporting logs:", error);
       alert("Failed to export logs.");
     }
+  })
+  .on("click", ".log-filters button", (event) => {
+    logFilter = event.currentTarget.dataset.filter;
+    document.querySelectorAll(".log-filters button").forEach((button) => {
+      button.setAttribute("aria-pressed", button === event.currentTarget);
+    });
+    filterLogs();
+    document.getElementById("logs").scrollTop = 0;
+  })
+  .on("click", ".log-msg", (event) => {
+    // not when following a guide link or selecting text
+    if (event.target.closest(".log-docs-link") || String(getSelection())) return;
+    toggleLogEntry(event.currentTarget, !event.currentTarget.classList.contains("open"));
+  });
+
+$(document)
+  .on("click", (event) => {
+    if (document.getElementById("log-share-menu") && !event.target.closest(".log-share")) toggleLogShareMenu(false);
+  })
+  .on("keydown", (event) => {
+    if (event.key !== "Escape" || document.getElementById("log-share-menu")?.hidden !== false) return;
+    toggleLogShareMenu(false);
+    document.getElementById("share-logs-btn").focus();
   });
 
 //the run controls are in the bar

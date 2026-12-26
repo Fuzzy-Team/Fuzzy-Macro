@@ -712,7 +712,10 @@ class log:
             "time": time,
             "title": title,
             "desc": desc,
-            "color": colors.get(color, colors["light blue"])
+            "color": colors.get(color, colors["light blue"]),
+            # only in exported logs
+            "at": timeModule.time(),
+            "category": normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc),
         }
         try:
             self.logQueue.put(logData)

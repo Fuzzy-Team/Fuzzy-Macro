@@ -17,16 +17,39 @@
         <div class="home-card-header">
           <h2>Logs</h2>
           <div class="log-search-row">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
             <input type="search" id="log-search-input" class="log-search-input"
               placeholder="Search logs" autocomplete="off"
               aria-label="Search logs" aria-describedby="log-search-status">
             <span id="log-search-status" class="log-search-status" aria-live="polite"></span>
           </div>
-          <button class="bar-button" id="export-logs-btn">Export</button>
-          <button class="bar-button" id="clear-logs-btn">Clear</button>
+          <div class="log-share">
+            <button class="bar-button" id="share-logs-btn" title="Share logs" aria-label="Share logs" aria-expanded="false" aria-controls="log-share-menu">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.8" /><circle cx="6" cy="12" r="2.8" /><circle cx="18" cy="19" r="2.8" /><path d="M8.5 10.6l7-4.2M8.5 13.4l7 4.2" /></svg>
+            </button>
+            <div id="log-share-menu" class="log-share-menu" hidden>
+              <button id="copy-logs-btn">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1" /></svg>
+                <span aria-live="polite">Copy logs</span>
+              </button>
+              <button id="export-logs-btn">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14" /></svg>
+                Export as file
+              </button>
+            </div>
+          </div>
+          <button class="bar-button" id="clear-logs-btn" title="Clear logs" aria-label="Clear logs">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /></svg>
+          </button>
         </div>
-        <div id="logs" class="flex-col gap-xs overflow-y-auto flex-grow-1">
+        <div class="log-filters" role="group" aria-label="Filter logs">
+          <button data-filter="" aria-pressed="true">All</button>
+          <button data-filter="gathering" aria-pressed="false">Gathering</button>
+          <button data-filter="collecting" aria-pressed="false">Collecting</button>
+          <button data-filter="kills" aria-pressed="false">Kills</button>
+          <button data-filter="problem" aria-pressed="false">Problems <span id="log-problem-count"></span></button>
         </div>
+        <div id="logs" class="overflow-y-auto" data-empty="No logs yet"></div>
       </div>
       <div id="vic-hop-stats" class="standard-container d-none">
         <h2>Vic Hop statistics</h2>

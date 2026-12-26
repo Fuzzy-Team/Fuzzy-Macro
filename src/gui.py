@@ -35,6 +35,7 @@ import modules.controls.keyboard as keyboardModule
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
+import modules.logging.session_log as sessionLog
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
@@ -1802,8 +1803,14 @@ def getRecentLogs():
     return _recent_logs[:]
 
 @eel.expose
+def exportLogs():
+    """Every message of this session in full, as text"""
+    return sessionLog.export()
+
+@eel.expose
 def clearRecentLogs():
     global _recent_logs
+    sessionLog.clear()
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):
