@@ -165,7 +165,7 @@ class macro(
         self.buffDetector = BuffDetector(self.robloxWindow)
         self.hourlyReport = HourlyReport(self.buffDetector, self.setdat.get("hourly_report_time_format", 24))
         self.itemMonitor = ItemMonitor(self.robloxWindow)
-        self.memoryMatch = MemoryMatch(self.robloxWindow, debug=True)
+        self.memoryMatch = MemoryMatch(self.robloxWindow)
 
         self._applySettingsState()
         self.canDetectNight = True
