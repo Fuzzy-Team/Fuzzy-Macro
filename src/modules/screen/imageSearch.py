@@ -29,19 +29,13 @@ def _get_template_pool():
 
 
 class TemplateTooLargeError(Exception):
-    def __init__(self, template_size, image_size):
-        self.template_size = template_size
-        self.image_size = image_size
-        super().__init__(f"Template size {template_size} is larger than image size {image_size}")
+    pass
 
 def templateMatch(smallImg, bigImg):
     th, tw = smallImg.shape[0], smallImg.shape[1]
     bh, bw = bigImg.shape[0], bigImg.shape[1]
     if th > bh or tw > bw:
-        raise TemplateTooLargeError(
-            template_size=(tw, th),  # (width, height)
-            image_size=(bw, bh)      # (width, height)
-        )
+        raise TemplateTooLargeError(f"Template size {(tw, th)} is larger than image size {(bw, bh)}")
     out_h = bh - th + 1
     out_w = bw - tw + 1
     workers = _TEMPLATE_POOL_WORKERS
@@ -61,7 +55,6 @@ def templateMatch(smallImg, bigImg):
     res = cv2.matchTemplate(bigImg, smallImg, cv2.TM_CCOEFF_NORMED)
     return cv2.minMaxLoc(res)
 
-# helpers for safe matching / conversions
 def _to_uint8(img):
     if img is None:
         return None
@@ -77,9 +70,6 @@ def _ensure_channel_compat(template, image):
     Ensure template and image have matching channel counts for matchTemplate.
     Returns (template, image) possibly converted.
     """
-    if template is None or image is None:
-        return template, image
-
     if template.ndim == 2 and image.ndim == 3:
         template = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
     if template.ndim == 3 and image.ndim == 2:
@@ -113,15 +103,12 @@ def _cached_resized_numpy(img, scale, resize_interp):
     return resized
 
 
-# helper cache for resized templates loaded from disk
-
 @lru_cache(maxsize=128)
-def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
+def _cached_resized_from_path(path_base, scale_key, display_type):
     """
     Return a resized template loaded from `path_base`.
     - path_base: string without extension (matching load_template_for_display convention)
     - scale_key: int, e.g. int(scale * 1000)
-    - need_alpha: bool, whether to preserve alpha channel (True) or convert BGRA->BGR (False)
     - display_type: part of the cache key so a display switch doesn't reuse old-scale templates
     """
     try:
@@ -130,10 +117,7 @@ def _cached_resized_from_path(path_base, scale_key, need_alpha, display_type):
     except Exception:
         return None
 
-    if img is None:
-        return None
-
-    if not need_alpha and img.ndim == 3 and img.shape[2] == 4:
+    if img.ndim == 3 and img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
 
     h, w = img.shape[:2]
@@ -175,8 +159,6 @@ def _halfSizeRulesOut(template, halfScreen, threshold):
 
 def locateImageOnScreen(target, x, y, w, h, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995, prescreen=False):
     """
-    Scale-aware locateImageOnScreen replacement.
-
     - `target` may be:
         * a numpy image (BGR/BGRA) already loaded, or
         * a path string like "./images/menu/honeybar" or "./images/menu/honeybar.png".
@@ -271,15 +253,12 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             img_target = load_template_for_display(base, display_type)
         except Exception:
             return None
-        if img_target is None:
-            return None
         # For non-masked matching we can drop alpha channel now so template and screen match (3 channels)
         if img_target.ndim == 3 and img_target.shape[2] == 4:
             img_target = cv2.cvtColor(img_target, cv2.COLOR_BGRA2BGR)
     else:
         img_target = target
 
-    # Validate template shape
     try:
         t_h, t_w = img_target.shape[:2]
     except Exception:
@@ -307,10 +286,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
     # clears the threshold and the other scales are only tried on a miss.
     if 1.0 in scales:
         try:
-            # prepare types
             tt, ss = _ensure_channel_compat(_to_uint8(img_target), screen)
-            if tt is None or ss is None:
-                raise Exception("Invalid images for direct match")
             if half_screen is not None and _halfSizeRulesOut(tt, half_screen, threshold):
                 val = -1.0
             else:
@@ -320,14 +296,10 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
                 best_val, best_loc, best_scale = val, loc, 1.0
                 if best_val >= threshold and (threshold > 0 or best_val >= early_exit_thresh):
                     return (best_val, best_loc) if not return_scale else (best_val, best_loc, best_scale)
-        except TemplateTooLargeError:
-            # if template is larger than screen, we'll try scaled-down variants below
-            pass
         except Exception:
-            # ignore other direct-match errors, proceed to scaled attempts
+            # a failed direct match, such as a template larger than the screen, is retried at the other scales
             pass
 
-    # Try the list of scales (resizing the template as needed)
     for scale in scales:
         # the direct match above already scored the unscaled template
         if direct_matched and scale == 1.0:
@@ -340,28 +312,19 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
 
         if is_path:
             scale_key = int(round(scale * 1000))
-            resized = _cached_resized_from_path(base, scale_key, False, display_type)
-            if resized is None:
-                continue
+            resized = _cached_resized_from_path(base, scale_key, display_type)
         else:
             resized = _cached_resized_numpy(img_target, scale, resize_interp)
-            if resized is None:
-                continue
 
-        # ensure types and channels
         resized = _to_uint8(resized)
         if resized is None:
             continue
         tt, ss = _ensure_channel_compat(resized, screen)
-        if tt is None or ss is None:
-            continue
         if half_screen is not None and _halfSizeRulesOut(tt, half_screen, threshold):
             continue
 
         try:
             _, max_val, _, max_loc = templateMatch(tt, ss)
-        except TemplateTooLargeError:
-            continue
         except Exception:
             continue
 

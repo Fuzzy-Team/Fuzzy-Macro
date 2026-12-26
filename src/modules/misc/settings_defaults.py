@@ -1,10 +1,15 @@
 """Hardcoded default settings used to seed missing runtime/profile files."""
 
-import copy
+from modules.misc import hive_colors
 from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
 
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
 BLENDER_ITEM_SLOTS = 20
+
+_SPROUT_PREFERRED_TOKENS = ('Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
+                            'Bean,Snowflake,Coconut,Honey Token,Token Link')
+
+_DUPEABLE_AND_DUPED_TOKENS = hive_colors.DUPEABLE_TOKENS + tuple(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS)
 
 DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False],
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
@@ -106,6 +111,22 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'manual_planters_check': False,
  'planters_collect_loot': True,
  'planters_fast_paths': False,
+ 'planter_timers_hold': False,
+ 'planter_slot1_rule': 'always',
+ 'planter_slot1_schedule': 'default',
+ 'planter_slot1_hours': 4,
+ 'planter_slot1_times': '',
+ 'planter_slot2_rule': 'always',
+ 'planter_slot2_schedule': 'default',
+ 'planter_slot2_hours': 4,
+ 'planter_slot2_times': '',
+ 'planter_slot3_rule': 'always',
+ 'planter_slot3_schedule': 'default',
+ 'planter_slot3_hours': 4,
+ 'planter_slot3_times': '',
+ 'planter_rule_nectar': 70,
+ 'planter_schedule_restart': True,
+ 'planter_drop_order': [],
  'planter_monthly_waxes': False,
  'planter_bonus_loot': False,
  'memory_match': False,
@@ -243,31 +264,10 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': 'Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                             'Bean,Snowflake,Coconut,Honey Token,Token Link',
- 'sprouts_ignored_tokens': 'Activated Target,Baby Love,Beamstorm,Black Bear Morph,Bloom,Blue Bomb Sync,Blue '
-                           'Boost,Bomb,Brown Bear Morph,ComboCoconut,Duped Baby Love,Duped Beamstorm,Duped Beesmas '
-                           'Cheer Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                           'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                           'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                           'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                           'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate Balloons,Duped '
-                           'Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge Token,Duped '
-                           'Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                           'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                           'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                           'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped '
-                           'Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby '
-                           'Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped '
-                           'Triangulate Token,Duped White Boost,Falling Star,Festive Gift Token,Festive Mark '
-                           'Station,Festive Mark Token,Fetch,Flame Fuel,Focus,Fully Collected Target,Fuzz Bombs '
-                           'Token,Glitch Token,Glob,Gumdrop Barrage,Haste,Honey Mark Station,Honey Mark '
-                           'Token,Impale,Inferno Token,Inflate Balloons,Inspire Token,Map Corruption,Mark Surge '
-                           'Token,Melody,Mind Hack,Mother Bear Morph,Panda Bear Morph,Pollen Haze,Pollen Mark '
-                           'Station,Pollen Mark Token,Precise Mark Station,Precise Mark Target,Pulse,Puppy Love,Rage '
-                           'Token,Rain Cloud,Red Bomb Sync,Red Boost,Science Bear Morph,Scratch,Smiley,Snowglobe '
-                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,'
-                           'Polar Bear Morph,Tornado,Triangulate Token,Unactivated Target,White Boost',
+ 'sprouts_preferred_tokens': _SPROUT_PREFERRED_TOKENS,
+ 'sprouts_ignored_tokens': ','.join(
+     name for name in hive_colors.SINGLE_TOKENS + _DUPEABLE_AND_DUPED_TOKENS
+     if name not in _SPROUT_PREFERRED_TOKENS.split(',')),
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -582,12 +582,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_critical_errors': False,
  'ping_disconnects': False,
  'ping_character_deaths': False,
- 'ping_vicious_bee': False,
- 'ping_mondo_buff': False,
- 'ping_ant_challenge': False,
- 'ping_sticker_events': False,
- 'ping_mob_events': False,
- 'ping_conversion_events': False,
  'ping_emergency_balloon': False,
  'emergency_balloon_mins': 60,
  'ping_hourly_reports': False,
@@ -596,17 +590,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_windy_bee': False,
  'ping_gummyball': False,
  'ping_night': False,
- 'ping_macro_status': False,
- 'ping_gathering': False,
- 'ping_live_gather_report': False,
- 'ping_final_reports': False,
- 'ping_planters': False,
- 'ping_collectibles': False,
- 'ping_quests': False,
- 'ping_badges': False,
- 'ping_boosts': False,
- 'ping_crafting': False,
- 'ping_stream': False,
  'stream_resolution': 0.75,
  'enable_stream': False,
  'pin_stream_url': True,
@@ -878,30 +861,10 @@ DEFAULT_CURRENT_PROFILE = 'default'
 
 DEFAULT_HOURLY_REPORT_HISTORY = []
 
-DEFAULT_HOURLY_REPORT_MAIN = {'bugs': 0,
- 'quests_completed': 0,
- 'vicious_bees': 0,
- 'gathering_time': 0,
- 'converting_time': 0,
- 'bug_run_time': 0,
- 'misc_time': 0}
-
-DEFAULT_HOURLY_REPORT_BG = {'start_honey': 0, 'start_time': 0, 'honey_per_min': [], 'backpack_per_min': []}
-
 DEFAULT_FUZZY_AI_TOKEN_RANKING = {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
                      'Station,Pollen Mark Token,Haste',
- 'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer Token,Duped Black '
-                   'Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped Blueberry,Duped Bomb,Duped Brown Bear '
-                   'Morph,Duped Festive Blessing Token,Duped Festive Gift Token,Duped Festive Mark Token,Duped '
-                   'Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped '
-                   'Gumdrop Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped Inferno '
-                   'Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark '
-                   'Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                   'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy '
-                   'Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                   'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                   'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target Practice Token,Duped '
-                   'Token Link,Duped Tornado,Duped Treat,Duped Triangulate Token,Duped White Boost'}
+ 'ignored_tokens': ','.join(['Honey Token', 'Blueberry', 'Bloom']
+                            + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS])}
 
 
 DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {
@@ -938,25 +901,11 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
     "invert_fb": False,
     "turn": "none",
 }
-DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "fuzzy_ai_gather",
-}
-DEFAULT_BLOOMS_AI_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "blooms_ai",
-}
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
-FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
-BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
-    FUZZY_AI_GATHER_PATTERN: DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-    BLOOMS_AI_PATTERN: DEFAULT_BLOOMS_AI_PATTERN_PRESET,
+    shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
+    for shape in ("fuzzy_ai_gather", "blooms_ai")
 }
-
-
-def deepcopy_default(value):
-    return copy.deepcopy(value)
 
 
 def glitter_slot(settings, key="glitter_slot"):

@@ -2,16 +2,13 @@ import ast
 import contextlib
 import math
 import os
-import sys
 import types
 
 import pytest
 
-SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-if SRC_DIR not in sys.path:
-    sys.path.insert(0, SRC_DIR)
-
 import modules.misc.ai_gather_common as agc
+
+SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 
 
 class FakeKeyboard:
@@ -108,16 +105,10 @@ class _FakeOwner:
         return False
 
 
-@pytest.mark.parametrize(
-    "initial, expected",
-    [
-        ({}, (0.0, 0.0)),
-    ],
-)
-def test_shutdown_runtime_handles_missing_or_malformed_coords(initial, expected):
-    runtime = dict(initial)
+def test_shutdown_runtime_handles_missing_coords():
+    runtime = {}
     agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
-    assert runtime["gather_end_offset"] == expected
+    assert runtime["gather_end_offset"] == (0.0, 0.0)
     assert runtime["current_x"] == 0.0
     assert runtime["current_y"] == 0.0
 

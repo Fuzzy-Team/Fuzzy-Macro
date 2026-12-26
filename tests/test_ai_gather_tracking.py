@@ -106,8 +106,6 @@ def _make_sprinkler_runtime(
     *,
     current_x=0.0,
     current_y=0.0,
-    field_dimensions=BLUE_FLOWER_DIMS,
-    field_center=(0.0, 0.0),
     sprinkler_spots=None,
     pose_tracking=True,
 ):
@@ -124,8 +122,8 @@ def _make_sprinkler_runtime(
         "homography": None,
         "current_x": float(current_x),
         "current_y": float(current_y),
-        "field_dimensions": field_dimensions,
-        "field_center": field_center,
+        "field_dimensions": BLUE_FLOWER_DIMS,
+        "field_center": (0.0, 0.0),
         "sprinkler_spots": list(sprinkler_spots) if sprinkler_spots is not None else [(0.0, 0.0)],
         "movement_count": 0,
         "scan_lock": threading.Lock(),
@@ -140,18 +138,18 @@ def _det(tx, ty, *, class_id=0, confidence=0.95):
     return ((tx, ty, tx, ty), class_id, confidence)
 
 
-def _find(runtime, *, frame_time=None, max_distance=12.0, confidence_threshold=0.6, target_label=None):
+def _find(runtime, *, frame_time=None, target_label=None):
     return agc.find_sprinkler(
         runtime,
         frame=object(),
-        confidence_threshold=confidence_threshold,
-        max_distance=max_distance,
+        confidence_threshold=0.6,
+        max_distance=12.0,
         target_label=target_label,
         frame_time=frame_time,
     )
 
 
-def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
+def _load_fuzzy_pattern(monkeypatch):
     """Execute fuzzy_ai_gather.py with runtime startup stubbed so helpers can be tested."""
     monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(agc, "start_scanners", lambda *_args, **_kwargs: None)
@@ -177,8 +175,6 @@ def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
         "pattern_field_dimensions": BLUE_FLOWER_DIMS,
         "pattern_field_center": (0.0, 0.0),
     }
-    if pattern_overrides:
-        ns.update(pattern_overrides)
     code = compile(PATTERN_PATH.read_text(encoding="utf-8"), str(PATTERN_PATH), "exec")
     exec(code, ns)
     return ns, fake_self
@@ -211,8 +207,8 @@ def test_sprinkler_outside_field_is_never_used(monkeypatch, player_x, tx):
         assert _find(runtime, frame_time=200.0 + step * 0.75) is None
 
 
-def _sightings(runtime, count, start=200.0, step=0.75):
-    return [_find(runtime, frame_time=start + index * step) for index in range(count)]
+def _sightings(runtime, count, start=200.0):
+    return [_find(runtime, frame_time=start + index * 0.75) for index in range(count)]
 
 
 @pytest.mark.parametrize("player_x,tx", [(-6.5, 0.0), (5.0, 1.0)])
@@ -263,9 +259,6 @@ def test_two_outside_sprinklers_with_one_placed_are_not_trusted(monkeypatch):
 
 def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr(time, "time", clock)
-    monkeypatch.setattr(time, "monotonic", clock)
-    monkeypatch.setattr(time, "sleep", clock.advance)
     true = [0.0, 0.0]
     moves = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}
 

@@ -215,7 +215,6 @@ class keyboard:
             _held.remove(k)
         keys.keyUp(k, _pause = pause)
 
-    #pyautogui without the pause
     def press(self,key, delay = 0.02):
         try:
             keyboard.keyDown(key, False)
@@ -226,7 +225,6 @@ class keyboard:
     def write(self, text, interval = 0.1):
         if virtual_display.active(): virtual_display.state(require_window=True)
         pag.typewrite(text, interval)
-    #pyautogui with the pause
     def slowPress(self,k):
         if virtual_display.active(): virtual_display.state(require_window=True)
         keys.keyDown(k)

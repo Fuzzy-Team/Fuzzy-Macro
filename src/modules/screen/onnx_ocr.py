@@ -65,9 +65,7 @@ def load():
     return _sessions
 
 
-def _run(session, x, input_name=None):
-    if input_name is None:
-        input_name = session.get_inputs()[0].name
+def _run(session, x, input_name):
     return session.run(None, {input_name: x})[0]
 
 
@@ -151,8 +149,6 @@ def _wordBoxes(textmap, linkmap):
         segmap = cv2.dilate(segmap, kernel)
 
         ys, xs = np.where(segmap != 0)
-        if xs.size == 0:
-            continue
         points = np.column_stack((xs + sx, ys + sy)).astype(np.float32)
         box = cv2.boxPoints(cv2.minAreaRect(points))
         # a nearly square box can come out as a diamond, so use the axis-aligned bounds instead
@@ -168,7 +164,7 @@ def _wordBoxes(textmap, linkmap):
 def _detect(image):
     x, ratio = _detectorInput(image)
     detector, _recognizer = load()
-    scores = _run(detector, x, _inputNames[0] if _inputNames else None)[0]
+    scores = _run(detector, x, _inputNames[0])[0]
     boxes = _wordBoxes(scores[:, :, 0], scores[:, :, 1])
     if not boxes:
         return []
@@ -295,7 +291,7 @@ def _recognize(crop, inputWidth, raiseContrast=False):
     x[0, 0, :, width:] = pixels[:, width - 1:width]
 
     _detector, recognizer = load()
-    logits = _run(recognizer, x, _inputNames[1] if _inputNames else None)[0]
+    logits = _run(recognizer, x, _inputNames[1])[0]
     probs = np.exp(logits - logits.max(axis=1, keepdims=True))
     probs /= probs.sum(axis=1, keepdims=True)
     probs /= probs.sum(axis=1, keepdims=True)  # normalised twice so confidences match earlier releases exactly

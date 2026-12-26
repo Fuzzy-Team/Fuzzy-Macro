@@ -10,7 +10,6 @@ from modules.screen import virtual_display
 
 _template_cache = None
 _resized_template_cache = {}
-_RESIZED_TEMPLATE_CACHE_MAX = 64
 
 
 def _load_templates():
@@ -26,17 +25,7 @@ def _load_templates():
         if template is None:
             raise FileNotFoundError(f"Shift lock template not found: {template_path}")
 
-        if len(template.shape) == 2:
-            color = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
-            mask = None
-        else:
-            color = template[:, :, :3]
-            mask = template[:, :, 3] if template.shape[2] == 4 else None
-
-        return {
-            "color": color,
-            "mask": mask,
-        }
+        return {"color": template[:, :, :3], "mask": template[:, :, 3]}
 
     _template_cache = {
         "on": load_variant("shiftlock-on.png"),
@@ -55,53 +44,25 @@ def _resize_template(color, mask, scale):
 
     interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
     resized_color = cv2.resize(color, None, fx=scale, fy=scale, interpolation=interpolation)
-    resized_mask = None
-    if mask is not None:
-        resized_mask = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-    if len(_resized_template_cache) >= _RESIZED_TEMPLATE_CACHE_MAX:
-        _resized_template_cache.clear()
+    resized_mask = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
     _resized_template_cache[key] = (color, mask, resized_color, resized_mask)
     return resized_color, resized_mask
 
 def _template_pixel_diff(icon_crop_bgr, icon_template_bgr, icon_mask):
-    if icon_crop_bgr.size == 0:
-        return float("inf")
-
-    if icon_mask is not None:
-        active_pixels = icon_mask > 0
-        pixels = icon_crop_bgr[active_pixels]
-        template_pixels = icon_template_bgr[active_pixels]
-    else:
-        pixels = icon_crop_bgr.reshape(-1, 3)
-        template_pixels = icon_template_bgr.reshape(-1, 3)
-
-    if pixels.size == 0:
-        return float("inf")
-
+    active_pixels = icon_mask > 0
+    pixels = icon_crop_bgr[active_pixels]
+    template_pixels = icon_template_bgr[active_pixels]
     return float(np.mean(np.abs(pixels.astype(np.int16) - template_pixels.astype(np.int16))))
 
 def _search_regions(roblox_window):
     mx, my, mw, mh = roblox_window.mx, roblox_window.my, roblox_window.mw, roblox_window.mh
-    return [
-        (
-            mx,
-            my + mh - min(mh, max(145, int(mh * 0.16))),
-            min(mw, max(130, int(mw * 0.13))),
-            min(mh, max(145, int(mh * 0.16))),
-        ),
-        (
-            mx,
-            my + mh - min(mh, max(210, int(mh * 0.22))),
-            min(mw, max(210, int(mw * 0.18))),
-            min(mh, max(210, int(mh * 0.22))),
-        ),
-        (
-            mx,
-            my + mh - min(mh, max(270, int(mh * 0.28))),
-            min(mw, max(280, int(mw * 0.24))),
-            min(mh, max(270, int(mh * 0.28))),
-        ),
-    ]
+    regions = []
+    # bottom left corner, widening each time: minimum and share of the window, for width then height
+    for min_w, share_w, min_h, share_h in ((130, 0.13, 145, 0.16), (210, 0.18, 210, 0.22), (280, 0.24, 270, 0.28)):
+        width = min(mw, max(min_w, int(mw * share_w)))
+        height = min(mh, max(min_h, int(mh * share_h)))
+        regions.append((mx, my + mh - height, width, height))
+    return regions
 
 def _score_candidate(score, pixel_diff, center_x, center_y, roblox_window):
     x_penalty = ((center_x - roblox_window.mx) / max(roblox_window.mw, 1)) * 0.08
@@ -163,10 +124,7 @@ def detect_shift_lock(roblox_window):
                     best_match = {
                         "score": max_val,
                         "weighted_score": weighted_score,
-                        "center_x": center_x,
-                        "center_y": center_y,
                         "state": variant_state,
-                        "variant": variant_name,
                         "pixel_diff": pixel_diff,
                     }
 
@@ -180,20 +138,15 @@ def detect_shift_lock(roblox_window):
 
 
 def detect_shift_lock_with_retries(detect, retries=4, delay=0.2, sleep=time.sleep, log_failures=False):
-    """Call `detect()` until it reports a state. Returns the last detection or None."""
-    last_detection = None
+    """Call `detect()` until it stops raising. Returns its detection, or None if every attempt failed."""
     for attempt in range(retries):
         try:
-            last_detection = detect()
+            return detect()
         except Exception as error:
             if log_failures:
                 print(f"Shift lock detection attempt {attempt + 1} failed: {error}")
-            last_detection = None
-
-        if last_detection and last_detection.get("state") is not None:
-            return last_detection
 
         if attempt < retries - 1:
             sleep(delay)
 
-    return last_detection
+    return None

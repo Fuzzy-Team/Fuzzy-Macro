@@ -39,12 +39,6 @@ def _firstInMask(hits, rightToLeft=False):
     return (hits.shape[1] - 1 - col if rightToLeft else col), row
 
 
-def _firstPixel(frame, color, variation=0, rightToLeft=False, run=0):
-    """First pixel of the colour, scanning rows from the top and each row left to right (or right to
-    left). With run > 0 the colour must also continue for that many pixels below it."""
-    return _firstInMask(_colorMask(frame, color, variation, run), rightToLeft)
-
-
 def _middle(points):
     points = [point for point in points if point]
     if not points:
@@ -68,7 +62,7 @@ class MondoMixin:
         return both(HEALTH_RED) or (both(HEALTH_GREEN) if withGreen else None)
 
     def mondoSprinkler(self):
-        return _firstPixel(self.mondoFrame(), SPRINKLER, 8)
+        return _firstInMask(_colorMask(self.mondoFrame(), SPRINKLER, 8))
 
     def mondoGoTo(self, x, y, offsetX=0, offsetY=0):
         """Walk to the screen point plus an offset in tiles: the diagonal and the straight part,

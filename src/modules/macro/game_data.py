@@ -402,6 +402,23 @@ def planterFullGrowSeconds(planter, field, glitter=False):
     return baseSeconds / growBonus
 
 
+def planterNectarPercent(planter, field, seconds):
+    '''Nectar percent from harvesting a planter left growing this long, as the auto planters estimate it'''
+    fullSeconds = planterFullGrowSeconds(planter, field)
+    seconds = max(0.0, min(seconds, fullSeconds))
+    name = str(planter).lower().replace("_", " ")
+    if name == "heat treated":
+        name = "heat-treated"
+    for ranking in autoPlanterRankings.get(str(field).lower().replace("_", " "), []):
+        if ranking["name"] == name:
+            bonus = ranking["nectar_bonus"] * ranking["grow_bonus"]
+            break
+    else:
+        baseSeconds = planterGrowthData[name][0]
+        bonus = baseSeconds / fullSeconds
+    return min(100.0, round(seconds * bonus / 864, 1))
+
+
 # Quest completer name mappings
 questCompleterFieldNames = {
     # Common field name variations
