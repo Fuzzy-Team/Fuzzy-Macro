@@ -61,9 +61,9 @@
   <div id="tools-compare-patterns-tab" class="sub-tab-panel">
     <script>
       const comparePatternsParent = document.getElementById("tools-compare-patterns-tab");
-      buildStandardContainer(comparePatternsParent, "Compare Patterns", "Times each trip of the fields in your Gather tab, from leaving the hive until the honey is made, to show which pattern makes the most honey per minute. You can turn it on or off while the macro runs, and it applies from the next gather", [
+      buildStandardContainer(comparePatternsParent, "Compare Patterns", "Times complete trips for the fields in your Gather tab, including travel, gathering, conversion and configured waits. Paused time is left out. You can turn it on or off while the macro runs, and it applies from the next gather", [
         settingCheckbox("compare_patterns", "Compare Patterns", "Quest, boosted field, planter, sprout, infinite and alt gathers are left alone. Fields that return with Reset can't be compared, because resetting empties the bag without making honey", saveGeneralTriggerFunction),
-        settingDropdown("compare_patterns_mode", "Mode", "Record trips keeps using each field's own pattern. Pick the best tries every pattern 3 times in each field, then mostly uses the one that makes the most honey", [
+        settingDropdown("compare_patterns_mode", "Mode", "Record trips keeps using each field's own pattern. Pick the best collects 3 trips per pattern in each field, including saved trips, then mostly uses the one that makes the most honey. Clear Results starts the trials again", [
           { value: "record", label: "Record trips" },
           { value: "auto", label: "Pick the best" },
         ], "saveComparePatternsMode(this)"),

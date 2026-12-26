@@ -22,6 +22,11 @@ E_LOL = pattern_trips.with_pattern(ENTRY, "e_lol")
 @pytest.fixture(autouse=True)
 def tripsFile(tmp_path, monkeypatch):
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    patterns = tmp_path / "patterns"
+    patterns.mkdir()
+    for name in ("skillet", "e_lol"):
+        (patterns / f"{name}.py").write_text("pass")
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
     return tmp_path / pattern_trips.FILENAME
 
 
@@ -84,6 +89,14 @@ def test_unsupported_and_missing_candidates():
     assert pattern_trips.choose("rose", {"shape": "skillet"}, [], {})["shape"] == "skillet"
 
 
+def test_unconverted_and_deleted_patterns_do_not_get_trials():
+    patterns = Path(settingsManager.getPatternsDir())
+    (patterns / "unconverted.ahk").write_text("Send w")
+    tries = {}
+    assert pattern_trips.choose("rose", ENTRY, ["unconverted", "deleted"], tries) is ENTRY
+    assert tries == {}
+
+
 def test_damaged_file_starts_over_and_newer_file_is_kept(tripsFile):
     tripsFile.write_text("{")
     pattern_trips.record("rose", ENTRY, 100, 60)
@@ -144,6 +157,45 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
     macro.compare(ENTRY)
     assert macro.ran["shape"] == "skillet"
     assert pattern_trips.results("pine tree")[0]["honey_per_minute"] == 300
+
+
+def test_a_save_failure_reaches_the_app_log(monkeypatch):
+    macro = Macro(monkeypatch)
+    messages = []
+    macro.logger.webhook = lambda *args, **kwargs: messages.append(args)
+
+    def refuse(*args):
+        raise PermissionError("trip storage is read-only")
+
+    monkeypatch.setattr(pattern_trips, "record", refuse)
+    macro.compare(ENTRY)
+    assert messages == [("Compare Patterns", "Could not save this trip: trip storage is read-only", "orange")]
+
+
+def test_a_broken_custom_e_lol_does_not_complete_as_its_own_fallback(tmp_path):
+    from modules.gather_session import GatherPatternRunner
+    patterns = tmp_path / "settings" / "patterns"
+    patterns.mkdir(parents=True)
+    (patterns / "e_lol.py").write_text('raise RuntimeError("broken custom e_lol")')
+    runner = GatherPatternRunner(tmp_path, "e_lol", lambda *args: pytest.fail("unexpected fallback"))
+    with pytest.raises(RuntimeError, match="broken custom e_lol"):
+        runner.run_cycle({})
+    assert not runner._fallback_active
+
+
+def test_results_read_errors_are_returned_to_the_page(monkeypatch):
+    tree = ast.parse((Path(__file__).parents[1] / "src/gui.py").read_text())
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "getPatternResults")
+    function.decorator_list = []
+
+    def refuse(field):
+        raise PermissionError("trip storage is unreadable")
+
+    monkeypatch.setattr(pattern_trips, "results", refuse)
+    env = {"pattern_trips": pattern_trips}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "gui", "exec"), env)
+    with pytest.raises(PermissionError, match="trip storage is unreadable"):
+        env["getPatternResults"]("rose")
 
 
 @pytest.mark.parametrize("problem", [
@@ -279,12 +331,13 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
     compared = []
     tool = {"compare_patterns": True}
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: dict(tool))
-    macro = types.SimpleNamespace(setdat={}, gatherForComparison=lambda field, settings, tool: compared.append(field),
+    macro = types.SimpleNamespace(setdat={}, fieldSettings={"rose": {}}, gatherForComparison=lambda field, settings, tool: compared.append(field),
                                   robloxWindow=types.SimpleNamespace(), closeQuestMenu=stop)
     run = lambda settings, listed=True: gather.GatherMixin.gather(macro, "rose", settings, fromGatherList=listed)
     run(ENTRY)
     assert compared == ["rose"]
-    for args in ((ENTRY, False), ({**ENTRY, "infinite_gather": True},)):
+    for args in ((ENTRY, False), ({**ENTRY, "infinite_gather": True},),
+                 ({**ENTRY, "plant_sprout": True},), ({**ENTRY, "return": "reset"},)):
         with pytest.raises(NotCompared):
             run(*args)
     tool["compare_patterns"] = False
@@ -293,6 +346,10 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
     tool["compare_patterns"] = True
     run(ENTRY)
     assert compared == ["rose", "rose"]
+    macro.fieldSettings["rose"] = {"plant_sprout": True}
+    with pytest.raises(NotCompared):
+        run(ENTRY)
+    macro.fieldSettings["rose"] = {}
     macro.setdat["macro_mode"] = "alt"
     with pytest.raises(NotCompared):
         run(ENTRY)
@@ -326,6 +383,83 @@ def test_switching_profiles_shows_patterns_to_try_only_for_pick_the_best():
     script = Path(__file__).parents[1] / "src/webapp/scripts/script.js"
     run = subprocess.run(["node", "-e", PAGE, str(script), "record", "auto", "record"], capture_output=True, text=True, check=True)
     assert json.loads(run.stdout) == ["none", "flex", "none"]
+
+
+RESULTS_PAGE = r"""
+const fs = require("fs");
+const assert = require("assert");
+const root = process.argv[1];
+const source = fs.readFileSync(root + "/scripts/tabs/tools.js", "utf8");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.text = ""; }
+  appendChild(child) { this.children.push(child); return child; }
+  replaceChildren(...children) { this.children = children; this.text = ""; }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text + this.children.map(child => child.textContent).join(""); }
+  set innerHTML(value) { throw new Error("results must not be parsed as HTML"); }
+  createTHead() { return this.appendChild(new Element("thead")); }
+  createTBody() { return this.appendChild(new Element("tbody")); }
+  insertRow() { return this.appendChild(new Element("tr")); }
+  insertCell() { return this.appendChild(new Element("td")); }
+}
+const box = new Element("div");
+globalThis.document = { getElementById: () => box, createElement: tag => new Element(tag) };
+globalThis.getInputValue = () => "dandelion";
+globalThis.loadAllSettings = async () => ({});
+globalThis.setDropdownValue = () => {};
+let choices;
+globalThis.setDropdownData = (id, data) => { choices = data; };
+globalThis.formatCompactHoney = value => String(value);
+const malicious = '<img src=x onerror="globalThis.injected=true">';
+const rows = [{pattern: "skillet", size: "m", width: 1, honey_per_minute: 300, minutes: malicious, trips: malicious}];
+globalThis.eel = {
+  getPatternResults: () => async () => rows,
+  getPatterns: () => async () => [{value: "skillet", label: "Skillet", type: "py"},
+    {value: "unconverted", label: "Unconverted", type: "ahk"}],
+};
+eval(source.slice(source.indexOf("let patternResultsKey"), source.indexOf("function switchToolsTab")) + `
+(async () => {
+  await loadComparePatternChoices();
+  assert.deepStrictEqual(choices.map(pattern => pattern.value), ["skillet"]);
+  await refreshPatternResults();
+  assert(box.textContent.includes(malicious));
+  assert.strictEqual(box.children.length, 2);
+  eel.getPatternResults = () => async () => { throw {errorText: "trip storage is unreadable"}; };
+  await refreshPatternResults();
+  assert.strictEqual(box.textContent, "Could not load the pattern results: trip storage is unreadable");
+  eel.getPatternResults = () => async () => rows;
+  await refreshPatternResults();
+  assert.strictEqual(box.children.length, 2);
+  console.log("ok");
+})().catch(error => { console.error(error); process.exitCode = 1; });`);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_results_are_text_and_read_errors_recover_without_hiding_saved_rows():
+    webapp = Path(__file__).parents[1] / "src/webapp"
+    run = subprocess.run(["node", "-e", RESULTS_PAGE, str(webapp)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "ok"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_emoji_field_labels_save_plain_field_names():
+    webapp = Path(__file__).parents[1] / "src/webapp"
+    script = r"""
+const fs = require("fs");
+const assert = require("assert");
+globalThis.navigator = { platform: "Mac" };
+const builder = fs.readFileSync(process.argv[1] + "/scripts/ui-builder.js", "utf8");
+const emojis = fs.readFileSync(process.argv[1] + "/scripts/emojis.js", "utf8");
+eval(builder.slice(0, builder.indexOf("const saveGeneralTriggerFunction"))
+  + builder.slice(builder.indexOf("function optionValueAndLabel"), builder.indexOf("//create option elements"))
+  + emojis + `
+    assert.deepStrictEqual(toEmojiArray(fieldEmojis).map(label => optionValueAndLabel(label)[0]),
+      Object.keys(fieldEmojis).map(field => field.replaceAll("_", " ")));
+  `);
+"""
+    subprocess.run(["node", "-e", script, str(webapp)], capture_output=True, text=True, check=True)
 
 
 @pytest.mark.parametrize("mode", ["normal", "field"])

@@ -306,7 +306,7 @@ class GatherMixin:
                 try:
                     pattern_trips.record(field, settings, honeyAfter - honeyBefore, seconds)
                 except Exception as error:
-                    print(f"Could not save the pattern comparison: {error}")
+                    self.logger.webhook("Compare Patterns", f"Could not save this trip: {error}", "orange")
 
     def killReadyQuestMobs(self, readyMobs):
         """Kill the (mob, field) pairs that interrupted a gather, then reread the quests they count toward."""
@@ -332,10 +332,12 @@ class GatherMixin:
             self.reset(convert=False)
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
-        if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt" and not settingsOverride.get("infinite_gather"):
+        if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt":
+            comparisonSettings = {**self.fieldSettings[field.replace('_', ' ')], **settingsOverride}
             tool = settingsManager.loadAllSettings() #read now, so the tool can be switched while the macro runs
-            if tool.get("compare_patterns"):
-                self.gatherForComparison(field, settingsOverride, tool)
+            if (tool.get("compare_patterns") and not comparisonSettings.get("infinite_gather")
+                    and not comparisonSettings.get("plant_sprout") and comparisonSettings.get("return") != "reset"):
+                self.gatherForComparison(field, comparisonSettings, tool)
                 return
         gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown

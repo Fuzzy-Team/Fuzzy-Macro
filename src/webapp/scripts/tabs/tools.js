@@ -1258,7 +1258,7 @@ async function loadComparePatternChoices() {
   const settings = await loadAllSettings();
   const chosen = settings.compare_patterns_candidates || [];
   const hidden = settings.hidden_patterns || [];
-  comparePatternList = (await eel.getPatterns()()) || [];
+  comparePatternList = ((await eel.getPatterns()()) || []).filter((pattern) => pattern.type === "py");
   setDropdownData("compare_patterns_candidates", comparePatternList.filter((pattern) => {
     const value = pattern.value.toLowerCase();
     return !hidden.includes(value) || chosen.includes(value);
@@ -1274,35 +1274,54 @@ async function saveComparePatternsMode(element) {
 async function refreshPatternResults() {
   const field = getInputValue("compare-patterns-field");
   const request = ++patternResultsRequest;
-  const rows = (await eel.getPatternResults(field)()) || [];
+  const box = document.getElementById("pattern-results");
+  let rows;
+  try {
+    rows = (await eel.getPatternResults(field)()) || [];
+  } catch (error) {
+    if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+    patternResultsKey = "";
+    const message = document.createElement("p");
+    message.textContent = `Could not load the pattern results: ${error?.errorText || error}`;
+    box.replaceChildren(message);
+    return;
+  }
   //a newer request, or another field, replaced this one while it loaded
   if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
   const labels = new Map(comparePatternList.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
   const key = JSON.stringify([field, rows, [...labels]]);
   if (key === patternResultsKey) return;
   patternResultsKey = key;
-  const box = document.getElementById("pattern-results");
   if (!rows.length) {
-    box.innerHTML = `
-      <p>No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey. Resetting empties the bag without making honey, so trips that reset on the way home don't count.</p>`;
+    const message = document.createElement("p");
+    message.textContent = "No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey. Resetting empties the bag without making honey, so trips that reset on the way home don't count.";
+    box.replaceChildren(message);
     return;
   }
-  box.innerHTML = `
-    <div class="bond-calc-table-wrap">
-      <table class="bond-calc-table">
-        <thead><tr><th>Pattern</th><th>Size</th><th>Width</th><th>Honey per minute</th><th>Trip length</th><th>Trips</th></tr></thead>
-        <tbody>${rows.map((row) => `
-          <tr>
-            <td>${escapeHtml(labels.get(row.pattern) || row.pattern)}</td>
-            <td>${escapeHtml(row.size.toUpperCase())}</td>
-            <td>${escapeHtml(row.width)}</td>
-            <td>${formatCompactHoney(row.honey_per_minute)}</td>
-            <td>${row.minutes} min</td>
-            <td>${row.trips}</td>
-          </tr>`).join("")}</tbody>
-      </table>
-    </div>
-    <button id="clear-pattern-results" class="import-export-button">Clear Results</button>`;
+  const wrap = document.createElement("div");
+  wrap.className = "bond-calc-table-wrap";
+  const table = document.createElement("table");
+  table.className = "bond-calc-table";
+  const header = table.createTHead().insertRow();
+  for (const title of ["Pattern", "Size", "Width", "Honey per minute", "Trip length", "Trips"]) {
+    const cell = document.createElement("th");
+    cell.textContent = title;
+    header.appendChild(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const value of [labels.get(row.pattern) || row.pattern, String(row.size).toUpperCase(), row.width,
+      formatCompactHoney(row.honey_per_minute), `${row.minutes} min`, row.trips]) {
+      line.insertCell().textContent = String(value);
+    }
+  }
+  wrap.appendChild(table);
+  const clear = document.createElement("button");
+  clear.id = "clear-pattern-results";
+  clear.className = "import-export-button";
+  clear.textContent = "Clear Results";
+  box.replaceChildren(wrap, clear);
 }
 
 async function clearPatternResults() {

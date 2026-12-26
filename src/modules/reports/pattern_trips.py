@@ -1,6 +1,6 @@
 """Compares gather patterns by the honey each one makes per minute.
 
-One trip runs from leaving the hive to the end of the conversion, so a pattern that gathers fast but fills the bag
+One trip includes travel, gathering, conversion and configured waits, so a pattern that gathers fast but fills the bag
 in a bad spot doesn't come out ahead. Trips are kept in pattern_trips.json in the user data.
 """
 import json
@@ -114,7 +114,7 @@ def choose(field, settings, others, tries, supported=lambda pattern: True, rng=r
     """The settings for the next trip: the gather's own pattern or one of the others. tries counts this session's trips per pattern and is updated here."""
     candidates = {}
     for pattern in [settings["shape"], *others]:
-        if supported(pattern):
+        if supported(pattern) and os.path.isfile(os.path.join(settingsManager.getPatternsDir(), f"{pattern}.py")):
             option = with_pattern(settings, pattern)
             candidates.setdefault(_key(pattern, option), option)
     if len(candidates) < 2:

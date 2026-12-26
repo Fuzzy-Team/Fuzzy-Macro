@@ -806,11 +806,7 @@ def getPatterns():
 @eel.expose
 def getPatternResults(field):
     """Honey per minute of every pattern compared in the field, best first."""
-    try:
-        return pattern_trips.results(field)
-    except Exception as error:
-        print(f"Could not load the pattern comparison: {error}")
-        return []
+    return pattern_trips.results(field)
 
 
 @eel.expose
