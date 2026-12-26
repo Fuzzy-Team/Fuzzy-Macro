@@ -1209,7 +1209,6 @@ function startKeybindRecording(elementId) {
   currentKeybindElement = element;
   if (window.eel) eel.setKeybindRecording(true);
   element.style.borderColor = "var(--primary)";
-  element.style.backgroundColor = "#36393F";
   element.style.boxShadow = "0 0 10px rgba(var(--primary-rgb), 0.3)";
   element.querySelector(".keybind-display").textContent =
     "Press key combination... (Backspace/Delete to clear)";
@@ -1259,7 +1258,6 @@ function stopKeybindRecording() {
   if (window.eel) eel.setKeybindRecording(false);
   if (currentKeybindElement) {
     currentKeybindElement.style.borderColor = "var(--primary)";
-    currentKeybindElement.style.backgroundColor = "#2F3136";
     currentKeybindElement.style.boxShadow = "none";
   }
   currentKeybindElement = null;
