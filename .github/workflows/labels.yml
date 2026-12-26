@@ -1,16 +1,13 @@
 name: Labels
 
+# pull_request_target runs main's copy of this file, so a pull request can't change its own check.
+# Its token also works on pull requests from forks, so never check out or run their code here.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
 permissions:
   pull-requests: read
-
-# Adding several labels at once starts several runs. Only the newest one matters.
-concurrency:
-  group: labels-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   # The branch rules for main require this check by name, so renaming it means updating the rule too.
