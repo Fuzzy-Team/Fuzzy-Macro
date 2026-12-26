@@ -8,6 +8,14 @@
   <div id="gather" class="gather-panel">
     <div class="gather-panel-header">
       <h2 id="gather-title">Gather Field 1</h2>
+      <form class="gather-enable" title="Enable gathering in this field" onsubmit="return false">
+        <label for="field_enable">Enable Task</label>
+        <p>Enable gathering in this field</p>
+        <label class="checkbox-container switch">
+          <input type="checkbox" role="switch" id="field_enable" onchange="updateFieldEnable(this)">
+          <span class="checkmark"></span>
+        </label>
+      </form>
       <button id="remove-field-button" class="bar-button">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /></svg>
       </button>
@@ -39,7 +47,6 @@
       patternMetadata.className = "poppins-regular gather-pattern-notice";
       parentElement.appendChild(patternMetadata);
       buildStandardContainer(parentElement, "Gather Field", "", [
-        settingCheckbox("field_enable", "Enable Task", "Enable gathering in this field", "updateFieldEnable(this)"),
         settingDropdown("field", "Field", "Which field to gather in", fieldData, "loadAndSaveField(this)", 13),
         settingCheckbox("shift_lock", "Use Shift Lock", "Enable shift lock switch when gathering", triggerFunction),
         settingCheckbox("field_drift_compensation", "Field Drift Compensation", "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns", triggerFunction),
