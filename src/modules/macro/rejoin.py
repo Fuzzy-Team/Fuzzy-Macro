@@ -12,7 +12,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.misc.docs import guide
 from modules.controls.keyboard import keyboard
-from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time, wait_while_paused
 from modules.hive_acquisition import acquire_hive
 from modules.logging.log import finishMessages
 from modules import server_list
@@ -32,6 +32,8 @@ HIVE_CLAIM_BACKOFF_SECS = 300
 INTERNET_CHECK_URLS = ("https://games.roblox.com/", "https://www.roblox.com/")
 OFFLINE_CHECK_SECS = 10
 OFFLINE_JOIN_SECS = 300 #try a join this often even so, in case only the check is blocked
+CHECK_DEADLINE_SECS = 15 #a DNS lookup has no timeout of its own
+_check = None #(thread, result) of the latest connection check
 
 
 def robloxReachable():
@@ -50,66 +52,89 @@ def robloxReachable():
 
 
 def _checkRoblox():
-    """robloxReachable without holding up Stop or Pause: a DNS lookup can take a long time to fail."""
-    result = []
-    check = threading.Thread(target=lambda: result.append(robloxReachable()), daemon=True)
-    check.start()
-    while check.is_alive() and not is_stopped():
-        check.join(0.1)
+    """robloxReachable with a deadline, without holding up Stop. No answer in time counts as unreachable.
+    A check that is still waiting is picked up again, so hung lookups don't pile up."""
+    global _check
+    if _check is None or not _check[0].is_alive():
+        result = []
+        thread = threading.Thread(target=lambda: result.append(robloxReachable()), daemon=True)
+        thread.start()
+        _check = (thread, result)
+    thread, result = _check
+    for _ in range(int(CHECK_DEADLINE_SECS * 10)):
+        if not thread.is_alive() or is_stopped():
+            break
+        thread.join(0.1)
     return result[0] if result else False
+
+
+def waitOutOffline(macro):
+    """Call after a failure. False when Roblox can be reached and no outage was going on, so the failure counts.
+
+    Otherwise waits until Roblox can be reached, or until it is time to try anyway, and returns True.
+    Without a run state (/finditem) nothing can stop a wait, so nothing waits.
+    """
+    if macro.run is None:
+        return False
+    reachable = _checkRoblox()
+    if reachable and not macro.offline:
+        return False
+    if not reachable:
+        if is_stopped():
+            return True
+        if not macro.offline:
+            macro.offline = True
+            macro.logger.webhook("", "Can't reach Roblox. Waiting for the internet to come back before rejoining.", "orange")
+        nextJoin = time.time() + OFFLINE_JOIN_SECS
+        while not reachable:
+            time.sleep(OFFLINE_CHECK_SECS)
+            if is_stopped() or time.time() >= nextJoin:
+                return True
+            reachable = _checkRoblox()
+    macro.offline = False
+    macro.logger.webhook("", "Roblox can be reached again. Rejoining.", "dark brown")
+    return True
 
 
 def joinTargets(macro, attempts):
     """The rejoin's tries as (index, target, again). The caller sets macro.joinFailed for a try that didn't get into the game.
 
-    A try that failed while offline is handed out again with again=True, so it isn't counted. Roblox is closed before
-    the try after a failed one, since a client can be left on an error box that takes every later join.
+    A try that failed while offline is handed out again with again=True, so it isn't counted. The players open
+    when a try failed are left in macro.stuckPlayers, to be closed before the next join link is opened.
     """
-    offline = False
-
-    def failedOffline():
-        nonlocal offline
-        reachable = _checkRoblox()
-        if reachable and not offline:
-            return False
-        if not reachable:
-            if is_stopped():
-                return True
-            if not offline:
-                offline = True
-                macro.logger.webhook("", "Can't reach Roblox. Waiting for the internet to come back before rejoining.", "orange")
-            nextJoin = time.time() + OFFLINE_JOIN_SECS
-            while not reachable:
-                time.sleep(OFFLINE_CHECK_SECS)
-                if is_stopped() or time.time() >= nextJoin:
-                    return True
-                reachable = _checkRoblox()
-        offline = False
-        macro.logger.webhook("", "Roblox can be reached again. Rejoining.", "dark brown")
-        time.sleep(1) # holds here if Pause was pressed during the check
-        return True
-
-    failed = False
+    macro.stuckPlayers = set()
     for i, target in enumerate(attempts):
         again = False
         while True:
-            if failed and not is_stopped():
-                appManager.quitRobloxPlayer()
-                if virtual_display.active():
-                    try:
-                        # a new command clears an error the helper kept from reading the closing window
-                        virtual_display.prepare_window()
-                    except virtual_display.DisplayError:
-                        pass # the join reports it
             macro.joinFailed = False
             yield i, target, again
-            failed = macro.joinFailed
-            again = failed and not is_stopped() and failedOffline()
+            if not macro.joinFailed or is_stopped():
+                break
+            if macro.skipServer is not None:
+                macro.skipServer.value = 0 # no join is in progress, so /skipserver is refused rather than lost
+            macro.stuckPlayers = appManager.robloxPlayers()
+            again = waitOutOffline(macro)
             if not again:
                 break
 
 
+def _closeStuckRoblox(macro):
+    """Close a Roblox left by a failed try, since one stuck on an error box takes every later join."""
+    players, macro.stuckPlayers = macro.stuckPlayers, set()
+    if not players:
+        return
+    appManager.quitRobloxPlayers(players, wait_while_paused)
+    if virtual_display.active():
+        #the app may be checking an error from the closing window; a new Roblox during that check stops the macro
+        time.sleep(2)
+        try:
+            virtual_display.prepare_window() # a new command also clears that error
+        except virtual_display.DisplayError:
+            pass # the join reports it
+
+
 class RejoinMixin:
+    offline = False #an outage is being waited out
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
 
     def _loadingScreenShowing(self):
@@ -132,7 +157,8 @@ class RejoinMixin:
         if locateImageOnScreen(self.adjustImage("./images/menu", "robloxhome"), *region, 0.8):
             return True
         text = "\n".join(x[1][0].lower() for x in ocr.ocrRead(mssScreenshot(*region)))
-        return bool(re.search(r"\b(connect|charts)", text))
+        # whole words: an error box's "internet connection", often cut off, and "Connecting" are not the home menu
+        return bool(re.search(r"\b(connect(ions)?\b|charts)", text))
 
     def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
@@ -522,12 +548,13 @@ class RejoinMixin:
                 privateLinkTried = True
             elif serverId:
                 deeplink = f"roblox://placeId={placeId}&gameInstanceId={serverId}"
-                # don't send the link while paused
-                if self.checkPauseAndWait():
-                    return self._finish_rejoin(False)
             elif not usePrivateServer:
                 deeplink = self._publicServerDeeplink(placeId)
-            if is_stopped():
+            # don't close Roblox or send the link while paused
+            if wait_while_paused():
+                return self._finish_rejoin(False)
+            _closeStuckRoblox(self)
+            if wait_while_paused():
                 return self._finish_rejoin(False)
             clientAlreadyOpen = appManager.isAppOpen("roblox")
             appManager.openDeeplink(deeplink, cancelled=lambda: is_stopped() or (
@@ -848,6 +875,7 @@ class RejoinMixin:
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
             self.lastJoinLoaded = True
+            self.offline = False
 
             self.startDetect()
             if nightOnly:

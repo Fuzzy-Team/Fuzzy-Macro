@@ -1,10 +1,11 @@
 """A rejoin with no internet waits instead of using up its tries, and a stuck Roblox is closed between tries."""
 import ast
 import itertools
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -34,7 +35,10 @@ def rejoining(monkeypatch, online, joins=None):
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(active=lambda: False, DisplayError=OSError))
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
 
-    macro = MagicMock(setdat={}, skipServer=None)
+    macro = MagicMock(setdat={}, skipServer=None, offline=False)
+    rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
+    monkeypatch.setattr(rejoin, "wait_while_paused", lambda: False)
+    monkeypatch.setattr(rejoin, "_check", None)
     macro._getRejoinServerLinks.return_value = []
     macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
     macro._robloxHomeShowing.side_effect = lambda: not joins(now[0])
@@ -57,7 +61,7 @@ def test_an_outage_does_not_use_up_the_tries(monkeypatch):
     assert rejoin_once(macro)
     # the failed try, then one once the internet is back
     assert rejoin.appManager.openDeeplink.call_count == 2
-    assert rejoin.appManager.quitRobloxPlayer.call_count == 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 1
     assert sum("Waiting for the internet" in text for text in messages(macro)) == 1
     assert sum("can be reached again" in text for text in messages(macro)) == 1
     assert 250 <= now[0] < 290
@@ -84,7 +88,7 @@ def test_with_internet_the_tries_still_run_out(monkeypatch):
     assert not rejoin_once(macro)
     assert rejoin.appManager.openDeeplink.call_count == 10
     # between tries only, so the last one is left on screen
-    assert rejoin.appManager.quitRobloxPlayer.call_count == 9
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 9
     assert not any("internet" in text for text in messages(macro))
 
 
@@ -99,6 +103,7 @@ def test_stop_ends_the_wait(monkeypatch):
 
 def test_stop_does_not_wait_for_a_hanging_check(monkeypatch):
     release = threading.Event()
+    monkeypatch.setattr(rejoin, "_check", None)
     monkeypatch.setattr(rejoin, "robloxReachable", lambda: release.wait(30))
     monkeypatch.setattr(rejoin, "is_stopped", lambda: True)
     try:
@@ -124,40 +129,42 @@ def test_offline_means_no_roblox_address_can_be_reached(monkeypatch, answers, re
     assert rejoin.robloxReachable() is reachable
 
 
-def quit_roblox(platform, ignores_quit):
-    """Run appManager.quitRobloxPlayer with a fake Roblox and return the commands and signals it sent."""
+def app_manager_functions(*wanted, **namespace):
     source = Path(__file__).resolve().parents[1] / "src" / "modules" / "misc" / "appManager.py"
-    function = next(node for node in ast.parse(source.read_text()).body
-                    if isinstance(node, ast.FunctionDef) and node.name == "quitRobloxPlayer")
-    sent, running, now = [], [42], [0]
+    nodes = [node for node in ast.parse(source.read_text()).body
+             if isinstance(node, ast.FunctionDef) and node.name in wanted]
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
+    return namespace
+
+
+def quit_roblox(platform, ignores_quit, players=((42, 1.0),), running=((42, 1.0),), holds=()):
+    """Run appManager.quitRobloxPlayers with a fake Roblox and return the commands and signals it sent."""
+    sent, processes, now, held = [], set(running), [0], list(holds)
 
     def run(args, **kwargs):
-        if args[0] == "pgrep":
-            return SimpleNamespace(stdout="".join(f"{pid}\n" for pid in running))
         sent.append(args)
         if not ignores_quit or "/F" in args:
-            running.clear()
+            processes.difference_update(set(players))
 
     def kill(pid, signum):
         sent.append(["kill", pid, signum])
-        running.clear()
+        processes.difference_update(set(players))
 
     def sleep(seconds):
         now[0] += seconds
 
-    namespace = {
-        "sys": SimpleNamespace(platform=platform),
-        "subprocess": SimpleNamespace(run=run, DEVNULL=-3, CREATE_NO_WINDOW=0, TimeoutExpired=TimeoutError,
-                                      SubprocessError=RuntimeError),
-        "os": SimpleNamespace(getuid=lambda: 501, kill=kill),
-        "signal": SimpleNamespace(SIGKILL=9),
-        "time": SimpleNamespace(monotonic=lambda: now[0], sleep=sleep),
-        "noteOpenRoblox": lambda: None,
-        "_robloxPids": lambda: set(running),
-    }
-    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
-    namespace["quitRobloxPlayer"]()
-    assert not running
+    namespace = app_manager_functions(
+        "quitRobloxPlayers",
+        sys=SimpleNamespace(platform=platform),
+        subprocess=SimpleNamespace(run=run, DEVNULL=-3, CREATE_NO_WINDOW=0, TimeoutExpired=TimeoutError,
+                                   SubprocessError=RuntimeError),
+        os=SimpleNamespace(kill=kill),
+        signal=SimpleNamespace(SIGKILL=9),
+        time=SimpleNamespace(monotonic=lambda: now[0], sleep=sleep),
+        noteOpenRoblox=lambda: None,
+        robloxPlayers=lambda: set(processes),
+    )
+    namespace["quitRobloxPlayers"](set(players), lambda: held.pop(0) if held else False)
     return sent
 
 
@@ -172,3 +179,169 @@ QUIT = ["osascript", "-e", 'quit application "Roblox"']
 ])
 def test_roblox_is_asked_to_quit_before_it_is_forced(platform, ignores_quit, expected):
     assert quit_roblox(platform, ignores_quit) == expected
+
+
+def test_a_roblox_started_since_the_failed_try_is_left_alone():
+    # the same pid with a later start time is another process
+    assert quit_roblox("darwin", True, running={(42, 2.0), (43, 2.0)}) == []
+
+
+@pytest.mark.parametrize("holds, expected", [([True], []), ([False, True], [QUIT])])
+def test_stop_leaves_roblox_open(holds, expected):
+    assert quit_roblox("darwin", True, holds=holds) == expected
+
+
+@pytest.mark.parametrize("platform, expected", [("darwin", {(1, 10.0)}), ("win32", {(5, 50.0), (6, 60.0)})])
+def test_only_this_users_roblox_player_is_picked(platform, expected):
+    processes = {1: ("RobloxPlayer", 501, 1), 2: ("RobloxPlayer", 502, 2), 3: ("RobloxStudio", 501, 1),
+                 4: ("RobloxPlayerInstaller", 501, 1), 5: ("RobloxPlayerBeta.exe", 0, 1),
+                 6: ("Windows10Universal.exe", 0, 1), 7: ("RobloxPlayerBeta.exe", 0, 2), 8: ("RobloxStudioBeta.exe", 0, 1)}
+
+    class Gone(Exception):
+        pass
+
+    def process(pid):
+        if pid == 9:
+            raise Gone()
+        name, uid, _ = processes[pid]
+        return SimpleNamespace(pid=pid, name=lambda: name, uids=lambda: SimpleNamespace(real=uid),
+                               create_time=lambda: pid * 10.0)
+
+    psutil = SimpleNamespace(pids=lambda: list(processes) + [9], Process=process, Error=Gone)
+    namespace = app_manager_functions(
+        "robloxPlayers",
+        sys=SimpleNamespace(platform=platform),
+        os=SimpleNamespace(getuid=lambda: 501, getpid=lambda: 100),
+        ROBLOX_EXES=("RobloxPlayerBeta.exe", "Windows10Universal.exe"),
+        _sessionIdWin=lambda pid: 1 if pid == 100 else processes[pid][2],
+    )
+    with patch.dict(sys.modules, {"psutil": psutil}):
+        assert namespace["robloxPlayers"]() == expected
+
+
+def test_a_roblox_that_is_still_loading_is_not_closed(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    # loading screen for 50 seconds, then in the game
+    macro._loadingScreenShowing.side_effect = itertools.chain([True] * 50, itertools.repeat(False))
+
+    assert rejoin_once(macro)
+    assert rejoin.appManager.openDeeplink.call_count == 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+def test_no_roblox_is_closed_once_the_last_usable_link_is_gone(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
+    macro._detectJoinError.return_value = rejoin.RejoinMixin._joinErrorFromText("Join Error (Error Code: 524)")
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+    macro._loadingScreenShowing.side_effect = itertools.repeat(False)  # the error box is up before any loading
+
+    assert not rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, True, False, False)
+    assert rejoin.appManager.openDeeplink.call_count == 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+def test_pause_holds_the_close_and_the_next_join(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True, joins=lambda t: False)
+    events = []
+    rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: events.append("join")
+    rejoin.appManager.quitRobloxPlayers.side_effect = lambda *a: events.append("close")
+    monkeypatch.setattr(rejoin, "wait_while_paused", lambda: events.append("pause check") or False)
+
+    rejoin_once(macro)
+    assert events[:6] == ["pause check", "pause check", "join", "pause check", "close", "pause check"]
+
+
+def test_without_a_run_state_nothing_waits(monkeypatch):
+    macro, now = rejoining(monkeypatch, online=lambda t: False)
+    macro.run = None
+
+    assert not rejoin_once(macro)
+    assert rejoin.appManager.openDeeplink.call_count == 10
+    assert now[0] < rejoin.OFFLINE_JOIN_SECS
+
+
+def test_a_check_that_never_answers_counts_as_offline_and_is_not_repeated(monkeypatch):
+    release, started = threading.Event(), []
+    monkeypatch.setattr(rejoin, "_check", None)
+    monkeypatch.setattr(rejoin, "CHECK_DEADLINE_SECS", 0.2)
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: False)
+    monkeypatch.setattr(rejoin, "robloxReachable", lambda: started.append(1) or release.wait(30))
+    try:
+        assert rejoin._checkRoblox() is False
+        assert rejoin._checkRoblox() is False
+        assert len(started) == 1
+    finally:
+        release.set()
+
+
+def test_a_join_that_works_during_a_blocked_check_ends_the_outage(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: False, joins=lambda t: t >= 100)
+
+    assert rejoin_once(macro)
+    assert macro.offline is False
+
+
+@pytest.mark.parametrize("text, home", [
+    ("connect", True), ("charts", True), ("home\ncharts\nconnect\nchat", True), ("Connections (12)", True),
+    ("connecting...", False), ("please check your internet connection", False),
+    # what the cut-off error box was read as during the failed joins
+    ("internet connectio", False), ("internet connectic", False),
+])
+def test_only_the_home_screens_own_words_count_as_home(monkeypatch, text, home):
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
+    monkeypatch.setattr(rejoin, "mssScreenshot", lambda *a: None)
+    monkeypatch.setattr(rejoin, "ocr", SimpleNamespace(ocrRead=lambda image: [[None, (text, 1.0)]]))
+    macro = MagicMock(robloxWindow=SimpleNamespace(mx=0, my=0, mw=800, mh=600))
+    assert rejoin.RejoinMixin._robloxHomeShowing(macro) is home
+
+
+@pytest.mark.parametrize("minute, stayed", [(5, True), (40, False)])
+def test_a_mondo_hop_held_up_past_the_event_is_dropped(monkeypatch, minute, stayed):
+    from modules.macro import mobs
+    clock = [2]  # the minute when the hop starts
+
+    class Now:
+        @staticmethod
+        def now(zone):
+            return SimpleNamespace(minute=clock[0], second=0)
+
+    monkeypatch.setattr(mobs, "datetime", Now)
+    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.rejoin.side_effect = lambda **kwargs: clock.__setitem__(0, minute) or True
+    assert mobs.MobMixin.mondoHop(macro) is stayed
+
+
+@pytest.mark.parametrize("private, tries", [(False, 10), (True, 10)])
+def test_the_try_that_failed_offline_is_not_taken_from_the_count(monkeypatch, private, tries):
+    # offline for the first join, then every join fails with the internet up
+    macro, _ = rejoining(monkeypatch, online=lambda t: t >= 100, joins=lambda t: False)
+    if private:  # 5 private tries, then 5 public
+        macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
+
+    assert not rejoin_once(macro)
+    assert rejoin.appManager.openDeeplink.call_count == tries + 1
+    if private:
+        numbers = [text.split()[2] for text in messages(macro) if text.startswith("Rejoin attempt")]
+        assert numbers == ["1/5:", "1/5:", "2/5:", "3/5:", "4/5:", "5/5:"]
+
+
+def test_skipserver_is_refused_while_an_outage_is_waited_out(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: t >= 200)
+    macro.skipServer = SimpleNamespace(value=0)
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
+    # a kick read after the hive claim failed waits with skipping on, and leaves it on
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._robloxHomeShowing.side_effect = None
+    macro._robloxHomeShowing.return_value = False
+    claims = iter([(None, "not found"), (3, None)])
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: next(claims))
+    saving = rejoin.RejoinMixin._joinErrorFromText("still saving on the previous server (Error Code: 267)")
+    macro._joinErrorFromDialog.side_effect = itertools.chain([saving], itertools.repeat(None))
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+    seen = []
+    macro.logger.webhook.side_effect = lambda title, text, *a, **k: "Can't reach" in text and seen.append(macro.skipServer.value)
+
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, True, False, True)
+    assert seen == [0]

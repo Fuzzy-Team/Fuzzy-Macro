@@ -6,6 +6,7 @@ import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 from modules.logging.log import finishMessages
 from modules.macro.game_data import MAIN_GAME_PLACE_ID
+from modules.macro.rejoin import waitOutOffline
 from modules.macro.vicious_sense import SenseFight
 from modules.server_list import HopHistory, ServerList, ServerListError
 
@@ -711,8 +712,10 @@ class ViciousMixin:
         try:
             target = self._serverHopList.findTarget(options["order"], history.excluded())
         except ServerListError as error:
-            failed(str(error), max(error.retryAfter, 15))
+            if not waitOutOffline(self): # an outage isn't one of the failures in a row
+                failed(str(error), max(error.retryAfter, 15))
             return
+        self.offline = False
         if target is None:
             finish("No other public server with room to hop to")
             return

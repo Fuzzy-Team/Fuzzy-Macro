@@ -43,6 +43,7 @@ def environment(monkeypatch, tmp_path):
     monkeypatch.setattr(server_list.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(vicious, "is_stopped", lambda: False)
     monkeypatch.delenv("FUZZY_SERVER_HOP", raising=False)
+    monkeypatch.setattr(vicious, "waitOutOffline", lambda macro: False)  # online, and no real check
 
 
 def hop(macro, limit=1, stopAtNight=False):
@@ -136,3 +137,17 @@ def test_tools_tab_status_covers_the_night_search(monkeypatch, tmp_path):
 
     gui.run.value = 3
     assert gui.getServerHopState("emptiest")["hopping"] is False
+
+
+def test_server_list_failures_during_an_outage_are_not_counted(monkeypatch):
+    outage = [True] * 8
+
+    def targets(order, excluded):
+        if outage:
+            raise ServerListError("Couldn't reach Roblox", 20)
+        return {"id": "server0", "playing": 1, "maxPlayers": 6}
+
+    monkeypatch.setattr(vicious, "waitOutOffline", lambda macro: bool(outage.pop()))
+    macro = Macro(["day"], targets)
+    assert hop(macro)["message"] == "Hopped to a new server"
+    assert macro._serverHopFailures == 0 and not macro.waits

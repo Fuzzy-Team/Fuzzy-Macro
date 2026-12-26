@@ -253,25 +253,47 @@ def closeApp(app):
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
 
-def quitRobloxPlayer():
-    """Close the Roblox player between join tries: ask it to quit, wait briefly, then force it.
-    It goes by the process list, since NSWorkspace's app list goes stale in the macro's child process."""
+def _sessionIdWin(pid):
+    session = ctypes.c_ulong()
+    return session.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)) else None
+
+def robloxPlayers():
+    """This user's Roblox players as (pid, start time), so a later close can't reach anything started since."""
+    import psutil
     if sys.platform == "darwin":
-        def find():
-            #only this macOS account's player, by its exact name
-            found = subprocess.run(["pgrep", "-x", "-U", str(os.getuid()), "RobloxPlayer"], capture_output=True, text=True, timeout=10)
-            return [int(pid) for pid in found.stdout.split()]
+        names = {"robloxplayer"}
+        mine = lambda process: process.uids().real == os.getuid()
+    elif sys.platform == "win32":
+        names = {exe.lower() for exe in ROBLOX_EXES}
+        session = _sessionIdWin(os.getpid())
+        mine = lambda process: _sessionIdWin(process.pid) == session
+    else:
+        return set()
+    players = set()
+    for pid in psutil.pids():
+        try:
+            #a new object each time: process_iter can keep the name and start time of a reused pid
+            process = psutil.Process(pid)
+            if process.name().lower() in names and mine(process):
+                players.add((pid, process.create_time()))
+        except psutil.Error:
+            pass # it closed, or belongs to someone else
+    return players
+
+def quitRobloxPlayers(players, hold):
+    """Close these robloxPlayers(): ask them to quit, wait briefly, then force them.
+    hold() waits out a pause and returns True on Stop, which leaves them open."""
+    if sys.platform == "darwin":
         def ask(pids):
             subprocess.run(["osascript", "-e", 'quit application "Roblox"'], capture_output=True, timeout=5)
         def force(pid):
             os.kill(pid, signal.SIGKILL)
     elif sys.platform == "win32":
-        noteOpenRoblox()
-        find = _robloxPids
         def taskkill(*args):
             subprocess.run(["taskkill", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
                            creationflags=subprocess.CREATE_NO_WINDOW)
         def ask(pids):
+            noteOpenRoblox()
             for pid in pids:
                 taskkill("/PID", str(pid))
         def force(pid):
@@ -279,25 +301,27 @@ def quitRobloxPlayer():
     else:
         return
 
+    def left():
+        return [pid for pid, _ in players & robloxPlayers()]
+
     def exited():
         deadline = time.monotonic() + 5
-        while find():
+        while left():
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.25)
         return True
 
     try:
-        pids = find()
-        if not pids:
+        if hold() or not left():
             return
         try:
-            ask(pids)
+            ask(left())
         except subprocess.TimeoutExpired:
             pass
-        if exited():
+        if exited() or hold():
             return
-        for pid in find():
+        for pid in left():
             try:
                 force(pid)
             except ProcessLookupError:
