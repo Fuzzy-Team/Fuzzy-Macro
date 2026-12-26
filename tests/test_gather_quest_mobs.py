@@ -140,5 +140,5 @@ def test_a_failed_trip_to_the_mob_still_returns_to_the_hive(monkeypatch):
 def test_a_stop_during_the_last_fight_does_not_reset(monkeypatch):
     owner, events = macro(monkeypatch)
     owner.killMob = lambda mob, field: monkeypatch.setattr(gather, "is_stopped", lambda: True)
-    owner.killReadyQuestMobs(LADYBUGS)
+    owner.killReadyQuestMobs(LADYBUGS[-1:])
     assert events == []
