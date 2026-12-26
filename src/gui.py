@@ -982,8 +982,8 @@ def getPlanterForecast():
     now = time.time()
     try:
         held = planterClock.heldSeconds()
-        planters = [(name, field, due + held - now, gain)
-                    for name, field, due, gain in planterPlan.placedPlanters(settingsManager.loadSettings())]
+        planters = [(name, field, due + held - now, gain) for name, field, due, gain in
+                    planterPlan.placedPlanters(settingsManager.loadSettings(), projectGrowth=True)]
     except Exception as error:
         print(f"Could not forecast nectar: {error}")
         planters = []
