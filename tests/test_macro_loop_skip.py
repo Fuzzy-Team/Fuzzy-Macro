@@ -374,3 +374,25 @@ def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypat
     assert [a for a in mob_attempts if a[0] == 1] == [(1, "rhino_beetle", "clover")]
     # Pass 2 clears skippedCalls, so the mob is retried.
     assert (2, "rhino_beetle", "clover") in mob_attempts
+
+
+def test_a_failed_hop_stays_rejoining_until_the_next_one(monkeypatch):
+    import modules.macro as real_macro_module
+    seen = []
+
+    def nightHop(self):
+        seen.append(self.shown)
+        if len(seen) == 3:
+            raise _StopAfterPasses()
+        self.shown = "rejoining"
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    monkeypatch.setattr(real_macro_module.macro, "shown", "", raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", nightHop, raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "clear_task_status", lambda self: setattr(self, "shown", ""))
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+    assert seen == ["", "rejoining", "rejoining"]

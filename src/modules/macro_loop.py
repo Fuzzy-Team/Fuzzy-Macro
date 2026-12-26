@@ -674,8 +674,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
                 and macro.setdat["stinger_hunt"]
-                and ((getattr(macro, "_viciousAttackTarget", None)
-                      and time.time() - macro._viciousAttackTarget[1] <= 180)
+                # Read once: the background reader can clear it at any moment.
+                and (time.time() - (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1] <= 180
                      or (macro.night and macro.confirmNight()))
             ):
                 macro.closeQuestMenu()
@@ -730,7 +730,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if late_skip:
                 macro.logger.webhook("Task Skipped", "Ignored late skip after task finished" if (funcFinished or func is None) else "Skipped: Current Task", "orange")
 
-        macro.clear_task_status()
+        # A hop's status belongs to its rejoin, which keeps it up between two Server Hop joins.
+        if getattr(func, "__name__", "") != "nightHop":
+            macro.clear_task_status()
         return returnVal
     
 
