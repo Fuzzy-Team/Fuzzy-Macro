@@ -219,10 +219,14 @@ class RejoinMixin:
         errors = {
             "279": ("connection failure", "retry"),
             "524": ("permission denied", "fallback"),
-            "267": ("banned from this experience", "abort"),
+            "267": ("kicked or banned by the game", "abort"),
             "256": ("server data failure or active ban", "retry"),
             "429": ("too many requests", "cooldown"),
         }
+        if code == "267" and "stillsaving" in text.replace(" ", "") and "previous" in text:
+            # Every kick is 267. This one only means the last server has not finished saving.
+            # Both words, because player chat can be in the text too.
+            return {"code": code, "reason": "your game still saving on the last server", "action": "saving"}
         if code in errors:
             reason, action = errors[code]
             return {"code": code, "reason": reason, "action": action}
@@ -232,14 +236,17 @@ class RejoinMixin:
             return {"code": code, "reason": "join error", "action": "retry"}
         return None
 
-    def _detectJoinError(self):
-        """OCR the central Roblox dialog area for invalid-server errors."""
+    def _captureJoinDialog(self):
+        """The central area where Roblox draws its dialogs."""
         width = max(1, int(self.robloxWindow.mw * 0.7))
         height = max(1, int(self.robloxWindow.mh * 0.55))
         x = int(self.robloxWindow.mx + (self.robloxWindow.mw - width) / 2)
         y = int(self.robloxWindow.my + (self.robloxWindow.mh - height) / 2)
-        dialog = mssScreenshot(x, y, width, height)
-        text = " ".join(result[1][0] for result in ocr.ocrRead(dialog))
+        return mssScreenshot(x, y, width, height)
+
+    def _detectJoinError(self):
+        """OCR the central Roblox dialog area for invalid-server errors."""
+        text = " ".join(result[1][0] for result in ocr.ocrRead(self._captureJoinDialog()))
         return self._joinErrorFromText(text)
 
     def _joinErrorFromDialog(self, dialog):
@@ -275,7 +282,7 @@ class RejoinMixin:
 
         Shared by the join loop and the post-load re-check so both invalidate
         servers and count attempts the same way. Returns True when rejoining
-        must stop here: an abort, or a stop during the cooldown wait.
+        must stop here: an abort, or a stop during either wait.
         """
         code = joinError["code"] or "unknown"
         action = joinError["action"]
@@ -284,6 +291,8 @@ class RejoinMixin:
             nextStep = "trying the next configured server"
         elif action == "cooldown":
             nextStep = "waiting 30 seconds before retrying"
+        elif action == "saving":
+            nextStep = "waiting 2 minutes before retrying"
         elif action == "abort":
             nextStep = "stopping rejoin attempts"
         else:
@@ -302,25 +311,36 @@ class RejoinMixin:
                 finishMessages()
                 self.run.value = 0
             return True
-        if action == "cooldown":
-            time.sleep(30)
-            if is_stopped():
-                return True
+        if action in ("cooldown", "saving"):
+            self.joinWasSaving = action == "saving"
+            if joinPS and self.skipServer is not None and self.skipServer.value == 0:
+                self.skipServer.value = -1  # a check after loading has already ended skipping
+            for _ in range(30 if action == "cooldown" else 120):
+                time.sleep(1)
+                if is_stopped():
+                    return True
+                if joinPS and self.skipServer is not None and self.skipServer.value == 1:
+                    self.skipServer.value = 0
+                    invalidServerLinks.add(psLink)
+                    self.logger.webhook("", "Private-server join skipped by Discord command; trying the next configured server", "orange")
+                    break
         return False
 
-    def _finish_rejoin(self, result):
+    def _finish_rejoin(self, result, keepStatus = False):
         # Every exit path restores the rejoin-owned state, so a stopped or
         # failed rejoin cannot leave night detection disabled.
         if self.skipServer is not None:
             self.skipServer.value = 0
         self._loadWatchFinished.set()
         self.canDetectNight = True
-        self.clear_task_status()
+        if not keepStatus:
+            self.clear_task_status()
         return result
 
     def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
-        """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join."""
-        self.lastJoinLoaded = False
+        """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join,
+        and joinWasSaving a failed join that says nothing bad about the server."""
+        self.lastJoinLoaded = self.joinWasSaving = False
         try:
             return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId)
         except BaseException:
@@ -551,7 +571,17 @@ class RejoinMixin:
                             rejoinSuccess = False
                             break
 
-                    if locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                    if time.time() >= joinErrorScanAfter and locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75):
+                        # The dialog may have opened after the read above, and its message decides what to do.
+                        try:
+                            joinError = self._detectJoinError()
+                        except Exception:
+                            joinError = None
+                        if joinError:
+                            if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                                return self._finish_rejoin(False)
+                            rejoinSuccess = False
+                            break
                         self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
                         rejoinSuccess = False
                         break
@@ -606,8 +636,9 @@ class RejoinMixin:
                     time.sleep(1)
 
             # Both load paths skip the loop's join-error and disconnect checks.
-            # Only re-check when no hive claim follows to catch a dialog instead.
-            if gameLoaded and rejoinSuccess and not claimHive and not is_stopped():
+            # Only re-check when no hive claim follows to catch a dialog instead. A night
+            # hop can leave before its claim, because a dialog hides the sky like daytime does.
+            if gameLoaded and rejoinSuccess and (nightOnly or not claimHive) and not is_stopped():
                 # The join has finished, so a late /skipserver must not be acknowledged.
                 if self.skipServer is not None:
                     self.skipServer.value = 0
@@ -641,11 +672,7 @@ class RejoinMixin:
                             raise
                         except Exception:
                             pass
-                        width = max(1, int(self.robloxWindow.mw * 0.7))
-                        height = max(1, int(self.robloxWindow.mh * 0.55))
-                        x = int(self.robloxWindow.mx + (self.robloxWindow.mw - width) / 2)
-                        y = int(self.robloxWindow.my + (self.robloxWindow.mh - height) / 2)
-                        joinError = self._joinErrorFromDialog(mssScreenshot(x, y, width, height))
+                        joinError = self._joinErrorFromDialog(self._captureJoinDialog())
                         break
                     except InterruptRequested:
                         raise
@@ -704,6 +731,17 @@ class RejoinMixin:
                             disconnected = False
                             break
                     if disconnected:
+                        # The dialog may have opened after the read above, and its message decides what to do.
+                        try:
+                            joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                        except (virtual_display.DisplayError, InterruptRequested):
+                            raise
+                        except Exception:
+                            joinError = None
+                        if joinError:
+                            if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                                return self._finish_rejoin(False)
+                            continue
                         self.logger.webhook("", "Roblox disconnected while loading; retrying rejoin", "orange", "screen")
                         rejoinSuccess = False
 
@@ -787,6 +825,17 @@ class RejoinMixin:
             if not newHiveNumber:
                 if reason == "stopped":
                     return self._finish_rejoin(False)
+                # The app leaves pop-ups to the rejoin, and one can open just as the loading screen goes.
+                try:
+                    joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                except (virtual_display.DisplayError, InterruptRequested):
+                    raise
+                except Exception:
+                    joinError = None
+                if joinError:
+                    if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                        return self._finish_rejoin(False)
+                    continue
                 self.hiveClaimMisses += 1
                 self.logger.webhook("", f"Failed to claim hive ({reason}); retrying rejoin", "orange", "screen")
                 if self.hiveClaimMisses >= HIVE_CLAIM_MISS_LIMIT:
@@ -832,4 +881,5 @@ class RejoinMixin:
                 self.convert(bypass=True)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
-        return self._finish_rejoin(False)
+        # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.
+        return self._finish_rejoin(False, keepStatus = bool(serverId))

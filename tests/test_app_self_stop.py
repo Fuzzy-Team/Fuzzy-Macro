@@ -18,11 +18,30 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
     """Runs in the macro process. Each process takes the next step of the plan."""
     plan = Path(os.environ[PLAN])
     steps = json.loads(plan.read_text())
+    started = plan.with_name("started")  # the status each macro process began with
+    started.write_text(json.dumps([*(json.loads(started.read_text()) if started.exists() else []), status.value]))
     plan.write_text(json.dumps(steps[1:]))
     if not steps or steps[0] == "play":
         status.value = "playing"
+    elif steps[0].startswith("rejoining"):
+        status.value = "rejoining"
+        if steps[0] == "rejoining crash":
+            os._exit(1)
     elif steps[0] == "disconnect":
         status.value = "popup"
+    elif steps[0] == "still saving":
+        from modules.macro import rejoin
+        rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+        rejoin.time = SimpleNamespace(sleep=lambda seconds: time.sleep(seconds / 60))
+        macro = rejoin.RejoinMixin()
+        macro.logger, macro.run, macro.skipServer = MagicMock(), run, None
+        status.value = "rejoining"  # as _rejoin sets it
+        kick = plan.with_name("kick")
+        kick.touch()
+        macro._applyJoinError({"code": "267", "reason": "still saving", "action": "saving"}, False, "", set())
+        kick.unlink()
+        plan.write_text(json.dumps(["waited", *steps[1:]]))
+        status.value = "playing"
     else:
         from modules.logging import log as logModule
         from modules.macro import rejoin
@@ -70,6 +89,7 @@ def runPlan(monkeypatch, tmp_path):
 
     def closeRoblox(name):
         gui.remoteStatus.value = "closed"  # its pop-up goes with it
+        (tmp_path / "kick").unlink(missing_ok=True)
 
     appManager.closeApp.side_effect = closeRoblox
     for name, fake in {
@@ -91,7 +111,8 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(tmp_path))
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
-    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0})
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
     for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
@@ -103,7 +124,7 @@ def runPlan(monkeypatch, tmp_path):
         time=lambda: time.time() * SPEED, monotonic=time.monotonic, sleep=lambda seconds: None))
 
     def popup(*args, **kwargs):
-        if gui.remoteStatus.value != "popup":
+        if gui.remoteStatus.value != "popup" and not (tmp_path / "kick").exists():
             return False
         time.sleep(0.6)  # long enough for the macro to decide to stop in the meantime
         return True
@@ -142,6 +163,65 @@ def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step)
     titles, closed = runPlan([step, "play"], lambda run, left: run.value == 3 or not left)
     assert titles == ["Macro Started", "Macro Stopped"]
     assert closed == 0
+
+
+@pytest.mark.parametrize("pause", [None, "between ticks", "inside a tick"])
+def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, monkeypatch, tmp_path, pause):
+    import modules.screen.virtual_display as virtual_display
+    gui, ticks = sys.modules["gui"], []
+
+    def displayActive():
+        # The app asks this between updating the status and looking for a pop-up.
+        if pause == "inside a tick" and len(ticks) >= 20 and gui.run.value == 6 and gui.remoteStatus.value == "paused":
+            gui.run.value = 2
+        return False
+
+    monkeypatch.setattr(virtual_display, "active", displayActive)
+
+    def finished(run, left):
+        if pause and (tmp_path / "kick").exists():
+            ticks.append(run.value)
+            if len(ticks) == 5:
+                run.value = 6
+            elif len(ticks) == 15 and pause == "between ticks":
+                run.value = 2
+        return left == ["waited", "play"] or not left
+
+    titles, closed = runPlan(["still saving", "play"], finished)
+    assert titles == ["Macro Started"] + ["Macro Paused", "Macro Resumed"] * bool(pause)
+    assert closed == 0
+
+
+@pytest.mark.parametrize("ending", ["stop", "crash", "crashes in a row", "/rejoin"])
+def test_a_new_macro_process_does_not_start_as_rejoining(runPlan, monkeypatch, tmp_path, ending):
+    import modules.misc.settingsManager as settingsManager
+    from modules import app
+    # Discord presence would set its own idle status.
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False})
+    sys.modules["modules.misc.appManager"].closeApp.side_effect = None  # it only sets a status in these tests
+    gui = sys.modules["gui"]
+    steps = ["rejoining", "play"]
+    if ending == "crash":
+        steps = ["rejoining crash", "play"]
+    elif ending == "crashes in a row":
+        monkeypatch.setattr(app, "CRASH_RESTART_DELAYS", (1,))
+        steps = ["rejoining crash", "rejoining crash", "play"]
+    asked = []
+
+    def finished(run, left):
+        if run.value == 3 and left == ["play"]:
+            if ending == "stop":
+                assert gui.remoteStatus.value == "", "Discord's /status still shows the stopped task"
+            run.value = 1  # the user presses Start
+        elif not asked and gui.remoteStatus.value == "rejoining" and ending in ("stop", "/rejoin"):
+            asked.append(True)
+            run.value = 0 if ending == "stop" else 4
+        return not left
+
+    runPlan(steps, finished)
+    started = json.loads((tmp_path / "started").read_text())
+    assert len(started) == len(steps) and "rejoining" not in started
 
 
 def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
