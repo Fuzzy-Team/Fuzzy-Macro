@@ -575,6 +575,7 @@ class HourlyReport():
             self._loadHourlyReportData(quarantine)
 
     def _loadHourlyReportData(self, quarantine):
+        self.snapshotSavedAt = 0
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -584,6 +585,11 @@ class HourlyReport():
         try:
             with open(path, "rb") as f:
                 data = pickle.load(f)
+                # The writer replaces the path, so take the time from the file we read.
+                try:
+                    savedAt = os.fstat(f.fileno()).st_mtime
+                except OSError:
+                    savedAt = 0
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
             self.vicLastSession = data.get("vicLastSession", {})
@@ -610,6 +616,7 @@ class HourlyReport():
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
                 for key, values in series.items():
                     series[key] = [capUptimeStacks(key, value) for value in values]
+            self.snapshotSavedAt = savedAt
         except Exception as exc:
             print(f"Warning: Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
