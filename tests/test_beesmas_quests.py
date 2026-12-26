@@ -3,7 +3,8 @@ import pytest
 
 from modules.macro import quests
 from modules.macro.game_data import quest_data
-from modules.quest_planning import objective_matches_text
+from modules.quest_planning import (BEESMAS_LINE_QUESTS, FIXED_LINE_GIVERS, empty_hand_in_switch_off,
+                                    objective_matches_text)
 
 # Each card's rows, worded as the game shows them
 CARDS = {
@@ -70,3 +71,30 @@ def test_a_stray_world_row_above_the_log_is_not_its_start():
     log = np.zeros((300, 300, 3), np.uint8)
     log[0] = log[80:200] = (247, 240, 229)
     assert quests.findLogEnd(log) == 200
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("gap", [0, 10])
+def test_a_normal_log_does_not_grow_into_red_world(scale, gap):
+    log = np.zeros((200 * scale, 300 * scale, 3), np.uint8)
+    log[:100 * scale] = (247, 240, 229)
+    log[(100 + gap) * scale:] = quests.BEESMAS_BODY_BGR
+    assert quests.findLogEnd(log) == 100 * scale
+
+
+@pytest.mark.parametrize("color", [(222, 195, 150), (247, 240, 229), tuple(quests.BEESMAS_BODY_BGR)])
+def test_past_a_gap_only_a_title_bar_carries_the_log_on(color):
+    log = np.zeros((200, 300, 3), np.uint8)
+    log[:100] = quests.BEESMAS_TITLE_BGR
+    log[110:, :12] = color  # a few pixels of something, not a bar across the log
+    assert quests.findLogEnd(log) == 100
+
+
+@pytest.mark.parametrize("card", CARDS)
+def test_a_beesmas_hand_in_never_saves_the_giver_off(card):
+    giver, title = card
+    assert giver in FIXED_LINE_GIVERS and title in BEESMAS_LINE_QUESTS and title in quest_data[giver]
+    last = list(quest_data[giver])[-1]
+    assert empty_hand_in_switch_off(title, last, True, 1) == "skip"
+    assert empty_hand_in_switch_off(title, last, False, 1) is None
+    assert empty_hand_in_switch_off(last, last, True, 1) == "off"

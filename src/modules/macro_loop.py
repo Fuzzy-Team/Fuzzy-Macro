@@ -17,7 +17,8 @@ from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_bad
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
-                                    FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING)
+                                    FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING,
+                                    empty_hand_in_switch_off)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -839,15 +840,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if submitting:
                 macro.hourlyReport.addHourlyStat("quests_completed", 1)
             # A fixed list of quests ended: the giver was reached and has nothing more to hand out.
-            # Off in the profile after the last quest of its list. Three hand-ins in a row that brought nothing
-            # only skip the giver for this run (a quest read can miss, and a quest can be locked).
+            # Off in the profile after the last quest of its list. A Beesmas hand-in, or three hand-ins in a row,
+            # that brought nothing only skips the giver for this run (a read can miss, a quest can be locked).
             if (objectives is None and questGiver in FIXED_LINE_GIVERS and not is_stopped()
                     and macro.findQuest(questGiver) is None and not is_stopped()):
                 emptyHandIns[questGiver] = emptyHandIns.get(questGiver, 0) + 1
-                if submitting and title == list(quest_data[questGiver])[-1]:
-                    switchOffQuestGiver(questGiver)
-                elif emptyHandIns[questGiver] >= 3:
-                    switchOffQuestGiver(questGiver, persist=False)
+                action = empty_hand_in_switch_off(title, list(quest_data[questGiver])[-1], submitting,
+                                                  emptyHandIns[questGiver])
+                if action:
+                    switchOffQuestGiver(questGiver, persist=action == "off")
             else:
                 emptyHandIns.pop(questGiver, None)
             questCache.pop(questGiver, None)

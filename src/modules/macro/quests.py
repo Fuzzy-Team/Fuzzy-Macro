@@ -35,26 +35,47 @@ def findLogEnd(scanScreen):
     height = scanScreen.shape[0]
     pixels = scanScreen[:, :, :3]
     # BGR: the log's background and its title bars, then a Beesmas card's body and title bar
-    logColors = ([222, 195, 150], [247, 240, 229], BEESMAS_BODY_BGR, BEESMAS_TITLE_BGR)
-    isLog = np.zeros(pixels.shape[:2], dtype=bool)
-    for color in logColors:
+    masks = []
+    for color in ([222, 195, 150], [247, 240, 229], BEESMAS_BODY_BGR, BEESMAS_TITLE_BGR):
         lower = np.array([max(0, c - 10) for c in color], dtype=np.uint8)
         upper = np.array([min(255, c + 10) for c in color], dtype=np.uint8)
-        isLog |= cv2.inRange(pixels, lower, upper) > 0
-    hasLog = np.mean(isLog, axis=1) > 0.005
+        masks.append(cv2.inRange(pixels, lower, upper) > 0)
+    background, title, redBody, greenTitle = masks
+    normal = np.mean(background | title, axis=1) > 0.005
+    body = np.mean(redBody, axis=1) > 0.005
+    green = np.mean(greenTitle, axis=1) > 0.005
+    hasLog = normal | body | green
     if not hasLog.any():
         return None
+    greenBar = np.mean(greenTitle, axis=1) > 0.5
+    titleBar = greenBar | (np.mean(title, axis=1) > 0.5)
     scale = pixels.shape[1] / 300  # the log is 300 points wide
-    # Cards are about 10 see-through pixels apart at 1x
-    cardGap = 14 * scale
+    solidRows = int(5 * scale)
     # The game world shows behind the "Quest Menu" header, so a stray matching row or two is not the log's start
-    solid = np.convolve(hasLog, np.ones(int(5 * scale)), "valid") == int(5 * scale)
+    solid = np.convolve(hasLog, np.ones(solidRows), "valid") == solidRows
     start = int(np.argmax(solid)) if solid.any() else int(np.argmax(hasLog))
+    # A card read from partway down has no title to tell its kind by
+    normalCard = beesmasCard = False
     gap = 0
     for row in range(start, height):
-        gap = 0 if hasLog[row] else gap + 1
-        if gap > cardGap:
-            return row - gap + 1
+        matched = hasLog[row]
+        # Only a Beesmas card is red behind its rows, so red under a normal card is the game world
+        if matched and not normal[row] and not green[row] and normalCard and not beesmasCard:
+            matched = False
+        if not matched:
+            gap += 1
+            # Cards are about 10 see-through pixels apart at 1x
+            if gap > 14 * scale:
+                return row - gap + 1
+            continue
+        if gap > 3 * scale:
+            # Past a gap only another card carries the log on, and a card starts with its title bar
+            if not titleBar[row:row + solidRows].any():
+                return row - gap
+            normalCard = beesmasCard = False
+        beesmasCard = beesmasCard or bool(greenBar[row])
+        normalCard = normalCard or bool(normal[row])
+        gap = 0
     return height
 
 
