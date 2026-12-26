@@ -11,7 +11,7 @@ import tempfile
 import queue
 from collections import deque
 from datetime import datetime
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
@@ -470,7 +470,7 @@ class log:
     MAX_BOT_QUEUE_BACKLOG = 500
 
     def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
-        self.logQueue = logQueue
+        app_log.setQueue(logQueue)
         self.webhookURL = webhookURL
         self.enableWebhook = enableWebhook
         self.enableDiscordBot = enableDiscordBot
@@ -580,11 +580,13 @@ class log:
     @staticmethod
     def _warn_bot_unavailable(title, desc):
         terminal.warn(f"Discord bot is off or its queue is full. Skipping message: {title} {desc}", key="bot-unavailable")
+        app_log.tell("Discord", "The bot isn't running, so some messages were not sent. Check the bot token in Config.", "orange", every=3600)
 
     def _warn_no_route(self, title, desc):
         # Without Discord set up this is true of every message, and each is already on its own line.
         if self.enableWebhook or self.enableDiscordBot:
             terminal.warn(f"No Discord channel is set for this message. Skipping message: {title} {desc}", key="no-route", every=3600)
+            app_log.tell("Discord", "Some messages have no channel, so they were not sent. Pick one for them in Config.", "orange", every=3600)
 
     def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, fallbackWebhook="", image=None):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
@@ -706,20 +708,18 @@ class log:
             return
         terminal.warn(f"Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
-    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None):
-        # Update logs
+    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None, appLog=None):
+        """appLog: (title, desc) for the app's log, when Discord's text is too technical for it."""
+        appTitle, appDesc = appLog or (title, desc)
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
         logData = {
             "type": "webhook",
             "time": time,
-            "title": title,
-            "desc": desc,
+            "title": appTitle,
+            "desc": appDesc,
             "color": colors.get(color, colors["light blue"])
         }
-        try:
-            self.logQueue.put(logData)
-        except (EOFError, OSError):
-            pass  # the app's manager is gone; stdout and Discord delivery still work
+        app_log.put(logData)
 
         terminal.activity(title, desc, color)
 
@@ -745,6 +745,7 @@ class log:
         self._deliver(title, desc, color, "hourlyReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
     
     def finalReport(self, title, desc, color, time_format=None, fields=None):
+        app_log.tell(title, desc, color)
         self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
     def itemReport(self, title, desc, color, time_format=None, fields=None, imagePath="itemReport.png"):

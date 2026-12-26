@@ -15,7 +15,7 @@ from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 from modules.misc import messageBox
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
@@ -152,6 +152,7 @@ def runApp(macroTarget):
     # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
     stoppingPid = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
+    logRepeats = app_log.Repeats()
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
@@ -449,7 +450,8 @@ def runApp(macroTarget):
                         terminal.warn(f"Error queueing pin request: {e}")
 
         def postStreamFailed():
-            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream",
+                           appLog=("Stream", f"The stream could not start. The reason is in {app_log.detailsPlace()}."))
 
         def waitForStreamURL(launch):
             # The tunnel retries in the background, so watch this launch until it
@@ -732,7 +734,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
@@ -1040,9 +1042,11 @@ def runApp(macroTarget):
                         terminal.info("Item monitor report sent successfully")
                 else:
                     terminal.warn("Failed to generate final report - no data available")
+                    app_log.tell("Session report", "There was not enough data to make one.", "orange")
                     
             except Exception:
                 terminal.exception("Could not create the final report")
+                app_log.tell("Session report", f"It could not be made. The reason is in {app_log.detailsPlace()}.", "red")
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():
@@ -1128,7 +1132,8 @@ def runApp(macroTarget):
                         terminal.error("The macro froze. What each of its threads was doing:", details=hangTrace)
                         logModule.logHang(hangTrace)
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
-                logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
+                logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors",
+                               appLog=("Macro crashed", f"It {'froze' if hangDesc else 'closed unexpectedly'} after {terminal.duration(time.time() - macroProcStartedAt)}. Details are in errors.log (Config tab, Open Log Folder)."))
                 macroProc.join()
                 release_inputs()
                 time.sleep(0.2)
@@ -1154,6 +1159,7 @@ def runApp(macroTarget):
                 else:
                     restartDelay = getCrashRestartDelay(crashRestartCount)
                     terminal.info(f"Restarting macro in {restartDelay}s (crash {crashRestartCount}/{len(CRASH_RESTART_DELAYS)})")
+                    app_log.tell("Restarting", f"The macro starts again in {restartDelay} seconds (try {crashRestartCount} of {len(CRASH_RESTART_DELAYS)}).", "orange")
                     nextRestartAt = time.time() + restartDelay
             elif time.time() >= nextRestartAt:
                 nextRestartAt = 0.0
@@ -1164,6 +1170,8 @@ def runApp(macroTarget):
         #show every log message queued since the last tick
         while not logQueue.empty():
             logData = logQueue.get()
+            if logRepeats.skip(logData):
+                continue
             recentLogs.append({key: logData[key] for key in ("time", "title", "desc", "color")})
             gui.log(logData["time"], f"{logData['title']}<br>{logData['desc']}", logData["color"])
         # keep only the last 100 entries for the discord bot

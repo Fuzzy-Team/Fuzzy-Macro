@@ -6,11 +6,12 @@ from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
+from modules.misc.formatting import millify
 from modules.reports import statistics
 from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
@@ -122,9 +123,12 @@ class ReportMixin:
                         from modules.reports.vicious import send_report
                         send_report(self.logger, self.hourlyReport)
                     except Exception:
-                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                            appLog=("Vic Hop report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
                     hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat)
                     self.logger.hourlyReport("Hourly Report", "", "purple", fields=getattr(self.hourlyReport, "lastEmbedFields", None))
+                    hourHoney = max(0, hourlyReportData["honey_per_min"][-1] - hourlyReportData["honey_per_min"][0])
+                    app_log.tell("Hourly report", f"{millify(hourHoney)} honey this hour", "purple")
 
                     if itemSnapshot and itemSnapshot.get("collected_items"):
                         try:
@@ -133,7 +137,8 @@ class ReportMixin:
                             if path:
                                 self.logger.itemReport("Item Monitor", "", "purple", fields=fields, imagePath=path)
                         except Exception:
-                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                                appLog=("Item Monitor report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
                     from modules.reports.interactive import archiveHour
                     archiveHour(self.hourlyReport, self.setdat)
@@ -180,6 +185,10 @@ class ReportMixin:
                     self.prevMin = currMin
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
+                    if currMin in (15, 30, 45):
+                        progress = self.hourlyReport.sessionProgress()
+                        if progress:
+                            app_log.tell("Progress", progress, "purple")
 
             # Item monitor: loot toast detection
             if (
@@ -341,7 +350,8 @@ class ReportMixin:
             # The macro's display-error handler reports the failure and stops input.
             return
         except Exception:
-            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
     def hourlyReportBackground(self):
         while True:

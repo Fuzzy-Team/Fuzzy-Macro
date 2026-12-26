@@ -13,6 +13,7 @@ import shutil
 import sys
 import time
 import traceback
+from modules.logging.app_log import startedByLauncher
 
 INFO, WARN, ERROR = "", "WARN", "ERROR"
 SOURCE_WIDTH = 8
@@ -118,7 +119,7 @@ def startup(version):
             # the build number, because Python before 3.10 calls Windows 11 "Windows 10"
             system = f"{platform.system()} {platform.version()}"
         _emit(INFO, f"Fuzzy Macro {version} - {time.strftime('%Y-%m-%d')} - {system} {platform.machine()}"
-                    f" - Python {platform.python_version()}", None, bold=len(f"Fuzzy Macro {version}"))
+                    f" - Python {platform.python_version()}{' - started by the launcher' if startedByLauncher() else ''}", None, bold=len(f"Fuzzy Macro {version}"))
     except Exception:
         pass
 
@@ -215,8 +216,11 @@ def _emit(level, message, source, where="", details="", bold=0, style=BOLD):
             if bold:
                 lines[0] = f"\033[{BOLD if level else style}m{lines[0][:bold]}\033[0m{lines[0][bold:]}"
         text = prefix + ("\n" + " " * MESSAGE_COLUMN).join(lines)
-        if details:
-            text += "".join("\n    " + line for line in _redact(details.replace(PROJECT_ROOT, "")).rstrip().splitlines())
+        if details.strip():
+            stack = ["    " + line for line in _redact(details.replace(PROJECT_ROOT, "")).rstrip().splitlines()]
+            # The launcher's "Errors only" takes the first line that isn't indented as the end of a traceback.
+            stack[-1] = stack[-1].strip()
+            text += "\n" + "\n".join(stack)
         endProgress()
         _write(text)
     except Exception:

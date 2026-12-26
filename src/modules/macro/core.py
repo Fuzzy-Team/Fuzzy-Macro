@@ -838,7 +838,8 @@ class macro(
         window = self.robloxWindow
         terminal.info(f"Roblox window: {window.mw}x{window.mh} at {window.mx},{window.my}")
         if not benchmarkMSS():
-            self.logger.webhook("", "MSS is too slow, switching to pillow", "orange")
+            self.logger.webhook("", "MSS is too slow, switching to pillow", "orange",
+                                appLog=("Screen capture", "It is slow on this computer, so the macro switched to another method."))
         elif screen_stream.problem():
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         

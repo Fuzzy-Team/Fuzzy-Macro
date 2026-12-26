@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from modules.controls.sleep import is_stopped
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
@@ -161,11 +161,13 @@ def check_missing_models(tag, model_names):
         result = ensure_missing_models(model_names)
         if result.get("downloaded"):
             terminal.info(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
+            app_log.tell(tag, "Downloaded the AI models it needs.", "bright green")
         elif result.get("missing_remote"):
             terminal.warn(f"[{tag}] Missing AI model(s) were not found remotely: {', '.join(result['missing_remote'])}")
         return result
     except Exception as exc:
         terminal.warn(f"[{tag}] Could not check missing AI models: {exc}")
+        app_log.tell(tag, "Could not download the AI models it needs. Check your internet connection.", "orange", every=3600)
         return {"failures": {"model download": str(exc)}}
 
 

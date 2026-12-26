@@ -95,9 +95,9 @@ function createLogEntry(time = "", msg = "", color = "") {
   const logEntry = document.createElement("div");
   logEntry.className = "log-msg";
   logEntry.innerHTML = `<span style="background-color: #${color}; align-self: start"></span>`;
-  // Python joins title and description with <br>; everything else is plain text.
+  // Python joins title and description with <br>, and a description can have several lines.
   logEntry.append(`${timeText} `);
-  msg.split("<br>").forEach((part, i) => {
+  msg.split(/<br>|\n/).forEach((part, i) => {
     if (i) logEntry.append(document.createElement("br"));
     // Only our own docs links become buttons; the rest stays plain text.
     part.split(DOCS_LINK).forEach((piece, index) => {

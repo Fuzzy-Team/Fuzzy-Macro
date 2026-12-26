@@ -27,7 +27,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -877,6 +877,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @bot.event
     async def on_ready():
         terminal.info("Discord bot is ready")
+        app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
         try:
             synced = await bot.tree.sync()
             terminal.info(f"Synced {len(synced)} commands")
@@ -1050,6 +1051,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
             terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
                 if _queue_fallback(dict(data)):
@@ -4024,5 +4027,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         bot.run(token)
     except discord.errors.LoginFailure:
         terminal.error("Discord bot could not start: the bot token you entered is invalid.")
+        app_log.tell("Discord bot", "It could not start because the bot token is wrong. Check it in Config.", "red", every=3600)
     except discord.errors.PrivilegedIntentsRequired:
         terminal.error("Discord bot could not start: turn on Message Content Intent for the bot in the Discord Developer Portal.")
+        app_log.tell("Discord bot", "It could not start. Turn on Message Content Intent for it in the Discord Developer Portal.", "red", every=3600)

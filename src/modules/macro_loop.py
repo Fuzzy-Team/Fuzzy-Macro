@@ -39,7 +39,7 @@ from modules.controls.sleep import (
     paused_seconds,
     start_hang_watchdog,
 )
-from modules.logging import terminal
+from modules.logging import app_log, terminal
 
 
 # Quest titles that are primarily bloom-petal objectives and can be skipped by setting.
@@ -160,6 +160,20 @@ def taskLabel(func, args):
     name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", getattr(func, "__name__", "task")).lower()
     details = ", ".join(str(arg).replace("_", " ") for arg in args[:2] if isinstance(arg, str))
     return f"{name} ({details})" if details else name
+
+
+# Reasons that come and go with every run of a task, so the app's log leaves them out.
+ROUTINE_HOLDS = ("cooling down", "waiting for a conversion", "waiting to retry")
+
+
+def taskIsOn(taskId, settings, fieldSettings):
+    """Whether the user turned the task on. The rules are also checked for tasks that are off."""
+    kind, _, name = taskId.partition("_")
+    if kind == "gather":
+        return bool(gather_entries(settings, fieldSettings, name.replace("_", " ")))
+    if kind == "badge":
+        return bool(settings.get(setting_key(badge_id_from_task(taskId))))
+    return any(settings.get(key) for key in (taskId, name, f"{name}_quest", f"{taskId}_mode"))
 
 
 def idle_wait(seconds, run_state):
@@ -298,8 +312,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         clock = time.localtime(time.time())
         reason = ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
                                     night=bool(macro.night), conversions=getattr(macro, "conversions", 0))
-        if reason and heldBy.get(taskId) != reason:
-            terminal.info(f"Holding {taskId.replace('_', ' ')} back: {reason}")
+        if reason and heldBy.get(taskId) != reason and taskIsOn(taskId, macro.setdat, macro.fieldSettings):
+            name = taskId.replace("_", " ")
+            terminal.info(f"Holding {name} back: {reason}")
+            if reason not in ROUTINE_HOLDS:
+                app_log.tell("Task on hold", f"{name.capitalize()}: {reason}", "dark brown")
         heldBy[taskId] = reason
         return reason is not None
 
@@ -677,7 +694,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     taskFailures[failureKey] = taskFailures.get(failureKey, 0) + 1
                     terminal.warn(f"{label} did not work, failure {taskFailures[failureKey]} of {MAX_TASK_FAILURES}")
                     if taskFailures[failureKey] == MAX_TASK_FAILURES:
-                        macro.logger.webhook("", f"{func.__name__} failed {MAX_TASK_FAILURES} times in a row, skipping it until the next gather", "orange")
+                        macro.logger.webhook("", f"{func.__name__} failed {MAX_TASK_FAILURES} times in a row, skipping it until the next gather", "orange",
+                                             appLog=("Skipping a task", f"{label.capitalize()} did not work {MAX_TASK_FAILURES} times in a row. The macro tries it again after the next gather."))
             else:
                 returnVal = None
             if questWatchContext:

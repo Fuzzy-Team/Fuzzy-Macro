@@ -52,7 +52,8 @@ def test_an_exception_names_the_failing_line_and_keeps_its_stack_together(capsys
     lines = capsys.readouterr().out.splitlines()
     assert "Could not read the quest: FileNotFoundError" in lines[0] and "(test_terminal.py:" in lines[0]
     assert lines[1] == "    Traceback (most recent call last):"
-    assert all(line.startswith("    ") for line in lines[1:])
+    assert all(line.startswith("    ") for line in lines[1:-1])
+    assert lines[-1].startswith("FileNotFoundError")
     assert terminal.PROJECT_ROOT not in "\n".join(lines)
 
 
@@ -72,6 +73,47 @@ def test_discord_messages_only_stand_out_when_something_is_wrong(capsys, title, 
     line = capsys.readouterr().out
     assert line[11:16].strip() == level
     assert (f"{title} - {desc}" if title else desc) in line
+
+
+def launcherErrorsOnly(text):
+    """The launcher's "Errors only" filter: filteredLog in FMWindowController.m and FilteredLog in MainForm.cs."""
+    kept, inTraceback = [], False
+    for line in text.splitlines():
+        if inTraceback:
+            inTraceback = line.startswith((" ", "\t"))
+        else:
+            if not any(word in line.lower() for word in ("error", "exception", "traceback", "failed", "critical", "fatal")):
+                continue
+            inTraceback = "traceback" in line.lower()
+        kept.append(line)
+    return kept
+
+
+def test_the_launchers_errors_only_view_shows_whole_errors_and_nothing_else(capsys):
+    terminal.info("Converting")
+    terminal.error("Could not start the stream")
+    try:
+        os.stat("no-such-file")
+    except OSError:
+        terminal.exception("Could not read the quest")
+    terminal.info("Gathering again")
+    kept = launcherErrorsOnly(capsys.readouterr().out)
+    assert "Could not start the stream" in kept[0] and "Could not read the quest" in kept[1]
+    assert kept[-1].startswith("FileNotFoundError")
+
+
+def test_output_reaches_the_launchers_log_file_as_plain_text(tmp_path):
+    """The launcher gives the macro a log file instead of a terminal, and on macOS no language settings."""
+    path = tmp_path / "latest.log"
+    env = {key: value for key, value in os.environ.items() if key not in ("LANG", "LC_ALL", "LC_CTYPE", "PYTHONIOENCODING")}
+    env.update(PYTHONUNBUFFERED="1", FUZZY_RUN_STATE_FILE=str(tmp_path / "run_state"))
+    script = ("from modules.logging import terminal; terminal.startup('1.5.0'); terminal.activity('Gathering', 'Поле', 'green')\n"
+              "for done in range(5): terminal.progress(done, 4, f'{done}/4', step='Downloading')")
+    with open(path, "ab") as log:
+        subprocess.run([sys.executable, "-s", "-c", script], cwd=SRC, env=env, stdout=log, stderr=log, check=True)
+    lines = path.read_bytes().decode("utf-8").splitlines()
+    assert len(lines) == 3 and "\033" not in "".join(lines) and "\r" not in "".join(lines)
+    assert lines[0].endswith("started by the launcher")
 
 
 def test_a_message_with_several_lines_stays_aligned(capsys):
