@@ -2337,23 +2337,44 @@ select:focus {
 }
 
 .home-task {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 0.75rem;
   box-sizing: border-box;
-  min-height: 2.25rem;
-  padding: 0.25rem 0.5rem 0.25rem 0;
-  border-radius: 8px;
+  min-height: 3.5rem;
+  margin-bottom: 0.375rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
 }
 
 .home-task[data-task-id] {
   cursor: grab;
 }
 
-.home-task-name {
+.home-task .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 8px;
+}
+
+/* the stickers bring their own light edge */
+.home-task img.item-icon {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.home-task .item-icon-letter {
+  font-size: 1.1rem;
+}
+
+.home-task-text {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
 }
 
 .home-task-type {
@@ -2365,66 +2386,41 @@ select:focus {
   opacity: 0.5;
 }
 
-/* the controls take the category's place while the row is in use */
-.home-task[data-task-id]:hover .home-task-type,
-.home-task[data-task-id]:focus-within .home-task-type {
-  visibility: hidden;
-}
-
-.home-task-controls {
-  position: absolute;
-  right: 0.25rem;
-  display: flex;
-  gap: 0.25rem;
-}
-
-.home-task-controls > * {
+.home-task-grip,
+.home-task-remove {
   display: grid;
   place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 0;
+  flex-shrink: 0;
+  height: 2.25rem;
   border-radius: 6px;
-  background-color: transparent;
   color: var(--text-dim);
   line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, background-color 0.15s, color 0.15s;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.home-task:hover .home-task-controls > *,
-.home-task:focus-within .home-task-controls > * {
-  opacity: 1;
-}
-
-.home-task-controls .home-task-grip {
+.home-task-grip {
+  width: 1.25rem;
   cursor: grab;
 }
 
-.home-task-controls .home-task-remove {
-  font-size: 1.25rem;
+.home-task-grip:hover {
+  color: var(--text-main);
 }
 
-.home-task-controls .home-task-remove:hover {
+.home-task-remove {
+  width: 2.25rem;
+  font-size: 1.4rem;
+}
+
+.home-task-remove:hover {
   background-color: rgba(207, 32, 19, 0.18);
   color: #ff6b6b;
 }
 
-.home-task-controls > :focus-visible {
+.home-task-grip:focus-visible,
+.home-task-remove:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
-}
-
-@media (hover: none) {
-  .home-task[data-task-id] .home-task-type {
-    margin-right: 3.75rem;
-  }
-
-  .home-task-controls > * {
-    opacity: 1;
-  }
 }
 
 #logs {

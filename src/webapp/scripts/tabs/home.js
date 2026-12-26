@@ -153,16 +153,17 @@ function filterLogs() {
 //icon: the task id whose icon to show, for rows that can't be moved
 function taskHTML(title, desc = "", taskId = "", entry = "", icon = taskId) {
   const name = escapeHtml(toTitleCase(taskId.replace(/^(gather|collect|kill|quest|badge)_/, "").replaceAll("_", " ")));
-  const controls = `
-        <div class="home-task-controls">
-            <span class="home-task-grip" role="button" tabindex="0" title="Drag to reorder" aria-label="Move ${name}. Use the up and down arrow keys.">⋮⋮</span>
-            <button type="button" class="home-task-remove" title="Disable ${name}" aria-label="Disable ${name}">&times;</button>
-        </div>`;
+  const grip = `<span class="home-task-grip" role="button" tabindex="0" title="Drag to reorder" aria-label="Move ${name}. Use the up and down arrow keys."><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.5" /><circle cx="8" cy="2" r="1.5" /><circle cx="2" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="2" cy="14" r="1.5" /><circle cx="8" cy="14" r="1.5" /></svg></span>`;
+  const remove = `<button type="button" class="home-task-remove" title="Disable ${name}" aria-label="Disable ${name}">&times;</button>`;
   return `
     <div class="home-task"${taskId ? ` data-task-id="${escapeHtml(taskId)}" data-entry="${entry}" draggable="true"` : ""}>
+        ${taskId ? grip : ""}
         ${icon ? itemIcon(TASK_ICONS, icon, desc) : ""}
-        <span class="home-task-name">${toTitleCase(desc)}</span>
-        <span class="home-task-type">${title}</span>${taskId ? controls : ""}
+        <div class="home-task-text">
+            <span>${toTitleCase(desc)}</span>
+            <span class="home-task-type">${title}</span>
+        </div>
+        ${taskId ? remove : ""}
     </div>
     `;
 }
