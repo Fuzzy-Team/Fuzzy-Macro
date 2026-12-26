@@ -1,4 +1,5 @@
 """Reports keep counting through spent honey, large conversions and misreads, and only read buffs from the buff bar."""
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,9 +258,41 @@ def test_repairing_honey_takes_time_in_proportion_to_the_session(read_every):
     assert work(4000) < work(1000) * 6
 
 
+def shrink(screen, *slots):
+    """Draw these tiles smaller over scenery, as a buff that just changed is."""
+    screen = screen.copy()
+    for slot in slots:
+        tile = screen[8:84, slot * 76:(slot + 1) * 76].copy()
+        screen[:, slot * 76:(slot + 1) * 76] = (90, 90, 90)
+        screen[16:76, slot * 76 + 8:slot * 76 + 68] = cv2.resize(tile, (60, 60), interpolation=cv2.INTER_AREA)
+    return screen
+
+
+def test_the_buff_bar_continues_past_two_shrunken_tiles():
+    screen = shrink(bar("buff-bar-beesmas-retina"), 10, 11)
+    assert detector().buffBarWidth(screen) == 16 * 76
+    assert detector().findFillTile(screen, "festive_blessing")[0] // 76 == 13
+
+
 def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(tmp_path))
     interactive.archiveSession(SimpleNamespace(), {})
     assert capsys.readouterr().out == ""
     assert not (tmp_path / "report_history").exists()
+
+
+def test_permission_error_on_stats_file_still_warns(monkeypatch, tmp_path, capsys):
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("needs POSIX file permissions, which root bypasses")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "hourly_report_stats.pkl").write_bytes(b"fixture")
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(locked / name))
+    monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(locked))
+    os.chmod(locked, 0)
+    try:
+        interactive.archiveSession(SimpleNamespace(), {})
+    finally:
+        os.chmod(locked, 0o700)  # let tmp_path cleanup remove it
+    assert "Could not save the session to the report history" in capsys.readouterr().out

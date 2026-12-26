@@ -207,8 +207,7 @@ class BadgeMixin:
             if screens is not None:
                 screen = next(screens, None)
             else:
-                screen = mssScreenshotPillowRGBA(self.robloxWindow.mx, self.robloxWindow.my + 150, 300,
-                                                 max(1, self.robloxWindow.mh - 150))
+                screen = self.captureBadgeWatchScreen()
             if screen is None:
                 break
             match = matchTitle(screen)

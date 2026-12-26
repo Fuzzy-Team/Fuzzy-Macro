@@ -234,68 +234,31 @@ def test_duplicate_inventory_slots_search_once_and_share_the_retry_wait(clock, p
 
 
 def test_duplicate_inventory_slots_use_once_and_update_both_timings(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        assert timings[1] == timings[2] == clock.now
-        clock.now += 60
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
+                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
+    uses = []
+    host.useItemInInventory = lambda name: uses.append(name) or True
+    host.useInventoryTimers()
+    assert uses == ["enzymes"]
+    timings = core.settingsManager.loadUserLiteral("hotbar_timings.txt")
+    assert timings[1] == timings[2] == clock.now
+    clock.now += 60
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_use_when_a_later_slot_timer_is_due(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar1_use_every_value=600,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
-                         hotbar2_use_every_value=60)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        clock.now += 120
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
+                     hotbar1_use_every_value=600,
+                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
+                     hotbar2_use_every_value=60)
+    uses = []
+    host.useItemInInventory = lambda name: uses.append(name) or True
+    host.useInventoryTimers()
+    assert uses == ["enzymes"]
+    clock.now += 120
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_respect_the_sprout_bean_limit(clock, pressed):
@@ -351,19 +314,17 @@ def test_the_ocr_inventory_search_does_not_click_after_a_pause(monkeypatch):
     assert InventoryMixin._findItemInInventoryByText(host, "enzymes") is None
 
 
-def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
+def _gatherHost(monkeypatch, events, shift_lock=False):
     import threading
     from types import SimpleNamespace
     from unittest import mock
 
     from modules.macro import gather as gather_module
-    from modules.macro.gather import GatherMixin
 
-    events = []
     host = mock.MagicMock()
     host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings()}
     host.fieldSettings = {"pine tree": {
-        "shape": "e_lol", "mins": 1, "turn": "none", "turn_times": 0, "shift_lock": False,
+        "shape": "e_lol", "mins": 1, "turn": "none", "turn_times": 0, "shift_lock": shift_lock,
         "invert_lr": False, "invert_fb": False, "size": "m", "width": 1, "distance": 1,
         "start_location": "center", "backpack": 100, "return": "reset", "field_drift_compensation": False}}
     host.location = "pine tree"
@@ -384,19 +345,56 @@ def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
         return True
 
     host.acquireInventoryForGather.side_effect = acquire
-    def inventory_timer():
-        events.append("timer")
-    host.useInventoryTimers.side_effect = inventory_timer
+    host.useInventoryTimers.side_effect = lambda: events.append("timer")
+    fake_mouse = SimpleNamespace(mouseUp=lambda: events.append("mouseUp"), mouseDown=lambda: None,
+                                 moveBy=lambda *a, **k: None, moveTo=lambda *a, **k: None,
+                                 click=lambda *a, **k: None)
+    monkeypatch.setattr(gather_module, "mouse", fake_mouse)
+    monkeypatch.setattr(gather_module, "is_stopped", lambda: False)
+    return host
+
+
+def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
+    from modules.macro.gather import GatherMixin
+
+    events = []
+    host = _gatherHost(monkeypatch, events)
     calls = [0]
 
     def stopWhen():
         calls[0] += 1
         return calls[0] >= 2
 
-    fake_mouse = SimpleNamespace(mouseUp=lambda: events.append("mouseUp"),
-                                 moveBy=lambda *a, **k: None, moveTo=lambda *a, **k: None,
-                                 click=lambda *a, **k: None)
-    monkeypatch.setattr(gather_module, "mouse", fake_mouse)
-    monkeypatch.setattr(gather_module, "is_stopped", lambda: False)
     GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=stopWhen)
     assert events == ["timer", "mouseUp"]
+
+
+def test_a_skip_inside_a_pattern_still_turns_shift_lock_off(monkeypatch):
+    """The sleep in disableShiftLock raised the skip again, so the macro thought Shift Lock was still on."""
+    from types import SimpleNamespace
+
+    from modules.controls import sleep
+    from modules.macro import gather as gather_module
+    from modules.macro.gather import GatherMixin
+
+    slot = SimpleNamespace(value=sleep.INTERRUPT_NONE)
+    monkeypatch.setattr(sleep, "_interrupt_action", slot)
+    host = _gatherHost(monkeypatch, [], shift_lock=True)
+    host.skipTask = slot
+    host.disableShiftLock.side_effect = sleep.raise_if_interrupted
+
+    def run_cycle(*_args, **_kwargs):
+        assert host._gatherShiftLockEnabled
+        slot.value = sleep.INTERRUPT_SKIP
+        sleep.raise_if_interrupted()
+
+    monkeypatch.setattr(gather_module.GatherSession, "run_cycle", run_cycle)
+    sleep.arm_interrupts()
+    try:
+        with pytest.raises(sleep.InterruptRequested):
+            GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+    finally:
+        sleep.disarm_interrupts()
+    assert host.disableShiftLock.call_count == 1
+    assert host._gatherShiftLockEnabled is False
+    assert host.moveMouseToDefault.called

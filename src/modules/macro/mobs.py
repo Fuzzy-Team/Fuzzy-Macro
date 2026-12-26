@@ -79,7 +79,7 @@ class MobMixin:
         finally:
             self.atMondo = False
 
-    def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
+    def collectMondoBuff(self, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
         if not self.travelViaCannon("Mondo Buff"):
@@ -177,24 +177,15 @@ class MobMixin:
                 else:
                     self.logger.webhook("", f"Looping {mondo_loot_times} times", "light green")
                 self.keyboard.walk("a",3.55)
-                for loops in range(mondo_loot_times):
+                for step in "ws" * mondo_loot_times:
                     if is_stopped():
                         break
                     for looting in range(6):
                         if is_stopped():
                             break
-                        self.keyboard.walk("w",0.20)
+                        self.keyboard.walk(step,0.20)
                         self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("w",0.20)
-                        self.keyboard.walk("a",2.65)
-                    if is_stopped():
-                        break
-                    for looting in range(6):
-                        if is_stopped():
-                            break
-                        self.keyboard.walk("s",0.20)
-                        self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("s",0.20)
+                        self.keyboard.walk(step,0.20)
                         self.keyboard.walk("a",2.65)
             else:
                 self.disableShiftLock()
@@ -446,7 +437,6 @@ class MobMixin:
                 self.goToField(field, "north")
             except InterruptRequested:
                 self.mobRunStatus = "done"
-                if attackThread.is_alive(): attackThread.join()
                 self.clear_task_status()
                 raise
             if is_stopped():
@@ -803,9 +793,6 @@ class MobMixin:
             nextVisionCheck = 0.0
             while keepOldData is None and not is_stopped():
                 backpackFull = False
-                if self.checkPauseAndWait():
-                    self.clear_task_status()
-                    return
                 while True:
                     if self.checkPauseAndWait():
                         self.clear_task_status()
@@ -884,9 +871,8 @@ class MobMixin:
                 mouse.moveTo(x + ix + 5, y + iy + 5)
                 mouse.click()
                 return
-            if keepOldData is not None:
-                mouse.moveTo(keepOldData[0] + 170, keepOldData[1])
-                mouse.click()
+            mouse.moveTo(keepOldData[0] + 170, keepOldData[1])
+            mouse.click()
         amulet = self.setdat["stump_snail_amulet"]
         if amulet == "keep":
             keepOld()
@@ -947,19 +933,14 @@ class MobMixin:
             stopEvent.wait(0.25)
 
     def coconutCrab(self):
-        self.bossStatus = None
         self.set_task_status("coconut_crab", activity="coconut_crab")
-        st = time.time()
         try:
             for attempt in range(2):
                 if not self.travelToField("coconut", "Coconut Crab"):
-                    self.bossStatus = "travel_failed"
-                    self.clear_task_status()
                     return
                 self.logger.webhook("","Travelling: Coconut Crab","light blue")
                 self.goToField("coconut")
                 if is_stopped():
-                    self.clear_task_status()
                     return
                 self.keyboard.walk("s", 1)
                 self.keyboard.walk("d", 3)
@@ -996,14 +977,12 @@ class MobMixin:
                     cocoThread.join(timeout=5)
 
                 if is_stopped():
-                    self.clear_task_status()
                     return
                 if self.died:
                     self.logger.webhook("", "Died to Coconut Crab", "red", ping_category="ping_character_deaths")
                     if attempt == 0:
                         self.reset(convert=False)
                         if is_stopped():
-                            self.clear_task_status()
                             return
                     self.died = False
                 elif self.bossStatus is not None:
@@ -1014,17 +993,12 @@ class MobMixin:
                 self.hourlyReport.addHourlyStat("bosses", 1)
                 self.keyboard.walk("a", 2)
                 self.logger.webhook("", "Defeated: Coconut Crab", "bright green", "screen", ping_category="ping_mob_events")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
+                for direction in "da" * 3:
+                    self.nmLoot(9, 4, direction)
         finally:
             mouse.mouseUp()
             self.clear_task_status()
         if is_stopped():
-            self.clear_task_status()
             return
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
         self.saveTiming("coconut_crab")

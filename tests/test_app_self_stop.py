@@ -10,10 +10,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
-if SRC not in sys.path:
-    sys.path.insert(0, SRC)
-
 PLAN = "FUZZY_TEST_PLAN"
 SPEED = 20  # the app checks for a pop-up every 5 seconds
 

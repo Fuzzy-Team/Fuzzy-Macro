@@ -4,6 +4,7 @@ import os
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
+from modules.quest_planning import FIELDS
 
 
 AI_PATTERNS = {"fuzzy_ai_gather", "blooms_ai"}
@@ -21,11 +22,7 @@ PATTERN_FIELDS = {
     "rose_sense": {"rose"},
     "strabry_sense": {"strawberry"},
     "target_sense": {"pepper", "rose", "strawberry"},
-    "general_booster": {
-        "sunflower", "dandelion", "mushroom", "blue flower", "clover",
-        "strawberry", "spider", "bamboo", "pineapple", "stump", "cactus",
-        "pumpkin", "pine tree", "rose", "mountain top", "pepper", "coconut",
-    },
+    "general_booster": set(FIELDS),
 }
 
 
@@ -147,8 +144,7 @@ class GatherSession:
         return self.pattern_runner.run_cycle(namespace, owner)
 
     def add_cleanup(self, callback):
-        if callable(callback):
-            self._cleanup.append(callback)
+        self._cleanup.append(callback)
 
     def finish(self, namespace):
         """Run the pattern's and the session's cleanup once, however the gather ended."""
@@ -179,9 +175,7 @@ class GatherPatternRunner:
         self._defaults_dir = os.path.join(self._project_root, "settings", "defaults", "patterns")
         self._alert = alert
         self._fatal_exceptions = fatal_exceptions
-        self.selected_pattern = str(selected_pattern)
-        self.active_pattern = self.selected_pattern
-        self._alerted = False
+        self.active_pattern = str(selected_pattern)
         self._fallback_active = False
         self._code_cache = {}
 
@@ -242,9 +236,6 @@ class GatherPatternRunner:
     def _activate_fallback(self, failed_pattern, error):
         self.active_pattern = FALLBACK_PATTERN
         self._fallback_active = True
-        if self._alerted:
-            return
-        self._alerted = True
         self._alert(failed_pattern, str(error))
 
     def _ai_runtime_error(self, namespace, owner):

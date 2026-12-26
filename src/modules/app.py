@@ -5,14 +5,13 @@ import gevent
 import json
 import multiprocessing
 import os
-import pyautogui as pag
 import signal
 import subprocess
 import sys
 import time
 from threading import Thread
 import modules.controls.mouse as mouse
-from modules.controls.hotkeys import watch_for_hotkeys
+from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
@@ -23,6 +22,7 @@ from modules.misc.appManager import getWindowSize, missingPermissions
 from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateImageOnScreen
+from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
 
 
@@ -31,6 +31,32 @@ CRASH_STARTUP_WINDOW_SECONDS = 600
 # The tunnel retries in the background, so the URL waiter outlasts the old fixed
 # 15 s window, but a cloudflared that hangs without a URL must still give up.
 STREAM_URL_WAIT_SECONDS = 60
+
+
+def convertAhkPatterns(patterns_dir):
+    """Convert the .ahk patterns in a folder. One that fails is reported and left out."""
+    if not os.path.exists(patterns_dir):
+        return
+    for pattern in os.listdir(patterns_dir):
+        if not pattern.endswith(".ahk"):
+            continue
+        pattern_path = os.path.join(patterns_dir, pattern)
+        patternName = pattern.rsplit(".", 1)[0].lower()
+        output_path = os.path.join(patterns_dir, f"{patternName}.py")
+        # keep a converted pattern that is newer than its source, it may have been edited by hand
+        if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
+            continue
+        try:
+            with open(pattern_path, "rb") as f:
+                data = f.read()
+            # Windows editors can save UTF-16 or an older encoding. Only comments use accents, so those can be lost.
+            encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+            python = ahkPatternToPython(data.decode(encoding, errors="replace").replace("\r\n", "\n"))
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(python)
+            print(f"Converted: {pattern}")
+        except Exception:
+            messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
 
 
 def getCrashRestartDelay(consecutiveCrashes):
@@ -93,7 +119,6 @@ def runApp(macroTarget):
     import modules.misc.appManager as appManager
     import modules.misc.settingsManager as settingsManager
     import modules.misc.diagnostics as diagnostics
-    from modules.submacros.convertAhkPattern import ahkPatternToPython
     from modules.submacros.stream import cloudflaredStream
 
     logModule.installCrashLog()
@@ -164,29 +189,8 @@ def runApp(macroTarget):
     except Exception as error:
         print(f"Could not close the last diagnostics session: {error}")
 
-    #convert ahk pattern
-    patterns_dir = settingsManager.getPatternsDir()
-    if os.path.exists(patterns_dir):
-        ahkPatterns = [x for x in os.listdir(patterns_dir) if x.endswith(".ahk")]
-        for pattern in ahkPatterns:
-            pattern_path = os.path.join(patterns_dir, pattern)
-            patternName = pattern.rsplit(".", 1)[0].lower()
-            output_path = os.path.join(patterns_dir, f"{patternName}.py")
-            # keep a converted pattern that is newer than its source, it may have been edited by hand
-            if os.path.exists(output_path) and os.path.getmtime(output_path) >= os.path.getmtime(pattern_path):
-                continue
-            with open(pattern_path, "r") as f:
-                ahk = f.read()
-            f.close()
-            try:
-                python = ahkPatternToPython(ahk)
-                print(f"Converted: {pattern}")
-                with open(output_path, "w") as f:
-                    f.write(python)
-                f.close()
-            except:
-                messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
-    
+    convertAhkPatterns(settingsManager.getPatternsDir())
+
     stream = cloudflaredStream()
     gui.configureInteractiveReport(stream)
     standbyCaffeinateProc = None
@@ -232,20 +236,6 @@ def runApp(macroTarget):
             standbyCaffeinateProc = None
             return False
 
-    def releaseInputsSafely():
-        try:
-            keyboardModule.releaseMovement()
-        except pag.FailSafeException:
-            print("PyAutoGUI fail-safe triggered while releasing movement during shutdown.")
-        except Exception as e:
-            print(f"Failed to release movement during shutdown: {e}")
-        try:
-            mouse.mouseUp()
-        except pag.FailSafeException:
-            print("PyAutoGUI fail-safe triggered while releasing mouse during shutdown.")
-        except Exception as e:
-            print(f"Failed to release mouse during shutdown: {e}")
-
     def onExit():
         try:
             # before the children go, so they can hand over their last capture totals
@@ -290,10 +280,10 @@ def runApp(macroTarget):
         except NameError:
             pass
         
-    def stopApp(page= None, sockets = None, keepReport=False):
+    def stopApp(keepReport=False):
         nonlocal macroProc
-        releaseInputsSafely()
-        releaseInputsSafely()
+        release_inputs()
+        release_inputs()
         if macroProc:
             diagnostics.stop("macro stopped")
         if macroProc and macroProc.is_alive():
@@ -301,8 +291,8 @@ def runApp(macroTarget):
             # gather cleanup hooks, including AI gather video finalization.
             stop_wait_deadline = time.time() + 1
             while macroProc.is_alive() and time.time() < stop_wait_deadline:
-                releaseInputsSafely()
-                releaseInputsSafely()
+                release_inputs()
+                release_inputs()
                 macroProc.join(timeout=0.05)
         if macroProc and macroProc.is_alive():
             macroProc.terminate()
@@ -316,8 +306,8 @@ def runApp(macroTarget):
             stream.stopVideo()
         else:
             stream.stop()
-        releaseInputsSafely()
-        releaseInputsSafely()
+        release_inputs()
+        release_inputs()
     
     def startMacroProcess():
         nonlocal disconnectDetected
@@ -358,7 +348,6 @@ def runApp(macroTarget):
         # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
         signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
 
-    #setup and launch gui
     gui.run = run
     settingsManager.setAppRunState(run)
     gui.launch()
@@ -370,15 +359,9 @@ def runApp(macroTarget):
     
     # Start keyboard listener after GUI launch to ensure it's on the main thread (required on macOS)
     # This prevents TIS/TSM errors on macOS
-    if start_keyboard_listener_fn:
-        try:
-            start_keyboard_listener_fn()
-            print("Keyboard listener started successfully")
-        except Exception as e:
-            print(f"Failed to start keyboard listener after GUI launch: {e}")
+    start_keyboard_listener_fn()
+    print("Keyboard listener started successfully")
     
-    #use run.value to control the macro loop
-
     #color profile, screen recording and keyboard access only apply to macOS
     if sys.platform == "darwin":
         try:
@@ -396,7 +379,6 @@ def runApp(macroTarget):
         except Exception:
             pass  # An unavailable color profile must not prevent startup.
     
-        #check full keyboard access
         try:
             result = subprocess.run(
                 ["defaults", "read", "com.apple.universalaccess", "KeyboardAccessEnabled"],
@@ -671,11 +653,7 @@ def runApp(macroTarget):
         # 0; acknowledge it here so subsequent start requests are accepted.
         if standby_active and run.value == 0:
             run.value = 3
-            gui.setRunState(3)
-            try:
-                gui.toggleStartStop()
-            except Exception:
-                pass
+            showRunState(3)
 
         if standby_active and standbyState.deadline and current_time >= standbyState.deadline:
             stopStandbyKeepAwake()
@@ -709,7 +687,6 @@ def runApp(macroTarget):
         logger.routeSettings = logModule.build_route_settings(setdat)
         logger.sendScreenshots = setdat.get("send_screenshot", True)
         logger.hourlyReportOnly = setdat.get("only_send_hourly_report", False)
-        logger.enableDiscordPing = True
         logger.discordUserID = setdat.get("discord_user_id", "")
         logger.pingSettings = {
             key: value for key, value in setdat.items() if str(key).startswith("ping_")
@@ -773,21 +750,14 @@ def runApp(macroTarget):
             richPresenceManager.start()
             print("Discord Rich Presence started")
         elif richPresenceManager is not None:
-            # Update settings if they changed
             richPresenceManager.set_enabled(discord_rp_enabled)
-            
-            # Update status based on macro run state
             run_value = run.value
             if standby_active:
                 if status.value != "standby":
                     status.value = "standby"
             elif run_value in (0, 3):  # Stopped
                 # Clear any presence override and show "On main menu" when not running
-                try:
-                    if presence is not None:
-                        presence.value = ""
-                except Exception:
-                    pass
+                presence.value = ""
                 if status.value != "idle_main_menu":
                     status.value = "idle_main_menu"
             elif run_value == 6:  # Paused
@@ -864,7 +834,7 @@ def runApp(macroTarget):
                 screenData.setScreenData()
                 screenInfo = screenData.getScreenData()
             except Exception as error:
-                releaseInputsSafely()
+                release_inputs()
                 logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
                 showMessageBox(title="Virtual Display Error", text=str(error))
                 run.value = 3
@@ -1027,7 +997,6 @@ def runApp(macroTarget):
                     print(f"Error sending Vic Hop session report: {exc}")
                 
                 if sessionStats and os.path.exists("finalReport.png"):
-                    # Format session summary for webhook
                     sessionTime = sessionStats.get("total_session_time", 0)
                     hours = int(sessionTime / 3600)
                     minutes = int((sessionTime % 3600) / 60)
@@ -1117,7 +1086,7 @@ def runApp(macroTarget):
             try:
                 virtual_display.state()
             except virtual_display.DisplayError as error:
-                releaseInputsSafely()
+                release_inputs()
                 logger.webhook("Virtual Display Error", str(error), "red")
                 run.value = 0
                 continue
@@ -1153,7 +1122,7 @@ def runApp(macroTarget):
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
                 logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
                 macroProc.join()
-                releaseInputsSafely()
+                release_inputs()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:
