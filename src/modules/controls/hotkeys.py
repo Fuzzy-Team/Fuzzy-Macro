@@ -12,6 +12,10 @@ from modules.misc import messageBox
 DEBOUNCE_SECONDS = 0.3
 STUCK_KEY_RESET_SECONDS = 5.0
 SETTINGS_CACHE_SECONDS = 1.0
+# Longer than the widest gap between two key-downs of a held key (the delay before the OS starts
+# repeating it), so a held key never expires, and short enough that a lost key-up cannot leave a
+# key held for the rest of the session.
+HELD_KEY_EXPIRY_SECONDS = 5.0
 
 # (setting, default keybind, gui function, display name) for tools startable from a hotkey
 TOOL_KEYBINDS = (
@@ -119,8 +123,12 @@ def release_inputs():
 def watch_for_hotkeys(run):
     """Return a function that starts the hotkey listener. Call it on the main thread."""
     pressed_keys = set()
+    # Keys whose key-down was seen and whose key-up was not. Kept apart from pressed_keys, which the
+    # stuck-key reset clears while a key can still be down.
+    held_keys = set()
     key_lock = threading.Lock()
     last_trigger_time = defaultdict(float)
+    last_key_down = defaultdict(float)
     last_stuck_key_reset = 0
     settings_cache = {}
     last_settings_load = 0
@@ -173,12 +181,26 @@ def watch_for_hotkeys(run):
         nonlocal last_stuck_key_reset
         with key_lock:
             try:
-                if time.time() - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
+                now = time.time()
+                key_name = listener_key_name(key)
+                if now - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
                     pressed_keys.clear()
-                    last_stuck_key_reset = time.time()
+                    last_stuck_key_reset = now
+
+                # A key-up can be lost (the window loses focus while the key is down), so a key that
+                # has sent no key-down for a while counts as released again.
+                for held in tuple(held_keys):
+                    if now - last_key_down[held] > HELD_KEY_EXPIRY_SECONDS:
+                        held_keys.discard(held)
 
                 settings = get_settings()
-                pressed_keys.add(listener_key_name(key))
+                # The OS repeats a key-down for as long as the key stays down and the listener reports
+                # every repeat here, so a pause keybind that was already held is not a new press.
+                pause_keys = set(parse_keybind(settings.get("pause_keybind", "F2")))
+                pause_was_held = bool(pause_keys) and pause_keys <= held_keys
+                held_keys.add(key_name)
+                last_key_down[key_name] = now
+                pressed_keys.add(key_name)
 
                 if gui_call("isKeybindRecording"):
                     return
@@ -220,7 +242,7 @@ def watch_for_hotkeys(run):
                         return
 
                 if keys_match_keybind(settings.get("pause_keybind", "F2")):
-                    if debounced("pause") or run_value == 0:
+                    if pause_was_held or debounced("pause") or run_value == 0:
                         return
                     # A concurrent stop must not be overwritten by a stale pause or resume.
                     if run.value != run_value:
@@ -238,7 +260,9 @@ def watch_for_hotkeys(run):
 
     def on_release(key):
         with key_lock:
-            pressed_keys.discard(listener_key_name(key))
+            key_name = listener_key_name(key)
+            pressed_keys.discard(key_name)
+            held_keys.discard(key_name)
 
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS
