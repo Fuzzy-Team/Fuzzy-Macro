@@ -17,6 +17,7 @@ from modules.gather_session import gather_entries
 from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
+from modules.submacros.player_list import capturePlayerList, takeRequests as takePlayerListRequests
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
@@ -35,6 +36,7 @@ from modules.controls.sleep import (
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
+    interrupts_armed,
     wait_while_paused,
     is_stopped,
     paused_seconds,
@@ -268,6 +270,32 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     if macro.setdat.get("macro_mode", "normal") == "alt" and altHostAuthorized:
         settingsManager.saveProfileSetting("alt_mode_field_pending", False)
         macro.setdat["alt_mode_field_pending"] = False
+    # A /players request left from before this run would post a picture nobody is waiting for
+    takePlayerListRequests(planterCommandQueue)
+
+    def postPlayerList():
+        try:
+            message, images = capturePlayerList()
+            if not images:
+                macro.logger.commandReply(message, "red")
+                return
+            for number, image in enumerate(images, 1):
+                path = f"playerList{number}.png"
+                image.save(path, compress_level=1)
+                macro.logger.commandReply(message if number == 1 else "", "bright green", imagePath=path)
+        except InterruptRequested:
+            raise
+        except Exception as error:
+            terminal.exception("Could not capture the player list")
+            macro.logger.commandReply(f"Could not capture the player list: {error}", "red")
+
+    def servePlayerList():
+        """Answer a waiting /players. Only call where the macro has no key sequence or dialog in progress."""
+        if run.value == 2 and takePlayerListRequests(planterCommandQueue):
+            postPlayerList()
+
+    macro.servePlayerList = servePlayerList
+
     #invert the regularMobTypesInFields dict
     #instead of storing mobs in field, store the fields associated with each mob
     regularMobData = {}
@@ -497,6 +525,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if planterCommandQueue is None:
             return False
         handled = False
+        # these stay queued for the next safe point, so the loop below never sees them
+        servePlayerList()
         while not planterCommandQueue.empty():
             command = planterCommandQueue.get()
             if command.get("action") == "finditem":
@@ -541,6 +571,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
+
+        # between tasks only: a runTask from inside an armed task could be mid-walk or in a dialog
+        if not interrupts_armed():
+            servePlayerList()
 
         def watchedTaskKey():
             if func is None:
@@ -1452,6 +1486,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         wait_while_paused()
         if run.value == 0:
             break
+        servePlayerList()
 
         skippedCalls.clear()
         # Set by each normal pass; the modes without a task queue have nothing to run first.

@@ -341,7 +341,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "observation": {
         "label": "Observation",
         "setting": "discord_permission_observation_ids",
-        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "screenshot", "status", "tasklist"],
+        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
     },
     "macro_control": {
         "label": "Macro Control",
@@ -2517,6 +2517,41 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             imageBinary.seek(0)
             await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
+    @bot.tree.command(name="players", description="Send a picture of the player list in your server")
+    @requires_discord_permission("observation")
+    async def players(interaction: discord.Interaction):
+        """Running macro: queue it, the macro posts it at a safe point. Stopped or paused: capture here."""
+        state = run.value
+        if state not in (2, 3, 6):
+            await interaction.response.send_message("Macro is starting, stopping or reconnecting. Try again in a moment.")
+            return
+        await interaction.response.defer()
+        try:
+            from modules.misc import appManager
+            loop = asyncio.get_running_loop()
+            if not await loop.run_in_executor(None, appManager.isAppOpen, "roblox"):
+                await interaction.followup.send("❌ Roblox isn't open, so there is no player list to show.")
+                return
+            if state == 2:
+                planter_command_queue.put({"action": "players"})
+                await interaction.followup.send("The macro will post the player list once it is between tasks or gather patterns. This can take a few minutes.")
+                return
+            from modules.submacros.player_list import capturePlayerList
+            message, images = await loop.run_in_executor(None, capturePlayerList)
+            status = "stopped" if state == 3 else "paused"
+            if not images:
+                await interaction.followup.send(f"❌ Macro is {status}. {message}")
+                return
+            files = []
+            for number, image in enumerate(images, 1):
+                imageBinary = io.BytesIO()
+                await loop.run_in_executor(None, lambda: image.convert("RGB").save(imageBinary, "JPEG", quality=90))
+                imageBinary.seek(0)
+                files.append(discord.File(fp=imageBinary, filename=f"players{number}.jpg"))
+            await interaction.followup.send(f"Macro is {status}. {message}", files=files)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
+
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
     async def start(interaction: discord.Interaction):
@@ -3920,7 +3955,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 

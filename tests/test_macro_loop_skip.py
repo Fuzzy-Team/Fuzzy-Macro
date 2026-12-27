@@ -1,3 +1,4 @@
+import queue
 from types import SimpleNamespace
 from unittest import mock
 
@@ -425,3 +426,34 @@ def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
         except _StopAfterPasses:
             pass
     assert hopped == ["nightHop", "viciousHop"]
+
+
+def test_a_players_request_waits_for_the_task_to_end_and_a_stale_one_is_dropped(monkeypatch):
+    commands = queue.Queue()
+    commands.put({"action": "players"})  # left from before this run
+    events = []
+
+    def collect(*_args):
+        commands.put({"action": "players"})
+        events.append("task ended")
+        return "pine tree"
+
+    def capture():
+        events.append("captured")
+        return "Roblox isn't open", []
+
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, _booster_settings(), {"collect": collect, "on_pass": on_pass})
+    monkeypatch.setattr(macro_loop, "capturePlayerList", capture)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=commands)
+    except _StopAfterPasses:
+        pass
+    assert events == ["task ended", "captured"] and commands.empty()

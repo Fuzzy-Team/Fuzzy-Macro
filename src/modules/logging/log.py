@@ -755,5 +755,10 @@ class log:
         app_log.tell(title, desc, color)
         self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
+    def commandReply(self, desc, color, imagePath=None):
+        """Answer a Discord command through the macro. Someone is waiting, so hourly-report-only mode doesn't drop it."""
+        app_log.tell("", desc, color)
+        self._deliver("", desc, color, imagePath, time_format=self.webhookTimeFormat, allow_hourly_only_filter=False)
+
     def itemReport(self, title, desc, color, time_format=None, fields=None, imagePath="itemReport.png"):
         self._deliver(title, desc, color, imagePath, "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
