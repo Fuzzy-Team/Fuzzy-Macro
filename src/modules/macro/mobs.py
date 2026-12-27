@@ -142,6 +142,7 @@ class MobMixin:
                 # Go back for the buff after a death, up to 3 times (deathRetries counts them).
                 if deathRetries >= 3:
                     self.logger.webhook("", "Mondo: died 3 times, giving up on this buff", "red")
+                    self.saveTiming("mondo") # otherwise it is still due, and the tries start over
                     self.clear_task_status()
                     return
                 self.collectMondoBuff(deathRetries=deathRetries + 1)
