@@ -26,7 +26,8 @@ def test_one_misread_letter_is_still_complete(text, expected):
 @pytest.mark.parametrize("text, expected", [
     ("complete 1 polar bear quest. 0/1", False), ("complete1 polar bear quest. o/1", False),
     ("comnletel polar bear quest.", False), (". complete i polar bear quest.", False),
-    ("complete 1 polar bear quest. complete!", True), ("complete1 polar bear quest.comnletetalk to", True),
+    ("complete! polar bear quest. o/1", False), ("complete polar bear quest.", False),
+    ("complete1", True), ("complete 1 polar bear quest. complete!", True), ("complete1 polar bear quest.comnletetalk to", True),
 ])
 def test_an_objective_to_complete_something_is_not_the_complete_label(text, expected):
     assert quests.saysComplete(text) is expected
@@ -142,6 +143,16 @@ def test_brown_bear_quests_are_told_apart_by_their_objectives(macro, timings):
     assert timings.saved["brown_bear_quest_cd"] == timings.start
 
 
+def test_a_brown_bear_objective_lost_to_a_misread_is_the_same_quest(monkeypatch, macro, timings):
+    rows = ["Collect Red Pollen. 0/100", "Collect Pollen from the Cactus Field. 0/100"]
+    readLogEndingAtItsLastRow(monkeypatch, macro, "brown bear", "Red-Cact", rows)
+    timings.clock[0] += 5000
+    del macro.questTitleReads  # both fake screens are the same pixels, so their titles would be shared
+    readLogEndingAtItsLastRow(monkeypatch, macro, "brown bear", "Red-Cacl", rows)
+    assert timings.saved["brown_bear_quest_cd"] == timings.start
+    assert [row["action"] for row in macro.questObservations["brown bear"]] == ["pollen_red"]
+
+
 @pytest.fixture
 def visit(monkeypatch, macro, timings):
     """Visit Brown Bear and find `found` in the quest log, `later` seconds after the start."""
@@ -152,14 +163,16 @@ def visit(monkeypatch, macro, timings):
     macro.keyboard = SimpleNamespace(press=lambda key: None)
     macro.reset = lambda **kwargs: None
 
-    def run(later, found, readTakes=0):
+    def run(later, found, readTakes=0, submit=True):
         timings.clock[0] = timings.start + later
 
         def findQuest(giver):
             timings.clock[0] += readTakes
+            if found:  # reading a quest remembers it
+                macro.noteTimedBearQuest(giver, ",".join(found))
             return found
         macro.findQuest = findQuest
-        macro.getNewQuest("brown bear", True)
+        macro.getNewQuest("brown bear", submit)
         return timings.saved["brown_bear_quest_cd"] - timings.start, timings.saved["brown_bear_quest_state"]
     return run
 
@@ -182,3 +195,16 @@ def test_a_quest_still_finished_after_the_visit_is_not_a_new_one(visit):
 def test_a_refusal_just_before_the_hour_ends_does_not_start_another(visit):
     assert visit(0, ["pollen_red"]) == (0, 0)
     assert visit(3590, None, readTakes=30) == (0, 1)
+
+
+def test_a_visit_after_a_missed_title_keeps_the_hour(visit):
+    assert visit(0, ["pollen_red"], submit=False) == (0, 0)
+    assert visit(2400, ["pollen_red"], submit=False) == (0, 0)
+    assert visit(4000, ["pollen_red"], submit=False) == (0, 0)  # an hour that has run out stays run out
+
+
+def test_the_same_quest_taken_again_after_a_hand_in_starts_a_new_hour(visit):
+    visit(0, ["pollen_red"], submit=False)
+    assert visit(3700, ["pollen_red"]) == (3700, 0)  # handed in and taken on one visit
+    assert visit(3800, None) == (3700, 1)  # handed in, nothing new yet
+    assert visit(7400, ["pollen_red"], submit=False) == (7400, 0)

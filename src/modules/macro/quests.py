@@ -184,13 +184,14 @@ def readsAs(text, phrase):
     return bool(re.search(misreadPattern(phrase), text))
 
 
-# An objective such as "Complete 1 Polar Bear Quest" opens with the word. The OCR can read its 1 as l, i or |.
-COMPLETE_OBJECTIVE = re.compile(rf"^.{{0,2}}?(?:{misreadPattern('complete')})[0-9li|]+")
+# "Complete 1 Polar Bear Quest" is the one objective worded with "complete". The OCR can read its 1 as l, i, | or !.
+COMPLETE_OBJECTIVE = re.compile(
+    rf"(?:{misreadPattern('complete')})[0-9li|!]*(?=(?:{misreadPattern('polarbearquest')}))")
 
 
 def saysComplete(text):
     """Whether a row's text has the "Complete!" label, and not only an objective to complete something."""
-    return readsAs(COMPLETE_OBJECTIVE.sub("", re.sub(r"[^a-z0-9|]", "", text.lower())), "complete")
+    return readsAs(COMPLETE_OBJECTIVE.sub("", re.sub(r"[^a-z0-9|!]", "", text.lower())), "complete")
 
 
 def matchQuestTitle(giver, text):
@@ -251,8 +252,13 @@ class QuestMixin:
     def noteTimedBearQuest(self, giver, quest):
         """Start the bear's hour for a quest the macro didn't take itself, from when it is first seen."""
         key = giver.replace(" ", "_")
-        if self.getTiming(f"{key}_quest_seen") == quest:
+        seen = self.getTiming(f"{key}_quest_seen")
+        if seen == quest:
             return
+        if giver == "brown bear":
+            old, new = (set(str(objectives).split(",")) for objectives in (seen, quest))
+            if old <= new or new <= old:  # the same title, with an objective lost to a misread
+                return
         taken = self.getTiming(f"{key}_quest_cd")
         if not isinstance(taken, (int, float)) or time.time() - taken >= 60 * 60:
             self.saveTiming(f"{key}_quest_cd")
@@ -2240,6 +2246,9 @@ class QuestMixin:
             resetAfterTalking()
             return HAND_IN_DECLINED
         resetAfterTalking()
+        seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
+        # Read before the log is, which remembers whatever quest it finds
+        seenBefore = self.getTiming(seen_key) if questGiver in ["brown bear", "black bear"] else None
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         # Timed bear quests: when the bear has no quest to give after talking to it
@@ -2261,8 +2270,11 @@ class QuestMixin:
                     if not isinstance(taken, (int, float)) or talkedAt - taken >= 60 * 60:
                         self.saveTiming(timing_key)
                     settingsManager.saveSettingFile(state_key, 1, settingsManager.getUserDataPath("timings.txt"))
+                    if submitQuest:  # handed in, so the next quest is new even with the same title
+                        settingsManager.saveSettingFile(seen_key, "", settingsManager.getUserDataPath("timings.txt"))
                 else:
-                    if questObjective:
+                    # Without a hand-in, the quest already in the log was not taken on this visit
+                    if questObjective and (submitQuest or self.getTiming(seen_key) != seenBefore):
                         self.saveTiming(timing_key)
                     settingsManager.saveSettingFile(state_key, 0, settingsManager.getUserDataPath("timings.txt"))
             except Exception:
