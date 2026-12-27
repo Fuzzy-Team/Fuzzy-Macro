@@ -1,6 +1,7 @@
 """Notices when a walked route is stuck on something, so the macro can reset instead of finishing it in the wrong place.
 
-Most of the middle of the screen stays the same while the player walks against a wall, even with bees flying past.
+The camera follows the player, so all the scenery moves on the screen during a walk. While the player walks against a wall
+some of it stays in the same place, even with bees and effects in front of the rest.
 Routes also press into walls on purpose to line up, so how long each step of a route normally stands still is learned
 from walks that arrived. Only a step that stands still for much longer than that counts as stuck.
 """
@@ -19,7 +20,7 @@ from modules.misc.macro_profile import readFile, replaceFile
 from modules.screen import screenshot, virtual_display
 
 FILENAME = "walk_check.json"
-VERSION = 2
+VERSION = 3
 MOVE_KEYS = frozenset("wasd")
 POLL_SECONDS = 0.25
 #two looks further apart than this don't count as standing still, nobody saw what happened in between
@@ -27,14 +28,24 @@ MAX_GAP_SECONDS = 1.0
 #a look that takes longer than this is slow, and this many slow ones in a row end the check for this walk
 SLOW_SECONDS = 0.2
 MAX_SLOW_LOOKS = 5
-#median grey level change between two looks (0-255). Below this the view counts as standing still. The median ignores
-#bees and balloons, which change part of the view a lot while the player stands still
-STILL_CHANGE = 2.0
+#size of the view that is compared, about the same as the middle of the window without scaling
+VIEW_SIZE = (480, 333)
+#the player stands still when at least this share of the corners in the view is still in the same place at the next look.
+#Walking leaves 0-4% there, and standing still leaves far more, even with effects over half of the view
+STILL_SHARE = 0.08
+MAX_CORNERS = 200
+#a view with fewer corners, such as a plain wall close to the camera, can't tell
+MIN_CORNERS = 20
+#a corner is in the same place when the patch around it looks this much alike (1 is the same)
+PATCH = (9, 9)
+SAME_PATCH = 0.8
+#moving for this long means the player got past, so the standing time starts over. A jump is shorter
+MOVING_SECONDS = 2.0
 #walks that have to arrive before a step can be called stuck, and how many are remembered
 MIN_WALKS = 2
 KEPT_WALKS = 5
 #a step may stand still for its longest learned time + EXTRA_SECONDS
-EXTRA_SECONDS = 2.5
+EXTRA_SECONDS = 3.0
 #after this many stops in a row the route runs to its end, so a wrong stop can't repeat forever
 MAX_STOPS = 2
 #looks that may fail in a row before the check gives up on this walk
@@ -49,6 +60,21 @@ def _warnSlow():
     if not _warnedSlow:
         _warnedSlow = True
         print("The blocked walk check needs fast screen capture, so walks are not checked while captures are slow")
+
+
+def _sameScenery(last, view):
+    """Whether part of the scenery is still in the same place on the screen."""
+    corners = cv2.goodFeaturesToTrack(last, MAX_CORNERS, 0.02, 8, blockSize=5)
+    if corners is None or len(corners) < MIN_CORNERS:
+        return False
+    #how alike the patches around each point are, whatever their brightness (normalized cross-correlation)
+    a, b = last.astype(np.float32), view.astype(np.float32)
+    meanA, meanB = cv2.blur(a, PATCH), cv2.blur(b, PATCH)
+    together = cv2.blur(a * b, PATCH) - meanA * meanB
+    spread = (cv2.blur(a * a, PATCH) - meanA * meanA) * (cv2.blur(b * b, PATCH) - meanB * meanB)
+    alike = together / np.sqrt(np.maximum(spread, 1e-3))
+    x, y = corners[:, 0].astype(int).T
+    return float((alike[y, x] > SAME_PATCH).mean()) >= STILL_SHARE
 
 
 class WalkBlocked(Exception):
@@ -108,7 +134,8 @@ class WalkCheck:
         self._holds = 0  #waits with the keys up that are still going, see walk_on_hold()
         self._breaks = self._countBreaks()
         self._lookedAt = None
-        self._still = 0.0  #time stood still since the held keys last changed
+        self._still = 0.0  #time stood still since the held keys last changed or the player last got past something
+        self._moving = 0.0  #time moved since the player last stood still
         self._stuckFor = None
         self._longest = {}  #step -> longest time it stood still on this walk
         try:
@@ -174,7 +201,7 @@ class WalkCheck:
 
     def _restart(self):
         self._lookedAt = self._stuckFor = None
-        self._still = 0.0
+        self._still = self._moving = 0.0
 
     @staticmethod
     def _countBreaks():
@@ -252,19 +279,26 @@ class WalkCheck:
                 self._restart()
                 return
             before, self._lookedAt = self._lookedAt, now
-            #added up, because a jump or one odd look in between doesn't mean the player got past
-            if before is not None and now - before <= MAX_GAP_SECONDS:
-                change = cv2.absdiff(view, last)
-                #something always moves in the game, so the exact same view is a frozen or minimised window
-                if change.any() and float(np.median(change)) < STILL_CHANGE:
+            standing = False
+            #something always moves in the game, so the exact same view is a frozen or minimised window
+            if before is not None and now - before <= MAX_GAP_SECONDS and not np.array_equal(view, last):
+                standing = _sameScenery(last, view)
+                #added up, because a jump or one odd look in between doesn't mean the player got past
+                if standing:
                     self._still += now - before
+                    self._moving = 0.0
+                else:
+                    self._moving += now - before
+                    if self._moving >= MOVING_SECONDS:
+                        self._still = 0.0
             self._longest[self._step] = max(self._longest[self._step], self._still)
             learned = self._learned.get(self._step, [])
-            if self._mayStop and len(learned) >= MIN_WALKS and self._still > max(learned) + EXTRA_SECONDS:
+            #only while the player stands still, because time from the step before can carry over into one that moves
+            if standing and self._mayStop and len(learned) >= MIN_WALKS and self._still > max(learned) + EXTRA_SECONDS:
                 self._stuckFor = self._still
 
     def _grab(self):
-        """The middle of the Roblox window, small and grey, so bees and particles hardly count."""
+        """The middle of the Roblox window, in grey."""
         w = self.window
         image = screenshot.mssScreenshotNP(w.mx + w.mw * 0.25, w.my + w.mh * 0.2, w.mw * 0.5, w.mh * 0.6)
-        return cv2.cvtColor(cv2.resize(image, (64, 36), interpolation=cv2.INTER_AREA), cv2.COLOR_BGRA2GRAY)
+        return cv2.cvtColor(cv2.resize(image, VIEW_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGRA2GRAY)

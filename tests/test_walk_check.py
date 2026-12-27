@@ -5,6 +5,7 @@ import types
 from pathlib import Path
 from time import sleep as real_sleep
 
+import cv2
 import numpy as np
 import pytest
 
@@ -19,13 +20,16 @@ from modules.screen import virtual_display
 from modules.submacros import walk_check
 from modules.submacros.walk_check import WalkBlocked, WalkCheck
 
-STILL = np.zeros((36, 64), np.uint8)
+# scenery with plenty of corners
+STILL = cv2.resize(np.random.RandomState(1).randint(0, 256, (56, 80), np.uint8), walk_check.VIEW_SIZE,
+                   interpolation=cv2.INTER_CUBIC)
 _wing = itertools.cycle([0, 50])
 
 
-def view(shade=0):
-    """What the player sees. A bee moves in one corner, because two looks at the game are never exactly the same."""
-    image = STILL + np.uint8(shade)
+def view(moved=0):
+    """What the player sees after the scenery moved some pixels. A bee moves in one corner, because two looks at the game
+    are never exactly the same."""
+    image = np.roll(STILL, moved, axis=1)
     image[0, 0] = next(_wing)
     return image
 
@@ -47,9 +51,9 @@ def walk(check, still, moving=0, amount=88):
     """One held step that moves for some seconds, then stands still. Looks every 0.25s."""
     check.begin(amount)
     now = check.clock = getattr(check, "clock", 0) + 100
-    shades = [100 * (i % 2) for i in range(int(moving * 4))] + [0] * (int(still * 4) + 2)
-    for i, shade in enumerate(shades):
-        check._look = lambda: view(shade)
+    moves = [100 * (i % 2) for i in range(int(moving * 4))] + [0] * (int(still * 4) + 2)
+    for i, moved in enumerate(moves):
+        check._look = lambda: view(moved)
         check.look(now + i * 0.25)
         check.check()
 
@@ -78,7 +82,7 @@ def test_nothing_stops_before_two_walks_arrived():
 def test_stands_still_much_longer_than_usual(setup):
     learn(2, still=2)
     with WalkCheck("field_to_hive/rose", None) as check:
-        walk(check, 4)  # 2 + 2.5 = 4.5
+        walk(check, 4)  # 2 + 3 = 5
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
             walk(check, 5.5)
@@ -122,7 +126,7 @@ def looks(check, views):
 def test_bees_flying_past_do_not_hide_a_stuck_player():
     learn(2, still=0)
     bees = STILL.copy()
-    bees[:, :25] = 200  # 40% of the view changes a lot at every look
+    bees[:, :360] = 200  # 75% of the view changes a lot at every look
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
             looks(check, [STILL, bees] * 10)
@@ -140,9 +144,43 @@ def test_a_jump_does_not_restart_the_count():
 def test_a_few_odd_looks_on_a_clear_walk_do_not_stop_it():
     learn(2, still=0)
     # one look in eight sees no change, over 15s
-    shades = [100 * ((i - i // 8) % 2) for i in range(60)]
+    moves = [100 * ((i - i // 8) % 2) for i in range(60)]
     with WalkCheck("field_to_hive/rose", None) as check:
-        looks(check, [view(shade) for shade in shades])
+        looks(check, [view(moved) for moved in moves])
+
+
+def test_getting_past_something_restarts_the_count():
+    learn(2, still=0)
+    # still for 2s, then a clear walk for 3s
+    views = [view() for _ in range(9)] + [view(100 * (i % 2)) for i in range(1, 13)]
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, views * 4)
+
+
+def test_time_from_the_step_before_does_not_stop_a_walk_that_moves_again():
+    learn(2, still=0)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        walk(check, 8, amount=40)  # never learned, so it may stand still
+        check.begin(88)
+        for i in range(1, 5):
+            check._look = lambda: view(100 * (i % 2))
+            check.look(check.clock + 8.25 + i * 0.25)
+            check.check()
+
+
+def test_a_change_of_light_does_not_hide_a_stuck_player():
+    learn(2, still=0)
+    dark = (STILL // 2).astype(np.uint8)
+    with pytest.raises(WalkBlocked):
+        with WalkCheck("field_to_hive/rose", None) as check:
+            looks(check, [STILL, dark] * 10)
+
+
+def test_a_plain_wall_is_not_standing_still():
+    learn(2, still=0)
+    wall = np.full_like(STILL, 90)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, [wall, wall + 1] * 30)
 
 
 def test_other_keys_restart_the_count():
@@ -177,10 +215,10 @@ def test_a_pause_is_not_standing_still(monkeypatch):
     with WalkCheck("field_to_hive/rose", None) as check:
         check.begin(88)
         check._look = view
-        for i in range(12):
+        for i in range(16):
             check.look(i * 0.25)
         monkeypatch.setattr(walk_check, "is_paused", lambda: True)
-        check.look(3)
+        check.look(4)
         monkeypatch.setattr(walk_check, "is_paused", lambda: False)
         check.look(60)
         check.look(61)
@@ -417,7 +455,7 @@ class Route:
         self.name, self.stuckAt = name, stuckAt
         self.owner = threading.get_ident()
         self.now = self.nextLook = 0.0
-        self.shade = 0
+        self.moved = 0
         self.run = types.SimpleNamespace(value=2)
         clock = types.SimpleNamespace(
             time=lambda: self.now, perf_counter=lambda: self.now, monotonic=lambda: self.now, sleep=self.pass_time)
@@ -437,7 +475,7 @@ class Route:
         check = sleepModule.walkCheck
         while check and self.nextLook <= self.now:
             if self.stuckAt is None or self.nextLook < self.stuckAt:
-                self.shade = 100 - self.shade
+                self.moved = 100 - self.moved
             check.look(self.nextLook)
             self.nextLook += 0.25
 
@@ -445,7 +483,7 @@ class Route:
         from modules.controls.sleep import pause_aware_time, sleep
         source = (Path(__file__).parents[1] / "paths" / f"{self.name}.py").read_text(encoding="utf-8")
         owner = types.SimpleNamespace(keyboard=keyboardModule.keyboard(28, False, None))
-        with WalkCheck(self.name, None, look=lambda: view(self.shade)) as check:
+        with WalkCheck(self.name, None, look=lambda: view(self.moved)) as check:
             exec(source, {"self": owner, "time": pause_aware_time, "sleep": sleep})
         check.arrived()
 
