@@ -480,7 +480,7 @@ async function loadGatherEntryInputs() {
 //the form still shows the previous entry while a newly selected one loads, so edits in that gap are not saved
 let gatherEntryLoading = false;
 async function persistGatherField(fieldData) {
-  if (gatherEntryLoading) return;
+  if (gatherEntryLoading || fieldOperationRunning) return;
   const field = getInputValue("field");
   try {
     await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
@@ -535,6 +535,7 @@ function saveFieldPatternChange() {
   persistGatherField(fieldData);
 }
 async function updateFieldEnable(ele) {
+  if (fieldOperationRunning) return;
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
@@ -543,6 +544,7 @@ async function updateFieldEnable(ele) {
 
 //point this entry at the field selected in the dropdown; it gets back the settings it last had there, or starts from the field's defaults
 async function loadAndSaveField(ele) {
+  if (fieldOperationRunning) return;
   try {
     await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
   } catch (error) {
@@ -617,9 +619,12 @@ function drawOpenGatherCard() {
 
 //remove the entry, or move it to another place in the list
 async function changeGatherOrder(from, to) {
-  const { fields } = await loadSettings();
   const moving = to !== undefined;
-  if (moving ? !(to in fields) || from === to : fields.length <= MIN_GATHER_FIELD_COUNT) return;
+  const count = document.getElementsByClassName("gather-tab-item").length;
+  if (moving ? to < 0 || to >= count || from === to : count <= MIN_GATHER_FIELD_COUNT) return;
+  //a new task order from Home names entries by their place in this list, so it is saved first
+  await taskListEditQueue;
+  const { fields } = await loadSettings();
   try {
     if (moving) await eel.moveGatherEntry(from, fields[from], to)();
     else await eel.removeGatherEntry(from, fields[from])();
@@ -678,7 +683,8 @@ async function switchGatherTab(target) {
   }
 }
 
-//a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes
+//a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes.
+//edits to a field are ignored too, since its place in the list may be changing, and the page then shows the saved settings again
 let fieldOperationRunning = false;
 async function runFieldOperation(operation) {
   if (fieldOperationRunning) return;

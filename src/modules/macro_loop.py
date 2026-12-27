@@ -1540,8 +1540,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             priorityOrder = get_task_list_order(macro.setdat)
             executedTasks = set()
 
+            # only the ones that are on, so an order naming nothing but turned-off gathers still falls back
             fieldOnlyTasks = [key for key in priorityOrder
-                              if gather_task_id(key, macro.setdat).startswith("gather_")]
+                              if gather_entries(macro.setdat, macro.fieldSettings, queue_key=key, order=priorityOrder)]
             if not fieldOnlyTasks:
                 fieldOnlyTasks = list(dict.fromkeys("gather_" + field.replace(" ", "_") for field, _ in
                                                     gather_entries(macro.setdat, macro.fieldSettings)))

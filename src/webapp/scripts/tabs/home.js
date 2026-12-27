@@ -381,6 +381,8 @@ function homePriority(settings) {
 }
 
 function saveHomeTaskMove(row) {
+  // these rows name gathers by their place in a list that is changing right now
+  if (fieldOperationRunning) return reloadEditedTaskList();
   const rows = homeTaskRows();
   const position = rows.indexOf(row);
   const ids = rows.map(({ dataset }) => dataset.entry === "" ? dataset.taskId : Number(dataset.entry));
@@ -408,6 +410,7 @@ function saveHomeTaskMove(row) {
 
 // Turn a task off the same way its own tab does.
 function disableHomeTask(taskId, entry) {
+  if (fieldOperationRunning) return reloadEditedTaskList();
   return editTaskList(async (settings) => {
     let id = {
       collect_sprouts: "sprouts_enable",

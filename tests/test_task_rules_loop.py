@@ -574,6 +574,14 @@ def test_duplicate_gathers_run_in_individual_priority_slots(monkeypatch, tmp_pat
     assert minutes == ([7, "wealth_clock", 3] if mode == "normal" else [7, 3])
 
 
+def test_field_mode_gathers_what_is_on_when_the_order_names_only_a_field_that_is_off(monkeypatch, tmp_path):
+    settings = _settings(["gather_clover"], macro_mode="field", fields=["rose", "clover", "sunflower"],
+                         fields_enabled=[True, False, False])
+    gathered = []
+    _run(monkeypatch, tmp_path, settings, stubs={"gather": lambda self, field, *args: gathered.append(field)})
+    assert gathered == ["rose"]
+
+
 def test_separate_gather_slots_obey_field_rules(monkeypatch, tmp_path):
     settings = _settings(["gather_rose", "collect_wealth_clock", "slot:1"],
                          {"gather_rose": {"when": "night"}},

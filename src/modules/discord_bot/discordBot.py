@@ -1747,6 +1747,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         return _is_task_toggle_enabled(task_id, settings)
 
     def _get_enabled_task_order(settings: Dict) -> List[str]:
+        """The tasks in the order they run. A field with entries in more than one place is in it more than once."""
         task_list_order = _get_task_list_order(settings)
         enabled_tasks = []
         for key in task_list_order:
@@ -1754,8 +1755,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # an entry with its own place in the order isn't part of its field's task
             if task_id.startswith("gather_") and not gather_entries(settings, {}, queue_key=key, order=task_list_order):
                 continue
-            # each field is listed once: the status doesn't say which of its entries is running
-            if task_id not in enabled_tasks and _is_task_enabled(task_id, settings):
+            if _is_task_enabled(task_id, settings):
                 enabled_tasks.append(task_id)
 
         macro_mode = settings.get("macro_mode", "normal")
@@ -2702,7 +2702,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             settings = get_cached_settings()
             queue_order = [gather_task_id(key, settings) for key in _get_task_list_order(settings)]
-            enabled_tasks = _get_enabled_task_order(settings)
+            run_order = _get_enabled_task_order(settings)
+            enabled_tasks = list(dict.fromkeys(run_order))
 
             current_task_raw = status.value if hasattr(status, 'value') and status.value else ""
             current_task_id = _normalize_current_task_to_priority_task(current_task_raw, settings, queue_order)
@@ -2710,8 +2711,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             next_task_id = None
             if enabled_tasks:
                 if current_task_id in enabled_tasks:
-                    current_index = enabled_tasks.index(current_task_id)
-                    next_task_id = enabled_tasks[(current_index + 1) % len(enabled_tasks)]
+                    # The status doesn't say which of a field's entries is running, so if different
+                    # tasks follow them, the next one isn't known.
+                    following = {after for task_id, after in zip(run_order, run_order[1:] + run_order[:1])
+                                 if task_id == current_task_id}
+                    next_task_id = following.pop() if len(following) == 1 else None
                 elif str(current_task_raw).strip().lower() in ("", "none"):
                     # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
                     next_task_id = enabled_tasks[0]
@@ -2749,7 +2753,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Macro Mode", value=mode_label, inline=True)
             embed.add_field(name="Enabled Tasks", value=str(len(enabled_tasks)), inline=True)
             embed.add_field(name="Current", value=_format_task_name(current_task_id) if current_task_id else (current_task_raw.replace('_', ' ').title() or "None"), inline=False)
-            embed.add_field(name="Next", value=_format_task_name(next_task_id) if next_task_id else "None", inline=False)
+            embed.add_field(name="Next", value=_format_task_name(next_task_id) if next_task_id else "Unknown" if current_task_id in enabled_tasks else "None", inline=False)
             embed.set_footer(text="Legend: 🟢 current task, ⏭️ next task")
 
             await interaction.response.send_message(embed=embed)

@@ -156,6 +156,14 @@ def test_the_hotbar_buff_tool_skips_the_sprinkler_slot(monkeypatch):
     runner._run()
     assert presses == ["2", "2"]
 
+    # moving the sprinkler to a slot this pass has not reached yet keeps that slot from being pressed
+    presses.clear()
+    timings.clear()
+    settings["hotbar_buff_tool_slot3_enabled"] = True
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {**settings, "sprinkler_slot": 3 if presses else 1})
+    runner._run()
+    assert presses == ["2", "2"]
+
 
 def test_an_inventory_item_can_share_the_sprinkler_slot_number(clock, pressed):
     host = makeMacro(sprinkler_slot=1, hotbar1_use_when="always", hotbar1_item="coconut", hotbar1_from_inventory=True)

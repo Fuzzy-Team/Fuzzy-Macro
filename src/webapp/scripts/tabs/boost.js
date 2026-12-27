@@ -164,6 +164,13 @@ function sprinklerSlot() {
     return setting ? Number(getDropdownValue(setting)) : 0
 }
 
+//whether the hotbar timers skip this slot, as isSprinklerSlot in hotbar.py does. A slot saved as the sprinkler
+//is skipped too, even if Sprinkler Slot names another one
+function timersSkipSlot(slot) {
+    const item = document.getElementById(`hotbar${slot}_item`)
+    return slot === sprinklerSlot() || (item.dataset.filled ? item.dataset.saved : getDropdownValue(item)) === sprinklerItem
+}
+
 //why a setting can't be saved because it would put something else in the sprinkler's slot, or ""
 function sprinklerSlotConflict(settings, id, value) {
     const itemSlot = id.match(/^hotbar(\d)_item$/)

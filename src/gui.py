@@ -558,6 +558,8 @@ class HotbarBuffRunner:
                         continue
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
+                    if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                        continue # the sprinkler was moved here since the settings were read
 
                     for _ in range(2):
                         if self._stop_event.is_set() or self._paused_at is not None:

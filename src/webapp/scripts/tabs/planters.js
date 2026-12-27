@@ -415,11 +415,21 @@ const readPlanterNectars = () => nectars.map((_, i) => ({
     min: planterNumber(`auto_priority_${i}_min`),
 }))
 
-function savePlanterNectars(order){
-    loadInputs(Object.assign({}, ...order.map(({ nectar, min }, i) => ({
+async function savePlanterNectars(order){
+    const values = Object.assign({}, ...order.map(({ nectar, min }, i) => ({
         [`auto_priority_${i}_nectar`]: nectar,
         [`auto_priority_${i}_min`]: min,
-    }))), "profile")
+    })))
+    loadInputs(values)
+    const save = eel.saveDictProfileSettings(values)()
+    settingSaves = Promise.allSettled([settingSaves, save])
+    try {
+        await save
+    } catch (error) {
+        const saved = await loadSettings()
+        loadInputs(Object.fromEntries(Object.keys(values).map((id) => [id, saved[id]])))
+        alert(`The nectar order was not saved: ${error?.errorText || error}`)
+    }
 }
 
 //a nectar keeps its percentage when it moves

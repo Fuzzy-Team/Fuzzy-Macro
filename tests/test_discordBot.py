@@ -219,6 +219,11 @@ def test_tasklist_shows_a_gather_with_its_own_place_in_the_order(tasklist_reply)
     }
     assert tasklist_reply(settings).description.splitlines() == ["⏭️ 1. Gather: Rose", "• 2. Collect: Wealth Clock"]
 
+    # either Rose entry may be running, and different tasks follow them
+    embed = tasklist_reply(settings, current="gather_rose")
+    assert embed.description.splitlines() == ["🟢 1. Gather: Rose", "• 2. Collect: Wealth Clock"]
+    assert {field.name: field.value for field in embed.fields}["Next"] == "Unknown"
+
     # with that entry off, the field runs at its own place instead
     settings["fields_enabled"][2] = False
     assert tasklist_reply(settings).description.splitlines() == ["⏭️ 1. Collect: Wealth Clock", "• 2. Gather: Rose"]

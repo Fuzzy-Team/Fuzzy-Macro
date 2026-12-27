@@ -38,7 +38,7 @@ function updateToolCards() {
 
   const hotbar = toolStates.hotbarBuff;
   const paused = hotbar?.state === "paused";
-  const slots = slotArray.filter((slot) => slot !== sprinklerSlot() && checked(`hotbar_buff_tool_slot${slot}_enabled`)).length;
+  const slots = slotArray.filter((slot) => !timersSkipSlot(slot) && checked(`hotbar_buff_tool_slot${slot}_enabled`)).length;
   describeToolCard("tools-hotbar-buff", paused ? "Paused" : running(hotbar) ? "Running" : `${slots} of 7 slots on`, paused || running(hotbar));
 
   const alarms = toolStates.alarms || [];
@@ -924,7 +924,7 @@ function updateHotbarBuffSlots() {
     if (!button) return;
     const dropdown = document.getElementById(`hotbar${slot}_item`);
     const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`)?.checked;
-    const sprinkler = slot === sprinklerSlot();
+    const sprinkler = timersSkipSlot(slot);
     const itemValue = sprinkler ? sprinklerItem : dropdown && !fromInventory && getDropdownValue(dropdown);
     const item = boostHotbarItems.find((x) => x.value === itemValue);
     document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`).classList.toggle("sprinkler-slot", sprinkler);
