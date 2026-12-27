@@ -54,8 +54,8 @@
     </div>
     <script>
       buildStandardContainer(document.querySelector("#tools-autoclicker-tab .split-settings"), "Auto Clicker", "Clicks the left mouse button over and over. You can set a start hotkey in Config, and the macro's stop hotkey stops it.", [
-        settingTextbox("autoclicker-interval-ms", "Click Interval (ms)", "Time between clicks in milliseconds. Lower values click faster.", "int", 4, "onAutoClickerIntervalChange(this)"),
-        settingTextbox("autoclicker-start-delay-seconds", "Start Delay (seconds)", "Wait time before the auto clicker begins. Default is 3 seconds.", "int", 2, "onAutoClickerStartDelayChange(this)"),
+        settingTextbox("autoclicker-interval-ms", "Click Interval", "Milliseconds between clicks. Lower is faster", "int", 4, "onAutoClickerIntervalChange(this)"),
+        settingTextbox("autoclicker-start-delay-seconds", "Start Delay", "Seconds to wait before the first click", "int", 2, "onAutoClickerStartDelayChange(this)"),
       ]);
     </script>
   </div>
@@ -89,14 +89,14 @@
             <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
                 <label for="hotbar_buff_tool_slot${slot}_enabled">Use Slot ${slot}</label>
-                <p>Allow the tool to press this hotbar slot.</p>
+                <p>Allow the tool to press this hotbar slot</p>
               </div>
               ${switchHTML(`hotbar_buff_tool_slot${slot}_enabled`, `Use Slot ${slot}`, saveHotbarBuffSlot)}
             </form>
             <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
                 <label>Use Every</label>
-                <p>Set the cooldown for repeated use of this slot.</p>
+                <p>How long to wait between uses</p>
               </div>
               <div class="boost-hotbar-frequency">
                 ${buildInput(`hotbar_buff_tool_slot${slot}_use_every_value`, {
@@ -113,8 +113,8 @@
             </form>
             <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
-                <label>Start Delay (secs)</label>
-                <p>Wait this long after the tool starts before using this slot the first time.</p>
+                <label>Start Delay</label>
+                <p>Seconds to wait after the tool starts before using this slot</p>
               </div>
               ${buildInput(`hotbar_buff_tool_slot${slot}_delay`, {
                 name: "textbox",
@@ -154,14 +154,14 @@
         </div>
         <form onsubmit="return false">
           <div>
-            <label for="auto-gifted-basic-bee-delay">Capture Delay (seconds)</label>
-            <p>Time to move your mouse onto the bee slot. Default is 3 seconds.</p>
+            <label for="auto-gifted-basic-bee-delay">Capture Delay</label>
+            <p>Seconds you get to move your mouse onto the bee slot</p>
           </div>
           <input id="auto-gifted-basic-bee-delay" class="textbox" type="number" min="1" max="10" step="1" value="3">
         </form>
       </div>
       <div class="poppins-medium standard-container">
-        <h2>Pause On Result</h2>
+        <h2>Pause on Result</h2>
         <p>The tool also pauses on these results, so you can decide whether to keep the bee.</p>
         <div class="tool-chips">
           <label class="tool-chip"><input type="checkbox" id="auto-gifted-basic-bee-pause-gifted-other" checked><span>Gifted Non-Basic</span></label>
@@ -170,7 +170,7 @@
         </div>
       </div>
       <div class="poppins-medium standard-container">
-        <h2>Before you leave it running</h2>
+        <h2>Before You Leave It Running</h2>
         <p>This tool is in early beta and isn't guaranteed to work. It reads each result off the screen and can misread it, more often at a low game resolution or with a cluttered screen. A misread can cause extra rolls or stop it early, so watch it while it runs and report any problems on the Discord server.</p>
       </div>
     </div>
@@ -197,21 +197,23 @@
         <form onsubmit="return false">
           <div>
             <label for="ssa-main-passive">Main Passive</label>
-            <p>The passive every match must have.</p>
+            <p>The passive every match must have</p>
           </div>
           <select id="ssa-main-passive" class="textbox tool-select"></select>
         </form>
         <form onsubmit="return false">
           <div>
             <label for="ssa-double-passive">Double Passive</label>
-            <p>500b per roll. Pick the side passives you want below.</p>
+            <p>500b per roll. Pick the side passives you want below</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="ssa-double-passive" aria-label="Double Passive">
             <span class="checkmark"></span>
           </label>
         </form>
-        <div id="ssa-side-passives" class="tool-chips" role="group" aria-label="Side passives"></div>
+        <div class="sub-settings" data-when='{"ssa-double-passive":true}'>
+          <div id="ssa-side-passives" class="tool-chips" role="group" aria-label="Side passives"></div>
+        </div>
       </div>
       <div class="poppins-medium standard-container">
         <h2>Stats</h2>
@@ -219,18 +221,18 @@
         <div id="ssa-stat-rows"></div>
       </div>
       <div class="poppins-medium standard-container">
-        <h2>Limits and checks</h2>
+        <h2>Limits and Checks</h2>
         <form onsubmit="return false">
           <div>
-            <label for="ssa-honey-limit">Honey Limit (trillions)</label>
-            <p>Counts what this tool spends, not your honey in the game. 0 = no limit.</p>
+            <label for="ssa-honey-limit">Honey Limit</label>
+            <p>Trillions this tool can spend, whatever your honey in the game. 0 is no limit</p>
           </div>
           <input id="ssa-honey-limit" class="textbox" type="number" min="0" step="1" value="5">
         </form>
         <form onsubmit="return false">
           <div>
             <label for="ssa-wait-for-command">Wait for Discord Command</label>
-            <p>Shows what it sees, then waits for /ssa go before clicking anything.</p>
+            <p>Shows what it sees, then waits for /ssa go before clicking anything</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="ssa-wait-for-command" aria-label="Wait for Discord Command" checked>
@@ -240,7 +242,7 @@
         <form onsubmit="return false">
           <div>
             <label for="ssa-manual-review">Manual Review</label>
-            <p>Sends each match to Discord to approve (stop) or deny (keep rolling).</p>
+            <p>Sends each match to Discord to approve (stop) or deny (keep rolling)</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="ssa-manual-review" aria-label="Manual Review">
@@ -250,7 +252,7 @@
         <form onsubmit="return false">
           <div>
             <label for="ssa-safety">Safety</label>
-            <p>Stops if a full roll can't be read in time. The tool reads each roll with OCR, so watch the first few rolls.</p>
+            <p>Stops if a full roll can't be read in time. The tool reads each roll with OCR, so watch the first few rolls</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="ssa-safety" aria-label="Safety">
@@ -279,39 +281,39 @@
     <div class="split-settings">
       <div class="poppins-medium standard-container">
         <p>
-          Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a night server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
+          Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a Night Server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
           Roblox must be signed in, and the macro must be stopped. A server can fill up before you get there, and the next one is tried.
         </p>
         <div id="server-hop-warning" class="bond-calc-warning" role="status" style="display:none;">
           The macro is running. Stop it before hopping, or the hop would pull it out of its server.
         </div>
         <div class="server-hop-actions">
-          <button type="button" id="server-hop-emptiest" class="purple-button" onclick="startServerHopTool('emptiest')">Hop to emptiest</button>
-          <button type="button" id="server-hop-fullest" class="purple-button" onclick="startServerHopTool('fullest')">Hop to fullest</button>
-          <button type="button" id="server-hop-night" class="purple-button" onclick="startNightHopTool()">Find a night server</button>
+          <button type="button" id="server-hop-emptiest" class="purple-button" onclick="startServerHopTool('emptiest')">Hop to Emptiest</button>
+          <button type="button" id="server-hop-fullest" class="purple-button" onclick="startServerHopTool('fullest')">Hop to Fullest</button>
+          <button type="button" id="server-hop-night" class="purple-button" onclick="startNightHopTool()">Find a Night Server</button>
         </div>
         <form onsubmit="return false">
           <div>
             <label for="server_hop_keep_hopping">Keep Hopping</label>
-            <p>Waits 15 seconds in each server, then moves on until you press Stop or reach the limit. Pause holds it.</p>
+            <p>Waits 15 seconds in each server, then moves on until you press Stop or reach the limit. Pause holds it</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="server_hop_keep_hopping" aria-label="Keep Hopping" onchange="saveServerHopOption(this)">
             <span class="checkmark"></span>
           </label>
         </form>
-        <div id="server-hop-keep-options">
+        <div id="server-hop-keep-options" class="sub-settings" data-when='{"server_hop_keep_hopping":true}'>
         <form onsubmit="return false">
           <div>
             <label for="server_hop_limit">Hop Limit</label>
-            <p>The most servers to join in one run, up to 100.</p>
+            <p>The most servers to join in one run, up to 100</p>
           </div>
           <input type="number" id="server_hop_limit" class="textbox" min="1" max="100" onchange="saveServerHopOption(this)">
         </form>
         <form onsubmit="return false">
           <div>
             <label for="server_hop_stop_at_night">Stop at Night</label>
-            <p>Checks the sky on arrival and stays in the first night server, without the 15 second wait.</p>
+            <p>Checks the sky on arrival and stays in the first night server, without the 15 second wait</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="server_hop_stop_at_night" aria-label="Stop at Night" onchange="saveServerHopOption(this)">
@@ -321,7 +323,7 @@
         </div>
       </div>
       <div class="poppins-medium standard-container">
-        <h2>Public servers</h2>
+        <h2>Public Servers</h2>
         <div class="server-list-toolbar">
           <select id="server-list-order" class="textbox tool-select" aria-label="Sort servers" onchange="refreshServerListTool()">
             <option value="emptiest">Emptiest first</option>
@@ -331,7 +333,7 @@
           <p id="server-list-status" role="status"></p>
         </div>
         <ul id="server-list" class="server-list"></ul>
-        <button type="button" id="server-list-more" class="bar-button" onclick="refreshServerListTool(true)" style="display:none;">Load more</button>
+        <button type="button" id="server-list-more" class="bar-button" onclick="refreshServerListTool(true)" style="display:none;">Load More</button>
       </div>
     </div>
     <div class="tool-bar">

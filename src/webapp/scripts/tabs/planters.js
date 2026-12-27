@@ -53,7 +53,7 @@ function planterDropdownHTML(id, data, triggerFunction = saveProfileTriggerFunct
 }
 
 function planterResetHTML(id, triggerFunction){
-    return `<button type="button" id="${id}" class="purple-button" onclick="${triggerFunction}">Reset</button>`
+    return `<button type="button" id="${id}" class="bar-button" onclick="${triggerFunction}">Reset</button>`
 }
 
 const planterSection = (html) => `<div class="poppins-medium standard-container">${html}</div>`
@@ -81,7 +81,7 @@ function planterHotbarSlotHTML(id, planter){
 function planterCellPanelHTML(cell){
     const [, cycle, slot] = cell.match(/cycle(\d)_(\d)/)
     return `<div class="poppins-medium standard-container" data-cell-panel="${cell}" hidden>
-        <h2>Cycle ${cycle}, slot ${slot}</h2>
+        <h2>Cycle ${cycle}, Slot ${slot}</h2>
         ${planterRowHTML(`${cell}_planter`, "Planter", "None leaves this slot out", planterDropdownHTML(`${cell}_planter`, planterArray))}
         ${planterRowHTML(`${cell}_field`, "Field", "None leaves this slot out. The icon is the nectar the field gives", planterDropdownHTML(`${cell}_field`, fieldNectarArray))}
         ${planterRowHTML(`${cell}_gather`, "Gather in Planter Field", "The field's gather settings match those in the Gather tab", switchHTML(`${cell}_gather`, "Gather in Planter Field"))}
@@ -107,12 +107,12 @@ function planterHarvestHTML(mode){
     const id = (name) => `${mode}_planters_${name}`
     const toggle = (toggleId, title, desc, trigger) => planterRowHTML(toggleId, title, desc, switchHTML(toggleId, title, trigger))
     return planterSection([
-        planterRowHTML(id("collect_every"), "Harvest Every X Hours",
-            `${auto ? "The maximum amount of time for planters to grow before being harvested" : "How often the macro should collect each cycle of planters"}. 2-3 is recommended`,
-            planterTextboxHTML(id("collect_every"), "float", 4, "Harvest Every X Hours")),
-        toggle(id("collect_full"), "Harvest When Full", "Collect the planters when they are fully grown. Overrides Harvest Every X Hours"),
-        auto ? toggle(id("collect_auto"), "Auto Harvest", "Let the macro decide when to harvest planters for optimal nectar maintenance. Overrides Harvest Every X Hours") : "",
-        auto ? planterRowHTML("auto_max_planters", "Max Planters", "Maximum number of planters that can be placed at any time", planterTextboxHTML("auto_max_planters", "int", 1, "Max Planters")) : "",
+        toggle(id("collect_full"), "Harvest When Full", "Collect the planters when they are fully grown"),
+        auto ? toggle(id("collect_auto"), "Auto Harvest", "Let the macro decide when to harvest planters to keep your nectars up") : "",
+        subSettingsHTML(auto ? { auto_planters_collect_full: false, auto_planters_collect_auto: false } : { manual_planters_collect_full: false },
+            planterRowHTML(id("collect_every"), "Harvest Every", `Hours ${auto ? "a planter can grow for" : "between cycles"}. 2 to 3 is recommended`,
+                planterTextboxHTML(id("collect_every"), "float", 4, "Harvest Every"))),
+        auto ? planterRowHTML("auto_max_planters", "Max Planters", "Most planters to have placed at once", planterTextboxHTML("auto_max_planters", "int", 1, "Max Planters")) : "",
         auto ? toggle(id("gather"), "Gather in Planter Fields", "Gather in the planter's field right after placing it, so it collects while the planter grows", "toggleAutoPlantersGather(this.checked)") : "",
         toggle(id("collect_loot"), "Collect Planter Loot", "Collect tokens dropped after harvesting planters. Turn this off to harvest planters without sweeping up loot"),
         toggle(id("check"), "Planter Check", "Check the inventory after looting planters to make sure the planter was collected"),
@@ -142,7 +142,7 @@ function planterNectarsHTML(){
         </div>`).join("")}</div>
         ${planterRowHTML("auto_preset", "Presets", "Recommended nectar priority and fields for your hive color", planterDropdownHTML("auto_preset", ["Blue", "Red", "White", "Custom"], "changePreset(this)"))}
         ${planterRowHTML("auto_upkeep_nectars", "Nectars to Upkeep", "How many nectars from the top of the list get planters (1-5). Lower it if you can't keep all 5 up", planterTextboxHTML("auto_upkeep_nectars", "int", 1, "Nectars to Upkeep"))}`)
-        + planterSection(`<h2>Nectar types</h2>${planterSheetHTML("nectar", "Nectar Types Cheat Sheet")}`)
+        + planterSection(`<h2>Nectar Types</h2>${planterSheetHTML("nectar", "Nectar Types Cheat Sheet")}`)
 }
 
 const planterSheetHTML = (file, name) => `<img src="./assets/cheatsheet/${file}.webp" alt="${name}" class="zoomable-image planter-sheet" loading="lazy" decoding="async">`
@@ -214,7 +214,7 @@ function planterRulesHTML(){
     return planterSection(`<p>Choose when each planter slot is used and when it is harvested. A schedule sets the harvest time when the planter is placed, so changes apply from the next planter.</p>
         <div class="planter-plans">${cards}</div>
         <p>Set times can be 24-hour (20:30) or AM/PM (8:30pm). Bonus Loot planters always grow fully.</p>
-        ${planterRowHTML("planter_rule_nectar", "Protect Nectar Below (%)", "Used by slots set to only protect a nectar", planterTextboxHTML("planter_rule_nectar", "float", 5, "Protect nectar below percent", save))}
+        ${planterRowHTML("planter_rule_nectar", "Protect Nectar Below", "Nectar %. Used by slots set to only protect a nectar", planterTextboxHTML("planter_rule_nectar", "float", 5, "Protect nectar below percent", save))}
         ${planterRowHTML("planter_schedule_restart", "Restart Timers on Harvest", `For "Every X hours". On: the hours count from each new planter. Off: a late harvest keeps the original rhythm`, switchHTML("planter_schedule_restart", "Restart Timers on Harvest"))}`)
 }
 
@@ -306,7 +306,7 @@ function showPlanterCells(){
         const names = [planter === "none" ? "No planter" : planterShortName(planter), field === "none" ? "No field" : planterName(field)]
         const empty = planter === "none" && field === "none"
         const open = cell === openPlanterCell
-        const label = `${cell.replace(/cycle(\d)_(\d)/, "Cycle $1, slot $2")}: ${empty ? "empty" : names.join(", ")}`
+        const label = `${cell.replace(/cycle(\d)_(\d)/, "Cycle $1, Slot $2")}: ${empty ? "empty" : names.join(", ")}`
         button.innerHTML = empty ? "+" : `<span class="planter-cell-picture">${field === "none" ? "" : fieldPicture(field)}${planter === "none" ? "" : planterPicture(planterIcons[planter])}</span>
             <span class="planter-cell-text"><span>${names[0]}</span><small>${names[1]}</small></span>`
         button.classList.toggle("empty", empty)

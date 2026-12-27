@@ -116,7 +116,7 @@ function updateQuestCards() {
     const seconds = document.getElementById("quest_progress_check_seconds").value;
     const interval = getDropdownValue(document.getElementById("quest_progress_check_mode")) === "interval";
     setQuestCard("progress", !watch.checked ? "Off" : interval ? `Every ${seconds} sec${Number(seconds) === 1 ? "" : "s"}` : "Every pattern loop");
-    setQuestCard("scheduling", toTitleCase(getDropdownValue(document.getElementById("quest_scheduling"))));
+    setQuestCard("scheduling", document.querySelector("#quest_scheduling .value").textContent.trim());
     setQuestCard("petals", document.getElementById("ignore_petal_quests").checked ? "Ignored" : "On");
 }
 
@@ -171,7 +171,7 @@ async function showQuestObjectiveSettings(key, settings) {
     setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...questPatterns.filter(pattern =>
         !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === currentPattern)]);
     const fieldOptions = objective.fields.map(field => ({
-        label: `${fieldEmojis[field.replaceAll(" ", "_")]} ${toTitleCase(field)}`,
+        label: fieldLabel(field),
         value: field,
     }));
     setDropdownData("quest_mapping_field", [{label: "Auto", value: "auto"}, ...fieldOptions]);
@@ -225,17 +225,6 @@ async function saveQuestGatherSettings() {
     showQuestObjectiveTiles(await loadAllSettings());
 }
 
-// Progress check rows only matter while the quest menu stays open.
-function updateQuestProgressFields() {
-    const watch = document.getElementById("quest_progress_watch");
-    if (!watch) return;
-    const mode = document.getElementById("quest_progress_check_mode");
-    const interval = getDropdownValue(mode) === "interval";
-    mode.closest("form").style.display = watch.checked ? "flex" : "none";
-    document.getElementById("quest_progress_check_seconds").closest("form").style.display = watch.checked && interval ? "flex" : "none";
-    updateQuestCards();
-}
-
 async function loadQuests(){
     const request = ++questObjectiveSettingsRequest;
     openSplitPage("quests", document.getElementById(getActiveSubtab("activeQuestsSubtab", "quests-givers")));
@@ -248,7 +237,7 @@ async function loadQuests(){
     questPatterns = patterns;
     setDropdownData("cooldown_field", [{label: "None - Wait at Hive", value: "none"},
         ...Array.from(new Set(objectives.flatMap(objective => objective.fields))).sort().map(field => ({
-            label: `${fieldEmojis[field.replaceAll(" ", "_")]} ${toTitleCase(field)}`, value: field,
+            label: fieldLabel(field), value: field,
         }))]);
     const key = objectives.some(item => item.value === openQuestObjective) ? openQuestObjective : objectives[0]?.value;
     await showQuestObjectiveSettings(key, settings);

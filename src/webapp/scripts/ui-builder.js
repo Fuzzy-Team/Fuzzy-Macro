@@ -16,11 +16,6 @@ const stripHTMLTags = str => str.replace(/<[^>]*(?:>|$)/g, '');
 const saveGeneralTriggerFunction = "saveSetting(this, 'general')";
 const saveProfileTriggerFunction = "saveSetting(this, 'profile')";
 
-function settingCheckbox(id, title, desc, triggerFunction = saveProfileTriggerFunction) {
-  return { id, title, desc, type: { name: "checkbox", triggerFunction } };
-}
-
-// on/off drawn as a switch, for a setting that turns the rest of its page on
 function settingSwitch(id, title, desc, triggerFunction = saveProfileTriggerFunction) {
   return { id, title, desc, type: { name: "switch", label: title, triggerFunction } };
 }
@@ -36,6 +31,35 @@ function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTri
   const type = { name: "dropdown", data, triggerFunction };
   if (length) type.length = length;
   return { id, title, desc, type };
+}
+
+// a button in a row. It is outlined; main fills it, for the page's main action
+function settingButton(id, title, desc, text, triggerFunction, main = false) {
+  return { id, title, desc, type: { name: "button", text, triggerFunction, main } };
+}
+
+// a second dropdown for a setting that lives elsewhere. Changing either changes both. settingId works on a textbox too
+function sharedDropdown(settingId, id, title, desc, data, triggerFunction) {
+  return { ...settingDropdown(id, title, desc, data, triggerFunction), settingId };
+}
+
+// Settings that only matter for some choices of another setting: they sit indented below it, and are hidden otherwise.
+// when: the value `parent` needs (see settingMatches), or an object of setting ids and the value each needs. {} always shows them
+function withSubSettings(parent, when, settings) {
+  const conditions = when && typeof when === "object" && !Array.isArray(when) ? when : { [parent.id]: when };
+  return { ...parent, subSettings: [...(parent.subSettings || []), { conditions, settings }] };
+}
+
+function subSettingsHTML(conditions, html) {
+  return `<div class="sub-settings" data-when='${JSON.stringify(conditions)}'>${html}</div>`;
+}
+
+// wanted: true or false, a value, a list of values, "!value" for anything else, or ">0"
+function settingMatches(value, wanted) {
+  if (typeof wanted === "boolean") return value === wanted;
+  if (Array.isArray(wanted)) return wanted.includes(value);
+  if (wanted === ">0") return Number(value) > 0;
+  return wanted.startsWith("!") ? value !== wanted.slice(1) : value === wanted;
 }
 
 //id: id of input element
@@ -69,7 +93,7 @@ function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTri
         triggerFunction: "func()",
         text: "reset" //button text
         length: 10, //button width in rem
-        plain: true //grey instead of the accent colour
+        main: true //filled with the accent colour instead of outlined
     }
     color: (#RRGGBB hex textbox plus a picker, for the Custom theme)
     type: {
@@ -153,7 +177,7 @@ function buildInput(id, type) {
       }rem; margin-top: 0.6rem;">
             <div class="select-area">
                 <div class = "value" data-value='${defaultDataValue}'>None</div>
-                <div class = "chevron">></div>
+                <div class = "chevron"></div>
             </div>
             <div class="select-menu-relative">
                 <div class="select-menu" style="display: none;">
@@ -184,22 +208,22 @@ function buildInput(id, type) {
     // no extra top margin, so the control lines up with the label text
     let html = `<div style="display:flex; align-items:center; gap:0.5rem; margin:0;">
             <input type="text" id="${type.inputId}" style="width: ${type.inputWidth}rem; height: 2.2rem; padding: 0.35rem 0.5rem; box-sizing: border-box; margin:0;" class="poppins-regular textbox" data-input-type="${type.inputType}" data-input-limit="${type.inputLimit}" onkeypress="return textboxRestriction(this, event)" onchange="">
-            <div id="${type.buttonId}" class="purple-button" onclick="${type.buttonFunction}" style="width: ${type.buttonWidth}rem; height: 2.2rem; display: inline-flex; white-space: nowrap; align-items: center; justify-content: center; padding: 0.35rem 0.6rem; box-sizing: border-box; margin:0; cursor: pointer;">${type.buttonText}</div>
+            <div id="${type.buttonId}" class="bar-button" onclick="${type.buttonFunction}" style="width: ${type.buttonWidth}rem; height: 2.2rem; display: inline-flex; white-space: nowrap; align-items: center; justify-content: center; padding: 0.35rem 0.6rem; box-sizing: border-box; margin:0; cursor: pointer;">${type.buttonText}</div>
           </div>`;
     return html;
   } else if (type.name == "button") {
     // fixed control height for buttons to align with inputs
-    let html = `<button type="button" id = "${id}" class="${type.plain ? "bar-button" : "purple-button"}" onclick="${type.triggerFunction
+    let html = `<button type="button" id = "${id}" class="${type.main ? "purple-button" : "bar-button"}" onclick="${type.triggerFunction
       }" style="width: ${type.length ? type.length : 'auto'}rem; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; height: 2.2rem; padding: 0 0.6rem; box-sizing: border-box; cursor: pointer;">${type.text
       }</button>`;
     return html;
   } else if (type.name == "keybind") {
     const keybindWidth = type.length ? type.length : 10;
-    let html = `<div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.6rem;">
-        <div id="${id}" class="keybind-input poppins-regular" style="width: ${keybindWidth}rem; padding: 0.5rem; border: 2px solid var(--primary); border-radius: 4px; background: var(--textbox-bg); color: var(--text-main); cursor: pointer; text-align: center; user-select: none; font-size: 1rem; transition: all 0.2s ease;" onclick="startKeybindRecording('${id}')" data-trigger-function="${type.triggerFunction}">
+    let html = `<div style="display: flex; align-items: center; gap: 0.5rem;">
+        <div id="${id}" class="keybind-input poppins-regular" style="width: ${keybindWidth}rem; " onclick="startKeybindRecording('${id}')" data-trigger-function="${type.triggerFunction}">
             <span class="keybind-display">Click to record</span>
         </div>
-        <button type="button" class="purple-button keybind-clear-button" onclick="clearKeybind('${id}', event)" title="Clear this keybind">Clear</button>
+        <button type="button" class="bar-button" onclick="clearKeybind('${id}', event)" title="Clear this keybind">Clear</button>
       </div>`;
     return html;
   } else if (type.name == "multicheck") {
@@ -242,9 +266,10 @@ function buildInput(id, type) {
       const badgeText = types.length
         ? types.map((type) => typeBadges[type] || type).join("/")
         : (firstType ? String(firstType).replace(" Memory Match", "").trim() : "");
+      const name = stripHTMLTags(display);
       const title = types.length
-        ? `${display} - found in ${types.map((type) => typeLabels[type] || type).join(", ")}`
-        : (firstType ? `${display} - first found in ${firstType}` : display);
+        ? `${name} - found in ${types.map((type) => typeLabels[type] || type).join(", ")}`
+        : (firstType ? `${name} - first found in ${firstType}` : name);
       const badgeHtml = badgeText ? `<span class="multi-check-badge">${badgeText}</span>` : "";
       parts.push(`<div class="multi-check-option" onclick="toggleMultiCheckOption(this, event)" onmousedown="event.stopPropagation()">
         <input type="checkbox" value="${value}" onchange="${triggerFunction}" tabindex="-1"${type.inverted ? " checked" : ""}>
@@ -300,9 +325,22 @@ function buildStandardContainer(parentElement, title, desc, settings) {
             <p style = "font-weight:500; font-size:1rem;">${desc}</p>
             <div class="seperator"></div>
     `];
+  parts.push(settings.map(settingRowHTML).join(""));
+  parts.push("</div>");
+  parentElement.insertAdjacentHTML("beforeend", parts.join(""));
+}
+
+// one setting, and any settings that belong to it
+function settingRowHTML(e, i) {
+  if (e.subSettings) {
+    const { subSettings, ...setting } = e;
+    return `<div class="sub-group">${settingRowHTML(setting, i)}${subSettings.map((group) =>
+      subSettingsHTML(group.conditions, group.settings.map(settingRowHTML).join(""))).join("")}</div>`;
+  }
   //adjust padding right on the form based on the input type
   const inputPadding = {
     checkbox: "10%",
+    switch: "10%",
     dropdown: "5%",
     textbox: "5%",
     color: "5%",
@@ -311,41 +349,35 @@ function buildStandardContainer(parentElement, title, desc, settings) {
     multicheck: "5%",
   };
 
-  //add each setting
-  settings.forEach((e, i) => {
-    if (e.type && e.type.name === "separator") {
-      parts.push(`
+  if (e.type.name === "separator") {
+    return `
         <div class="seperator" style="margin-top: 1.5rem;"></div>
         <p style="font-weight:600; font-size:1rem; margin: 1rem 0 0.5rem;">${e.title}</p>
         ${e.desc ? `<p style="font-size:0.9rem; opacity:0.8; margin:0;">${e.desc}</p>` : ""}
-      `);
-      return;
-    }
+      `;
+  }
 
-    //note: if i > 0, set a margin-top
-    //if the control is a standalone button, vertically center the left text block
-    const isSingleButton = e.type && e.type.name === 'button';
-    const isMultiCheck = e.type && e.type.name === 'multicheck';
-    const alignItems = isSingleButton ? 'center' : 'flex-start';
-    const leftDivStyle = isSingleButton ? 'display:flex; flex-direction:column; justify-content:center;' : '';
-    const formDirection = isMultiCheck ? 'column' : 'row';
-    const formPaddingRight = isMultiCheck ? '0' : inputPadding[e.type.name];
-    const leftWidth = isMultiCheck ? '100%' : '70%';
-    const elementTag = isMultiCheck ? "div" : "form";
-    parts.push(`
+  //note: if i > 0, set a margin-top
+  //if the control is a standalone button, vertically center the left text block
+  const isSingleButton = e.type.name === "button";
+  const isMultiCheck = e.type.name === "multicheck";
+  const alignItems = isSingleButton ? "center" : "flex-start";
+  const leftDivStyle = isSingleButton ? "display:flex; flex-direction:column; justify-content:center;" : "";
+  const formDirection = isMultiCheck ? "column" : "row";
+  const formPaddingRight = isMultiCheck ? "0" : inputPadding[e.type.name];
+  const leftWidth = isMultiCheck ? "100%" : "70%";
+  const elementTag = isMultiCheck ? "div" : "form";
+  const input = buildInput(e.id, e.type);
+  return `
       <${elementTag} style="display: flex; flex-direction:${formDirection}; align-items:${alignItems}; justify-content: space-between; padding-right: ${formPaddingRight
       }; ${i ? "margin-top:1rem" : ""};" ${elementTag === "form" ? 'onsubmit="return false"' : ""}>
         <div style="width: ${leftWidth}; ${leftDivStyle}">
           <label>${e.title}</label>
           <p>${e.desc}</p>
         </div>
-        ${buildInput(e.id, e.type)}
+        ${e.settingId ? input.replace(/<(div|input)/, `<$1 data-setting-id="${e.settingId}"`) : input}
       </${elementTag}>
-      `);
-  });
-
-  parts.push("</div>");
-  parentElement.insertAdjacentHTML("beforeend", parts.join(""));
+      `;
 }
 
 // an on/off switch without a row of its own
@@ -406,9 +438,22 @@ function buildTaskTiles(parent, title, desc, tasks, settings = [], className = "
     .insertAdjacentHTML("afterend", `<div class="task-tiles ${className}">${tasks.map((task) => taskRowHTML(task)).join("")}</div>`);
 }
 
-// one task with its settings below it, after any tiles that belong to it
-function buildTaskSection(parent, name, task, settings, tiles = []) {
-  if (tiles.length) buildTaskTiles(parent, name, "", tiles, settings, "names-only");
-  else buildStandardContainer(parent, name, "", settings);
+// one of several tasks on a page, with its settings below it
+function buildTaskSection(parent, name, task, settings) {
+  buildStandardContainer(parent, name, "", settings);
   parent.lastElementChild.querySelector("h2").outerHTML = taskRowHTML(task, name);
+}
+
+// a page for one task. The page's heading already names it, so its switch goes there and its settings follow.
+// name: a heading for those settings, on a page with more sections. tiles: things that are only on or off
+function buildTaskPage(parent, name, task, settings, tiles = []) {
+  parent.closest(".split-panel").querySelector(".split-header").insertAdjacentHTML("beforeend", `
+      <form class="task-enable" title="${stripHTMLTags(task.desc)}" onsubmit="return false">
+        <label for="${task.id}">Enable Task</label>
+        <p>${task.desc}</p>
+        ${switchHTML(task.id, task.title, task.type.triggerFunction)}
+      </form>`);
+  const intro = `${task.desc}.`;
+  if (tiles.length) buildTaskTiles(parent, name, intro, tiles, settings, "names-only");
+  else buildStandardContainer(parent, name, intro, settings);
 }

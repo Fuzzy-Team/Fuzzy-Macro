@@ -293,8 +293,7 @@ function updateBoostHotbarIcons() {
 
         document.getElementById(`boost-hotbar-slot-${slot}-panel`).classList.toggle("sprinkler-slot", sprinkler)
 
-        //the Field row only matters for In Field, and From Inventory needs an item that can be searched for by name
-        document.getElementById(`hotbar${slot}_field`).closest("form").style.display = whenValue === "field" ? "" : "none"
+        //From Inventory needs an item that can be searched for by name
         fromInventory.closest("form").style.display = hasNoInventoryName(itemValue) ? "none" : ""
     }
     const role = document.getElementById("account_role")

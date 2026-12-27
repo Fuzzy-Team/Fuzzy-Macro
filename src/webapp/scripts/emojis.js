@@ -1,45 +1,50 @@
-//utility function to convert them to an array
-function toEmojiArray(emojiObj){
-    out = []
-    for (const [k,v] of Object.entries(emojiObj)) {
-        out.push(`${v} ${toTitleCase(k.replaceAll("_"," "))}`)
-    }
-    return out
+//name of a field with its stamp picture in front, for dropdowns
+//field: "pine_tree" or "pine tree"
+function fieldLabel(field){
+    return `<img src="./assets/items/tasks/${field.toLowerCase().replaceAll(" ","_")}_field.png" class="icon-img">${toTitleCase(field.replaceAll("_"," "))}`
 }
 
-//same as toEmojiArray, but for images
+//ways to get back to the hive, for dropdowns
+const returnOptions = [
+    '<img src="./assets/stickers/red-wailing-cry.png" class="icon-img">Reset',
+    '<img src="./assets/stickers/yellow-walking-wiggly-person.png" class="icon-img">Walk',
+    '<img src="./assets/icons/config/rejoin.svg" class="icon-img">Rejoin',
+    '<img src="./assets/icons/whirligig.png" class="icon-img">Whirligig',
+]
+
+//utility function to convert them to an array of images and names
 //if v is null, no img is made
 //if right is true, image appears on the right of text
 function toImgArray(emojiObj, right = false){
     out = []
     for (const [k,v] of Object.entries(emojiObj)) {
-        const imgHTML = v? `<img src="./assets/icons/${v}.png" class="icon-img">`: ''
+        const imgHTML = v? `<img src="./assets/icons/${v}.png" class="icon-img${right ? " icon-after" : ""}">`: ''
         const text = toTitleCase(k.replaceAll("_"," "))
         out.push( right? `${text}${imgHTML}`: `${imgHTML}${text}`)
     }
     return out
 }
 
-const fieldEmojis = {
-    sunflower: "🌻",
-    dandelion: "🌼",
-    mushroom: "🍄",
-    blue_flower: "🔷",
-    clover: "🍀",
-    strawberry: "🍓",
-    spider: "🕸️",
-    bamboo: "🐼",
-    pineapple: "🍍",
-    stump: "🐌",
-    cactus: "🌵",
-    pumpkin: "🎃",
-    pine_tree: "🌲",
-    rose: "🌹",
-    mountain_top: "⛰️",
-    pepper: "🌶️",
-    coconut: "🥥",
-    hive_hub: "🏠"
-}
+const gatherFields = [
+    "sunflower",
+    "dandelion",
+    "mushroom",
+    "blue_flower",
+    "clover",
+    "strawberry",
+    "spider",
+    "bamboo",
+    "pineapple",
+    "stump",
+    "cactus",
+    "pumpkin",
+    "pine_tree",
+    "rose",
+    "mountain_top",
+    "pepper",
+    "coconut",
+    "hive_hub",
+]
 
 const collectEmojis = {
     wealth_clock: "🕒",

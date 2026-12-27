@@ -43,41 +43,16 @@ async function saveTopNav(ele) {
   location.href = location.pathname + (ele.checked ? "?nav=top" : "");
 }
 
-//Sprinkler and item slots: Config > Hive & Travel with the sidebar, Boost > Item Slots with the top bar.
-//Config shows on/off settings as switches; in Boost a switch turns a whole task on, so it keeps a checkbox
-function hotbarItemSettings(toggle = settingCheckbox) {
+//Sprinkler and item slots: Config > Hive & Travel with the sidebar, Boost > Item Slots with the top bar
+function hotbarItemSettings() {
   return [
-    {
-      id: "sprinkler_type",
-      title: "Sprinkler Type",
-      desc: "The type of sprinkler that you use",
-      type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
-    },
-    toggle("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot", saveGeneralTriggerFunction),
-    {
-      id: "sprinkler_spacing",
-      title: "Sprinkler Spacing (studs)",
-      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
-      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_slot",
-      title: "Sprinkler Slot",
-      desc: "The hotbar slot of the sprinkler. Gathering places it, so the hotbar timers never press this slot",
-      type: { name: "dropdown", data: slotArray, triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "goo_slot",
-      title: "Gumdrop Slot",
-      desc: "The hotbar slot of your gumdrops, used for goo in fields, goo quests, and the glue dispenser",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "glitter_slot",
-      title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. Set to 0 to find Glitter in the inventory.",
-      type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
+    settingDropdown("sprinkler_type", "Sprinkler Type", "The type of sprinkler that you use", ["Basic", "Silver", "Golden", "Diamond", "Saturator"], saveGeneralTriggerFunction),
+    withSubSettings(settingSwitch("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot", saveGeneralTriggerFunction), true, [
+      settingTextbox("sprinkler_spacing", "Sprinkler Spacing", "Studs between sprinklers. 0 spreads them across the whole field", "int", 3, saveGeneralTriggerFunction),
+    ]),
+    settingDropdown("sprinkler_slot", "Sprinkler Slot", "Hotbar slot of your sprinkler. Gathering places it, so the hotbar timers never press this slot", slotArray, saveGeneralTriggerFunction),
+    settingDropdown("goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, used for goo in fields, goo quests and the glue dispenser", slotArray, saveGeneralTriggerFunction),
+    settingDropdown("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. 0 finds it in the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
   ];
 }
 
@@ -171,7 +146,7 @@ async function loadModelStatus() {
 
         if (!model.installed) {
           const button = document.createElement("button");
-          button.className = "purple-button download-model-button";
+          button.className = "bar-button download-model-button";
           button.type = "button";
           button.textContent = "Download";
           button.addEventListener("click", () => downloadMissingModels([model.name]));
@@ -457,7 +432,7 @@ function renderProfileListRows() {
     if (!isActive) {
       const switchBtn = document.createElement("button");
       switchBtn.type = "button";
-      switchBtn.className = "import-export-button profile-row-switch";
+      switchBtn.className = "bar-button profile-row-switch";
       switchBtn.textContent = "Switch";
       switchBtn.setAttribute("aria-label", `Switch to ${profile}`);
       switchBtn.addEventListener("click", () => switchToProfile(profile));
@@ -791,14 +766,15 @@ async function updateDiscordCommandStyleText() {
   const desc = form.querySelector("p");
   if (!desc) return;
   const example = prefix ? "<code>fuzz!status</code>" : "<code>/status</code>";
-  let html = `Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}.`;
-  if (legacy) {
-    html += " This macOS version only supports <code>fuzz!</code> commands.";
-  }
+  const lines = [`Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}`];
+  if (legacy) lines.push("This macOS version only supports <code>fuzz!</code> commands");
   if (prefix) {
-    html += " Enable Message Content access in the Discord Developer Portal so the bot can read them. If it is unavailable, mention the bot instead, for example <code>@Bot status</code>.";
+    lines.push(
+      "Enable Message Content access in the Discord Developer Portal so the bot can read them",
+      "If it is unavailable, mention the bot instead, for example <code>@Bot status</code>",
+    );
   }
-  desc.innerHTML = html;
+  desc.innerHTML = lines.join(". ");
 }
 
 async function createNewProfile() {

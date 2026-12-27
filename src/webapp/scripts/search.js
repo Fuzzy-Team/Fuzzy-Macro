@@ -6,7 +6,7 @@ Searches the setting rows that are on the page right now, so it never has its ow
 A row is a <label> (the title) with the <p> after it (the description) and a control in the same form,
 which is what buildStandardContainer and the hand-written rows all use.
 The bond and ticket calculators have a label and a control but no description, and are searched too.
-Rows the macro has hidden because they don't apply (like a return option that is off) are left out.
+Rows the macro has hidden because they don't apply are left out, except sub-settings, which lead to the setting they belong to.
 */
 
 const SEARCH_RESULT_LIMIT = 30;
@@ -39,8 +39,10 @@ function searchRowPath(row, subTabCache) {
 }
 
 //hidden by the macro for this setup (not just inside a sub-tab that isn't open)
+//a hidden sub-setting is still found, because the setting above it brings it back
 function searchRowHidden(row, panel, content) {
   for (let el = row; el && el !== panel && el !== content; el = el.parentElement) {
+    if (el.matches(".sub-settings[hidden]")) continue;
     if (getComputedStyle(el).display === "none") return true;
   }
   return false;
@@ -85,6 +87,8 @@ function searchSettings(query) {
 
 //open the row's tab and sub-tab, scroll to it and outline it for a moment
 function showSearchResult({ row, path }) {
+  // a hidden sub-setting can't be shown, so go to the setting it belongs to
+  for (let group; (group = row.closest(".sub-settings[hidden]")); ) row = group.parentElement.firstElementChild;
   // rows can sit in collapsed sections, which have to open before the row can be seen
   for (let el = row.closest("details"); el; el = el.parentElement?.closest("details")) el.open = true;
   path.mainTab?.click();

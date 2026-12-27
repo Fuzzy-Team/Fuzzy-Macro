@@ -79,7 +79,6 @@ function renderMini(status) {
   const stopped = state === 3;
   if (stopped) setIconButton(miniEls.run, "start", `Start${keyLabel(miniKeys.start)}`);
   else setIconButton(miniEls.run, "stop", `Stop${keyLabel(miniKeys.stop)}`);
-  miniEls.run.classList.toggle("is-stop", !stopped);
   miniEls.run.disabled = state === 0;
   miniEls.pause.hidden = state !== 2 && state !== 6;
   // Paused shows the play icon, as the way to carry on
@@ -189,7 +188,7 @@ async function loadMiniAlts(settings, request) {
       ...numbers.map((number) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "btn-cancel";
+        button.className = "purple-button";
         button.textContent = `Alt ${number}`;
         button.setAttribute("aria-label", `Send Alt ${number} to the field`);
         button.addEventListener("click", () => sendMiniAlt(number, button));

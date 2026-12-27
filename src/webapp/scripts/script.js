@@ -489,9 +489,11 @@ async function saveSetting(ele, type) {
     refreshRewardPicker();
   }
 
-  if (ele.dataset && ele.dataset.settingId) {
-    document.querySelectorAll(`[data-setting-id="${id}"]`).forEach(boundEle => {
-      if (boundEle === ele) return;
+  // every other control for this setting shows the new value too
+  const copies = document.querySelectorAll(`[data-setting-id="${id}"]`);
+  if (copies.length) {
+    [document.getElementById(id), ...copies].forEach(boundEle => {
+      if (!boundEle || boundEle === ele) return;
       if (boundEle.type == "checkbox") {
         boundEle.checked = ele.checked;
       } else if (boundEle.className.includes("custom-select")) {
@@ -657,31 +659,25 @@ function runWithBatchedDependentFields(fn) {
   }
 }
 
-// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar, planters)
+// Show/hide inputs that depend on other settings (sub-settings, Always Rejoin, boost hotbar, planters) and what the pages say about them
 function updateDependentFields() {
   if (dependentFieldsBatchDepth > 0) return;
-  updateReturnDependentFields();
-  updateScheduledRejoinDependentFields();
+  updateSubSettings();
   updateHiveSlotFields();
-  updateQuestProgressFields();
+  updateQuestCards();
   updateBoostHotbarIcons();
   updatePlanterPage();
 }
 
-function updateReturnDependentFields() {
-  const returnEle = document.getElementById("return");
-  if (!returnEle) return;
-  const val = getDropdownValue(returnEle); // normalized lower-case value without emoji
-  const fallbackEle = document.getElementById("use_whirlwig_fallback");
-  if (!fallbackEle) return;
-  const form = fallbackEle.closest("form");
-  if (!form) return;
-  if (val === "walk") {
-    form.style.display = "flex";
-  } else {
-    form.style.display = "none";
-  }
+// Sub-settings (see withSubSettings) are only shown while they do something
+function updateSubSettings() {
+  document.querySelectorAll(".sub-settings").forEach((group) => {
+    group.hidden = !Object.entries(JSON.parse(group.dataset.when)).every(([id, wanted]) =>
+      settingMatches(getInputValueFromElement(document.getElementById(id)), wanted));
+  });
 }
+
+document.addEventListener("change", updateSubSettings);
 
 // With Always Rejoin off the macro never claims a hive at startup, so the user sets their hive slot instead of a preferred one
 function updateHiveSlotFields() {
@@ -693,20 +689,6 @@ function updateHiveSlotFields() {
   };
   show("preferred_hive_slot", alwaysRejoin.checked);
   show("hive_number", !alwaysRejoin.checked);
-}
-
-function updateScheduledRejoinDependentFields() {
-  const scheduleEle = document.getElementById("rejoin_schedule_type");
-  if (!scheduleEle) return;
-
-  const val = getDropdownValue(scheduleEle) || "hours";
-  const everyForm = document.getElementById("rejoin_every")?.closest("form");
-  const atTimeForm = document.getElementById("rejoin_at_time")?.closest("form");
-  const timeZoneForm = document.getElementById("rejoin_timezone")?.closest("form");
-
-  if (everyForm) everyForm.style.display = val === "daily" ? "none" : "flex";
-  if (atTimeForm) atTimeForm.style.display = val === "daily" ? "flex" : "none";
-  if (timeZoneForm) timeZoneForm.style.display = val === "daily" ? "flex" : "none";
 }
 /*
 =============================================
@@ -1274,8 +1256,8 @@ function stopKeybindRecording() {
   keybindRecording = false;
   if (window.eel) eel.setKeybindRecording(false);
   if (currentKeybindElement) {
-    currentKeybindElement.style.borderColor = "var(--primary)";
-    currentKeybindElement.style.boxShadow = "none";
+    currentKeybindElement.style.borderColor = "";
+    currentKeybindElement.style.boxShadow = "";
   }
   currentKeybindElement = null;
   keybindSequence = [];

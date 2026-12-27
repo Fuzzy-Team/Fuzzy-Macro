@@ -31,6 +31,12 @@ Rules for the app UI in `src/webapp` and the hourly and session reports.
 
 ## Interaction
 
+- **A page's main action, such as Start or Send, is a filled button in the theme color (`.purple-button`). Every other button is outlined in the theme color (`.bar-button`), and buttons that add an item have a dashed outline. Never make a button plain grey.** Small × and +/− controls stay as they are.
+  Why: the main action stands out, and every button still looks like a button.
+- **A setting that only matters when another one is on goes under it with `withSubSettings()` in `scripts/ui-builder.js`. It is indented, and hidden while the parent is off.** The settings search still finds it.
+  Why: users see only the settings that do something, and which setting they belong to.
+- **An on/off setting is a switch (`settingSwitch()`). A page's Enable Task switch sits in its header, and the page shows the task's name once.** Small checkboxes are only for tiles, chips and dialogs.
+  Why: the same kind of setting should look the same on every page.
 - **Put extra setup for an existing page behind a button that opens a `.modal-dialog`. Never rearrange the page to fit it.**
   Why: the main page stays uncluttered.
 - **Users pick game items from a searchable list with real game icons (`itemIcon()` in `scripts/item-icons.js`), never by typing comma-separated names.** If an icon is missing, get it from the Bee Swarm Simulator wiki.

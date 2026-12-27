@@ -101,10 +101,11 @@ function openSplitPage(prefix, card) {
 }
 
 //Collect, Kill, Boost and Quests: what each card says is on, and which pictures are dimmed.
-//a card with data-task stands for that one task, whatever other switches its page has
+//a card with data-task stands for that one task, whatever other tasks its page has
 function refreshTaskCards() {
     document.querySelectorAll(".collect-tab-item, .kill-tab-item, .boost-tab-item, #quests-givers, #quests-items").forEach((card) => {
         const switches = Array.from(document.querySelectorAll(`#${card.id}-tab input[role="switch"]`))
+            .filter((input) => input.closest(".task-tile, .task-heading, .task-enable, .quest-giver"))
         if (!switches.length) return // a page of settings with no tasks says what it is instead
         switches.forEach((input) => input.closest("form").classList.toggle("off", !input.checked))
         const task = card.dataset.task

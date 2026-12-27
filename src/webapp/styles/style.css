@@ -307,9 +307,11 @@ select:focus {
   white-space: nowrap;
 }
 
+/* A page's main action is a filled .purple-button. Every other button is outlined in the accent colour. */
 .bar-button {
   padding: 0 0.875rem;
-  background-color: var(--surface-hover);
+  border: 1px solid var(--primary);
+  background: transparent;
   color: var(--text-main);
   font-size: 0.85rem;
   font-weight: 500;
@@ -321,7 +323,7 @@ select:focus {
 }
 
 .bar-button:hover {
-  background-color: var(--border);
+  background-color: rgba(var(--primary-rgb), 0.12);
 }
 
 .bar-button:disabled,
@@ -727,16 +729,15 @@ select:focus {
   box-sizing: border-box;
   height: 2.75rem;
   margin: 0.5rem 0 0.625rem;
-  border: 1px dashed var(--border);
+  border: 1px dashed var(--primary);
   border-radius: 10px;
-  color: var(--text-dim);
+  color: var(--text-main);
   font-weight: 500;
-  transition: background-color 0.15s, color 0.15s;
+  transition: background-color 0.15s;
 }
 
 .gather-add-field:hover {
-  background-color: var(--surface-hover);
-  color: var(--text-main);
+  background-color: rgba(var(--primary-rgb), 0.12);
 }
 
 #import-patterns-button {
@@ -787,7 +788,7 @@ select:focus {
   display: none;
 }
 
-/* On/off switch for a whole task; its settings use plain checkboxes. Config has no tasks, so all its on/off settings are switches */
+/* Every on/off setting is a switch. Checkboxes are only for small choices inside a tile, chip or popup */
 .switch.checkbox-container {
   flex-shrink: 0;
   width: 2.4rem;
@@ -910,6 +911,7 @@ select:focus {
 
 /* the panel's own heading names the first section */
 #gather-field,
+.split-settings .standard-container > h2:empty,
 .split-settings .standard-container > p:empty,
 .split-settings .seperator {
   display: none;
@@ -934,6 +936,10 @@ select:focus {
   padding-right: 0 !important;
 }
 
+.split-settings form p:empty {
+  display: none;
+}
+
 .split-settings form > div:first-child {
   flex: 1;
   min-width: 0;
@@ -949,14 +955,47 @@ select:focus {
 .split-settings form > .bar-button {
   flex-shrink: 0;
   box-sizing: border-box;
-  width: 12rem !important;
+  width: 14rem !important;
   margin: 0 !important;
+}
+
+.split-settings .textbox,
+.split-settings .keybind-input,
+.split-settings .select-area {
+  box-sizing: border-box;
+  height: 2.25rem;
+}
+
+/* Settings that only matter for some choices of the one above them (see withSubSettings) */
+.sub-settings {
+  margin: 0.6rem 0 0 0.15rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--border);
+}
+
+.sub-settings[hidden] {
+  display: none;
+}
+
+.sub-settings > form:first-child,
+.sub-settings > .sub-group:first-child > form:first-child,
+.sub-settings > .tool-chips:first-child {
+  margin-top: 0 !important;
 }
 
 .split-settings form > .checkbox-container:not(.switch) {
   flex-shrink: 0;
   width: 20px;
   padding: 0;
+}
+
+/* a page's first setting starts where another page's heading or description would */
+.untitled .standard-container > p:empty + .seperator + form,
+.untitled .standard-container > p:empty + .seperator + .sub-group > form:first-child,
+.split-settings .standard-container > h2:empty + p:empty + .seperator + form,
+.split-settings .standard-container > #gather-field + p + .seperator + form,
+.split-settings .standard-container > form:first-child {
+  margin-top: 0 !important;
 }
 
 /* a page without section shortcuts */
@@ -973,7 +1012,7 @@ select:focus {
 }
 
 .standard-container > p:not(:empty) ~ .task-tiles,
-.task-heading ~ div {
+.task-heading ~ div:not(.sub-group) {
   margin-top: 0.75rem;
 }
 
@@ -1083,7 +1122,7 @@ select:focus {
 .narrow .split-settings form > .textbox,
 .narrow .split-settings form > .purple-button,
 .narrow .split-settings form > .bar-button {
-  width: 9.5rem !important;
+  width: 10.25rem !important;
 }
 
 .narrow:not(.sidebar-collapsed) .task-tiles:not(.names-only) {
@@ -1412,24 +1451,6 @@ select:focus {
   display: none;
 }
 
-.import-export-button {
-  padding: 0.45rem 0.75rem;
-  border-radius: 8px;
-  cursor: pointer;
-  font-weight: 600;
-  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
-  border: 1px solid transparent;
-  background: rgba(var(--primary-rgb), 0.12);
-  color: var(--text-main);
-  border-color: rgba(var(--primary-rgb), 0.15);
-}
-
-.import-export-button:hover {
-  background-color: rgba(var(--primary-rgb), 0.15);
-  color: var(--primary);
-  border-color: rgba(var(--primary-rgb), 0.2);
-}
-
 
 /* Subtab panels: JS toggles inline style.display; .active marks the initially visible panel in HTML */
 .sub-tab-panel {
@@ -1588,9 +1609,22 @@ select:focus {
   transform: scale(0.98);
 }
 
-.keybind-clear-button {
-  margin-top: 0;
-  padding: 0.5rem 0.8rem;
+/* click to record; it looks like a text box */
+.keybind-input {
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--textbox-bg);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
 }
 
 .purple-button.disabled {
@@ -1630,7 +1664,7 @@ select:focus {
   color: var(--text-main);
   cursor: pointer;
   display: flex;
-  font-size: 1.1rem;
+  font-size: 1rem;
   font-weight: 600;
   justify-content: space-between;
   list-style: none;
@@ -1642,12 +1676,21 @@ select:focus {
 }
 
 .model-downloads summary::after {
-  color: var(--text-dim);
-  content: "⌄";
-  font-size: 1.4rem;
-  line-height: 1;
+  content: "";
   margin-left: 0.75rem;
   transition: transform 0.2s ease;
+}
+
+/* the down arrow of every dropdown */
+.custom-select .chevron,
+.model-downloads summary::after {
+  flex-shrink: 0;
+  width: 0.6rem;
+  height: 0.3rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: left center, right center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
 }
 
 .model-downloads[open] summary::after {
@@ -2008,7 +2051,8 @@ select:focus {
 }
 
 .custom-select .chevron {
-  font-size: 0.8rem;
+  margin: 0 0.2rem 0 0.5rem;
+  font-size: 0;
 }
 
 /* Modal (Import/Export) Styling */
@@ -2081,7 +2125,7 @@ select:focus {
 
 .btn-cancel {
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary);
   color: var(--text-main);
   padding: 0.5rem 0.9rem;
   border-radius: 6px;
@@ -2089,7 +2133,7 @@ select:focus {
 }
 
 .btn-cancel:hover {
-  background: var(--surface-hover);
+  background: rgba(var(--primary-rgb), 0.12);
 }
 
 .btn-confirm {
@@ -2444,6 +2488,12 @@ select:focus {
   white-space: nowrap;
 }
 
+.standard-container .multi-checklist-chips .multi-check-tile .icon-img {
+  width: 20px;
+  height: 20px;
+  margin-right: 0.35rem;
+}
+
 /* Hotbar slot buff conditions: a short row of tiles under the setting's text */
 .boost-hotbar-buffs-row {
   flex-direction: column;
@@ -2636,6 +2686,10 @@ select:focus {
   margin-right: 0.3rem;
 }
 
+.icon-img.icon-after {
+  margin: 0 0 0 0.4rem;
+}
+
 /* Specific sizing for icons in dropdowns and labels */
 .custom-select .option img,
 .standard-container label img {
@@ -2769,19 +2823,6 @@ select:focus {
   font-size: 0;
 }
 
-/* long choices, such as Optimize Quest Completion */
-#quests-placeholder .split-settings form > .custom-select,
-#quests-placeholder .split-settings form > .textbox,
-#quests-placeholder .split-settings form > .purple-button {
-  width: 15.5rem !important;
-}
-
-.narrow #quests-placeholder .split-settings form > .custom-select,
-.narrow #quests-placeholder .split-settings form > .textbox,
-.narrow #quests-placeholder .split-settings form > .purple-button {
-  width: 12.75rem !important;
-}
-
 /* the modes take a few lines to explain, so the choice goes below them */
 .narrow #quests-scheduling-tab .split-settings form {
   flex-wrap: wrap;
@@ -2790,6 +2831,10 @@ select:focus {
 
 .narrow #quests-scheduling-tab .split-settings form > div:first-child {
   flex-basis: 100%;
+}
+
+.narrow #quests-scheduling-tab .split-settings form > .custom-select {
+  width: 14rem !important;
 }
 
 .narrow #quests-placeholder .select-area .value {
@@ -3695,10 +3740,10 @@ select:focus {
   font-weight: 500;
   cursor: pointer;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23A0A0A0'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
   background-repeat: no-repeat;
-  background-position: right 0.6rem center;
-  background-size: 0.95rem;
+  background-position: right 1rem center, right 0.7rem center;
+  background-size: 0.3rem 0.3rem;
 }
 
 #macro_mode:focus {
@@ -4228,25 +4273,20 @@ select:focus {
 }
 
 .profile-row-switch {
+  height: auto;
+  min-width: 0;
   padding: 0.3rem 0.65rem;
   border-radius: 6px;
   font-size: 0.78rem;
-  font-weight: 600;
-}
-
-.profile-row-switch:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
 }
 
 .profile-row-btn,
 .token-move {
   padding: 0.3rem 0.6rem;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-dim);
+  border: 1px solid var(--primary);
+  background: transparent;
+  color: var(--text-main);
   font-family: inherit;
   font-size: 0.78rem;
   font-weight: 500;
@@ -4257,9 +4297,7 @@ select:focus {
 
 .profile-row-btn:hover,
 .token-move:hover:not(:disabled) {
-  background: var(--textbox-bg);
-  border-color: var(--text-dim);
-  color: var(--text-main);
+  background: rgba(var(--primary-rgb), 0.12);
 }
 
 .profiles-delete-btn {
@@ -4477,13 +4515,13 @@ select:focus {
 }
 
 .profile-btn-secondary {
-  background-color: var(--surface-hover);
-  border-color: var(--border);
+  background-color: transparent;
+  border-color: var(--primary);
   color: var(--text-main);
 }
 
 .profile-btn-secondary:hover {
-  border-color: var(--text-dim);
+  background-color: rgba(var(--primary-rgb), 0.12);
 }
 
 @media (max-width: 600px) {
@@ -4774,7 +4812,7 @@ select:focus {
 .blender-slot {
   position: relative;
   padding: 0.6rem 0.75rem;
-  background-color: var(--surface-dim);
+  background-color: var(--background);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
@@ -4863,21 +4901,19 @@ select:focus {
   text-align: center;
   margin-top: 0.6rem;
   padding: 0.7rem;
-  border: 1px dashed var(--border);
+  border: 1px dashed var(--primary);
   border-radius: 10px;
   background-color: transparent;
-  color: var(--text-dim);
+  color: var(--text-main);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+  transition: background-color 0.15s;
 }
 
 .blender-add:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.08);
+  background-color: rgba(var(--primary-rgb), 0.12);
 }
 
 .blender-add:focus-visible {
@@ -4991,20 +5027,19 @@ select:focus {
   min-width: 2.6rem;
   margin: 0;
   padding: 0.45rem 0.6rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary);
   border-radius: 6px;
   font-size: 0.8rem;
   font-weight: 600;
   text-align: center;
-  color: var(--text-dim);
+  color: var(--text-main);
   cursor: pointer;
   user-select: none;
   transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .blender-slot .blender-chip:hover {
-  border-color: var(--text-dim);
-  color: var(--text-main);
+  background-color: rgba(var(--primary-rgb), 0.12);
 }
 
 .blender-slot .blender-flag:checked ~ .blender-chip {
@@ -5401,16 +5436,6 @@ select:focus {
   padding: 0 0.875rem;
 }
 
-.alarm-row .bar-button:hover {
-  background-color: var(--border);
-}
-
-.alarm-hotkey .purple-button {
-  background-color: transparent;
-  color: var(--text-dim);
-  font-weight: 500;
-}
-
 .alarm-toggle {
   min-width: 4.75rem;
 }
@@ -5440,8 +5465,7 @@ select:focus {
 }
 
 .alarm-hotkey .keybind-input {
-  border: 1px solid var(--border) !important;
-  background-color: var(--surface) !important;
+  background-color: var(--surface);
   font-size: 0.8rem;
 }
 

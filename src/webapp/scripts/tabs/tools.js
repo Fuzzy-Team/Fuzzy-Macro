@@ -755,6 +755,7 @@ async function restoreSsaRollerSettings() {
     box.checked = (saved.side_passives || []).includes(box.value);
   });
   updateSsaSidePassives();
+  updateSubSettings();
   document.querySelectorAll("#ssa-stat-rows > div").forEach((row, index) => {
     const stat = (saved.stats || [])[index];
     if (!stat || !SSA_STATS[stat.key]) return;
@@ -1252,8 +1253,7 @@ function renderServerHopState(state) {
 }
 
 async function refreshServerHopStatus() {
-  const keep = document.getElementById("server_hop_keep_hopping").checked;
-  document.getElementById("server-hop-keep-options").style.display = keep ? "" : "none";
+  updateSubSettings();
   try {
     const order = serverListOrder();
     // the first look at the page loads the list; its card only needs the state

@@ -437,17 +437,6 @@ function getSelectedGatherField() {
   return getDropdownValue(fieldDropdown);
 }
 
-function updateInfiniteGatherUI() {
-  const infiniteGather = document.getElementById("infinite_gather")?.checked || false;
-  ["mins", "backpack"].forEach((id) => {
-    const input = document.getElementById(id);
-    if (!input) return;
-    input.disabled = infiniteGather;
-    input.style.opacity = infiniteGather ? "0.45" : "";
-    input.style.cursor = infiniteGather ? "not-allowed" : "";
-  });
-}
-
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
@@ -471,7 +460,6 @@ function updateGatherPatternUI() {
   }
   document.querySelector('#gather-sections [data-section="ai-gathering"]').hidden = !isFuzzyAI;
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
-  updateInfiniteGatherUI();
   updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();
 }
