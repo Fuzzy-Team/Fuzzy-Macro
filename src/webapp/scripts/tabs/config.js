@@ -644,6 +644,7 @@ async function loadProfileList() {
 
 async function switchToProfile(profileName) {
   try {
+    await finishSettingSaves();
     const [success, message] = await eel.switchProfile(profileName)();
     if (success) {
       showProfileStatus("profile-status-banner", message, "success");

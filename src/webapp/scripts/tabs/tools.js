@@ -1256,15 +1256,17 @@ function renderServerHopState(state) {
 }
 
 async function refreshServerHopStatus() {
+  let load = false;
   updateSubSettings();
   try {
     const order = serverListOrder();
     // the first look at the page loads the list; its card only needs the state
-    const load = !serverListRequested && !!document.getElementById("tools-server-hop-tab").offsetParent;
+    load = !serverListRequested && !!document.getElementById("tools-server-hop-tab").offsetParent;
     if (load) serverListRequested = true;
     const state = load ? await eel.refreshServerList(order)() : await eel.getServerHopState(order)();
     if (order === serverListOrder()) renderServerHopState(state);
   } catch (error) {
+    if (load) serverListRequested = false;
     console.error("Failed to read Server Hop status:", error);
   }
 }

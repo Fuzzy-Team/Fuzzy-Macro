@@ -394,7 +394,6 @@ function disableHomeTask(taskId, entry) {
       renderGatherTabs({ ...settings, fields_enabled: value });
     } else {
       loadInputs({ [id]: value });
-      if (id === "planters_mode" && document.getElementById(id)) changePlanterMode(false);
     }
   });
 }

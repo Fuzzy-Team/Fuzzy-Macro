@@ -285,7 +285,6 @@ function showPlanterMode(){
     const shown = cards.filter((card) => !card.hidden)
     const saved = loading && shown.find((card) => card.id === localStorage.getItem("activePlantersSubtab"))
     if (shown.length) openSplitPage("planters", saved || shown[0])
-    refreshPlanterForecast()
 }
 
 function showPlanterCells(){
@@ -393,9 +392,11 @@ Changing settings
 =============================================
 */
 
-function changePlanterMode(save = true){
+async function changePlanterMode(){
     updatePlanterPage()
-    if (save) saveSetting(document.getElementById("planters_mode"), "profile")
+    await saveSetting(document.getElementById("planters_mode"), "profile")
+    //the forecast is made from the saved mode
+    refreshPlanterForecast()
 }
 
 const readPlanterNectars = () => nectars.map((_, i) => ({

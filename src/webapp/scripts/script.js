@@ -418,10 +418,23 @@ async function saveSettingValue(type, id, value) {
   return result.ok;
 }
 
+//saves still running, so switching profiles can wait for them and they can't end up in the new profile
+let settingSaves = Promise.resolve();
+
+async function finishSettingSaves() {
+  for (let saves; saves !== settingSaves; ) await (saves = settingSaves);
+}
+
 //save the setting
 //element
 //type: setting type, eg: profile, general
-async function saveSetting(ele, type) {
+function saveSetting(ele, type) {
+  const save = saveSettingNow(ele, type);
+  settingSaves = Promise.allSettled([settingSaves, save]);
+  return save;
+}
+
+async function saveSettingNow(ele, type) {
   //apply element binding (only for checkboxes)
   if (ele.dataset && ele.dataset.inputBind) {
     const bindTargetId = ele.dataset.inputBind;
@@ -573,6 +586,8 @@ function loadInputs(obj, save = "") {
       ele.value = v;
     } else if (ele.className.includes("custom-select")) {
       setDropdownValue(ele, v);
+      // this is the saved value now, not one fillHotbarItems put there
+      delete ele.dataset.filled;
     } else if (ele.className.includes("keybind-input")) {
       const keybind = normalizeKeybindString(v);
       ele.dataset.keybind = keybind;
@@ -647,6 +662,7 @@ function loadInputs(obj, save = "") {
   showBeesmasStatus();
   if (typeof refreshTaskCards === "function") refreshTaskCards();
   if (typeof refreshRewardPicker === "function") refreshRewardPicker();
+  if (obj?.planters_mode !== undefined && typeof refreshPlanterForecast === "function") refreshPlanterForecast();
   if (save == "profile") {
     eel.saveDictProfileSettings(obj);
   }
