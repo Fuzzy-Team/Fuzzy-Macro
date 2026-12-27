@@ -520,10 +520,11 @@ class GatherMixin:
         elif fieldSetting.get("turn") != "right":
             startingPatternYaw = 0
         patternYawApplied = False
+        patternYawTurn = 0
 
         def setPatternYaw(targetYaw):
             """Set a pattern's yaw once, relative to this gather's start."""
-            nonlocal patternYawApplied
+            nonlocal patternYawApplied, patternYawTurn
             if patternYawApplied:
                 return
             try:
@@ -536,6 +537,7 @@ class GatherMixin:
             for _ in range(abs(delta)):
                 self.keyboard.press(rotationKey)
             patternYawApplied = True
+            patternYawTurn = delta
         if pattern in aiPatternLabels:
             self.configureAIGatherCamera()
         sproutFinalLootStart = None
@@ -1195,7 +1197,9 @@ class GatherMixin:
                         ai_gather_common.return_to_sprinkler(runtime, self.keyboard, *keys, is_stopped=is_stopped)
                     if is_stopped():
                         return False
-            #face correct direction (towards hive)
+            #face correct direction (towards hive), undoing the pattern's own turn first
+            for _ in range(abs(patternYawTurn)):
+                self.keyboard.press("," if patternYawTurn > 0 else ".")
             if fieldSetting["turn"] == "left":
                 for _ in range(fieldSetting["turn_times"]):
                     self.keyboard.press(".")

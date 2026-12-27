@@ -67,7 +67,7 @@ def _extract_walk_to_hive(namespace):
     wrapper = ast.Module(body=[walk_node], type_ignores=[])
     ast.fix_missing_locations(wrapper)
     code = compile(wrapper, gather_path, "exec")
-    env = dict(namespace, contextlib=contextlib, WalkBlocked=WalkBlocked)
+    env = dict({"patternYawTurn": 0, **namespace}, contextlib=contextlib, WalkBlocked=WalkBlocked)
     exec(code, env)
     return env["walkToHive"]
 
@@ -431,6 +431,35 @@ def test_return_to_sprinkler_stops_between_diagonal_and_axial_segments():
     assert kb.held == []
 
 
+@pytest.mark.parametrize("turn, times", [("left", 2), ("right", 3), ("none", 2)])
+@pytest.mark.parametrize("target", [2, 0, -3, None])
+def test_the_walk_home_undoes_the_patterns_own_turn(turn, times, target):
+    """Target Sense turns the camera to its own angle, and only the field's turn was undone, so the walk went the wrong way."""
+    yaw, atWalk = [0], []
+    host = _FakeOwner(FakeKeyboard(), [])
+    host.keyboard.press = lambda key: yaw.__setitem__(0, yaw[0] + {".": 1, ",": -1}[key])
+    host.runPath = lambda path: atWalk.append(yaw[0] % 8) or False
+
+    # gather()'s own steps: the field's turn, the function patterns turn with, and the walk home.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    first = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.If) and "'turn'" in ast.dump(n.test))
+    last = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "setPatternYaw")
+    walk = next(n for n in gather.body if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    # a pattern asks on every pass, and only the first counts
+    turns = "" if target is None else f"setPatternYaw({target})\nsetPatternYaw(5)\n"
+    gather.body = gather.body[first:last + 1] + [walk] + ast.parse(turns + "walkToHive()").body
+    gather.args = ast.parse("def f(self): pass").body[0].args
+    env = dict(fieldSetting={"turn": turn, "turn_times": times}, pattern="target_sense", aiPatternLabels=set(),
+               gatherNameSpace={}, field="pepper", is_stopped=lambda: False, os=os,
+               contextlib=contextlib, WalkBlocked=WalkBlocked)
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[gather], type_ignores=[])), path, "exec"), env)
+    env["gather"](host)
+    assert atWalk == [0]
+
+
 def test_gather_clears_stale_offset_before_loop():
     gather_path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
     with open(gather_path, "r", encoding="utf-8") as handle:
@@ -503,7 +532,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
     env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
-               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
+               patternYawTurn=0, returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
