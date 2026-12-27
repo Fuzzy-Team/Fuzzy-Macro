@@ -482,6 +482,10 @@ class HourlyReport():
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
     def addHourlyStat(self, stat, value, save=True):
+        # a duration leaves out pauses and time another stat already counted, as on the Statistics page
+        counted = statistics.record(stat, value)
+        if counted is not None:
+            value = counted
         if isinstance(self.hourlyReportStats[stat], list):
             self.hourlyReportStats[stat].append(value)
         else:
@@ -493,7 +497,6 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
-        statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
             self._dirty = True
