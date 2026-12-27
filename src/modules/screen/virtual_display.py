@@ -149,6 +149,11 @@ def state(require_window=False, allow_error=False, wait=True):
         raise DisplayError("Cannot read Fuzzy Display status: {}".format(error))
 
 
+def stall_count():
+    """Goes up during every stall, so a caller can tell whether there was one since it last asked."""
+    return _stalls
+
+
 def stalled():
     """True while the status is old. Walks ask every 10 ms, so it is read at most 4 times a second."""
     global _stallCheckedAt

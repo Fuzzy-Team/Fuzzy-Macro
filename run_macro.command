@@ -41,9 +41,9 @@ EOF
     printf "Stopping existing Fuzzy Macro process(es): %s\n" "$fuzzy_pids"
     kill $fuzzy_pids 2>/dev/null || true
 
-    # The app stops the macro and releases held keys before it exits, so give it time.
+    # The app stops the macro, releases held keys and sends the session report before it exits, so give it time.
     attempt=0
-    while [ "$attempt" -lt 100 ]; do
+    while [ "$attempt" -lt 450 ]; do
         still_running=""
         for pid in $fuzzy_pids; do
             if kill -0 "$pid" 2>/dev/null; then
