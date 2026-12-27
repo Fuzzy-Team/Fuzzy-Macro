@@ -25,6 +25,19 @@ def formatHoney(n):
     return str(n)
 
 
+def convertReport(duration, limit, startHoney=0, endHoney=0):
+    """The title and lines of the webhook after converting. limit: the convert limit in minutes when
+    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known."""
+    title = f"Stopped converting at the {limit} min limit" if limit is not None else "Finished converting"
+    lines = []
+    if startHoney and endHoney >= startHoney:
+        lines.append(f"Honey made from the balloon: {formatHoney(endHoney - startHoney)}")
+        lines.append(f"Your honey went from {startHoney:,} to {endHoney:,}")
+        if limit is not None:
+            lines.append("The balloon isn't finished. The number on it is the honey still left in it.")
+    return f"{title} (Time: {duration})", lines
+
+
 def hiveRedMask(hsv):
     """Bright pure red, the claim arrows' heads. Hive faces are more orange (hue 4-7) and avatar parts are dimmer."""
     return cv2.inRange(hsv, np.array([0, 130, 200]), np.array([3, 255, 255]))
@@ -76,6 +89,7 @@ def _restore_reset_state_on_interrupt(func):
 
 class HiveMixin:
     conversions = 0 #finished conversions, for the "after converting" task rule
+    lastResetTime = 0 #when the character last reset, which empties the backpack without making honey
     startHoneyUnchecked = False #True from reading the session's starting honey until the hive is reached
 
     def isBalloonEveryDue(self):
@@ -124,6 +138,7 @@ class HiveMixin:
         self.logger.webhook("", "Converting", "brown", "screen")
         self.alreadyConverted = True
         self.converting = True
+        self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
@@ -270,6 +285,7 @@ class HiveMixin:
                                     startReadings.append(honey)
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
+                            self.convertingBalloon = True
 
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
@@ -327,7 +343,7 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
-            balloonLines = []
+            endHoney = balloonBlessing = 0
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
                 # total. Read a few times and keep the middle of the readings that are at least the
@@ -342,18 +358,16 @@ class HiveMixin:
                         if honey >= balloonStartHoney:
                             endReadings.append(honey)
                 endHoney = sorted(endReadings)[(len(endReadings) - 1) // 2] if endReadings else 0
-                # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
-                if balloonStartHoney and endHoney >= balloonStartHoney:
-                    balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
                 # The buff bar keeps the Balloon Blessing the balloon converted with.
                 balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                try:
-                    hasBlessing = float(balloonBlessing) > 0
-                except (TypeError, ValueError):
-                    hasBlessing = False
-                if hasBlessing:
-                    balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
-            self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
+            title, lines = convertReport(self.convertSecsToMinsAndSecs(time.time()-st), max_convert_time if timedOut else None,
+                                         balloonStartHoney, endHoney)
+            try:
+                if float(balloonBlessing) > 0:
+                    lines.append(f"Balloon Blessing x{balloonBlessing}")
+            except (TypeError, ValueError):
+                pass
+            self.logger.webhook(title, "\n".join(lines), "brown", "screen", ping_category="ping_conversion_events")
             wait = self.setdat["convert_wait"]
             if (wait):
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
@@ -375,6 +389,7 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
             self.converting = False
+            self.convertingBalloon = False
 
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):
@@ -518,6 +533,7 @@ class HiveMixin:
 
             self.canDetectNight = True
             self.location = "spawn"
+            self.lastResetTime = time.time()
             #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
 

@@ -22,9 +22,7 @@ class LiveGatherReport:
 
     def __init__(self, webhook_url, roblox_window, interval=15, time_format=24, route_settings=None, bot_token="", ping_user_id=None, delivery_mode="both", route_category="gathering"):
         if delivery_mode == "discord_bot":
-            self.route, self.route_category, self.route_kind = resolve_route(route_settings or {}, route_category, "")
-            if not self.route:
-                self.route, self.route_category, self.route_kind = resolve_bot_route(route_settings or {}, route_category, webhook_url)
+            self.route, self.route_category, self.route_kind = resolve_bot_route(route_settings or {}, route_category, webhook_url)
         elif delivery_mode == "both":
             self.route, self.route_category, self.route_kind = resolve_route(route_settings or {}, route_category, "")
             if not self.route:

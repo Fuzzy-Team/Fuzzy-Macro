@@ -292,9 +292,12 @@ class HasteCompensationRevamped():
         icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
         x = 0
+        # white hives, walls and name tags just above and below the icons match too, so only search the icons' own rows
+        scale = int(self.robloxWindow.multi)
+        iconRows = screen.crop((0, 4 * scale, screen.width, 42 * scale))
         #locate haste. It shares the same color as melody
         for _ in range(3 if self.hasteFigure is None else 0):
-            res = bitmap_matcher.find_bitmap_cython(screen, self.hasteBitmap, x=x, variance=0)
+            res = bitmap_matcher.find_bitmap_cython(iconRows, self.hasteBitmap, x=x, variance=0)
             if not res:
                 break
             x = res[0]

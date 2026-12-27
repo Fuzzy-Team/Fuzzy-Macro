@@ -88,23 +88,23 @@ class NavigationMixin:
                 ("a", 0.5),
             ):
                 if is_stopped():
-                    self.keyboard.press("shift")
+                    self.releaseShiftLock()
                     return False
                 self.keyboard.press(key, seconds)
             for key in (".", ".", "o", "o", "o", "o"):
                 if is_stopped():
-                    self.keyboard.press("shift")
+                    self.releaseShiftLock()
                     return False
                 self.keyboard.press(key)
             for key, seconds in hiveHubStartLocationOffsets[startLocation]:
                 if is_stopped():
-                    self.keyboard.press("shift")
+                    self.releaseShiftLock()
                     return False
                 self.keyboard.press(key, seconds)
             if is_stopped():
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 return False
-            self.keyboard.press("shift")
+            self.releaseShiftLock()
             return True
         #walked fields start at the foot of the ramp (see travelToField) instead of at the cannon
         if self.runPath(f"{'ramp' if self.walksToField(normalized_field) else 'cannon'}_to_field/{normalized_field}") is False:
