@@ -1024,6 +1024,10 @@
   background-repeat: no-repeat;
 }
 
+.pattern-results {
+  margin-top: 1rem;
+}
+
 .pattern-results .bar-button {
   margin-top: 0.75rem;
 }
