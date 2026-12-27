@@ -20,7 +20,7 @@ from modules.misc.macro_profile import readFile, replaceFile
 from modules.screen import screenshot, virtual_display
 
 FILENAME = "walk_check.json"
-VERSION = 3
+VERSION = 4
 MOVE_KEYS = frozenset("wasd")
 POLL_SECONDS = 0.25
 #two looks further apart than this don't count as standing still, nobody saw what happened in between
@@ -136,6 +136,7 @@ class WalkCheck:
         self._lookedAt = None
         self._still = 0.0  #time stood still since the held keys last changed or the player last got past something
         self._moving = 0.0  #time moved since the player last stood still
+        self._stoodAt = None  #(view, time) where the player last stood still, see look()
         self._stuckFor = None
         self._longest = {}  #step -> longest time it stood still on this walk
         try:
@@ -202,6 +203,7 @@ class WalkCheck:
     def _restart(self):
         self._lookedAt = self._stuckFor = None
         self._still = self._moving = 0.0
+        self._stoodAt = None
 
     @staticmethod
     def _countBreaks():
@@ -280,17 +282,27 @@ class WalkCheck:
                 return
             before, self._lookedAt = self._lookedAt, now
             standing = False
-            #something always moves in the game, so the exact same view is a frozen or minimised window
-            if before is not None and now - before <= MAX_GAP_SECONDS and not np.array_equal(view, last):
-                standing = _sameScenery(last, view)
-                #added up, because a jump or one odd look in between doesn't mean the player got past
+            if before is None or now - before > MAX_GAP_SECONDS or np.array_equal(view, last):
+                #something always moves in the game, so the exact same view is a frozen or minimised window
+                self._stoodAt = None
+            else:
+                #A jump moves the whole view. When the view from before it comes back, the player jumped on the spot, so
+                #the jump counts as standing still too
+                if self._stoodAt and _sameScenery(self._stoodAt[0], view):
+                    since = self._stoodAt[1]
+                else:
+                    since = before if _sameScenery(last, view) else None
+                standing = since is not None
+                #added up, because one odd look in between doesn't mean the player got past
                 if standing:
-                    self._still += now - before
+                    self._still += now - since
                     self._moving = 0.0
+                    self._stoodAt = view, now
                 else:
                     self._moving += now - before
                     if self._moving >= MOVING_SECONDS:
                         self._still = 0.0
+                        self._stoodAt = None
             self._longest[self._step] = max(self._longest[self._step], self._still)
             learned = self._learned.get(self._step, [])
             #only while the player stands still, because time from the step before can carry over into one that moves

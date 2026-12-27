@@ -51,7 +51,7 @@ def walk(check, still, moving=0, amount=88):
     """One held step that moves for some seconds, then stands still. Looks every 0.25s."""
     check.begin(amount)
     now = check.clock = getattr(check, "clock", 0) + 100
-    moves = [100 * (i % 2) for i in range(int(moving * 4))] + [0] * (int(still * 4) + 2)
+    moves = [100 * i for i in range(int(moving * 4))] + [0] * (int(still * 4) + 2)
     for i, moved in enumerate(moves):
         check._look = lambda: view(moved)
         check.look(now + i * 0.25)
@@ -135,7 +135,7 @@ def test_bees_flying_past_do_not_hide_a_stuck_player():
 def test_a_jump_does_not_restart_the_count():
     learn(2, still=0)
     # still for 2s, then a jump that moves the view for 1s
-    views = [view() for _ in range(9)] + [view(100 * (i % 2)) for i in range(1, 5)]
+    views = [view() for _ in range(9)] + [view(100 * i) for i in range(1, 5)]
     with pytest.raises(WalkBlocked):
         with WalkCheck("field_to_hive/rose", None) as check:
             looks(check, views + views)
@@ -144,15 +144,45 @@ def test_a_jump_does_not_restart_the_count():
 def test_a_few_odd_looks_on_a_clear_walk_do_not_stop_it():
     learn(2, still=0)
     # one look in eight sees no change, over 15s
-    moves = [100 * ((i - i // 8) % 2) for i in range(60)]
+    moves = [100 * (i - i // 8) for i in range(60)]
     with WalkCheck("field_to_hive/rose", None) as check:
         looks(check, [view(moved) for moved in moves])
+
+
+def jumps(landed):
+    """Looks 0.25s apart: still for 1s, then a jump of 1.5s, four times. landed is how far each jump gets the player."""
+    views = []
+    for i in range(4):
+        views += [view(i * landed) for _ in range(5)] + [view(i * landed + 50 + 30 * j) for j in range(5)]
+    return views
+
+
+def test_time_in_a_jump_on_the_spot_counts():
+    learn(2, still=0)
+    with pytest.raises(WalkBlocked):
+        with WalkCheck("field_to_hive/rose", None) as check:
+            looks(check, jumps(0)[:16])  # 3.75s, of which 2s with the scenery in the same place as at the look before
+
+
+def test_time_in_a_jump_that_gets_further_does_not_count(setup):
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, jumps(200)[:16])
+    check.arrived()
+    assert max(saved(setup)["steps"]["w:88.0"]) <= 2
+
+
+def test_a_frozen_picture_during_a_jump_does_not_count(setup):
+    jump = view(50)
+    with WalkCheck("field_to_hive/rose", None) as check:
+        looks(check, [view() for _ in range(5)] + [jump] * 40 + [view() for _ in range(3)])
+    check.arrived()
+    assert max(saved(setup)["steps"]["w:88.0"]) <= 1.5
 
 
 def test_getting_past_something_restarts_the_count():
     learn(2, still=0)
     # still for 2s, then a clear walk for 3s
-    views = [view() for _ in range(9)] + [view(100 * (i % 2)) for i in range(1, 13)]
+    views = [view() for _ in range(9)] + [view(100 * i) for i in range(1, 13)]
     with WalkCheck("field_to_hive/rose", None) as check:
         looks(check, views * 4)
 
@@ -163,7 +193,7 @@ def test_time_from_the_step_before_does_not_stop_a_walk_that_moves_again():
         walk(check, 8, amount=40)  # never learned, so it may stand still
         check.begin(88)
         for i in range(1, 5):
-            check._look = lambda: view(100 * (i % 2))
+            check._look = lambda: view(100 * i)
             check.look(check.clock + 8.25 + i * 0.25)
             check.check()
 
@@ -316,7 +346,7 @@ def test_a_pause_during_one_slow_look_is_not_standing_still(monkeypatch, setup, 
             real_sleep(0.02)
         if i == 7:
             done.append(True)
-        return view(0 if i in (5, 6) else 100 * (i % 2))
+        return view(0 if i in (5, 6) else 100 * i)
 
     with WalkCheck("field_to_hive/rose", None, look=look):
         sleepModule.sleep(1.2)
@@ -475,7 +505,7 @@ class Route:
         check = sleepModule.walkCheck
         while check and self.nextLook <= self.now:
             if self.stuckAt is None or self.nextLook < self.stuckAt:
-                self.moved = 100 - self.moved
+                self.moved += 100
             check.look(self.nextLook)
             self.nextLook += 0.25
 
