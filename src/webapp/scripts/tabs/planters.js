@@ -297,8 +297,8 @@ function showPlanterCells(){
         const empty = planter === "none" && field === "none"
         const open = cell === openPlanterCell
         const label = `${cell.replace(/cycle(\d)_(\d)/, "Cycle $1, Slot $2")}: ${empty ? "empty" : names.join(", ")}`
-        button.innerHTML = empty ? "+" : `<span class="planter-cell-picture">${field === "none" ? "" : fieldPicture(field)}${planter === "none" ? "" : planterPicture(planterIcons[planter])}</span>
-            <span class="planter-cell-text"><span>${names[0]}</span><small>${names[1]}</small></span>`
+        button.innerHTML = empty ? "+" : `<span class="planter-cell-picture">${field === "none" ? "" : fieldPicture(escapeHtml(field))}${planter === "none" ? "" : planterPicture(planterIcons[planter])}</span>
+            <span class="planter-cell-text"><span>${escapeHtml(names[0])}</span><small>${escapeHtml(names[1])}</small></span>`
         button.classList.toggle("empty", empty)
         button.classList.toggle("active", open)
         button.setAttribute("aria-pressed", String(open))
