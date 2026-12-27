@@ -377,7 +377,7 @@ function getAutoClickerStartDelay() {
 async function refreshToolStopHotkey() {
   try {
     const settings = await loadAllSettings();
-    const stopKey = settings.stop_keybind || "F3";
+    const stopKey = (settings.stop_keybind ?? "F3") || "Not set";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
     const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
@@ -390,8 +390,8 @@ async function refreshToolStopHotkey() {
     setText("auto-gifted-basic-bee-stop-hotkey", stopKey);
     setText("ssa-roller-stop-hotkey", stopKey);
     setText("auto-gifted-basic-bee-start-hotkey", autoGiftedBasicBeeStartKey);
-    setText("hotbar-buff-start-hotkey", settings.hotbar_buff_start_keybind || "F4");
-    setText("hotbar-buff-pause-hotkey", settings.pause_keybind || "F2");
+    setText("hotbar-buff-start-hotkey", (settings.hotbar_buff_start_keybind ?? "F4") || "Not set");
+    setText("hotbar-buff-pause-hotkey", (settings.pause_keybind ?? "F2") || "Not set");
     setText("hotbar-buff-stop-hotkey", stopKey);
   } catch (error) {
     console.error("Failed to load tool stop hotkey:", error);

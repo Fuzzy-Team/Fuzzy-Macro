@@ -315,6 +315,7 @@ window.refreshCurrentTabContent = async function (profile) {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab
@@ -1282,6 +1283,7 @@ async function updateKeybindDisplay() {
     const key = settings[id] ?? defaults[id] ?? "";
     display.textContent = key ? keybindDisplayText(key) : "Click to record";
   }
+  if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 }
 
 function stopKeybindRecording() {
@@ -1292,6 +1294,10 @@ function stopKeybindRecording() {
   if (currentKeybindElement) {
     currentKeybindElement.style.borderColor = "var(--primary)";
     currentKeybindElement.style.boxShadow = "none";
+    const saved = currentKeybindElement.dataset.keybind;
+    currentKeybindElement.querySelector(".keybind-display").textContent = saved
+      ? keybindDisplayText(saved)
+      : "Click to record";
   }
   currentKeybindElement = null;
   keybindSequence = [];
@@ -1336,10 +1342,6 @@ async function finalizeKeybind() {
   stopKeybindRecording();
   if (error) {
     alert(error);
-    const existingKeybind = normalizeKeybindString(element.dataset.keybind);
-    element.querySelector(".keybind-display").textContent = existingKeybind
-      ? keybindDisplayText(existingKeybind)
-      : "Click to record";
   } else {
     await saveKeybind(element, keybindString);
   }
