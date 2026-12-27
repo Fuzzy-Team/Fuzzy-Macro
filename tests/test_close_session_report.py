@@ -96,7 +96,7 @@ def test_a_session_is_open_until_its_report_is_sent(monkeypatch):
 
 def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
     messages = app.scope["discordMessageQueue"]
-    app.scope["session_end"].sendSessionReport = lambda *args: messages.put("report")
+    app.scope["session_end"].sendSessionReport = lambda *args, **options: messages.put("report")
 
     def bot():
         messages.get()
@@ -110,7 +110,7 @@ def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
 
 
 def test_a_bot_that_dies_with_the_report_leaves_it_to_the_helper(app):
-    app.scope["session_end"].sendSessionReport = lambda *args: app.events.append("bot stopped")
+    app.scope["session_end"].sendSessionReport = lambda *args, **options: app.events.append("bot stopped")
     app.close()
     assert "helper dismissed" not in app.events
 
@@ -124,7 +124,7 @@ def test_a_bot_that_never_sends_cannot_hold_up_closing(app):
 
 @pytest.mark.parametrize("change", [
     {"finishDiscordMessages": lambda: False},  # still queued when the time ran out
-    {"discordBotProc": None, "session_end": SimpleNamespace(sendSessionReport=lambda *args: None, sendBotMessages=lambda *args: False)},
+    {"discordBotProc": None, "session_end": SimpleNamespace(sendSessionReport=lambda *args, **options: None, sendBotMessages=lambda *args: False)},
 ])
 def test_a_report_that_did_not_go_out_is_left_to_the_helper(app, change):
     app.scope.update(change)
@@ -168,6 +168,33 @@ def test_the_report_uses_the_chosen_time_format(settings, expected):
     logger = SimpleNamespace()
     session_end.applySettings(logger, settings)
     assert logger.webhookTimeFormat == expected
+
+
+def stopReport():
+    """The end of the main loop's Stop branch, from the report on."""
+    for node in ast.walk(ast.parse(APP.read_text(encoding="utf-8"))):
+        body = getattr(node, "body", None)
+        if isinstance(body, list):
+            for i, line in enumerate(body):
+                if isinstance(line, ast.Assign) and getattr(line.targets[0], "id", "") == "botWasUp":
+                    return compile(ast.Module(body=body[i:], type_ignores=[]), str(APP), "exec")
+
+
+@pytest.mark.parametrize("bot, sent, dismissed", [
+    ([True, True], True, True),
+    ([False, False], True, True),  # no bot, so the webhook carried it
+    ([True, True], False, False),
+    ([True, False], True, False),  # the bot died with the report
+])
+def test_stop_keeps_the_helper_until_the_report_is_out(bot, sent, dismissed):
+    events, states = [], list(bot)
+    watch = SimpleNamespace(active=True, end=lambda: events.append("helper dismissed"))
+    exec(stopReport(), dict(
+        botCanSend=lambda: states.pop(0), time=time, logger=None, setdat={}, sessionWatch=watch,
+        session_end=SimpleNamespace(sendSessionReport=lambda *args: events.append("report")),
+        finishDiscordMessages=lambda timeout: sent))
+    assert events == ["report"] + ["helper dismissed"] * dismissed
+    assert not watch.active
 
 
 def test_exit_cleanup_runs_once():

@@ -324,7 +324,8 @@ def runApp(macroTarget):
         if not botCanSend():
             botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
         if sessionOpen:
-            session_end.sendSessionReport(logger, setdat, time.time())
+            # Reading the screen could bring Roblox to the front just as the user closes the app.
+            session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
         try:
             reportSent = finishDiscordMessages()
             if botMessages is not None:
@@ -1004,6 +1005,7 @@ def runApp(macroTarget):
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
             #macro proc; the Tools tab asks for a one-off night-hop run, which the macro process reads from the environment
             if nightHopRun:
+                sessionWatch.end()  # a slow Stop can leave the last session's helper, and this run has no report
                 os.environ["FUZZY_NIGHT_HOP"] = "1"
             else:
                 os.environ.pop("FUZZY_NIGHT_HOP", None)
@@ -1118,10 +1120,11 @@ def runApp(macroTarget):
                 continue
 
             # Generate and send final report AFTER stopping inputs
+            botWasUp = botCanSend()
             session_end.sendSessionReport(logger, setdat, time.time())
             sessionWatch.active = False
             # The helper stays while the report may still be waiting, so /close or a kill can't lose it.
-            if finishDiscordMessages(10):
+            if finishDiscordMessages(10) and botCanSend() == botWasUp:
                 sessionWatch.end()
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
