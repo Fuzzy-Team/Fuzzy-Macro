@@ -1,28 +1,74 @@
-<div class="page">
-  <div id="config-nav" class="sub-nav-bar">
-    <div id="setting-bss" class="config-tab-item active">
-      Bee Swarm
-    </div>
-    <div id="setting-taskrules" class="config-tab-item">
-      Task Rules
-    </div>
-    <div id="setting-rejoin" class="config-tab-item">
-      Rejoin &amp; Recovery
-    </div>
-    <div id="setting-other" class="config-tab-item">
-      App Settings
-    </div>
-    <div id="setting-discord" class="config-tab-item" style="display: flex; align-items: center">
-      Discord
-    </div>
-    <div id="setting-profiles" class="config-tab-item">
-      User Profiles
+<div class="split-page">
+  <div class="split-list">
+    <h2>Config</h2>
+    <div class="split-cards">
+      <h3 class="split-group">In the game</h3>
+      <button type="button" id="config-hive" class="config-tab-item split-card" title="Hive &amp; Travel" aria-label="Hive &amp; Travel">
+        <img class="item-icon" src="assets/items/tasks/hive_hub_field.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Hive &amp; Travel</span></div>
+      </button>
+      <button type="button" id="config-converting" class="config-tab-item split-card" title="Converting" aria-label="Converting">
+        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Converting</span></div>
+      </button>
+      <button type="button" id="config-rules" class="config-tab-item split-card" title="Task Rules &amp; Beesmas" aria-label="Task Rules &amp; Beesmas">
+        <img class="item-icon" src="assets/icons/config/rules.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Task Rules &amp; Beesmas</span></div>
+      </button>
+      <h3 class="split-group">Roblox</h3>
+      <button type="button" id="config-rejoin" class="config-tab-item split-card" title="Rejoin &amp; Failsafes" aria-label="Rejoin &amp; Failsafes">
+        <img class="item-icon" src="assets/icons/config/rejoin.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Rejoin &amp; Failsafes</span></div>
+      </button>
+      <button type="button" id="config-display" class="config-tab-item split-card" title="Display &amp; AI" aria-label="Display &amp; AI">
+        <img class="item-icon" src="assets/icons/config/display.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Display &amp; AI</span></div>
+      </button>
+      <h3 class="split-group">Discord</h3>
+      <button type="button" id="config-discord" class="config-tab-item split-card" title="Setup &amp; Messages" aria-label="Setup &amp; Messages">
+        <img class="item-icon" src="assets/icons/config/discord.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Setup &amp; Messages</span></div>
+      </button>
+      <button type="button" id="config-reports" class="config-tab-item split-card" title="Reports" aria-label="Reports">
+        <img class="item-icon" src="assets/icons/config/reports.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Reports</span></div>
+      </button>
+      <button type="button" id="config-pings" class="config-tab-item split-card" title="Pings" aria-label="Pings">
+        <img class="item-icon" src="assets/icons/config/pings.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Pings</span></div>
+      </button>
+      <button type="button" id="config-access" class="config-tab-item split-card" title="Routes &amp; Permissions" aria-label="Routes &amp; Permissions">
+        <img class="item-icon" src="assets/icons/config/access.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Routes &amp; Permissions</span></div>
+      </button>
+      <h3 class="split-group">This app</h3>
+      <button type="button" id="config-look" class="config-tab-item split-card" title="Appearance" aria-label="Appearance">
+        <img class="item-icon" src="assets/icons/config/look.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Appearance</span></div>
+      </button>
+      <button type="button" id="config-keys" class="config-tab-item split-card" title="Keybinds &amp; Mini Window" aria-label="Keybinds &amp; Mini Window">
+        <img class="item-icon" src="assets/icons/config/keys.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Keybinds &amp; Mini Window</span></div>
+      </button>
+      <button type="button" id="config-updates" class="config-tab-item split-card" title="Updates &amp; Support" aria-label="Updates &amp; Support">
+        <img class="item-icon" src="assets/icons/config/updates.svg" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Updates &amp; Support</span></div>
+      </button>
+      <button type="button" id="config-profiles" class="config-tab-item split-card" title="Profiles" aria-label="Profiles">
+        <img class="item-icon" src="assets/items/tasks/brown_bear.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Profiles</span></div>
+      </button>
     </div>
   </div>
-  <div id="bss" class="sub-tab-panel active">
+
+  <div id="config-hive-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Hive &amp; Travel</h2>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentBSS = document.getElementById("bss");
-      buildStandardContainer(parentBSS, "Hive", "", [
+      const configHive = document.querySelector("#config-hive-tab .split-settings");
+      buildStandardContainer(configHive, "Hive", "", [
         settingDropdown("preferred_hive_slot", "Preferred Hive Slot", "The preferred hive to claim first. If taken, the macro takes the open slot closest to the red cannon (hive 1). 1 is closest to cannon and 6 is furthest.", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
         settingDropdown("hive_number", "Hive Slot", "The hive you own. Always Rejoin is off, so the macro won't claim one at startup. Set this to your hive slot. 1 is closest to the red cannon and 6 is furthest.", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
         settingDropdown("hive_claim_method", "Hive Claim Method", "Detect zooms out and finds open hives from spawn, then checks slots if it can't see any. Check walks from spawn to your preferred hive slot, then scans neighboring pads if it's taken.", [
@@ -47,19 +93,33 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        settingCheckbox("disable_tool_at_hive", "Disable Tool at Hive", "Stops mouse clicking while converting at your hive, so your equipped tool is not used.", saveGeneralTriggerFunction),
-        settingTextbox("movespeed", "Movespeed", "Your movespeed without any haste", "float", 5, saveGeneralTriggerFunction),
+        settingSwitch("disable_tool_at_hive", "Disable Tool at Hive", "Stops mouse clicking while converting at your hive, so your equipped tool is not used.", saveGeneralTriggerFunction),
         settingTextbox("bees", "Bees", "The number of bees in your hive", "int", 2, saveGeneralTriggerFunction),
-        settingCheckbox("haste_compensation", "Enable Haste Compensation", "Adjust the macro's movements based on the amount of haste the player has. This is done by searching for haste and bear morph buffs on the screen"),
-        settingCheckbox("pine_tree_fast_return", "Fast Return Path", "Use an alternate glider path when returning from Pine Tree field to the hive. Faster than the default walk path"),
-        settingCheckbox("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks."),
-        settingCheckbox("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider."),
-        settingCheckbox("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead."),
       ]);
 
-      if (!topNav) buildStandardContainer(parentBSS, "Hotbar Items", "", hotbarItemSettings());
+      buildStandardContainer(configHive, "Travel", "", [
+        settingTextbox("movespeed", "Movespeed", "Your movespeed without any haste", "float", 5, saveGeneralTriggerFunction),
+        settingSwitch("haste_compensation", "Enable Haste Compensation", "Adjust the macro's movements based on the amount of haste the player has. This is done by searching for haste and bear morph buffs on the screen"),
+        settingSwitch("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks."),
+        settingSwitch("pine_tree_fast_return", "Fast Return Path", "Use an alternate glider path when returning from Pine Tree field to the hive. Faster than the default walk path"),
+        settingSwitch("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider."),
+        settingSwitch("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead."),
+      ]);
 
-      buildStandardContainer(parentBSS, "Converting", "", [
+      // with the top nav these are on Boost > Item Slots
+      if (!topNav) buildStandardContainer(configHive, "Hotbar Items", "", hotbarItemSettings(settingSwitch));
+    </script>
+  </div>
+
+  <div id="config-converting-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Converting</h2>
+      <button type="button" class="docs-link" data-docs="using-the-macro/gathering-and-converting" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings untitled"></div>
+    <script>
+      const configConverting = document.querySelector("#config-converting-tab .split-settings");
+      buildStandardContainer(configConverting, "Converting", "", [
         settingDropdown("convert_balloon", "Convert Balloon", "How often the macro should convert the balloon", ["Always", "Every", "Every Gather", "Balloon Blessing", "Never"]),
         settingTextbox("convert_balloon_min_blessing", "Min Blessing: x", "Minimum Balloon Blessing stack for Balloon Blessing conversion mode", "int"),
         settingTextbox("convert_balloon_always_after", "Always Convert After (m)", "In Balloon Blessing mode, convert at the next hive visit after this many minutes, even below the minimum stack", "int"),
@@ -72,50 +132,44 @@
         settingTextbox("max_convert_time", "Max Convert Time (Mins)", "If the macro has been converting for over X minutes, it will trigger the timeout behavior.", "int", 2, saveGeneralTriggerFunction),
         settingDropdown("convert_timeout_behavior", "Timeout Behavior", "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
       ]);
-
-      buildStandardContainer(parentBSS, "AI Models", "", [
-        settingCheckbox("use_sprinkler_model_for_drift_compensation", "Use Sprinkler Model For Field Drift Compensation", "Use AI to detect your sprinkler for field drift compensation instead of the color-based method. If the model cannot run, the macro falls back automatically.", saveGeneralTriggerFunction),
-        settingDropdown("blooms_ai_model", "BloomsAI Model", "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.", [
-          "Standard",
-          { label: "Light (Faster)", value: "Light" },
-          { label: "Mini (Fastest)", value: "Mini" },
-        ], saveGeneralTriggerFunction),
-      ]);
-
-      parentBSS.insertAdjacentHTML("beforeend", `
-        <details class="model-downloads">
-          <summary>
-            <span>Model Downloads</span>
-            <span id="model-download-summary" class="model-download-summary">Checking…</span>
-          </summary>
-          <div class="model-download-content">
-            <p>Download only the AI models that are missing from this Mac.</p>
-            <div class="model-download-actions">
-              <button id="download-missing-models-button" class="purple-button" type="button" onclick="downloadMissingModels()">Download Missing Models</button>
-            </div>
-            <div id="model-download-status" class="model-download-status" aria-live="polite">Checking installed models…</div>
-            <div id="model-download-list" class="model-download-list"></div>
-          </div>
-        </details>
-      `);
     </script>
   </div>
-  <div id="taskrules" class="sub-tab-panel" style="display: none"></div>
-  <div id="rejoin" class="sub-tab-panel" style="display: none">
+
+  <div id="config-rules-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Task Rules &amp; Beesmas</h2>
+    </div>
+    <div class="split-settings">
+      <div id="taskrules"></div>
+    </div>
     <script>
-      const parentRejoin = document.getElementById("rejoin");
-      buildStandardContainer(parentRejoin, "Joining", "", [
+      const configRules = document.querySelector("#config-rules-tab .split-settings");
+      buildStandardContainer(configRules, "Beesmas", BEESMAS_STATUS, [
+        settingSwitch("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. You can turn this on while the macro is running. After turning it off, restart the macro.", saveGeneralTriggerFunction),
+      ]);
+    </script>
+  </div>
+
+  <div id="config-rejoin-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Rejoin &amp; Failsafes</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const configRejoin = document.querySelector("#config-rejoin-tab .split-settings");
+      buildStandardContainer(configRejoin, "Joining", "", [
         {
           id: "always_rejoin",
           title: "Always Rejoin",
           desc: "Rejoin Bee Swarm whenever the macro starts. Disable this to keep the current Roblox session when it is already open.",
           type: {
-            name: "checkbox",
+            name: "switch",
+            label: "Always Rejoin",
             triggerFunction: `${saveGeneralTriggerFunction}; updateDependentFields()`,
           },
         },
         settingTextbox("private_server_link", "Private Server Link (Optional)", "The link of a private server for the macro to join.<br>If left blank, the macro will join a public server instead", "string", undefined, saveGeneralTriggerFunction),
-        settingCheckbox("hive_hub_private_server", "Use Private Server for Hive Hub", "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.", saveGeneralTriggerFunction),
+        settingSwitch("hive_hub_private_server", "Use Private Server for Hive Hub", "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.", saveGeneralTriggerFunction),
         {
           id: "manage-fallback-private-servers-button",
           title: "Fallback Private Servers",
@@ -136,7 +190,7 @@
         ], saveGeneralTriggerFunction)]),
       ]);
 
-      buildStandardContainer(parentRejoin, "Scheduled Rejoin", "", [
+      buildStandardContainer(configRejoin, "Scheduled Rejoin", "", [
         settingDropdown("rejoin_schedule_type", "Scheduled Rejoin Mode", "Choose whether the macro rejoins after a set number of hours or once per day at a specific time.", [
           { label: "Every X Hours", value: "hours" },
           { label: "Daily Time", value: "daily" },
@@ -149,16 +203,16 @@
         ], saveGeneralTriggerFunction),
       ]);
 
-      buildStandardContainer(parentRejoin, "Failsafes", "", [
+      buildStandardContainer(configRejoin, "Failsafes", "", [
         settingTextbox("max_cannon_attempts", "Max Cannon Attempts Before Rejoin", "Number of attempts the macro will try to reach the cannon before rejoining.", "int", 2, saveGeneralTriggerFunction),
         settingTextbox("cannon_hive_resync_attempts", "Cannon Misses Before Hive Slot Recheck", "After this many missed cannon attempts, reset to the hive, recheck the hive slot number, and try the cannon again before rejoining. Set to 0 to disable.", "int", 2, saveGeneralTriggerFunction),
-        settingCheckbox("inactive_honey_reset", "Inactive Honey Reset (Beta)", "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.", saveGeneralTriggerFunction),
+        settingSwitch("inactive_honey_reset", "Inactive Honey Reset (Beta)", "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.", saveGeneralTriggerFunction),
         settingTextbox("inactive_honey_timeout", "Inactive Honey Timeout (secs)", "With Inactive Honey Reset on, how long a gather can go without making honey before it stops", "int", 3, saveGeneralTriggerFunction),
         settingTextbox("full_bag_timeout", "Full Bag Timeout (secs)", "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it", "int", 4, saveGeneralTriggerFunction),
         settingTextbox("auto_stop_after", "Stop Macro After X Hours", "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.", "float", 5, saveGeneralTriggerFunction),
       ]);
 
-      parentRejoin.insertAdjacentHTML("beforeend", `
+      configRejoin.insertAdjacentHTML("beforeend", `
         <div id="fallback-private-servers-modal" class="modal-overlay" style="display:none;">
           <div class="modal-dialog poppins-regular" style="max-width:42rem;">
             <h3>Fallback Private Servers</h3>
@@ -178,25 +232,30 @@
       `);
     </script>
   </div>
-  <div id="other" class="sub-tab-panel" style="display: none">
+
+  <div id="config-display-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Display &amp; AI</h2>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentOther = document.getElementById("other");
+      const configDisplay = document.querySelector("#config-display-tab .split-settings");
       // only macOS has the virtual display
-      if (isMac) buildStandardContainer(parentOther, "Display", "", [
-        settingCheckbox("use_1080p_virtual_display", "Use virtual display", "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
+      if (isMac) buildStandardContainer(configDisplay, "Display", "", [
+        settingSwitch("use_1080p_virtual_display", "Use virtual display", "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro.", saveGeneralTriggerFunction),
         settingDropdown("virtual_display_resolution", "Virtual Display Resolution", "Size of Roblox's game area on the virtual display. Changes apply the next time you start the macro.", [
           { label: "1920×1080", value: "1920x1080" },
           { label: "1600×900", value: "1600x900" },
           { label: "1366×768", value: "1366x768" },
         ], saveGeneralTriggerFunction),
       ]);
-      document.getElementById("use_1080p_virtual_display")?.setAttribute("aria-label", "Use virtual display");
-      buildStandardContainer(parentOther, "Detection Overlay", "", [
-        settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.", saveGeneralTriggerFunction),
+
+      buildStandardContainer(configDisplay, "Detection Overlay", "", [
+        settingSwitch("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
-      document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
+
       // the Mac runs these models through Core ML
-      if (!isMac) buildStandardContainer(parentOther, "AI Detection", "", [
+      if (!isMac) buildStandardContainer(configDisplay, "AI Detection", "", [
         {
           id: "inference_backend",
           title: "Run AI models on",
@@ -218,246 +277,43 @@
           type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
         },
       ]);
-      buildStandardContainer(parentOther, "Beesmas", BEESMAS_STATUS, [
-        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. You can turn this on while the macro is running. After turning it off, restart the macro.", saveGeneralTriggerFunction),
-      ]);
-      buildStandardContainer(parentOther, "Appearance", "", [
-        {
-          id: "top_nav",
-          title: "Top Navigation",
-          desc: "Show the tabs in a bar across the top instead of the sidebar. The window reloads when you change this.",
-          type: { name: "checkbox", triggerFunction: "saveTopNav(this)" },
-        },
-        settingDropdown("gui_theme", "GUI Theme", "Colors for the macro and its reports", GUI_THEMES, saveGeneralTriggerFunction),
-        {
-          id: "gui_font",
-          title: "Font",
-          desc: "The font used across the macro window, picked from the fonts installed on this Mac.",
-          type: {
-            name: "dropdown",
-            data: [{ label: "Default (Poppins)", value: "default" }],
-            length: 16,
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "font_scale",
-          title: "Text Size",
-          desc: "Makes the text and layout in the macro window larger or smaller.",
-          type: {
-            name: "dropdown",
-            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        ...[
-          ["gui_color_background", "Background", "The page background"],
-          ["gui_color_section", "Sections", "Cards and sections"],
-          ["gui_color_object", "Buttons and Inputs", "Inputs, dropdowns and hover highlights"],
-          ["gui_color_text", "Text", "Main text color"],
-          ["gui_color_accent", "Accent", "Buttons, tabs and highlights"],
-          ["gui_color_accent_text", "Accent Text", "Text on accent-colored buttons"],
-        ].map(([id, title, desc]) => ({
-          id,
-          title: `Custom ${title}`,
-          desc: `${desc}. Shows the colour of the theme in use; editing it switches to Custom Theme. Six hex digits, like #00FF00.`,
-          type: { name: "color", label: title },
-        })),
-        {
-          id: "hidden_patterns",
-          title: "Hidden Patterns",
-          desc: "Patterns selected here are hidden from the pattern selector in the Gather tab. A field that already uses a hidden pattern keeps showing it.",
-          type: {
-            name: "dropdown",
-            multiple: true,
-            data: [],
-            length: 16,
-            triggerFunction: "savePatternSelectorSetting(this)",
-          },
-        },
-        {
-          id: "show_disabled_patterns",
-          title: "Show Disabled Patterns in Pattern Selector",
-          desc: "Some patterns only run in the fields they were made for. Turn this on to pick and run them in any field. They may drift off a field they weren't made for.",
-          type: { name: "checkbox", triggerFunction: "savePatternSelectorSetting(this)" },
-        },
-      ]);
-      document.getElementById("show_disabled_patterns").setAttribute("aria-label", "Show disabled patterns in pattern selector");
 
-      buildStandardContainer(parentOther, "Mini Window", "", [
-        {
-          id: "open_mini_window",
-          title: "Mini Window",
-          desc: "A small window with the macro's status, Start/Stop and Pause, the Hotbar Buff tool and Alt Sync's Send To Field, so this one can be minimized.",
-          type: { name: "button", text: "Open Mini Window", triggerFunction: "eel.openMiniWindow()" },
-        },
-        {
-          id: "mini_window_on_top",
-          title: "Always on Top",
-          desc: "Keep the mini window above other windows, including Roblox. On macOS this needs the WebKit package, which the installer adds.",
-          type: { name: "checkbox", triggerFunction: "eel.setMiniWindowOnTop(this.checked)" },
-        },
-        settingCheckbox("hide_on_run", "Hide on Run", "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.", saveGeneralTriggerFunction),
-      ]);
-      document.getElementById("mini_window_on_top").setAttribute("aria-label", "Mini window always on top");
-      document.getElementById("hide_on_run").setAttribute("aria-label", "Hide on run");
-
-      buildStandardContainer(parentOther, "Keybinds", "", [
-        {
-          id: "start_keybind",
-          title: "Start Macro Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "pause_keybind",
-          title: "Pause/Resume Macro Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "stop_keybind",
-          title: "Stop Macro Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          title: "Tool Keybinds",
-          desc: "Optional hotkeys for starting tools while the macro is stopped.",
-          type: {
-            name: "separator",
-          },
-        },
-        {
-          id: "hotbar_buff_start_keybind",
-          title: "Start Hotbar Buff Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "autoclicker_keybind",
-          title: "Start Auto Clicker Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-        {
-          id: "auto_gifted_basic_bee_start_keybind",
-          title: "Start Auto Gifted Basic Bee Keybind",
-          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
-          type: {
-            name: "keybind",
-            triggerFunction: saveGeneralTriggerFunction,
-          },
-        },
-      ]);
-
-      buildStandardContainer(parentOther, "Updates", "", [
-        settingDropdown("update_channel", "Update Channel", "Stable: Only stable releases | Beta: Includes pre-release versions for testing", [
-          { label: "Stable Releases", value: "stable" },
-          { label: "Beta Releases", value: "beta" },
+      buildStandardContainer(configDisplay, "AI Models", "", [
+        settingSwitch("use_sprinkler_model_for_drift_compensation", "Use Sprinkler Model For Field Drift Compensation", "Use AI to detect your sprinkler for field drift compensation instead of the color-based method. If the model cannot run, the macro falls back automatically.", saveGeneralTriggerFunction),
+        settingDropdown("blooms_ai_model", "BloomsAI Model", "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.", [
+          "Standard",
+          { label: "Light (Faster)", value: "Light" },
+          { label: "Mini (Fastest)", value: "Mini" },
         ], saveGeneralTriggerFunction),
-        {
-          id: "beta_update_row",
-          title: "Beta Testing",
-          desc: 'Enter a 7-character code from the Fuzzy Macro Discord server, or "latest" for the newest main.',
-          type: {
-            name: "textbox_with_button",
-            inputId: "beta_commit_hash",
-            inputType: "string",
-            inputLimit: 7,
-            inputWidth: 12,
-            buttonId: "beta_update_button",
-            buttonText: "Test Update",
-            buttonWidth: 7,
-            buttonFunction: "triggerBetaUpdate()",
-          },
-        },
       ]);
 
-      buildStandardContainer(parentOther, "Performance Diagnostics", "Records the CPU and memory Fuzzy uses for a few minutes, so you can compare runs or send the result when asking for help. The result stays on this computer and holds no screenshots or personal details.", [
-        {
-          id: "diagnostics_minutes",
-          title: "Session Length",
-          desc: "The session ends after this long, or sooner if the macro stops or Fuzzy closes.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "2 minutes", value: "2" },
-              { label: "5 minutes", value: "5" },
-              { label: "10 minutes", value: "10" },
-            ],
-            default: "5",
-            triggerFunction: "",
-          },
-        },
-        {
-          id: "diagnostics_capture",
-          title: "Time Screen Captures",
-          desc: "Also count screen captures, how long they take and how many fail.",
-          type: { name: "checkbox", triggerFunction: "" },
-        },
-        {
-          id: "diagnostics_toggle",
-          title: "Record",
-          desc: '<span id="diagnostics_status" role="status">Start the macro first to measure it while it runs. Starting replaces the last result.</span>',
-          type: { name: "button", text: "Start Recording", triggerFunction: "toggleDiagnostics()" },
-        },
-      ]);
-      parentOther.lastElementChild.insertAdjacentHTML("beforeend", `
-        <div id="diagnostics_result" style="display:none; margin-top:1rem;">
-          <textarea id="diagnostics_report" class="modal-textarea" readonly spellcheck="false" aria-label="Performance diagnostics result"></textarea>
-          <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
-            <button type="button" id="diagnostics_copy" class="purple-button" onclick="copyDiagnostics()">Copy</button>
-            <button type="button" class="purple-button" onclick="saveDiagnostics()">Save to File</button>
-            <button type="button" class="purple-button" onclick="clearDiagnostics()">Clear Result</button>
+      configDisplay.insertAdjacentHTML("beforeend", `
+        <details class="model-downloads">
+          <summary>
+            <span>Model Downloads</span>
+            <span id="model-download-summary" class="model-download-summary">Checking…</span>
+          </summary>
+          <div class="model-download-content">
+            <p>Download only the AI models that are missing from this Mac.</p>
+            <div class="model-download-actions">
+              <button id="download-missing-models-button" class="purple-button" type="button" onclick="downloadMissingModels()">Download Missing Models</button>
+            </div>
+            <div id="model-download-status" class="model-download-status" aria-live="polite">Checking installed models…</div>
+            <div id="model-download-list" class="model-download-list"></div>
           </div>
-        </div>
+        </details>
       `);
-      document.getElementById("diagnostics_capture").setAttribute("aria-label", "Time screen captures");
-
-      buildStandardContainer(parentOther, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version, chip info and the last performance diagnostics result.", [
-        {
-          id: "export_debug_button",
-          title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, and system info.",
-          type: {
-            name: "button",
-            text: "Export Debug Folder",
-            triggerFunction: "exportDebugFolder()",
-          },
-        },
-        {
-          id: "open_log_folder_button",
-          title: "Open Log Folder",
-          desc: "Opens the folder with errors.log, which records crashes with their stack trace. Send it to support if the macro crashes.",
-          type: {
-            name: "button",
-            text: "Open Log Folder",
-            triggerFunction: "openLogFolder()",
-          },
-        },
-      ]);
     </script>
   </div>
-  <div id="discord" class="sub-tab-panel" style="display: none">
+
+  <div id="config-discord-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Setup &amp; Messages</h2>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const parentDiscord = document.getElementById("discord");
-      buildStandardContainer(parentDiscord, "Setup", "", [
+      const configDiscord = document.querySelector("#config-discord-tab .split-settings");
+      buildStandardContainer(configDiscord, "Setup", "", [
         {
           id: "discord_delivery_mode",
           title: "Delivery Mode",
@@ -522,13 +378,13 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        settingCheckbox("discord_rich_presence", "Enable Discord Rich Presence", "Show macro activity in your Discord status", saveGeneralTriggerFunction),
+        settingSwitch("discord_rich_presence", "Enable Discord Rich Presence", "Show macro activity in your Discord status", saveGeneralTriggerFunction),
       ]);
 
-      buildStandardContainer(parentDiscord, "Messages", "", [
-        settingCheckbox("send_screenshot", "Send Screenshots", "Attach game screenshots to Discord notifications", saveGeneralTriggerFunction),
-        settingCheckbox("only_send_hourly_report", "Only Send Reports", "Disable regular status messages and only send hourly and session reports", saveGeneralTriggerFunction),
-        settingCheckbox("live_gather_report", "Enable Live Gather Report", "While gathering, edit one Discord message every 10 seconds with a honey/pollen screenshot and gather timer", saveGeneralTriggerFunction),
+      buildStandardContainer(configDiscord, "Messages", "", [
+        settingSwitch("send_screenshot", "Send Screenshots", "Attach game screenshots to Discord notifications", saveGeneralTriggerFunction),
+        settingSwitch("only_send_hourly_report", "Only Send Reports", "Disable regular status messages and only send hourly and session reports", saveGeneralTriggerFunction),
+        settingSwitch("live_gather_report", "Enable Live Gather Report", "While gathering, edit one Discord message every 10 seconds with a honey/pollen screenshot and gather timer", saveGeneralTriggerFunction),
         {
           id: "webhook_time_format",
           title: "Webhook Time Format",
@@ -542,7 +398,22 @@
         },
       ]);
 
-      buildStandardContainer(parentDiscord, "Hourly / Session Reports", "", [
+      buildStandardContainer(configDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
+        settingSwitch("enable_stream", "Enable Stream", "Automatically start streaming", saveGeneralTriggerFunction),
+        settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled", saveGeneralTriggerFunction),
+      ]);
+    </script>
+  </div>
+
+  <div id="config-reports-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Reports</h2>
+      <button type="button" class="docs-link" data-docs="discord-setup/reports-and-pings" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings untitled"></div>
+    <script>
+      const configReports = document.querySelector("#config-reports-tab .split-settings");
+      buildStandardContainer(configReports, "Hourly / Session Reports", "", [
         {
           id: "hourly_report_time_format",
           title: "Report Time Format",
@@ -554,8 +425,8 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        settingCheckbox("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
-        settingCheckbox("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
+        settingSwitch("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
+        settingSwitch("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
         {
           id: "hourly_report_uptime_buffs",
           title: "Buff Uptime Options",
@@ -580,8 +451,17 @@
           },
         },
       ]);
+    </script>
+  </div>
 
-      buildStandardContainer(parentDiscord, "Discord Pings", "", [
+  <div id="config-pings-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Pings</h2>
+    </div>
+    <div class="split-settings untitled"></div>
+    <script>
+      const configPings = document.querySelector("#config-pings-tab .split-settings");
+      buildStandardContainer(configPings, "Discord Pings", "", [
         {
           id: "discord_user_id",
           title: "Discord User ID",
@@ -593,35 +473,28 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
-        settingCheckbox("ping_critical_errors", "Critical Errors", "Ping when a critical error is sent", saveGeneralTriggerFunction),
-        settingCheckbox("ping_disconnects", "Disconnects", "Ping for reconnect and connection issue messages", saveGeneralTriggerFunction),
-        settingCheckbox("ping_character_deaths", "Character Deaths", "Ping when the character dies", saveGeneralTriggerFunction),
-        settingCheckbox("ping_emergency_balloon", "Emergency Balloon", "Ping when the balloon hasn't been converted by the emergency time. Pings once per balloon", saveGeneralTriggerFunction),
+        settingSwitch("ping_critical_errors", "Critical Errors", "Ping when a critical error is sent", saveGeneralTriggerFunction),
+        settingSwitch("ping_disconnects", "Disconnects", "Ping for reconnect and connection issue messages", saveGeneralTriggerFunction),
+        settingSwitch("ping_character_deaths", "Character Deaths", "Ping when the character dies", saveGeneralTriggerFunction),
+        settingSwitch("ping_emergency_balloon", "Emergency Balloon", "Ping when the balloon hasn't been converted by the emergency time. Pings once per balloon", saveGeneralTriggerFunction),
         settingTextbox("emergency_balloon_mins", "Emergency Balloon Time (m)", "Minutes since the last balloon conversion before the emergency ping is sent. Set it higher than the convert balloon settings", "int", undefined, saveGeneralTriggerFunction),
-        settingCheckbox("ping_hourly_reports", "Hourly/Session Reports", "Ping when hourly or session reports are sent", saveGeneralTriggerFunction),
-        settingCheckbox("ping_unusual_sprouts", "Unusual Sprouts", "Ping when a Moon, Gummy, Festive, Epic, Legendary, or Supreme Sprout announcement is detected", saveGeneralTriggerFunction),
-        settingCheckbox("ping_windy_bee", "Windy Bee Spawn", "Ping when a Windy Bee spawn announcement is detected", saveGeneralTriggerFunction),
-        settingCheckbox("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
-        settingCheckbox("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
-        settingCheckbox("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
+        settingSwitch("ping_hourly_reports", "Hourly/Session Reports", "Ping when hourly or session reports are sent", saveGeneralTriggerFunction),
+        settingSwitch("ping_unusual_sprouts", "Unusual Sprouts", "Ping when a Moon, Gummy, Festive, Epic, Legendary, or Supreme Sprout announcement is detected", saveGeneralTriggerFunction),
+        settingSwitch("ping_windy_bee", "Windy Bee Spawn", "Ping when a Windy Bee spawn announcement is detected", saveGeneralTriggerFunction),
+        settingSwitch("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
+        settingSwitch("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
+        settingSwitch("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
       ]);
+    </script>
+  </div>
 
-      buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
-        settingCheckbox("enable_stream", "Enable Stream", "Automatically start streaming", saveGeneralTriggerFunction),
-        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled", saveGeneralTriggerFunction),
-      ]);
-
-      parentDiscord.insertAdjacentHTML("beforeend", `
-        <details class="model-downloads">
-          <summary>
-            <span>Advanced</span>
-            <span class="model-download-summary">Notification routes and bot command permissions</span>
-          </summary>
-          <div id="discord-advanced" class="model-download-content"></div>
-        </details>
-      `);
-      const advancedDiscord = document.getElementById("discord-advanced");
-
+  <div id="config-access-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Routes &amp; Permissions</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const configAccess = document.querySelector("#config-access-tab .split-settings");
       const discordRouteCategories = [
         ["route_macro_status", "Macro", "Start, stop, pause, resume, and profile messages"],
         ["route_reports", "Reports", "Hourly and final report images"],
@@ -633,7 +506,7 @@
       ];
 
       buildStandardContainer(
-        advancedDiscord,
+        configAccess,
         "Notification Routes",
         "Optional. Leave a box blank to use the default webhook. Paste a webhook URL (https://discord.com/api/webhooks/...), a numeric Discord channel ID, or a channel link (right-click a channel, Copy Link).",
         discordRouteCategories.map(([routeId, title, desc]) => ({
@@ -698,7 +571,7 @@
       ];
 
       buildStandardContainer(
-        advancedDiscord,
+        configAccess,
         "Bot Command Permissions",
         "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone.",
         discordPermissionCategories.map(([id, title, desc]) => ({
@@ -713,27 +586,282 @@
           },
         }))
       );
-
     </script>
   </div>
 
+  <div id="config-look-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Appearance</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const configLook = document.querySelector("#config-look-tab .split-settings");
+      buildStandardContainer(configLook, "Appearance", "", [
+        {
+          id: "top_nav",
+          title: "Top Navigation",
+          desc: "Show the tabs in a bar across the top instead of the sidebar. The window reloads when you change this.",
+          type: { name: "switch", label: "Top Navigation", triggerFunction: "saveTopNav(this)" },
+        },
+        settingDropdown("gui_theme", "GUI Theme", "Colors for the macro and its reports", GUI_THEMES, saveGeneralTriggerFunction),
+        {
+          id: "gui_font",
+          title: "Font",
+          desc: "The font used across the macro window, picked from the fonts installed on this Mac.",
+          type: {
+            name: "dropdown",
+            data: [{ label: "Default (Poppins)", value: "default" }],
+            length: 16,
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "font_scale",
+          title: "Text Size",
+          desc: "Makes the text and layout in the macro window larger or smaller.",
+          type: {
+            name: "dropdown",
+            data: [80, 90, 100, 110, 125, 150].map((percent) => ({ label: `${percent}%`, value: percent })),
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+      ]);
 
+      buildStandardContainer(configLook, "Custom Colors", "Shows the colors of the theme in use. Editing one switches to Custom Theme. Six hex digits, like #00FF00.", [
+        ["gui_color_background", "Background", "The page background"],
+        ["gui_color_section", "Sections", "Cards and sections"],
+        ["gui_color_object", "Buttons and Inputs", "Inputs, dropdowns and hover highlights"],
+        ["gui_color_text", "Text", "Main text color"],
+        ["gui_color_accent", "Accent", "Buttons, tabs and highlights"],
+        ["gui_color_accent_text", "Accent Text", "Text on accent-colored buttons"],
+      ].map(([id, title, desc]) => ({
+        id,
+        title,
+        desc,
+        type: { name: "color", label: title },
+      })));
+      configLook.lastElementChild.classList.add("config-colors");
 
-  <div id="profiles" class="sub-tab-panel" style="display: none">
-    <div class="standard-container profiles-container">
-      <div class="profiles-header-row">
-        <h2>User Profiles</h2>
-        <div class="profiles-header-actions">
-          <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
-          <button
-            type="button"
-            class="import-export-button profiles-import-btn"
-            id="import-profile-trigger"
-            onclick="document.getElementById('import-profile-file').click()"
-          >Import</button>
+      buildStandardContainer(configLook, "Pattern List", "", [
+        {
+          id: "hidden_patterns",
+          title: "Hidden Patterns",
+          desc: "Patterns selected here are hidden from the pattern selector in the Gather tab. A field that already uses a hidden pattern keeps showing it.",
+          type: {
+            name: "dropdown",
+            multiple: true,
+            data: [],
+            length: 16,
+            triggerFunction: "savePatternSelectorSetting(this)",
+          },
+        },
+        {
+          id: "show_disabled_patterns",
+          title: "Show Disabled Patterns in Pattern Selector",
+          desc: "Some patterns only run in the fields they were made for. Turn this on to pick and run them in any field. They may drift off a field they weren't made for.",
+          type: { name: "switch", label: "Show disabled patterns in pattern selector", triggerFunction: "savePatternSelectorSetting(this)" },
+        },
+      ]);
+    </script>
+  </div>
+
+  <div id="config-keys-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Keybinds &amp; Mini Window</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const configKeys = document.querySelector("#config-keys-tab .split-settings");
+      buildStandardContainer(configKeys, "Keybinds", "", [
+        {
+          id: "start_keybind",
+          title: "Start Macro Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "pause_keybind",
+          title: "Pause/Resume Macro Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "stop_keybind",
+          title: "Stop Macro Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          title: "Tool Keybinds",
+          desc: "Optional hotkeys for starting tools while the macro is stopped.",
+          type: {
+            name: "separator",
+          },
+        },
+        {
+          id: "hotbar_buff_start_keybind",
+          title: "Start Hotbar Buff Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "autoclicker_keybind",
+          title: "Start Auto Clicker Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+        {
+          id: "auto_gifted_basic_bee_start_keybind",
+          title: "Start Auto Gifted Basic Bee Keybind",
+          desc: "Click to record. Clear removes the keybind; Backspace/Delete clears while recording.",
+          type: {
+            name: "keybind",
+            triggerFunction: saveGeneralTriggerFunction,
+          },
+        },
+      ]);
+
+      buildStandardContainer(configKeys, "Mini Window", "", [
+        {
+          id: "open_mini_window",
+          title: "Mini Window",
+          desc: "A small window with the macro's status, Start/Stop and Pause, the Hotbar Buff tool and Alt Sync's Send To Field, so this one can be minimized.",
+          type: { name: "button", text: "Open Mini Window", triggerFunction: "eel.openMiniWindow()" },
+        },
+        {
+          id: "mini_window_on_top",
+          title: "Always on Top",
+          desc: "Keep the mini window above other windows, including Roblox. On macOS this needs the WebKit package, which the installer adds.",
+          type: { name: "switch", label: "Mini window always on top", triggerFunction: "eel.setMiniWindowOnTop(this.checked)" },
+        },
+        settingSwitch("hide_on_run", "Hide on Run", "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back.", saveGeneralTriggerFunction),
+      ]);
+    </script>
+  </div>
+
+  <div id="config-updates-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Updates &amp; Support</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const configUpdates = document.querySelector("#config-updates-tab .split-settings");
+      buildStandardContainer(configUpdates, "Updates", "", [
+        settingDropdown("update_channel", "Update Channel", "Stable: Only stable releases | Beta: Includes pre-release versions for testing", [
+          { label: "Stable Releases", value: "stable" },
+          { label: "Beta Releases", value: "beta" },
+        ], saveGeneralTriggerFunction),
+        {
+          id: "beta_update_row",
+          title: "Beta Testing",
+          desc: 'Enter a 7-character code from the Fuzzy Macro Discord server, or "latest" for the newest main.',
+          type: {
+            name: "textbox_with_button",
+            inputId: "beta_commit_hash",
+            inputType: "string",
+            inputLimit: 7,
+            inputWidth: 12,
+            buttonId: "beta_update_button",
+            buttonText: "Test Update",
+            buttonWidth: 7,
+            buttonFunction: "triggerBetaUpdate()",
+          },
+        },
+      ]);
+
+      buildStandardContainer(configUpdates, "Performance Diagnostics", "Records the CPU and memory Fuzzy uses for a few minutes, so you can compare runs or send the result when asking for help. The result stays on this computer and holds no screenshots or personal details.", [
+        {
+          id: "diagnostics_minutes",
+          title: "Session Length",
+          desc: "The session ends after this long, or sooner if the macro stops or Fuzzy closes.",
+          type: {
+            name: "dropdown",
+            data: [
+              { label: "2 minutes", value: "2" },
+              { label: "5 minutes", value: "5" },
+              { label: "10 minutes", value: "10" },
+            ],
+            default: "5",
+            triggerFunction: "",
+          },
+        },
+        {
+          id: "diagnostics_capture",
+          title: "Time Screen Captures",
+          desc: "Also count screen captures, how long they take and how many fail.",
+          type: { name: "switch", label: "Time screen captures", triggerFunction: "" },
+        },
+        {
+          id: "diagnostics_toggle",
+          title: "Record",
+          desc: '<span id="diagnostics_status" role="status">Start the macro first to measure it while it runs. Starting replaces the last result.</span>',
+          type: { name: "button", text: "Start Recording", triggerFunction: "toggleDiagnostics()" },
+        },
+      ]);
+      configUpdates.lastElementChild.insertAdjacentHTML("beforeend", `
+        <div id="diagnostics_result" style="display:none; margin-top:1rem;">
+          <textarea id="diagnostics_report" class="modal-textarea" readonly spellcheck="false" aria-label="Performance diagnostics result"></textarea>
+          <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+            <button type="button" id="diagnostics_copy" class="purple-button" onclick="copyDiagnostics()">Copy</button>
+            <button type="button" class="purple-button" onclick="saveDiagnostics()">Save to File</button>
+            <button type="button" class="purple-button" onclick="clearDiagnostics()">Clear Result</button>
+          </div>
         </div>
-      </div>
+      `);
 
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, macOS + macro version, chip info and the last performance diagnostics result.", [
+        {
+          id: "export_debug_button",
+          title: "Export Debug Folder",
+          desc: "Downloads a zip containing your profile export, recent logs, and system info.",
+          type: {
+            name: "button",
+            text: "Export Debug Folder",
+            triggerFunction: "exportDebugFolder()",
+          },
+        },
+        {
+          id: "open_log_folder_button",
+          title: "Open Log Folder",
+          desc: "Opens the folder with errors.log, which records crashes with their stack trace. Send it to support if the macro crashes.",
+          type: {
+            name: "button",
+            text: "Open Log Folder",
+            triggerFunction: "openLogFolder()",
+          },
+        },
+      ]);
+    </script>
+  </div>
+
+  <div id="config-profiles-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Profiles</h2>
+      <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
+      <button
+        type="button"
+        class="import-export-button profiles-import-btn"
+        id="import-profile-trigger"
+        onclick="document.getElementById('import-profile-file').click()"
+      >Import</button>
+    </div>
+    <div class="split-settings">
+    <div class="standard-container profiles-container">
       <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
 
       <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
@@ -772,6 +900,7 @@
         </div>
         <button type="submit" class="purple-button profiles-create-btn">Create Profile</button>
       </form>
+    </div>
     </div>
 
     <div id="duplicate-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-modal-title" style="display: none">

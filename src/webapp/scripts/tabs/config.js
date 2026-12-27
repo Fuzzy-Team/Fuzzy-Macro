@@ -5,19 +5,11 @@ Config Tab
 */
 
 async function switchConfigTab(target) {
-  localStorage.setItem("activeConfigSubtab", target.id);
-  Array.from(document.getElementsByClassName("config-tab-item")).forEach(
-    (x) => {
-      x.classList.remove("active");
-      document.getElementById(x.id.split("-")[1]).style.display = "none";
-    }
-  );
-  target.classList.add("active");
-  const showElement = document.getElementById(target.id.split("-")[1]);
-  showElement.style.display = "block";
-  showElement.scrollTo(0, 0);
-  if (target.id === "setting-taskrules") await loadTaskRules();
-  if (target.id === "setting-profiles") await loadProfiles();
+  openSplitPage("config", target);
+  // the list can be longer than a short window
+  target.scrollIntoView({ block: "nearest" });
+  if (target.id === "config-rules") await loadTaskRules();
+  if (target.id === "config-profiles") await loadProfiles();
 }
 
 async function loadConfig() {
@@ -35,9 +27,8 @@ async function loadConfig() {
   await loadModelStatus();
   resumeModelDownload();
 
-  // Restore active subtab
-  // a remembered sub-tab that no longer exists (the old Stream or Task Priorities tab) opens the first one
-  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")));
+  // Restore the open page. A remembered one that no longer exists (from the old Config tabs) opens the first
+  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "config-hive")));
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -52,8 +43,9 @@ async function saveTopNav(ele) {
   location.href = location.pathname + (ele.checked ? "?nav=top" : "");
 }
 
-//Sprinkler and item slots: Config > Bee Swarm with the sidebar, Boost > Hotbar with the top bar
-function hotbarItemSettings() {
+//Sprinkler and item slots: Config > Hive & Travel with the sidebar, Boost > Item Slots with the top bar.
+//Config shows on/off settings as switches; in Boost a switch turns a whole task on, so it keeps a checkbox
+function hotbarItemSettings(toggle = settingCheckbox) {
   return [
     {
       id: "sprinkler_type",
@@ -61,12 +53,7 @@ function hotbarItemSettings() {
       desc: "The type of sprinkler that you use",
       type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
     },
-    {
-      id: "spread_sprinklers",
-      title: "Spread Out Sprinklers",
-      desc: "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot",
-      type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-    },
+    toggle("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot", saveGeneralTriggerFunction),
     {
       id: "sprinkler_spacing",
       title: "Sprinkler Spacing (studs)",
@@ -537,7 +524,7 @@ document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || !["Tab", "Escape", "Enter", " "].includes(e.key)) return;
   if (e.key !== "Tab" && (e.isComposing || e.keyCode === 229)) return;
   const modal = activeProfileModal;
-  const scope = modal || document.getElementById("profiles");
+  const scope = modal || document.getElementById("config-profiles-tab");
   const fallback = e.target === document || e.target === document.body || e.target === document.documentElement;
   if (!fallback && !scope?.contains(e.target)) return;
   if (focusCoveringUpdate()) {
@@ -571,7 +558,7 @@ function handleProfileNameKeydown(e, submit) {
 
 function setupProfileControls() {
   // Native Shift+Tab from the update can land back on a covered row or dialog button.
-  document.getElementById("profiles")?.addEventListener("focusin", focusCoveringUpdate);
+  document.getElementById("config-profiles-tab")?.addEventListener("focusin", focusCoveringUpdate);
   ["duplicate-profile-modal", "import-profile-modal", "delete-profile-modal"].forEach((id) =>
     trapProfileModalFocus(document.getElementById(id))
   );

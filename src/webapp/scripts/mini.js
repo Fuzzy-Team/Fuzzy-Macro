@@ -3,7 +3,7 @@
 Mini Window (mini.html)
 =============================================
 A small window with the run state, the current task, the run buttons, the Hotbar Buff tool
-and Alt Sync's Send To Field. gui.py opens it (Config > App Settings > Mini Window, or
+and Alt Sync's Send To Field. gui.py opens it (Config > Keybinds & Mini Window, or
 Hide on Run), keeps it on top and fits its window to the page.
 */
 

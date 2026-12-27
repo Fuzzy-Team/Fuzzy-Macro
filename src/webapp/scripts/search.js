@@ -25,9 +25,7 @@ function searchRowPath(row, subTabCache) {
       subTabCache?.set(content, tabItems);
     }
     const panelBase = panel.id.replace(/-tab$/, "");
-    subTab = tabItems.find(
-      (item) => item.id === panelBase || item.id === `setting-${panel.id}`
-    );
+    subTab = tabItems.find((item) => item.id === panelBase);
   }
   const section = row.closest(".standard-container")?.querySelector("h2");
   return {

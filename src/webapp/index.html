@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles/style.css" />
   <link rel="stylesheet" href="styles/task-rules.css" />
   <script>
-    // Config > App Settings > Appearance > Top Navigation opens the page with ?nav=top
+    // Config > Appearance > Top Navigation opens the page with ?nav=top
     const topNav = new URLSearchParams(location.search).get("nav") === "top";
     if (topNav) {
       const link = document.createElement("link");

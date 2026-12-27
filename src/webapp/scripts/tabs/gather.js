@@ -413,7 +413,7 @@ async function loadGatherPatterns() {
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
 }
 
-// Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
+// Hidden patterns (Config > Appearance) are left out, except the one the field already uses.
 // So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();

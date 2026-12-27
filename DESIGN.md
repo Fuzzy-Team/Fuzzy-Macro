@@ -26,7 +26,7 @@ Rules for the app UI in `src/webapp` and the hourly and session reports.
   Why: icons save space, but pages are hard to find by icon alone.
 - **Leave at least `0.75rem` between neighboring icons, and between an icon and its label.**
   Why: tight spacing looks cramped.
-- **Every tab uses the same page padding and the same left and right content edges, set by `.page`. Home, Gather, Collect, Kill, Boost, Planters, Quests and Tools fill the window instead, with the same edges as each other. Never set page padding for one tab.**
+- **Every tab uses the same page padding and the same left and right content edges, and every tab fills the window. Never set page padding for one tab.**
   Why: content shouldn't jump when users switch tabs.
 
 ## Interaction

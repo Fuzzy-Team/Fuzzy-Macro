@@ -1,6 +1,6 @@
 /*
 =============================================
-Config > Task Rules
+Config > Task Rules & Beesmas
 =============================================
 The rules are saved in the profile as task_rules (by task id) and task_groups (by group name).
 src/modules/task_rules.py decides what they mean; keep supportedRuleKeys() in step with it.
@@ -247,6 +247,6 @@ async function loadTaskRules() {
       ruleElement("ul", {}, ...groupRows)));
 }
 
-$("#config-placeholder").on("click", "#setting-taskrules", () => {
+$("#config-placeholder").on("click", "#config-rules", () => {
   openRuleEditor = null;
 });
