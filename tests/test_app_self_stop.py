@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 from queue import Queue
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -169,6 +170,61 @@ def runPlan(monkeypatch, tmp_path):
         return titles, appManager.closeApp.call_count
 
     return runUntil
+
+
+MACRO, SYSTEM = "https://discord.com/api/webhooks/1/macro", "https://discord.com/api/webhooks/2/system"
+
+
+@pytest.mark.parametrize("routes, channel", [({}, "11"), ({"system": SYSTEM}, "22"), ({"system": "33"}, "33")],
+                         ids=["no-routes", "webhook-route", "channel-route"])
+def test_the_stream_link_is_pinned_in_the_channel_it_is_sent_to(runPlan, monkeypatch, routes, channel):
+    """The pin used the channel of the message before it, which can be routed somewhere else."""
+    import modules.logging.log as logModule
+    import modules.logging.webhook as webhookModule
+    import modules.misc.settingsManager as settingsManager
+    import modules.submacros.stream as streamModule
+    from modules import app
+
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "enable_stream": True, "pin_stream_url": True, "discord_delivery_mode": "both"})
+    logger = logModule.log()
+    logger._resolve_delivery = lambda title, desc, route_category="macro_status": logModule.resolve_route(routes, route_category, MACRO)
+
+    sent = []
+
+    def send(*message, route_category="macro_status", **_):
+        if message[0] == "Stream Started":
+            Thread(target=lambda: (time.sleep(0.5), sent.append(message), post(message, route_category))).start()
+        else:
+            post(message, route_category)
+
+    def post(message, route_category):
+        route = logger._resolve_delivery(*message[:2], route_category=route_category)[0]
+        if not route.isdigit():
+            posted = SimpleNamespace(ok=True, json=lambda: {"channel_id": {MACRO: "11", SYSTEM: "22"}[route]})
+            monkeypatch.setattr(webhookModule.DiscordWebhook, "execute", lambda self: posted)
+            webhookModule.webhook(route, *message[:2], "12:00:00", "ffffff")
+
+    logger.webhook.side_effect = send
+    stream = streamModule.cloudflaredStream.return_value
+    stream.videoActive, stream.publicURL, stream.streamURL = False, "https://a.example", "https://a.example/key"
+    stream.start.return_value.token = stream.cfToken
+    queues, pins, makeManager = [], [], app.multiprocessing.Manager
+
+    def manager():
+        made = makeManager()
+        makeQueue = made.Queue
+        made.Queue = lambda *a: queues.append(makeQueue(*a)) or queues[-1]
+        return made
+
+    def pinned(run, left):
+        waiting = [queue.get() for queue in queues if not queue.empty()]
+        pins.extend((item["channel_id"], bool(sent) or channel.isdigit()) for item in waiting if isinstance(item, dict) and "search_text" in item)
+        return bool(pins)
+
+    monkeypatch.setattr(app.multiprocessing, "Manager", manager)
+    runPlan(["play"], pinned)
+    assert pins == [(channel, True)]
 
 
 @pytest.mark.parametrize("step", ["join error", "join error seen by the app first"])

@@ -7,16 +7,14 @@ from modules.logging import app_log, terminal
 from modules.misc.formatting import timestampedEmbedText
 from modules.misc.settingsManager import getMacroVersion
 
-# Channel of the last sent message, used for pinning
-last_channel_id = None
+# Channel each webhook posts in, learned from its last message and used for pinning
+channel_ids = {}
 
 
 def response_footer():
     return f"Fuzzy Macro - Version {getMacroVersion()}"
 
 def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None, time_format=24, fields = None):
-    global last_channel_id
-
     if not url or not url.strip():
         terminal.warn(f"Webhook URL is empty. Skipping webhook message: {title} {desc}")
         return None
@@ -50,7 +48,7 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         # Store the channel ID for potential pinning
         if response and hasattr(response, 'json'):
             response_data = response.json()
-            last_channel_id = response_data.get('channel_id')
+            channel_ids[url] = response_data.get('channel_id')
         return response
     except Exception as e:
         # Connection errors embed the webhook URL (and its token) in their text.

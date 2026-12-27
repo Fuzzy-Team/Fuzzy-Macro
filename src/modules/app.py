@@ -534,20 +534,31 @@ def runApp(macroTarget):
         def postStreamStarted(url):
             # The announced link must open the screen, which publicURL alone does not.
             url = stream.streamURL or url
-            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
+            import modules.logging.webhook as webhookModule
+            text = f'Stream URL: {url}'
+            # The link can go to another channel than the messages before it. A bot route is the channel itself.
+            route = logger._resolve_delivery("Stream Started", text, route_category="stream")[0]
+            webhookModule.channel_ids.pop(route, None)
+            logger.webhook("Stream Started", text, "purple", route_category="stream")
 
             # If bot is enabled, request pinning of the stream message
-            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
-                import modules.logging.webhook as webhookModule
-                if webhookModule.last_channel_id:
-                    try:
+            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False) and not logger.hourlyReportOnly:
+                try:
+                    # The bot looks for the message once, so wait until it has been sent.
+                    deadline = time.monotonic() + 60
+                    while time.monotonic() < deadline and (
+                            not discordMessageQueue.empty() if route.isdigit() else route not in webhookModule.channel_ids):
+                        time.sleep(0.1)
+                    time.sleep(3)
+                    channel_id = route if route.isdigit() else webhookModule.channel_ids.get(route)
+                    if channel_id:
                         pin_requests.put({
-                            'channel_id': webhookModule.last_channel_id,
+                            'channel_id': channel_id,
                             'search_text': 'Stream URL'
                         })
                         terminal.debug("Pin request queued for stream URL message")
-                    except Exception as e:
-                        terminal.warn(f"Error queueing pin request: {e}")
+                except Exception as e:
+                    terminal.warn(f"Error queueing pin request: {e}")
 
         def postStreamFailed():
             logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream",
