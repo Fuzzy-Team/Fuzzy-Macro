@@ -171,12 +171,26 @@ def formatQuestReport(completed, incomplete, unread):
     return "\n\n".join(body)
 
 
+def misreadPattern(word):
+    """A pattern for the word with up to one letter wrong, missing or extra."""
+    wrongOrMissing = [f"{word[:i]}.?{word[i + 1:]}" for i in range(len(word))]
+    extra = [f"{word[:i]}.{word[i:]}" for i in range(1, len(word))]
+    return "|".join(wrongOrMissing + extra)
+
+
 def readsAs(text, phrase):
     """Whether OCR text holds the phrase, allowing lost spaces and one letter that is wrong, missing or extra."""
     text, phrase = (re.sub(r"[^a-z0-9]", "", part.lower()) for part in (text, phrase))
-    wrongOrMissing = [f"{phrase[:i]}.?{phrase[i + 1:]}" for i in range(len(phrase))]
-    extra = [f"{phrase[:i]}.{phrase[i:]}" for i in range(1, len(phrase))]
-    return bool(re.search("|".join(wrongOrMissing + extra), text))
+    return bool(re.search(misreadPattern(phrase), text))
+
+
+# An objective such as "Complete 1 Polar Bear Quest" opens with the word. The OCR can read its 1 as l, i or |.
+COMPLETE_OBJECTIVE = re.compile(rf"^.{{0,2}}?(?:{misreadPattern('complete')})[0-9li|]+")
+
+
+def saysComplete(text):
+    """Whether a row's text has the "Complete!" label, and not only an objective to complete something."""
+    return readsAs(COMPLETE_OBJECTIVE.sub("", re.sub(r"[^a-z0-9|]", "", text.lower())), "complete")
 
 
 def matchQuestTitle(giver, text):
@@ -222,6 +236,9 @@ class QuestMixin:
         if petalQuest and identified:
             observations = [observations[row] for row in identified]
         self.questObservations[giver] = observations
+        if giver in ("brown bear", "black bear"):
+            # Brown Bear's titles are only read as text, so their objectives tell the quests apart
+            self.noteTimedBearQuest(giver, ",".join(actions) if giver == "brown bear" else title)
         # A fresh read replaces what we counted ourselves.
         for key in [key for key in self.questItemUses if key[0] == giver]:
             del self.questItemUses[key]
@@ -230,6 +247,16 @@ class QuestMixin:
         # treats an empty list as "every objective complete".
         return pending + [action for action, status in zip(actions, statuses)
                           if status == "unknown" and action not in pending]
+
+    def noteTimedBearQuest(self, giver, quest):
+        """Start the bear's hour for a quest the macro didn't take itself, from when it is first seen."""
+        key = giver.replace(" ", "_")
+        if self.getTiming(f"{key}_quest_seen") == quest:
+            return
+        taken = self.getTiming(f"{key}_quest_cd")
+        if not isinstance(taken, (int, float)) or time.time() - taken >= 60 * 60:
+            self.saveTiming(f"{key}_quest_cd")
+        settingsManager.saveSettingFile(f"{key}_quest_seen", quest, settingsManager.getUserDataPath("timings.txt"))
 
     def questItemsLeft(self, objective):
         """How many more of a row's item the quest asks for, counting what we used since the last read."""
@@ -1407,7 +1434,7 @@ class QuestMixin:
                     if greenScore > 0.25:
                         return "complete"
 
-                if readsAs(textChunk, "complete"):
+                if saysComplete(textChunk):
                     return "complete"
                 return panel["status"]
 
@@ -1469,7 +1496,7 @@ class QuestMixin:
                     ]
 
                 # The log can end right under its last row, so a finished one is trusted when its text says so
-                saidComplete = isComplete and readsAs(textChunk, "complete")
+                saidComplete = isComplete and saysComplete(textChunk)
                 if len(mappedObjectives) == 1 and (saidComplete or y + h < parseScreen.shape[0]):
                     observedStatuses[mappedObjectives[0]] = item["status"]
                 if not isComplete:
@@ -1734,12 +1761,12 @@ class QuestMixin:
                     lines = [self.convertCyrillic(line[1][0].strip().lower()) for line in ocr.ocrRead(Image.fromarray(panelPixels), bgr=True)]
                     text = ' '.join(lines)
                     status = panel["status"]
-                    if readsAs(text, "complete"):
+                    if saysComplete(text):
                         status = "complete"
                     if objectiveTextShowsIncompleteProgress(''.join(lines)):
                         status = "incomplete"
                     # The list may end right under this row, so it is only read here if it says it is complete
-                    if atBottom and not (status == "complete" and readsAs(text, "complete")):
+                    if atBottom and not (status == "complete" and saysComplete(text)):
                         continue
                     # Only now: a row skipped above must still be read when the next screen shows it whole
                     seen.add(rowKey)
@@ -1801,7 +1828,7 @@ class QuestMixin:
                         objectiveData[1] = str(min(int(amount), 50))
                         objectives[panelRow] = "_".join(objectiveData)
 
-                saidComplete = readsAs(completionText, "complete")
+                saidComplete = saysComplete(completionText)
                 if saidComplete:
                     panel["status"] = "complete"
                 if objectiveTextShowsIncompleteProgress(textChunk):
@@ -1813,6 +1840,8 @@ class QuestMixin:
                     continue
                 observedRow = observeRow(i, completionText, panel["status"],
                                          saidComplete or bottomIsQuestEnd or y + h < screen.shape[0])
+                if cutOffTop is not None and y >= cutOffTop:
+                    cutOffTop = y + h  # the quest picture must not crop this row off
                 addCardRow(y, h, observedRow, panel["status"], completionText, None)
                 if observedRow is None:
                     unidentifiedPanels += 1
@@ -1895,7 +1924,7 @@ class QuestMixin:
                         objectiveData[1] = str(min(int(amount), 50))
                         objectives[panelRow] = "_".join(objectiveData)
 
-                if not objectiveTextShowsIncompleteProgress(textChunk) and readsAs(completionText, "complete"):
+                if not objectiveTextShowsIncompleteProgress(textChunk) and saysComplete(completionText):
                     observeRow(i, completionText, "complete")
                     color = (0, 255, 0)  #green
                 elif objectiveTextShowsIncompleteProgress(textChunk):
@@ -2178,6 +2207,7 @@ class QuestMixin:
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
             return False
+        talkedAt = time.time()
         if is_stopped():
             return False
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
@@ -2228,7 +2258,7 @@ class QuestMixin:
                 if questObjective is None:
                     taken = self.getTiming(timing_key)
                     # With no recent quest to count from, wait an hour from this visit
-                    if not isinstance(taken, (int, float)) or time.time() - taken >= 60 * 60:
+                    if not isinstance(taken, (int, float)) or talkedAt - taken >= 60 * 60:
                         self.saveTiming(timing_key)
                     settingsManager.saveSettingFile(state_key, 1, settingsManager.getUserDataPath("timings.txt"))
                 else:

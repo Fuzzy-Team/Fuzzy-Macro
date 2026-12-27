@@ -2,12 +2,13 @@
 import time
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
 from modules.macro import quests
-from test_quest_rows_below import FLOOR, ROWS, VIEW, fakeOcr, macro, screenAt, splitTitle  # noqa: F401
+from test_quest_rows_below import FLOOR, ROWS, VIEW, fakeOcr, macro, rowsShown, screenAt, splitTitle  # noqa: F401
 
 # RGBA colors of the quest log
 TITLE_BAR, CARD, GREEN, RED = (229, 240, 247, 255), (150, 195, 222, 255), (90, 200, 90, 255), (230, 90, 90, 255)
@@ -19,7 +20,16 @@ TITLE_BAR, CARD, GREEN, RED = (229, 240, 247, 255), (150, 195, 222, 255), (90, 2
     ("comnlote!", False), ("catch 50 green bloom petals. 49/50", False), ("collect 500 pollen from the pumpkin patch", False),
 ])
 def test_one_misread_letter_is_still_complete(text, expected):
-    assert quests.readsAs(text, "complete") is expected
+    assert quests.saysComplete(text) is expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("complete 1 polar bear quest. 0/1", False), ("complete1 polar bear quest. o/1", False),
+    ("comnletel polar bear quest.", False), (". complete i polar bear quest.", False),
+    ("complete 1 polar bear quest. complete!", True), ("complete1 polar bear quest.comnletetalk to", True),
+])
+def test_an_objective_to_complete_something_is_not_the_complete_label(text, expected):
+    assert quests.saysComplete(text) is expected
 
 
 @pytest.mark.parametrize("left, right", [("Black Bear's", "Honey Wreatn"), ("Black Bear's", "HoneyWreath"),
@@ -28,6 +38,17 @@ def test_a_misread_event_title_is_not_the_givers_own_quest(monkeypatch, macro, l
     monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle(left, right))
     assert macro.findQuest("black bear", questScreens=[screenAt(100)], logDetection=False) is None
     assert "black bear" not in getattr(macro, "_last_quest_title", {})
+
+
+@pytest.fixture
+def timings(monkeypatch, macro):
+    """The saved times, and a clock that only moves when a test moves it."""
+    saved, clock = {}, [1000000.0]
+    monkeypatch.setattr(quests, "time", SimpleNamespace(time=lambda: clock[0], sleep=time.sleep))
+    monkeypatch.setattr(quests.settingsManager, "saveSettingFile", lambda key, value, path: saved.__setitem__(key, value))
+    macro.saveTiming = lambda key: saved.__setitem__(key, clock[0])
+    macro.getTiming = lambda key: saved.get(key, 0)
+    return SimpleNamespace(saved=saved, clock=clock, start=clock[0])
 
 
 def readLogEndingAtItsLastRow(monkeypatch, macro, giver, title, rows):
@@ -64,19 +85,19 @@ def readLogEndingAtItsLastRow(monkeypatch, macro, giver, title, rows):
     return {row["action"]: row["status"] for row in macro.questObservations[giver]}
 
 
-def test_a_finished_last_row_of_the_log_is_read(monkeypatch, macro):
+def test_a_finished_last_row_of_the_log_is_read(monkeypatch, macro, timings):
     statuses = readLogEndingAtItsLastRow(monkeypatch, macro, "black bear", "spirit of springtime", [
         "Collect pollen from the Sunflower Field. Complete!", "Collect pollen from the Strawberry Field. Comnlete!"])
     assert statuses == {"gather_sunflower": "complete", "gather_strawberry": "complete"}
 
 
-def test_an_unfinished_last_row_of_the_log_stays_unread(monkeypatch, macro):
+def test_an_unfinished_last_row_of_the_log_stays_unread(monkeypatch, macro, timings):
     statuses = readLogEndingAtItsLastRow(monkeypatch, macro, "black bear", "spirit of springtime", [
         "Collect pollen from the Sunflower Field. Complete!", "Collect pollen from the Strawberry Field. 1/5"])
     assert sorted(statuses.values()) == ["complete", "unknown"]
 
 
-def test_a_blue_flower_field_row_is_not_also_blue_pollen(monkeypatch, macro):
+def test_a_blue_flower_field_row_is_not_also_blue_pollen(monkeypatch, macro, timings):
     statuses = readLogEndingAtItsLastRow(monkeypatch, macro, "brown bear", "Blue-Bluf-Cact", [
         "Collect 5 Blue Pollen. 1/5", "Collect 5 pollen from the Blue Flower Field. Complete!",
         "Collect 5 pollen from the Cactus Field. Complete!"])
@@ -92,27 +113,54 @@ def test_a_finished_row_is_read_where_the_list_stops_scrolling(monkeypatch, macr
     assert [row["status"] for row in macro.questObservations["polar bear"]] == ["incomplete", "complete", "complete"]
 
 
+def test_a_finished_row_cut_by_the_first_screen_stays_in_the_quest_picture(monkeypatch, macro):
+    # the title's screen ends partway into the second row, which already says it is complete
+    view, offsets = sorted(ROWS)[1] + 36, (0, 40, 70)
+    monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets, view))
+    macro.findQuest("polar bear", questScreens=[screenAt(offset, view) for offset in offsets])
+    # the first row's picture has the second row's label drawn over it, so only look for the other two
+    assert [len(tops) for tops in rowsShown(cv2.imread("latest-quest.png"))[1:]] == [1, 1]
+
+
+def test_a_quest_first_seen_in_the_log_starts_the_hour_once(macro, timings):
+    def see(later, title):
+        timings.clock[0] = timings.start + later
+        macro.recordQuestObjectives("black bear", title, ["pollen_white"], ["incomplete"])
+        return timings.saved["black_bear_quest_cd"] - timings.start
+
+    timings.saved["black_bear_quest_cd"] = 0
+    assert see(0, "a") == 0
+    assert see(5000, "a") == 0  # the same quest does not start it again
+    assert see(5100, "b") == 5100
+    assert see(5200, "c") == 5100  # a recent time is kept
+
+
+def test_brown_bear_quests_are_told_apart_by_their_objectives(macro, timings):
+    macro.recordQuestObjectives("brown bear", "red-cact", ["pollen_red", "gather_cactus"], ["incomplete"] * 2)
+    timings.clock[0] += 5000
+    macro.recordQuestObjectives("brown bear", "red-cacl", ["pollen_red", "gather_cactus"], ["incomplete"] * 2)
+    assert timings.saved["brown_bear_quest_cd"] == timings.start
+
+
 @pytest.fixture
-def visit(monkeypatch, macro):
+def visit(monkeypatch, macro, timings):
     """Visit Brown Bear and find `found` in the quest log, `later` seconds after the start."""
-    saved, clock = {}, [1000000.0]
-    start = clock[0]
-    monkeypatch.setattr(quests, "time", SimpleNamespace(time=lambda: clock[0], sleep=time.sleep))
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
-    monkeypatch.setattr(quests.settingsManager, "saveSettingFile", lambda key, value, path: saved.__setitem__(key, value))
     macro.goToQuestGiver = lambda giver, reason: True
     macro.giveHandIn = macro.declineHandIn = lambda giver: False
     macro.clickdialog = lambda: True
     macro.keyboard = SimpleNamespace(press=lambda key: None)
     macro.reset = lambda **kwargs: None
-    macro.saveTiming = lambda key: saved.__setitem__(key, clock[0])
-    macro.getTiming = lambda key: saved.get(key, 0)
 
-    def run(later, found):
-        clock[0] = start + later
-        macro.findQuest = lambda giver: found
+    def run(later, found, readTakes=0):
+        timings.clock[0] = timings.start + later
+
+        def findQuest(giver):
+            timings.clock[0] += readTakes
+            return found
+        macro.findQuest = findQuest
         macro.getNewQuest("brown bear", True)
-        return saved["brown_bear_quest_cd"] - start, saved["brown_bear_quest_state"]
+        return timings.saved["brown_bear_quest_cd"] - timings.start, timings.saved["brown_bear_quest_state"]
     return run
 
 
@@ -129,3 +177,8 @@ def test_a_bear_with_no_recent_quest_waits_an_hour_from_the_visit(visit):
 def test_a_quest_still_finished_after_the_visit_is_not_a_new_one(visit):
     assert visit(0, ["pollen_red"]) == (0, 0)
     assert visit(1200, []) == (0, 0)
+
+
+def test_a_refusal_just_before_the_hour_ends_does_not_start_another(visit):
+    assert visit(0, ["pollen_red"]) == (0, 0)
+    assert visit(3590, None, readTakes=30) == (0, 1)
