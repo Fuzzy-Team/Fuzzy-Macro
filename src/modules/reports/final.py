@@ -294,7 +294,7 @@ class FinalReport:
 
         return 0
 
-    def generateFinalReport(self, setdat, stop_time=None):
+    def generateFinalReport(self, setdat, stop_time=None, readScreen=True):
         """Generate a comprehensive final report covering the entire macro session"""
         try:
             self.hourlyReport.loadHourlyReportData()
@@ -357,7 +357,7 @@ class FinalReport:
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
         detector = getattr(self.hourlyReport, "buffDetector", None)
-        if not detector:
+        if not detector and readScreen:
             try:
                 from modules.screen.robloxWindow import RobloxWindowBounds
                 robloxWindow = RobloxWindowBounds()
