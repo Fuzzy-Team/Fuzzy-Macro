@@ -281,6 +281,7 @@ class CollectiblesMixin:
         if not self.setdat.get("field_booster_glitter_extend_enabled", False):
             return
 
+        extended = threading.Event()
         glitterSlot = glitter_slot(self.setdat)
         with self._fieldBoosterGlitterLock:
             self._fieldBoosterGlitterGeneration += 1
@@ -301,6 +302,7 @@ class CollectiblesMixin:
                     return
                 try:
                     self.useGlitterFromSlot(glitterSlot)
+                    extended.set()
                     break
                 except RuntimeError as error:
                     if is_stopped():
@@ -315,6 +317,7 @@ class CollectiblesMixin:
                 broadcast_to_field_alts(self.setdat, f"{STAY_IN}{self.mainBoost[0]}{STAY_IN_END}")
 
         threading.Thread(target=useGlitter, name="field-booster-glitter-extension", daemon=True).start()
+        return extended
 
     def useGlitterFromSlot(self, slot):
         """Use a Glitter hotbar slot, or locate Glitter in the inventory for slot 0.
@@ -767,7 +770,7 @@ class CollectiblesMixin:
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
-                    self.fieldBoost = (boostedField, time.time())
+                    boost = self.fieldBoost = (boostedField, time.time())
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())
@@ -781,17 +784,15 @@ class CollectiblesMixin:
                     #on a thread because moving the alts waits over 10s, which would waste the start of the
                     #main's booster and stall the walk into the boosted field.
                     threading.Thread(
-                        target=self.tadAltSync.sync_to_boost,
-                        args=(boostedField,),
+                        target=self.tadAltSync.sync_to_field_boost,
+                        args=(boost,),
                         kwargs={
-                            "extend_with_glitter": False if extendFieldBooster else None,
+                            "extended": self.scheduleFieldBoosterGlitterExtension() if extendFieldBooster else None,
                             "extension_duration": 15 * 60 if extendFieldBooster else 0,
                         },
                         name="tad-alt-sync-boost",
                         daemon=True,
                     ).start()
-                    if extendFieldBooster:
-                        self.scheduleFieldBoosterGlitterExtension()
                 else:
                     self.mainBoost = None
                     broadcast_to_field_alts(self.setdat, REVERT_UNSEEN)
