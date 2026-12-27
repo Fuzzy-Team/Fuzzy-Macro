@@ -776,6 +776,36 @@ class RejoinMixin:
             if watchedLoad.is_set() and rejoinSuccess:
                 gameLoaded = True
 
+            # The loading screen can be replaced by the sign-up page, or the sprinkler by
+            # it, between two of the loop's reads, so a loop that ended on a load verdict
+            # can be looking at a sign-in screen. That is not a game the macro can play.
+            if gameLoaded and rejoinSuccess and not is_stopped():
+                if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                    appManager.openApp("Roblox")
+                try:
+                    self.setRobloxWindowInfo(setYOffset=False)
+                    w = self.robloxWindow
+                    signUpShowing = bool(locateImageOnScreen(
+                        signUpImage,
+                        w.mx + (w.mw / 4), w.my + (w.mh / 3), w.mw / 2, w.mh * 2 / 3, 0.7,
+                    ))
+                except InterruptRequested:
+                    raise
+                except Exception:
+                    # A failed capture is not evidence of the sign-up screen.
+                    signUpShowing = False
+                if signUpShowing:
+                    if not signInAsked:
+                        self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
+                        if self.run is None:
+                            # /finditem ends here, unconfirmed, instead of trying its remaining attempts. Without
+                            # keepStatus this also clears the task status; no caller has self.run is None and serverId.
+                            return self._finish_rejoin(False)
+                        signInAsked = True
+                    self.joinFailed = False # the Roblox the user has to sign in on stays open
+                    gameLoaded = False
+                    rejoinSuccess = False
+
             # A failed join shows the loading screen and then the Roblox home
             # screen, so a confirmed load is only trusted once the home screen
             # has stayed away for a few seconds.

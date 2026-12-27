@@ -318,6 +318,156 @@ def test_messages_after_a_sign_in_wait_have_no_picture(monkeypatch, asked):
         assert ("screen" in sent) != asked, text
 
 
+def test_a_sign_in_that_replaces_the_loading_screen_is_not_a_join(monkeypatch):
+    """The loading screen can go away just before the loop reads the page that replaced it."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= 4)
+
+    assert not rejoin_once(macro)
+    assert sum("Please sign in" in text for text in messages(macro)) >= 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+def test_a_sign_in_seen_only_after_the_loop_is_still_not_a_join(monkeypatch):
+    """Nothing in the loop reads the sign-up page before the loading screen counts as a load."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= 5)
+
+    assert not rejoin_once(macro)
+    assert sum("Please sign in" in text for text in messages(macro)) >= 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+def test_a_game_that_loaded_is_still_a_join(monkeypatch):
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "sprinkler" and now[0] >= 4)
+
+    assert rejoin_once(macro)
+    assert rejoin.appManager.openDeeplink.call_count == 1
+    assert not any("Please sign in" in text for text in messages(macro))
+
+
+def test_the_block_asks_exactly_once_a_try(monkeypatch):
+    """One ask a try, whichever of the loop and the block was the first to see the page."""
+    for pageFrom in (4, 5):
+        macro, now = rejoining(monkeypatch, online=lambda t: True)
+        macro.adjustImage.side_effect = lambda folder, name: name
+        macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+        macro._robloxHomeShowing.side_effect = lambda: False
+        monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= pageFrom)
+        askedBeforeEachTry = []
+        rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: askedBeforeEachTry.append(
+            sum("Please sign in" in text for text in messages(macro)))
+
+        assert not rejoin_once(macro)
+        # from t=4 the loop asks, so the block must not ask again; from t=5 only the block sees the page
+        assert askedBeforeEachTry[1] == 1, pageFrom
+
+
+def test_a_try_that_ended_on_the_sign_in_page_sends_no_timeout(monkeypatch):
+    """Only a try that waited out its load time reports that the load was not confirmed."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= 5)
+
+    assert not rejoin_once(macro)
+    # the first try ended on the page, the nine after it each waited out their load time
+    assert rejoin.appManager.openDeeplink.call_count == 10
+    assert sum("not confirmed" in text for text in messages(macro)) == 9
+
+
+def test_a_stop_between_the_loop_and_the_block_reads_nothing(monkeypatch):
+    """A Stop that lands before the block ends the rejoin without a read or an ask."""
+    for stop in (True, False):
+        macro, now = rejoining(monkeypatch, online=lambda t: True)
+        macro.adjustImage.side_effect = lambda folder, name: name
+        loadingReads = []
+        macro._loadingScreenShowing.side_effect = lambda: (loadingReads.append(now[0]), 1 <= now[0] < 4)[1]
+        macro._robloxHomeShowing.side_effect = lambda: False
+        signUpReads = []
+        monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: (
+            signUpReads.append(now[0]) if image == "signup" else None) or (image == "signup" and now[0] >= 5))
+        if stop:
+            # the loop's fifth loading read at t=5 is the one that ends it
+            monkeypatch.setattr(rejoin, "is_stopped", lambda: len(loadingReads) >= 5)
+
+        assert not rejoin_once(macro)
+        assert bool(sum("Please sign in" in text for text in messages(macro))) is not stop
+        # the loop reads at t=1 to 4; only the block reads at t=5
+        assert (5 in signUpReads) is not stop
+
+
+def test_the_block_brings_roblox_to_the_front_before_it_reads(monkeypatch):
+    """A read of the screen needs Roblox on top; Fuzzy Display reads its own."""
+    # (Roblox focused, Fuzzy Display active, openApp calls the second try starts with)
+    for focused, fuzzyDisplay, openedByTheSecondTry in ((True, False, 0), (False, False, 6), (False, True, 0)):
+        macro, now = rejoining(monkeypatch, online=lambda t: True)
+        macro.adjustImage.side_effect = lambda folder, name: name
+        macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+        macro._robloxHomeShowing.side_effect = lambda: False
+        monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= 5)
+        if fuzzyDisplay:
+            monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+                active=lambda: True, DisplayError=OSError, roblox_closed=lambda: False,
+                state=lambda: {"window_ready": True}))
+        rejoin.appManager.isAppFocused.return_value = focused
+        opened = []
+        rejoin.appManager.openApp.side_effect = lambda *_: opened.append(now[0])
+        openedBeforeEachTry = []
+        rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: openedBeforeEachTry.append(len(opened))
+
+        assert not rejoin_once(macro)
+        # five loop passes, then the block; an unfocused Roblox is brought forward in all six
+        assert openedBeforeEachTry[1] == openedByTheSecondTry, (focused, fuzzyDisplay)
+
+
+def test_find_item_ends_when_the_block_is_the_first_to_see_the_page(monkeypatch):
+    """It has no run state, so it asks once and ends instead of waiting."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.run = None
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] >= 5)
+
+    assert not rejoin_once(macro)
+    assert rejoin.appManager.openDeeplink.call_count == 1
+    assert sum("Please sign in" in text for text in messages(macro)) == 1
+    assert now[0] < 60
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+def test_a_failed_read_in_the_block_confirms_the_load(monkeypatch):
+    """A failed capture is not evidence of the sign-up screen, as in the home check below it."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: 1 <= now[0] < 4
+    macro._robloxHomeShowing.side_effect = lambda: False
+    failedReads = []
+
+    def locateImage(image, *a, **k):
+        if image == "signup" and now[0] >= 5:
+            failedReads.append(now[0])
+            raise OSError("the capture failed")
+        return False
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locateImage)
+
+    assert rejoin_once(macro)
+    assert failedReads == [5]
+
+
 @pytest.mark.parametrize("holds, expected", [([True], []), ([False, True], []), ([False, False, True], [QUIT])])
 def test_stop_leaves_roblox_open(holds, expected):
     assert quit_roblox("darwin", True, holds=holds) == expected
