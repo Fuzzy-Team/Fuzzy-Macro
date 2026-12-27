@@ -114,7 +114,7 @@ def walk_that_misses_the_hive(monkeypatch, owner, events, whirligig):
     owner.checkPauseAndWait = lambda: False
     owner.isBesideEImage = lambda name: False
     owner.useItemInInventory = lambda item: events.append(item) or True
-    return {"pattern": "e_lol", "aiPatternLabels": set(), "field": "pine tree",
+    return {"pattern": "e_lol", "aiPatternLabels": set(), "patternYawTurn": 0, "field": "pine tree",
             "fieldSetting": {"turn": "none", "turn_times": 0, "use_whirlwig_fallback": whirligig}}
 
 
