@@ -93,9 +93,7 @@ class ReportMixin:
             if honeyText and not ReportMixin._hasEveryComma(honeyText):
                 # the black outline around the digits can make a comma read as one ("349,315" as "3495315")
                 clean = ReportMixin._readHoneyText(ReportMixin._withoutOutline(cap))
-                # a misread comma adds a digit at most, so a much shorter or a longer number is another misread
-                digits, cleanDigits = (len(text.replace(",", "")) for text in (honeyText, clean))
-                if "," in clean and ReportMixin._hasEveryComma(clean) and 3 * digits <= 4 * cleanDigits <= 4 * digits:
+                if "," in clean and ReportMixin._hasEveryComma(clean) and ReportMixin._dropsOnlyCommas(honeyText, clean):
                     honeyText = clean
             # some text readers miss commas, so a group can also hold six or more digits
             if honeyText and all(group and len(group) % 3 == 0 for group in honeyText.split(",")[1:]):
@@ -108,6 +106,16 @@ class ReportMixin:
     def _hasEveryComma(honeyText):
         digits = honeyText.replace(",", "")
         return bool(digits) and f"{int(digits):,}" == honeyText
+
+    @staticmethod
+    def _dropsOnlyCommas(honeyText, clean):
+        """Whether clean is honeyText without the digits its commas were read as. A comma sits inside the number,
+        so the last three digits match and a comma at the end means the rest is missing. Anything else is another
+        misread, such as a popup over the number."""
+        digits, cleanDigits = (text.replace(",", "") for text in (honeyText, clean))
+        remaining = iter(digits)
+        return (not honeyText.endswith(",") and 3 * len(digits) <= 4 * len(cleanDigits) and cleanDigits[-3:] == digits[-3:]
+                and all(digit in remaining for digit in cleanDigits))
 
     @staticmethod
     def _withoutOutline(cap):

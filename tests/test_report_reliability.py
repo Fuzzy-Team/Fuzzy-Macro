@@ -194,6 +194,12 @@ def test_a_worse_read_without_the_outline_is_not_used(monkeypatch, clean):
     assert readHoney(monkeypatch, [textBox("5052209227", 50, 150)], [textBox(clean, 50, 150)])[0] == 5052209227
 
 
+# a popup over the number, so neither read is it
+@pytest.mark.parametrize("plain, clean", [("49,9672", "49,967"), ("40,267,", "40,267"), ("50,68750325313", "50,687,033,213")])
+def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] is None
+
+
 @pytest.mark.parametrize("boxes, honey", [
     # split over two boxes, listed right one first
     ([textBox(",338 ", 215, 250, top=6), textBox("Honey", 0, 40), textBox("39,644,257", 50, 218)], 39644257338),
