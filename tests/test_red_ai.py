@@ -725,6 +725,19 @@ def test_the_real_pace_is_learned_when_haste_is_misread():
     assert pace.scale(31.9) == pytest.approx(1, abs=0.06)
 
 
+def test_a_buff_that_is_never_read_counts_at_a_new_movespeed_too():
+    """With Super Smoothie missed, the player goes 1.25 times as far at every haste count."""
+    pace = red_ai.WalkPace()
+    _run(pace, 58 * 1.25, read=58)
+    assert pace.scale(52.2) == 1        # so far it could be a misread haste count
+    _run(pace, 66 * 1.25, read=66, start=5.0)
+    assert pace.scale(52.2) == pytest.approx(1.25, abs=0.06)
+    for start in range(10, 40, 5):      # it runs out
+        for read in (52.2, 58, 66):
+            _run(pace, read, read=read, start=start + read / 100)
+    assert pace.scale(63.8) == pytest.approx(1, abs=0.06)
+
+
 def test_a_wall_does_not_change_the_pace():
     pace = red_ai.WalkPace()
     _run(pace, 58, blocked=True)
