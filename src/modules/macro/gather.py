@@ -1112,11 +1112,12 @@ class GatherMixin:
                     keepGathering = False
                 elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
-                        backpack = self.getBackpack()
-                        if backpack >= fieldSetting["backpack"]:
+                        backpackFull = self.getBackpack() >= fieldSetting["backpack"]
+                        # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
+                        if backpackFull or getGatherTime() > maxGatherTime * 2:
                             self.logger.webhook(
                                 "Gathering: Ended",
-                                f"Time: {gatherTime} - Time Limit - Backpack Full - Return: Honey Wreath",
+                                f"Time: {gatherTime} - Time Limit - Backpack {'Full' if backpackFull else 'Not Full'} - Return: Honey Wreath",
                                 "light green",
                                 "screen"
                             )
