@@ -3398,7 +3398,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             settings = get_cached_settings()
 
             field_list = settings.get("fields", [])
-            fields_enabled = settings.get("fields_enabled", [])
+            fields_enabled = list(settings.get("fields_enabled", []))
             normalized_fields = [f.lower().replace(" ", "_") for f in field_list]
 
             if field not in normalized_fields:
@@ -3411,15 +3411,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             if field_index < len(fields_enabled):
                 fields_enabled[field_index] = enabled
-                if update_setting("fields_enabled", fields_enabled)[0]:
-                    _refresh_app()
+                if not update_setting("fields_enabled", fields_enabled)[0]:
+                    await interaction.response.send_message("❌ Could not save the field setting.")
+                    return
+                _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
                 await interaction.response.send_message(f"✅ {state} field: {field_list[field_index].title()}")
             else:
                 await interaction.response.send_message("❌ Field index out of range")
 
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error updating field: {str(e)}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the field update.")
 
     @bot.tree.command(name="swapfield", description="Swap one field for another")
     @requires_discord_permission("configuration")
@@ -3890,13 +3892,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Set macro mode"""
         try:
             success, message = update_setting("macro_mode", mode)
+            if not success:
+                await interaction.response.send_message("❌ Could not save the macro mode.")
+                return
 
-            if success and updateGUI is not None:
-                updateGUI.value = 1
-
+            _refresh_app()
             await interaction.response.send_message(f"🔄 Macro mode set to {dict(MACRO_MODE_OPTIONS)[mode]}!\n{message}")
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error setting macro mode: {str(e)}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the macro mode update.")
 
     @bot.tree.command(name="help", description="Show available commands")
     @requires_discord_permission("public_info")
