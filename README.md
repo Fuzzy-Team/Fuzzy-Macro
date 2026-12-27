@@ -120,7 +120,7 @@ Start with the [troubleshooting guides](https://www.fuzzymacro.com/docs/troubles
 
 ## Privacy
 
-Fuzzy Macro has no ads, analytics or tracking. Your settings, logs and reports stay on your computer unless you set up Discord, a live stream or Fuzzy Remote. It contacts GitHub for updates and AI models, and Roblox to rejoin and find servers. The [privacy policy](https://www.fuzzymacro.com/privacy) lists everything it sends and where.
+Fuzzy Macro has no ads, analytics or tracking. Your settings, logs and reports stay on your computer unless you set up Discord, a live stream or Fuzzy Remote. It contacts GitHub for updates, AI models and whether Beesmas is running, and Roblox to rejoin and find servers. The [privacy policy](https://www.fuzzymacro.com/privacy) lists everything it sends and where.
 
 ## Contribute
 
