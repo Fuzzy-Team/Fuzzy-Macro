@@ -316,7 +316,7 @@ class MobMixin:
             try:
                 # only this line is read, so other messages in the feed don't decide it
                 read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
-                text = self.convertCyrillic("".join(item[1][0] for item in read).lower())
+                text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
             except InterruptRequested:
                 raise
             except Exception:

@@ -9,12 +9,13 @@ LINE_HEIGHT = 120
 
 @pytest.mark.parametrize("messages, status", [
     (["Defeated Rhino Beetle"], "timeout"),
+    (["Defeated Rhino \u0432eetle"], "timeout"),  # a Cyrillic letter for the b
     (["Defeated a Werewolf"], "looting"),
     (["Defeated Rhino Beetle", "Defeated Werewolf"], "looting"),
     (["Defeated Rhino Beetle", "Defeated Spider"], "timeout"),
     (["Defeated"], "looting"),  # the name couldn't be read
     ([None], "looting"),  # text reading failed
-], ids=["other-bug", "target", "both", "two-others", "unreadable", "read-fails"])
+], ids=["other-bug", "other-bug-cyrillic", "target", "both", "two-others", "unreadable", "read-fails"])
 def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, status):
     """A rhino beetle beaten on the way to a werewolf was logged as the werewolf's kill."""
     host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()
