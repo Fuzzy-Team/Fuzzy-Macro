@@ -265,12 +265,16 @@ class ViciousMixin:
         # Camera sensitivity and key-delay defaults for the Vicious route.
         self.setdat.setdefault("vicious_camera_sensitivity", 1)
         self.setdat.setdefault("vicious_key_delay_ms", 20)
+        def serverTimeUp():
+            if not self.viciousServerTimeUp():
+                return False
+            self.logger.webhook("Vic Hop", f"{self.setdat.get('vic_hop_minutes_per_server', 10)} minutes in this server, moving on", "dark brown", "screen")
+            return True
         def search(field, approach):
             result = self.viciousFightAnnouncedField()
             if result is not None:
                 return result
-            if self.viciousServerTimeUp():
-                self.logger.webhook("Vic Hop", f"{self.setdat.get('vic_hop_minutes_per_server', 10)} minutes in this server, moving on", "dark brown", "screen")
+            if serverTimeUp():
                 return False
             self.set_task_status("stinger_hunt", activity=field)
             self.viciousField = field.replace(" back", "").lower()
@@ -295,6 +299,8 @@ class ViciousMixin:
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
+        if serverTimeUp():
+            return False
         # Detect before rotating toward the next field.
         enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
         found = enabled and self.detectViciousBee()
