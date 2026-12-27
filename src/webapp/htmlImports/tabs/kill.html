@@ -1,58 +1,22 @@
 <div class="split-page">
   <div class="split-list">
     <h2>Kill</h2>
-    <div class="split-cards">
-      <button type="button" id="kill-regular" class="kill-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/ladybug.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Mobs</span><small></small></div>
-      </button>
-      <button type="button" id="kill-stinger_hunt" class="kill-tab-item split-card" data-task="stinger_hunt">
-        <img class="item-icon" src="assets/items/tasks/stinger.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Stinger Hunt</span><small></small></div>
-      </button>
-      <button type="button" id="kill-stump_snail" class="kill-tab-item split-card" data-task="stump_snail">
-        <img class="item-icon" src="assets/items/tasks/stump_snail.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Stump Snail</span><small></small></div>
-      </button>
-      <button type="button" id="kill-coconut_crab" class="kill-tab-item split-card" data-task="coconut_crab">
-        <img class="item-icon" src="assets/items/tasks/coconut_crab.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Coconut Crab</span><small></small></div>
-      </button>
-      <button type="button" id="kill-king_beetle" class="kill-tab-item split-card" data-task="king_beetle">
-        <img class="item-icon" src="assets/items/tasks/king_beetle.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">King Beetle</span><small></small></div>
-      </button>
-      <button type="button" id="kill-tunnel_bear" class="kill-tab-item split-card" data-task="tunnel_bear">
-        <img class="item-icon" src="assets/items/tasks/tunnel_bear.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Tunnel Bear</span><small></small></div>
-      </button>
-      <button type="button" id="kill-mondo_buff" class="kill-tab-item split-card" data-task="mondo_buff">
-        <img class="item-icon" src="assets/items/tasks/mondo.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Mondo Buff</span><small></small></div>
-      </button>
-      <button type="button" id="kill-respawn" class="kill-tab-item split-card" title="Respawn Time" aria-label="Respawn Time">
-        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Respawn Time</span><small>Mob respawn bonuses</small></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="kill-regular-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Mobs</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
-      <button type="button" data-section="ladybugs">Ladybugs</button>
-      <button type="button" data-section="rhino-beetles" title="Rhino Beetles"><span class="long-label">Rhino Beetles</span><span class="short-label">Rhinos</span></button>
-      <button type="button" data-section="scorpions">Scorpions</button>
-      <button type="button" data-section="mantises" title="Mantises"><span class="long-label">Mantises</span><span class="short-label">Mantis</span></button>
-      <button type="button" data-section="spider">Spider</button>
-      <button type="button" data-section="werewolf">Werewolf</button>
-    </div>
-    <div class="split-settings"></div>
     <script>
-      const regularMobsParent = document.querySelector("#kill-regular-tab .split-settings");
+      buildSplitCards("kill", [
+        ["regular", "ladybug", "Mobs"],
+        ["stinger_hunt", "stinger", "Stinger Hunt", { task: "stinger_hunt" }],
+        ["stump_snail", "stump_snail", "Stump Snail", { task: "stump_snail" }],
+        ["coconut_crab", "coconut_crab", "Coconut Crab", { task: "coconut_crab" }],
+        ["king_beetle", "king_beetle", "King Beetle", { task: "king_beetle" }],
+        ["tunnel_bear", "tunnel_bear", "Tunnel Bear", { task: "tunnel_bear" }],
+        ["mondo_buff", "mondo", "Mondo Buff", { task: "mondo_buff" }],
+        ["respawn", "wealth_clock", "Respawn Time", { text: "Mob respawn bonuses" }],
+      ]);
+
+      const regularMobsParent = splitPanel("kill-regular", { docs: "using-the-macro/mobs-and-bosses", sections: ["Ladybugs", ["Rhino Beetles", "Rhinos"], "Scorpions", ["Mantises", "Mantis"], "Spider", "Werewolf"] });
       // Enable, fields (bugs found in more than one field), loot and minimum time between kills for each bug.
       const buildRegularMob = (id, title, desc, fields) => buildTaskSection(regularMobsParent, title, settingSwitch(id, title, desc), [
         ...(fields
@@ -72,17 +36,8 @@
       buildRegularMob("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]);
       buildRegularMob("spider", "Spider", "Kill and loot the spider");
       buildRegularMob("werewolf", "Werewolf", "Kill and loot the werewolf");
-    </script>
-  </div>
 
-  <div id="kill-stinger_hunt-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Stinger Hunt</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killStingerHuntParent = document.querySelector("#kill-stinger_hunt-tab .split-settings");
+      const killStingerHuntParent = splitPanel("kill-stinger_hunt", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStingerHuntParent, "", settingSwitch("stinger_hunt", "Stinger Hunt", "Hunt and kill Vicious Bee at night, in the fields that are on"), [
         settingSwitch("mob_target_sense", "Target Sense Fight", "Walk to tokens and dodge Vicious Bee's attacks, instead of the fixed pattern"),
         settingTextbox("vic_hop_per_night", "Vic Hop: Servers Per Night", "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 is no limit", "int", 4),
@@ -95,18 +50,9 @@
         settingSwitch("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
         settingSwitch("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
       ]);
-    </script>
-  </div>
 
-  <div id="kill-stump_snail-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Stump Snail</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
       const bossAmulet = (id, boss, note = "") => settingDropdown(`${id}_amulet`, "Amulet", `What to do with the ${boss} amulet.${note}<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)`, ["Keep", "Replace", "Stop", "Wait for command"]);
-      const killStumpSnailParent = document.querySelector("#kill-stump_snail-tab .split-settings");
+      const killStumpSnailParent = splitPanel("kill-stump_snail", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStumpSnailParent, "", settingSwitch("stump_snail", "Stump Snail", "Kill the Stump Snail"), [
         bossAmulet("stump_snail", "Stump Snail"),
         settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
@@ -114,57 +60,21 @@
         settingSwitch("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert when your backpack fills up, then return to the Stump Snail"),
         settingTextbox("stump_snail_max_kill_time", "Max Fight Time", "Minutes before leaving the Stump Snail and coming back after the other tasks. 0 is no limit", "int", 3),
       ]);
-    </script>
-  </div>
 
-  <div id="kill-coconut_crab-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Coconut Crab</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killCoconutCrabParent = document.querySelector("#kill-coconut_crab-tab .split-settings");
+      const killCoconutCrabParent = splitPanel("kill-coconut_crab", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killCoconutCrabParent, "", settingSwitch("coconut_crab", "Coconut Crab", "Kill the Coconut Crab. The macro's ability to kill it depends on your hive level, attack and lag"), [
         settingTextbox("coconut_crab_max_kill_time", "Max Fight Time", "Minutes before the macro gives up on the Coconut Crab", "int", 3, saveGeneralTriggerFunction),
       ]);
-    </script>
-  </div>
 
-  <div id="kill-king_beetle-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>King Beetle</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killKingBeetleParent = document.querySelector("#kill-king_beetle-tab .split-settings");
+      const killKingBeetleParent = splitPanel("kill-king_beetle", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killKingBeetleParent, "", settingSwitch("king_beetle", "King Beetle", "Kill the King Beetle. The macro's ability to kill it depends on your hive level, attack and lag"), [
         bossAmulet("king_beetle", "King Beetle", " Only some kills drop one."),
       ]);
-    </script>
-  </div>
 
-  <div id="kill-tunnel_bear-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Tunnel Bear</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killTunnelBearParent = document.querySelector("#kill-tunnel_bear-tab .split-settings");
+      const killTunnelBearParent = splitPanel("kill-tunnel_bear", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killTunnelBearParent, "", settingSwitch("tunnel_bear", "Tunnel Bear", "Kill the Tunnel Bear. The macro's ability to kill it depends on your hive level, attack and lag"), []);
-    </script>
-  </div>
 
-  <div id="kill-mondo_buff-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Mondo Buff</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killMondoBuffParent = document.querySelector("#kill-mondo_buff-tab .split-settings");
+      const killMondoBuffParent = splitPanel("kill-mondo_buff", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killMondoBuffParent, "", settingSwitch("mondo_buff", "Mondo Buff", "Collect the Mondo Chick buff. The macro only goes to Mondo shortly before the hour and in its first 10 minutes"), [
         settingTextbox("mondo_prep_time", "Prep Time", "Seconds before the hour to walk to Mondo. 0 waits until it has spawned", "int", 3),
         withSubSettings(settingSwitch("mondo_buff_damage", "Damage Mondo Instead of Waiting", "Attack Mondo for a set time, then leave without its loot"), true, [
@@ -179,22 +89,12 @@
         ]),
         settingSwitch("mondo_buff_interrupt_gathering", "Interrupt Gathering", "Stop gathering to collect the buff when Mondo respawns"),
       ]);
-    </script>
-  </div>
 
-  <div id="kill-respawn-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Respawn Time</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/mobs-and-bosses" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const killRespawnParent = document.querySelector("#kill-respawn-tab .split-settings");
+      const killRespawnParent = splitPanel("kill-respawn", { docs: "using-the-macro/mobs-and-bosses" });
       buildStandardContainer(killRespawnParent, "", "Bonuses that make mobs respawn sooner.", [
         settingSwitch("gifted_vicious", "Gifted Vicious Bee", "Mobs respawn 15% sooner", saveGeneralTriggerFunction),
         settingTextbox("stick_bug_amulet", "Stick Bug Amulet", "Its Monster Respawn Time %, without the minus sign", "int", 2, saveGeneralTriggerFunction),
         settingTextbox("icicles_beequip", "Icicles Beequip", "Its Monster Respawn Time %, without the minus sign", "int", 2, saveGeneralTriggerFunction),
       ]);
     </script>
-  </div>
 </div>

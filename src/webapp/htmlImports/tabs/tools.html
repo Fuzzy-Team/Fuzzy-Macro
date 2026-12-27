@@ -1,48 +1,25 @@
 <div class="split-page">
   <div class="split-list">
     <h2>Tools</h2>
-    <div class="split-cards">
-      <h3 class="split-group">Run while you play</h3>
-      <button type="button" id="tools-autoclicker" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/icons/cursor.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Auto Clicker</span><small></small></div>
-      </button>
-      <button type="button" id="tools-hotbar-buff" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/icons/sprinkler_builder.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Hotbar Buff</span><small></small></div>
-      </button>
-      <button type="button" id="tools-alarms" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Alarms</span><small></small></div>
-      </button>
-      <button type="button" id="tools-compare-patterns" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Compare Patterns</span><small></small></div>
-      </button>
-      <h3 class="split-group">Roll and hop</h3>
-      <button type="button" id="tools-auto-gifted-basic-bee" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/royal_jelly.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Gifted Basic Bee</span><small></small></div>
-      </button>
-      <button type="button" id="tools-ssa-roller" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/star_shower.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">SSA Roller</span><small></small></div>
-      </button>
-      <button type="button" id="tools-server-hop" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/icons/whirligig.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Server Hop</span><small></small></div>
-      </button>
-      <h3 class="split-group">Calculators</h3>
-      <button type="button" id="tools-bond-calculator" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/treat.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Bonds</span><small></small></div>
-      </button>
-      <button type="button" id="tools-ticket-calculator" class="tools-tab-item split-card">
-        <img class="item-icon" src="assets/items/ticket.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Ticket Prices</span><small></small></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
   </div>
+
+    <script>
+      buildSplitCards("tools", [
+        "Run while you play",
+        ["autoclicker", "icons/cursor.svg", "Auto Clicker"],
+        ["hotbar-buff", "icons/sprinkler_builder.png", "Hotbar Buff"],
+        ["alarms", "wealth_clock", "Alarms"],
+        ["compare-patterns", "honey", "Compare Patterns"],
+        "Roll and hop",
+        ["auto-gifted-basic-bee", "items/royal_jelly.png", "Gifted Basic Bee"],
+        ["ssa-roller", "items/star_shower.png", "SSA Roller"],
+        ["server-hop", "icons/whirligig.png", "Server Hop"],
+        "Calculators",
+        ["bond-calculator", "items/treat.png", "Bonds"],
+        ["ticket-calculator", "items/ticket.png", "Ticket Prices"],
+      ]);
+    </script>
 
   <div id="tools-autoclicker-tab" class="split-panel sub-tab-panel">
     <div class="split-header">

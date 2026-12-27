@@ -58,16 +58,6 @@ function planterResetHTML(id, triggerFunction){
 
 const planterSection = (html) => `<div class="poppins-medium standard-container">${html}</div>`
 
-function planterPageHTML(id, title, html){
-    return `<div id="${id}-tab" class="split-panel sub-tab-panel" style="display: none;">
-        <div class="split-header">
-            <h2>${title}</h2>
-            ${docsButton("using-the-macro/planters")}
-        </div>
-        <div class="split-settings">${html}</div>
-    </div>`
-}
-
 const hotbarSlotOptions = [
     { label: "Inventory", value: 0 },
     ...slotArray.map((slot) => ({ label: String(slot), value: slot })),
@@ -228,19 +218,19 @@ function planterOffHTML(){
 }
 
 function buildPlanterPages(){
-    document.querySelector(".planters-page").insertAdjacentHTML("beforeend", [
-        planterPageHTML("planters-off", "Planters are off", planterOffHTML()),
-        planterPageHTML("planters-cycles", "Cycles", planterCyclesHTML()),
-        planterPageHTML("planters-manual-harvest", "Harvest", planterHarvestHTML("manual")),
-        planterPageHTML("planters-hotbar-slots", "Hotbar Slots", planterHotbarSlotsHTML()),
-        planterPageHTML("planters-nectars", "Nectars", planterNectarsHTML()),
-        planterPageHTML("planters-allowed", "Planters", allowedPlantersHTML()),
-        planterPageHTML("planters-fields", "Fields", allowedFieldsHTML()),
-        planterPageHTML("planters-auto-harvest", "Harvest", planterHarvestHTML("auto")),
-        planterPageHTML("planters-bonus-loot", "Bonus Loot", planterBonusLootHTML()),
-        planterPageHTML("planters-rules", "Rules & Schedule", planterRulesHTML()),
-        planterPageHTML("planters-forecast", "Nectar Forecast", planterSection(`<div id="planter-forecast" aria-live="polite"></div>`)),
-    ].join(""))
+    for (const [id, html] of [
+        ["off", planterOffHTML()],
+        ["cycles", planterCyclesHTML()],
+        ["manual-harvest", planterHarvestHTML("manual")],
+        ["hotbar-slots", planterHotbarSlotsHTML()],
+        ["nectars", planterNectarsHTML()],
+        ["allowed", allowedPlantersHTML()],
+        ["fields", allowedFieldsHTML()],
+        ["auto-harvest", planterHarvestHTML("auto")],
+        ["bonus-loot", planterBonusLootHTML()],
+        ["rules", planterRulesHTML()],
+        ["forecast", planterSection(`<div id="planter-forecast" aria-live="polite"></div>`)],
+    ]) splitPanel(`planters-${id}`, { docs: "using-the-macro/planters" }).innerHTML = html
     //these two are one setting for both modes
     for (const mode of ["manual", "auto"]){
         document.getElementById(`${mode}_planters_collect_loot`).dataset.settingId = "planters_collect_loot"

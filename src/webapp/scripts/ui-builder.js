@@ -447,13 +447,51 @@ function buildTaskSection(parent, name, task, settings) {
 // a page for one task. The page's heading already names it, so its switch goes there and its settings follow.
 // name: a heading for those settings, on a page with more sections. tiles: things that are only on or off
 function buildTaskPage(parent, name, task, settings, tiles = []) {
+  addTaskSwitch(parent, task);
+  const intro = `${task.desc}.`;
+  if (tiles.length) buildTaskTiles(parent, name, intro, tiles, settings, "names-only");
+  else buildStandardContainer(parent, name, intro, settings);
+}
+
+function addTaskSwitch(parent, task) {
   parent.closest(".split-panel").querySelector(".split-header").insertAdjacentHTML("beforeend", `
       <form class="task-enable" title="${stripHTMLTags(task.desc)}" onsubmit="return false">
         <label for="${task.id}">Enable Task</label>
         <p>${task.desc}</p>
         ${switchHTML(task.id, task.title, task.type.triggerFunction)}
       </form>`);
-  const intro = `${task.desc}.`;
-  if (tiles.length) buildTaskTiles(parent, name, intro, tiles, settings, "names-only");
-  else buildStandardContainer(parent, name, intro, settings);
+}
+
+// the cards of a .split-page. rows: a heading, or [page, picture, name, { task, modes, text }]
+function buildSplitCards(prefix, rows) {
+  document.querySelector(`#${prefix}-placeholder .split-cards`).innerHTML = rows.map((row) => {
+    if (typeof row === "string") return `<h3 class="split-group">${row}</h3>`;
+    const [id, icon, name, { task, modes, text = "" } = {}] = row;
+    return `
+      <button type="button" id="${prefix}-${id}" class="${prefix}-tab-item split-card" title="${name}" aria-label="${name}"${task ? ` data-task="${task}"` : ""}${modes ? ` data-modes="${modes}" hidden` : ""}>
+        <img class="item-icon" src="assets/${icon.includes("/") ? icon : `items/tasks/${icon}.png`}" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">${name}</span><small>${text}</small></div>
+      </button>`;
+  }).join("");
+}
+
+// the page a card opens, named after it (Planters also has one for when they are off). Returns the element its settings go in.
+// sections: headings to jump to, as a name or [name, short name, long name]. hotbar: room for the hotbar's slots
+function splitPanel(id, { docs, sections = [], hotbar, untitled } = {}) {
+  const buttons = sections.map((section) => {
+    const [name, short, long = name] = [].concat(section);
+    const label = short ? `<span class="long-label">${long}</span><span class="short-label">${short}</span>` : name;
+    return `<button type="button" data-section="${name.toLowerCase().replaceAll(" ", "-")}"${short ? ` title="${name}"` : ""}>${label}</button>`;
+  }).join("");
+  document.querySelector(`#${id.split("-")[0]}-placeholder .split-page > script`).insertAdjacentHTML("beforebegin", `
+      <div id="${id}-tab" class="split-panel sub-tab-panel">
+        <div class="split-header">
+          <h2>${document.querySelector(`#${id} .tab-name`)?.innerHTML || "Planters are off"}</h2>
+          ${docs ? docsButton(docs) : ""}
+        </div>
+        ${buttons ? `<div class="log-filters split-sections" role="group" aria-label="Jump to a section">${buttons}</div>` : ""}
+        ${hotbar ? `<div class="game-hotbar" role="group" aria-label="Hotbar slots"></div>` : ""}
+        <div class="split-settings${untitled ? " untitled" : ""}"></div>
+      </div>`);
+  return document.querySelector(`#${id}-tab .split-settings`);
 }

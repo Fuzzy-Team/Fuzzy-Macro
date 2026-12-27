@@ -1,42 +1,20 @@
 <div class="split-page">
   <div class="split-list">
     <h2>Collect</h2>
-    <div class="split-cards">
-      <button type="button" id="collect-dispensers" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Dispensers</span><small></small></div>
-      </button>
-      <button type="button" id="collect-activities" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/memory_match.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Activities</span><small></small></div>
-      </button>
-      <button type="button" id="collect-seasonal" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/festive_wreath.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Seasonal</span><small></small></div>
-      </button>
-      <button type="button" id="collect-sprouts" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/sprout.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Sprouts</span><small></small></div>
-      </button>
-      <button type="button" id="collect-blender" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/blender.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Blender</span><small></small></div>
-      </button>
-      <button type="button" id="collect-badges" class="collect-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Badges</span><small></small></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="collect-dispensers-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Dispensers</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/collect" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
     <script>
-      const parentCollectDispensers = document.querySelector("#collect-dispensers-tab .split-settings");
+      buildSplitCards("collect", [
+        ["dispensers", "wealth_clock", "Dispensers"],
+        ["activities", "memory_match", "Activities"],
+        ["seasonal", "festive_wreath", "Seasonal"],
+        ["sprouts", "sprout", "Sprouts"],
+        ["blender", "blender", "Blender"],
+        ["badges", "honey", "Badges"],
+      ]);
+
+      const parentCollectDispensers = splitPanel("collect-dispensers", { docs: "using-the-macro/collect" });
       buildTaskTiles(parentCollectDispensers, "", "", [
         settingSwitch("wealth_clock", "Wealth Clock", "Collect the Wealth Clock"),
         settingSwitch("honey_dispenser", "Honey Dispenser", "Collect the honey dispenser near your hive"),
@@ -59,22 +37,8 @@
           sharedDropdown("goo_slot", "glue_goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, shared with every other page", slotArray, saveGeneralTriggerFunction),
         ]),
       ]);
-    </script>
-  </div>
 
-  <div id="collect-activities-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Activities</h2>
-    </div>
-    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
-      <button type="button" data-section="sticker-printer" title="Sticker Printer"><span class="long-label">Sticker Printer</span><span class="short-label">Printer</span></button>
-      <button type="button" data-section="memory-match">Memory Match</button>
-      <button type="button" data-section="wind-shrine">Wind Shrine</button>
-      <button type="button" data-section="ant-challenge" title="Ant Challenge"><span class="long-label">Ant Challenge</span><span class="short-label">Challenge</span></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const parentCollectActivities = document.querySelector("#collect-activities-tab .split-settings");
+      const parentCollectActivities = splitPanel("collect-activities", { sections: [["Sticker Printer", "Printer"], "Memory Match", "Wind Shrine", ["Ant Challenge", "Challenge"]] });
       buildTaskSection(parentCollectActivities, "Sticker Printer", settingSwitch("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"), [
         settingDropdown("sticker_printer_egg", "Egg", "The type of egg to donate to the printer", ["Basic", "Silver", "Gold", "Diamond", "Mythic"]),
       ]);
@@ -206,20 +170,8 @@
         input.removeAttribute("tabindex");
         input.setAttribute("aria-label", input.nextElementSibling.title);
       });
-    </script>
-  </div>
 
-  <div id="collect-seasonal-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Seasonal</h2>
-    </div>
-    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
-      <button type="button" data-section="beesmas">Beesmas</button>
-      <button type="button" data-section="petals-&amp;-blooms">Petals &amp; Blooms</button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const parentCollectSeasonal = document.querySelector("#collect-seasonal-tab .split-settings");
+      const parentCollectSeasonal = splitPanel("collect-seasonal", { sections: ["Beesmas", "Petals & Blooms"] });
       buildTaskTiles(parentCollectSeasonal, "Beesmas", BEESMAS_STATUS, [
         settingSwitch("stockings", "Stockings", "Collect the stockings near clover field"),
         settingSwitch("feast", "Feast", "Collect the feast near polar bear"),
@@ -248,21 +200,8 @@
                 />
             `;
       petalsContainer.appendChild(petalsImageContainer);
-    </script>
-  </div>
 
-  <div id="collect-sprouts-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Sprouts</h2>
-    </div>
-    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
-      <button type="button" data-section="sprouts">Sprouts</button>
-      <button type="button" data-section="sticker-sprout">Sticker Sprout</button>
-      <button type="button" data-section="drop-guide">Drop Guide</button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const parentCollectSprouts = document.querySelector("#collect-sprouts-tab .split-settings");
+      const parentCollectSprouts = splitPanel("collect-sprouts", { sections: ["Sprouts", "Sticker Sprout", "Drop Guide"] });
       const sproutFields = [
         "sunflower",
         "dandelion",
@@ -355,25 +294,8 @@
       `;
       sproutGuideContainer.appendChild(sproutGuide);
 
-    </script>
-  </div>
-
-  <div id="collect-blender-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Blender</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/blender-craft-queue" aria-label="Open the guide" title="Open the guide"></button>
-      <form class="task-enable" title="Craft and collect items from the blender" onsubmit="return false">
-        <label for="blender_enable">Enable Task</label>
-        <p>Craft and collect items from the blender</p>
-        <label class="checkbox-container switch">
-          <input type="checkbox" role="switch" id="blender_enable" aria-label="Blender" onchange="saveSetting(this, 'profile')">
-          <span class="checkmark"></span>
-        </label>
-      </form>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const parentCollectBlender = document.querySelector("#collect-blender-tab .split-settings");
+      const parentCollectBlender = splitPanel("collect-blender", { docs: "using-the-macro/blender-craft-queue" });
+      addTaskSwitch(parentCollectBlender, settingSwitch("blender_enable", "Blender", "Craft and collect items from the blender"));
       buildStandardContainer(parentCollectBlender, "Craft Queue", "Crafts each slot in order, then starts over at slot 1. Empty slots and slots with 0 repeats are skipped.", []);
       buildStandardContainer(parentCollectBlender, "", "", [
         settingButton("blender-reset", "Reset Blender Timers", "Clears what the macro remembers about blender items", "Reset", "clearBlenderData(this)"),
@@ -416,21 +338,8 @@
           <div class="blender-queue"></div>
           <button type="button" class="blender-add" onclick="addBlenderSlot()">+ Add Slot</button>
         </div>`);
-    </script>
-  </div>
 
-  <div id="collect-badges-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Badges</h2>
-    </div>
-    <div class="log-filters split-sections" role="group" aria-label="Jump to a section">
-      <button type="button" data-section="field-badges">Field Badges</button>
-      <button type="button" data-section="special-badges">Special Badges</button>
-      <button type="button" data-section="badge-gathering">Badge Gathering</button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const parentCollectBadges = document.querySelector("#collect-badges-tab .split-settings");
+      const parentCollectBadges = splitPanel("collect-badges", { sections: ["Field Badges", "Special Badges", "Badge Gathering"] });
       const fieldBadgeOptions = [
         ["sunflower_badge", "Sunflower"],
         ["dandelion_badge", "Dandelion"],
@@ -481,5 +390,4 @@
         settingSwitch("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);
     </script>
-  </div>
 </div>

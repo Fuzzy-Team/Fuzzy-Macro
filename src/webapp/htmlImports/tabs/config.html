@@ -1,73 +1,31 @@
 <div class="split-page">
   <div class="split-list">
     <h2>Config</h2>
-    <div class="split-cards">
-      <h3 class="split-group">In the game</h3>
-      <button type="button" id="config-hive" class="config-tab-item split-card" title="Hive &amp; Travel" aria-label="Hive &amp; Travel">
-        <img class="item-icon" src="assets/items/tasks/hive_hub_field.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Hive &amp; Travel</span></div>
-      </button>
-      <button type="button" id="config-converting" class="config-tab-item split-card" title="Converting" aria-label="Converting">
-        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Converting</span></div>
-      </button>
-      <button type="button" id="config-rules" class="config-tab-item split-card" title="Task Rules &amp; Beesmas" aria-label="Task Rules &amp; Beesmas">
-        <img class="item-icon" src="assets/icons/config/rules.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Task Rules &amp; Beesmas</span></div>
-      </button>
-      <h3 class="split-group">Roblox</h3>
-      <button type="button" id="config-rejoin" class="config-tab-item split-card" title="Rejoin &amp; Failsafes" aria-label="Rejoin &amp; Failsafes">
-        <img class="item-icon" src="assets/icons/config/rejoin.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Rejoin &amp; Failsafes</span></div>
-      </button>
-      <button type="button" id="config-display" class="config-tab-item split-card" title="Display &amp; AI" aria-label="Display &amp; AI">
-        <img class="item-icon" src="assets/icons/config/display.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Display &amp; AI</span></div>
-      </button>
-      <h3 class="split-group">Discord</h3>
-      <button type="button" id="config-discord" class="config-tab-item split-card" title="Setup &amp; Messages" aria-label="Setup &amp; Messages">
-        <img class="item-icon" src="assets/icons/config/discord.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Setup &amp; Messages</span></div>
-      </button>
-      <button type="button" id="config-reports" class="config-tab-item split-card" title="Reports" aria-label="Reports">
-        <img class="item-icon" src="assets/icons/config/reports.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Reports</span></div>
-      </button>
-      <button type="button" id="config-pings" class="config-tab-item split-card" title="Pings" aria-label="Pings">
-        <img class="item-icon" src="assets/icons/config/pings.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Pings</span></div>
-      </button>
-      <button type="button" id="config-access" class="config-tab-item split-card" title="Routes &amp; Permissions" aria-label="Routes &amp; Permissions">
-        <img class="item-icon" src="assets/icons/config/access.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Routes &amp; Permissions</span></div>
-      </button>
-      <h3 class="split-group">This app</h3>
-      <button type="button" id="config-look" class="config-tab-item split-card" title="Appearance" aria-label="Appearance">
-        <img class="item-icon" src="assets/icons/config/look.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Appearance</span></div>
-      </button>
-      <button type="button" id="config-keys" class="config-tab-item split-card" title="Keybinds &amp; Mini Window" aria-label="Keybinds &amp; Mini Window">
-        <img class="item-icon" src="assets/icons/config/keys.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Keybinds &amp; Mini Window</span></div>
-      </button>
-      <button type="button" id="config-updates" class="config-tab-item split-card" title="Updates &amp; Support" aria-label="Updates &amp; Support">
-        <img class="item-icon" src="assets/icons/config/updates.svg" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Updates &amp; Support</span></div>
-      </button>
-      <button type="button" id="config-profiles" class="config-tab-item split-card" title="Profiles" aria-label="Profiles">
-        <img class="item-icon" src="assets/items/tasks/brown_bear.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Profiles</span></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="config-hive-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Hive &amp; Travel</h2>
-    </div>
-    <div class="split-settings"></div>
     <script>
-      const configHive = document.querySelector("#config-hive-tab .split-settings");
+      buildSplitCards("config", [
+        "In the game",
+        ["hive", "hive_hub_field", "Hive & Travel"],
+        ["converting", "honey", "Converting"],
+        ["rules", "icons/config/rules.svg", "Task Rules & Beesmas"],
+        "Roblox",
+        ["rejoin", "icons/config/rejoin.svg", "Rejoin & Failsafes"],
+        ["display", "icons/config/display.svg", "Display & AI"],
+        "Discord",
+        ["discord", "icons/config/discord.svg", "Setup & Messages"],
+        ["reports", "icons/config/reports.svg", "Reports"],
+        ["pings", "icons/config/pings.svg", "Pings"],
+        ["access", "icons/config/access.svg", "Routes & Permissions"],
+        "This app",
+        ["look", "icons/config/look.svg", "Appearance"],
+        ["keys", "icons/config/keys.svg", "Keybinds & Mini Window"],
+        ["updates", "icons/config/updates.svg", "Updates & Support"],
+        ["profiles", "brown_bear", "Profiles"],
+      ]);
+
+      const configHive = splitPanel("config-hive");
       buildStandardContainer(configHive, "Hive", "", [
         settingDropdown("preferred_hive_slot", "Preferred Hive Slot", "The hive to claim first. If it is taken, the macro takes the open one closest to the red cannon. 1 is the closest and 6 the furthest", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
         settingDropdown("hive_number", "Hive Slot", "The hive you own. Always Rejoin is off, so the macro won't claim one at startup. 1 is the closest to the red cannon and 6 the furthest", [1, 2, 3, 4, 5, 6], saveGeneralTriggerFunction),
@@ -108,17 +66,8 @@
 
       // with the top nav these are on Boost > Item Slots
       if (!topNav) buildStandardContainer(configHive, "Hotbar Items", "", hotbarItemSettings());
-    </script>
-  </div>
 
-  <div id="config-converting-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Converting</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/gathering-and-converting" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings untitled"></div>
-    <script>
-      const configConverting = document.querySelector("#config-converting-tab .split-settings");
+      const configConverting = splitPanel("config-converting", { docs: "using-the-macro/gathering-and-converting", untitled: true });
       buildStandardContainer(configConverting, "Converting", "", [
         withSubSettings(withSubSettings(settingDropdown("convert_balloon", "Convert Balloon", "When the macro converts the balloon", ["Always", "Every", "Every Gather", "Balloon Blessing", "Never"]), "balloon blessing", [
           settingTextbox("convert_balloon_min_blessing", "Minimum Blessing", "Lowest Balloon Blessing stack to convert at", "int"),
@@ -136,31 +85,14 @@
           settingDropdown("convert_timeout_behavior", "When Time Runs Out", "Go to the next task or rejoin the game", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
         ]),
       ]);
-    </script>
-  </div>
 
-  <div id="config-rules-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Task Rules &amp; Beesmas</h2>
-    </div>
-    <div class="split-settings">
-      <div id="taskrules"></div>
-    </div>
-    <script>
-      const configRules = document.querySelector("#config-rules-tab .split-settings");
+      const configRules = splitPanel("config-rules");
+      configRules.innerHTML = `<div id="taskrules"></div>`;
       buildStandardContainer(configRules, "Beesmas", BEESMAS_STATUS, [
         settingSwitch("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. You can turn this on while the macro is running. After turning it off, restart the macro", saveGeneralTriggerFunction),
       ]);
-    </script>
-  </div>
 
-  <div id="config-rejoin-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Rejoin &amp; Failsafes</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configRejoin = document.querySelector("#config-rejoin-tab .split-settings");
+      const configRejoin = splitPanel("config-rejoin");
       buildStandardContainer(configRejoin, "Joining", "", [
         {
           id: "always_rejoin",
@@ -240,16 +172,8 @@
           </div>
         </div>
       `);
-    </script>
-  </div>
 
-  <div id="config-display-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Display &amp; AI</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configDisplay = document.querySelector("#config-display-tab .split-settings");
+      const configDisplay = splitPanel("config-display");
       // only macOS has the virtual display
       if (isMac) buildStandardContainer(configDisplay, "Display", "", [
         withSubSettings(settingSwitch("use_1080p_virtual_display", "Use Virtual Display", "Runs Roblox on a virtual display at 1x scale for consistent detection on Retina screens. Requires macOS 13 or later. Changes apply the next time you start the macro", saveGeneralTriggerFunction), true, [
@@ -314,16 +238,8 @@
           </div>
         </details>
       `);
-    </script>
-  </div>
 
-  <div id="config-discord-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Setup &amp; Messages</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configDiscord = document.querySelector("#config-discord-tab .split-settings");
+      const configDiscord = splitPanel("config-discord");
       buildStandardContainer(configDiscord, "Setup", "", [
         {
           id: "discord_delivery_mode",
@@ -414,17 +330,8 @@
           settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Pin the message with the stream's link. Needs both the Discord bot and the webhook", saveGeneralTriggerFunction),
         ]),
       ]);
-    </script>
-  </div>
 
-  <div id="config-reports-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Reports</h2>
-      <button type="button" class="docs-link" data-docs="discord-setup/reports-and-pings" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings untitled"></div>
-    <script>
-      const configReports = document.querySelector("#config-reports-tab .split-settings");
+      const configReports = splitPanel("config-reports", { docs: "discord-setup/reports-and-pings", untitled: true });
       buildStandardContainer(configReports, "Hourly / Session Reports", "", [
         {
           id: "hourly_report_time_format",
@@ -463,16 +370,8 @@
           },
         },
       ]);
-    </script>
-  </div>
 
-  <div id="config-pings-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Pings</h2>
-    </div>
-    <div class="split-settings untitled"></div>
-    <script>
-      const configPings = document.querySelector("#config-pings-tab .split-settings");
+      const configPings = splitPanel("config-pings", { untitled: true });
       buildStandardContainer(configPings, "Discord Pings", "", [
         {
           id: "discord_user_id",
@@ -498,16 +397,8 @@
         settingSwitch("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
         settingSwitch("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
       ]);
-    </script>
-  </div>
 
-  <div id="config-access-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Routes &amp; Permissions</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configAccess = document.querySelector("#config-access-tab .split-settings");
+      const configAccess = splitPanel("config-access");
       const discordRouteCategories = [
         ["route_macro_status", "Macro", "Start, stop, pause, resume, and profile messages"],
         ["route_reports", "Reports", "Hourly and final report images"],
@@ -599,16 +490,8 @@
           },
         }))
       );
-    </script>
-  </div>
 
-  <div id="config-look-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Appearance</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configLook = document.querySelector("#config-look-tab .split-settings");
+      const configLook = splitPanel("config-look");
       buildStandardContainer(configLook, "", "How the macro window looks.", [
         {
           id: "top_nav",
@@ -675,16 +558,8 @@
           type: { name: "switch", label: "Show disabled patterns in pattern selector", triggerFunction: "savePatternSelectorSetting(this)" },
         },
       ]);
-    </script>
-  </div>
 
-  <div id="config-keys-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Keybinds &amp; Mini Window</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configKeys = document.querySelector("#config-keys-tab .split-settings");
+      const configKeys = splitPanel("config-keys");
       buildStandardContainer(configKeys, "Keybinds", "Click a box, then press the keys. Backspace or Clear removes a keybind.", [
         {
           id: "start_keybind",
@@ -764,16 +639,8 @@
         },
         settingSwitch("hide_on_run", "Hide on Run", "When the macro starts, minimize this window and open the mini window. Open Full Window in the mini window brings it back", saveGeneralTriggerFunction),
       ]);
-    </script>
-  </div>
 
-  <div id="config-updates-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Updates &amp; Support</h2>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const configUpdates = document.querySelector("#config-updates-tab .split-settings");
+      const configUpdates = splitPanel("config-updates");
       buildStandardContainer(configUpdates, "Updates", "", [
         settingDropdown("update_channel", "Update Channel", "Beta also offers versions that are still being tested", [
           { label: "Stable Releases", value: "stable" },
@@ -860,7 +727,6 @@
         },
       ]);
     </script>
-  </div>
 
   <div id="config-profiles-tab" class="split-panel sub-tab-panel">
     <div class="split-header">

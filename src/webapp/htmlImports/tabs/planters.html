@@ -7,53 +7,26 @@
       <button type="button" data-planter-mode="1">Manual</button>
       <button type="button" data-planter-mode="2">Auto</button>
     </div>
-    <div class="split-cards">
-      <button type="button" id="planters-cycles" class="planters-tab-item split-card" data-modes="1" hidden>
-        <img class="item-icon" src="assets/items/tasks/planter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Cycles</span><small></small></div>
-      </button>
-      <button type="button" id="planters-manual-harvest" class="planters-tab-item split-card" data-modes="1" hidden>
-        <img class="item-icon" src="assets/icons/tacky_planter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Harvest</span><small></small></div>
-      </button>
-      <button type="button" id="planters-hotbar-slots" class="planters-tab-item split-card" data-modes="1" hidden>
-        <img class="item-icon" src="assets/icons/super_smoothie.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Hotbar Slots</span><small></small></div>
-      </button>
-      <button type="button" id="planters-nectars" class="planters-tab-item split-card" data-modes="2" hidden>
-        <img class="item-icon" src="assets/icons/comforting.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Nectars</span><small></small></div>
-      </button>
-      <button type="button" id="planters-allowed" class="planters-tab-item split-card" data-modes="2" hidden>
-        <img class="item-icon" src="assets/icons/hydroponic_planter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Planters</span><small></small></div>
-      </button>
-      <button type="button" id="planters-fields" class="planters-tab-item split-card" data-modes="2" hidden>
-        <img class="item-icon" src="assets/items/tasks/sunflower_field.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Fields</span><small></small></div>
-      </button>
-      <button type="button" id="planters-auto-harvest" class="planters-tab-item split-card" data-modes="2" hidden>
-        <img class="item-icon" src="assets/icons/tacky_planter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Harvest</span><small></small></div>
-      </button>
-      <button type="button" id="planters-bonus-loot" class="planters-tab-item split-card" data-modes="2" hidden>
-        <img class="item-icon" src="assets/icons/glue.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Bonus Loot</span><small></small></div>
-      </button>
-      <button type="button" id="planters-rules" class="planters-tab-item split-card" data-modes="12" hidden>
-        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Rules &amp; Schedule</span><small></small></div>
-      </button>
-      <button type="button" id="planters-forecast" class="planters-tab-item split-card" data-modes="12" hidden>
-        <img class="item-icon" src="assets/icons/refreshing.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Nectar Forecast</span><small></small></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
     <div class="planter-actions">
       <button type="button" id="export-planters-button" class="bar-button" title="Export planter settings">Export</button>
       <button type="button" id="import-planters-button" class="bar-button" title="Import planter settings">Import</button>
     </div>
   </div>
+    <script>
+      buildSplitCards("planters", [
+        ["cycles", "planter", "Cycles", { modes: "1" }],
+        ["manual-harvest", "icons/tacky_planter.png", "Harvest", { modes: "1" }],
+        ["hotbar-slots", "icons/super_smoothie.png", "Hotbar Slots", { modes: "1" }],
+        ["nectars", "icons/comforting.png", "Nectars", { modes: "2" }],
+        ["allowed", "icons/hydroponic_planter.png", "Planters", { modes: "2" }],
+        ["fields", "sunflower_field", "Fields", { modes: "2" }],
+        ["auto-harvest", "icons/tacky_planter.png", "Harvest", { modes: "2" }],
+        ["bonus-loot", "icons/glue.png", "Bonus Loot", { modes: "2" }],
+        ["rules", "wealth_clock", "Rules & Schedule", { modes: "12" }],
+        ["forecast", "icons/refreshing.png", "Nectar Forecast", { modes: "12" }],
+      ]);
+    </script>
 </div>
 
 <div id="import-planters-modal" class="modal-overlay">

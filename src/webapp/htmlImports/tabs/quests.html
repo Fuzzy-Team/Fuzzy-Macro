@@ -1,68 +1,28 @@
 <div class="split-page">
   <div class="split-list">
     <h2>Quests</h2>
-    <div class="split-cards">
-      <button type="button" id="quests-givers" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/polar_bear.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Quest Givers</span><small></small></div>
-      </button>
-      <button type="button" id="quests-scheduling" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Scheduling</span><small></small></div>
-      </button>
-      <button type="button" id="quests-items" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/icons/glitter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Quest Items</span><small></small></div>
-      </button>
-      <button type="button" id="quests-objectives" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/pine_tree_field.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Objectives</span><small></small></div>
-      </button>
-      <button type="button" id="quests-petals" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/icons/petal_planter.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Petal Quests</span><small></small></div>
-      </button>
-      <button type="button" id="quests-progress" class="quests-tab-item split-card">
-        <img class="item-icon" src="assets/items/tasks/memory_match.png" alt="" draggable="false">
-        <div class="split-card-text split-wide"><span class="tab-name">Live Progress</span><small></small></div>
-      </button>
-    </div>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="quests-givers-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Quest Givers</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
     <script>
-      buildQuestGivers(document.querySelector("#quests-givers-tab .split-settings"));
-    </script>
-  </div>
+      buildSplitCards("quests", [
+        ["givers", "polar_bear", "Quest Givers"],
+        ["scheduling", "wealth_clock", "Scheduling"],
+        ["items", "icons/glitter.png", "Quest Items"],
+        ["objectives", "pine_tree_field", "Objectives"],
+        ["petals", "icons/petal_planter.png", "Petal Quests"],
+        ["progress", "memory_match", "Live Progress"],
+      ]);
 
-  <div id="quests-scheduling-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Scheduling</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const questSchedulingParent = document.querySelector("#quests-scheduling-tab .split-settings");
+      buildQuestGivers(splitPanel("quests-givers", { docs: "using-the-macro/quests" }));
+
+      const questSchedulingParent = splitPanel("quests-scheduling", { docs: "using-the-macro/quests" });
       buildStandardContainer(questSchedulingParent, "", "", [
         settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Home page Tasks list, then the next one.<br>Optimize Completion gathers in the field that helps the most quests first", ["Quest Giver Priority", { label: "Optimize Completion", value: "optimize quest completion" }]),
         settingDropdown("cooldown_field", "Cooldown Field", "Gather here while waiting, using the field's Gather settings", [{ label: "None - Wait at Hive", value: "none" }]),
       ]);
-    </script>
-  </div>
 
-  <div id="quests-items-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Quest Items</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const questItemsParent = document.querySelector("#quests-items-tab .split-settings");
+      const questItemsParent = splitPanel("quests-items", { docs: "using-the-macro/quests" });
       buildTaskTiles(questItemsParent, "", "Items quests may use up. Anything switched off stays yours to do, and you get a ping.", [
         settingSwitch("quest_use_jelly_beans", "Jelly Beans", "Share Jelly Beans at the hub when a quest asks for it"),
         settingSwitch("quest_use_magic_beans", "Magic Beans", "Use Magic Beans while gathering when a quest asks for it"),
@@ -76,17 +36,8 @@
       ], [
         settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons)),
       ]);
-    </script>
-  </div>
 
-  <div id="quests-objectives-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Objectives</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const questObjectivesParent = document.querySelector("#quests-objectives-tab .split-settings");
+      const questObjectivesParent = splitPanel("quests-objectives", { docs: "using-the-macro/quests" });
 
       buildStandardContainer(questObjectivesParent, "", "Change how the macro gathers for each kind of objective, for every quest giver. A field named by the quest always wins.", []);
       questObjectivesParent.lastElementChild.insertAdjacentHTML("beforeend", `
@@ -146,34 +97,16 @@
           <button type="button" class="btn-confirm" onclick="saveQuestGatherSettings()">Save Settings</button>
         </div>
       `);
-    </script>
-  </div>
 
-  <div id="quests-petals-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Petal Quests</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const questPetalsParent = document.querySelector("#quests-petals-tab .split-settings");
+      const questPetalsParent = splitPanel("quests-petals", { docs: "using-the-macro/quests" });
       buildStandardContainer(questPetalsParent, "", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [
         withSubSettings(settingSwitch("ignore_petal_quests", "Ignore Petal Quests", "Skip known petal quests instead of gathering bloom petals", saveGeneralTriggerFunction), false, [
           settingTextbox("petal_quest_gather_mins", "Time Limit", "Minutes to gather for petal objectives. 0 uses the field's time", "float", 4),
           settingDropdown("petal_quest_gather_return", "Return To Hive", "How to get back to the hive after a petal gather", ["No Override", ...returnOptions]),
         ]),
       ]);
-    </script>
-  </div>
 
-  <div id="quests-progress-tab" class="split-panel sub-tab-panel">
-    <div class="split-header">
-      <h2>Live Progress</h2>
-      <button type="button" class="docs-link" data-docs="using-the-macro/quests" aria-label="Open the guide" title="Open the guide"></button>
-    </div>
-    <div class="split-settings"></div>
-    <script>
-      const questProgressParent = document.querySelector("#quests-progress-tab .split-settings");
+      const questProgressParent = splitPanel("quests-progress", { docs: "using-the-macro/quests" });
       buildStandardContainer(questProgressParent, "", "Watch the open quest menu while gathering for quests.", [
         withSubSettings(settingSwitch("quest_progress_watch", "Keep Quest Menu Open", "Stop gathering early once the objective is complete. Time and backpack limits still apply"), true, [
           withSubSettings(settingDropdown("quest_progress_check_mode", "Check Progress", "Checks happen between pattern loops, so a long pattern finishes first", [{ label: "On an Interval", value: "interval" }, { label: "Every Pattern Loop", value: "every iteration" }]), "interval", [
@@ -182,5 +115,4 @@
         ]),
       ]);
     </script>
-  </div>
 </div>
