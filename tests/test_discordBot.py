@@ -754,6 +754,60 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
 
 
+@pytest.fixture
+def gather_panel(profile, monkeypatch):
+    """The real gather panel for slot 1, opened through /settings. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None)
+
+    def interact(callback):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        discordBot.clear_settings_cache()
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response)))
+        return response
+
+    def choose(view, placeholder, value):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", [value])
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    def panel(section):
+        # Views need a running loop to be made, so each step runs as its own interaction.
+        home = interact(bots[0].tree.get_command("settings").callback).send_message.await_args.kwargs["view"]
+        return choose(choose(home, "Choose a settings category", "fields"), "Choose field section", section)
+
+    yield SimpleNamespace(choose=choose, panel=panel)
+    discordBot.clear_settings_cache()
+
+
+SELECTS = [
+    ("until", "Return method", "rejoin", "return", "rejoin"),
+    ("start", "Start location", "upper right", "start_location", "upper right"),
+    ("start", "Start distance", "9", "distance", 9),
+    ("pattern", "Pattern dropdown value", "e_lol", "shape", "e_lol"),
+]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same-field", "field-changed"])
+@pytest.mark.parametrize("section,placeholder,picked,setting,saved", SELECTS, ids=[select[3] for select in SELECTS])
+def test_a_gather_dropdown_only_saves_to_the_field_it_was_opened_for(gather_panel, moved, section, placeholder, picked, setting, saved):
+    """Changing the slot's field in the GUI while the menu was open put the choice on the new field."""
+    view = gather_panel.panel(section)
+    if moved:
+        settingsManager.setGatherEntryField(0, "clover")
+    before = settingsManager.loadGatherEntry(0)
+    assert before[setting] != saved
+    gather_panel.choose(view, placeholder, picked)
+    after = settingsManager.loadGatherEntry(0)
+    assert after == before if moved else after[setting] == saved
+
+
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
     """The sunflower placeholder was saved before the setting update was refused for an unreadable
     fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
