@@ -62,7 +62,7 @@ if __name__ == "__main__":
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
-        from modules.app import runApp
+        from modules.app import runApp, shutDown
         from modules.macro_loop import macro
         import gui  # noqa: F401
     except ModuleNotFoundError as exc:
@@ -107,4 +107,7 @@ if __name__ == "__main__":
     from modules.misc.modelManager import ensure_missing_supported_models
     threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 
-    runApp(macro)
+    try:
+        runApp(macro)
+    finally:
+        shutDown()
