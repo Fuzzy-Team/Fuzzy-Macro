@@ -895,13 +895,14 @@ function getKeybindConflict(keybind, currentId) {
     if (id === currentId) return false;
     const other = normalizeKeybindString(document.getElementById(id)?.dataset.keybind);
     if (other === keybind) return true;
-    if (!keybindIds.includes(id) || !keybindIds.includes(currentId)) return false;
+    // Only the stop keybind outranks another keybind, so no other pair can shadow one.
+    if (id !== "stop_keybind" && currentId !== "stop_keybind") return false;
 
     // The listener ignores empty fields, including those produced by a recorded literal "+".
     const recorded = normalizeKeybindString(keybind);
     const stop = currentId === "stop_keybind" ? recorded : id === "stop_keybind" ? other : "";
     const action = currentId === "stop_keybind" ? other : recorded;
-    // Stop takes priority even when extra keys for Start, Pause or a tool are held.
+    // Stop takes priority even when extra keys for Start, Pause, a tool or an alarm are held.
     const actionKeys = action.split("+");
     return Boolean(stop) && stop.split("+").every((key) => actionKeys.includes(key));
   });

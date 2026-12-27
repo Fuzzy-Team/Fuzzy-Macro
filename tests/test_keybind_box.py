@@ -55,8 +55,8 @@ console.log(eval(source.slice(source.indexOf("const keybindModifierOrder"), sour
     ("Shift+F8", "stop_keybind", {"start_keybind": "F8"}, ""),
     ("Shift+F9", "start_keybind", {"stop_keybind": "F8"}, ""),
     ("Shift+F8", "start_keybind", {"stop_keybind": ""}, ""),
-    ("Shift+F8", "alarm0", {"stop_keybind": "F8"}, ""),
-    ("F8", "stop_keybind", {"alarm0": "Shift+F8"}, ""),
+    ("Shift+F8", "alarm0", {"stop_keybind": "F8"}, "Stop Macro"),
+    ("F8", "stop_keybind", {"alarm0": "Shift+F8"}, "an alarm"),
     ("F8", "alarm0", {"stop_keybind": "F8"}, "Stop Macro"),
     ("F8", "autoclicker_keybind", {"start_keybind": "F8"}, "Start Macro"),
 ])
