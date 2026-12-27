@@ -1718,6 +1718,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             planterDataRaw = str(normalized)
             settingsManager.saveUserText("manualplanters.txt", planterDataRaw)
             return normalized
+
+        def saveManualPlanterSlot(slot, planterData, **values):
+            """Save one slot after a trip. The others are saved as the file has them now, so a slot cleared
+            during the trip stays cleared."""
+            try:
+                raw = settingsManager.loadUserText("manualplanters.txt")
+                planterData = normalizeManualPlanterData(ast.literal_eval(raw) if raw.strip() else None)
+            except Exception as error:
+                terminal.warn(f"Could not read the planter timers after a trip: {error}")
+            for key, value in values.items():
+                planterData[key][slot] = value
+            return saveManualPlanterData(planterData)
         
         priorityOrder = get_task_list_order(macro.setdat)
         
@@ -2019,24 +2031,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             nextCycle = goToNextCycle(0, i)
                             if not nextCycle:
                                 continue
-                            # A field holds one planter, so a slot whose first cycle reuses
-                            # another slot's field must wait for it like later cycles do.
+                            # A field holds one planter, so a slot whose first cycle reuses another
+                            # slot's field or planter must wait for it like later cycles do.
                             fieldToPlace = macro.setdat[f"cycle{nextCycle}_{i+1}_field"]
                             otherSlotFields = planterData["fields"][:i] + planterData["fields"][i+1:]
                             if fieldToPlace in otherSlotFields:
+                                continue
+                            if macro.setdat[f"cycle{nextCycle}_{i+1}_planter"] in planterData["planters"]:
                                 continue
                             if not slotMayAct(i, fieldToPlace, placing=True):
                                 continue
                             nextField = nextPlanterField(i, planterData)
                             planter = runTask(macro.placePlanterInCycle, args = (i, nextCycle, nextField),resetAfter=False, allowAFB=False, capFailures=True)
                             if planter:
-                                planterData["cycles"][i] = nextCycle
-                                planterData["planters"][i] = planter[0]
-                                planterData["fields"][i] = planter[1]
-                                planterData["harvestTimes"][i] = planter[2]
-                                planterData["nectarEst"][i] = planterNectarPercent(planter[0], planter[1], planter[2] - planterTime())
-                                planterData["gatherFields"][i] = planter[1] if planter[3] else ""
-                                planterData = saveManualPlanterData(planterData)
+                                planterData = saveManualPlanterSlot(
+                                    i, planterData, cycles=nextCycle, planters=planter[0], fields=planter[1], harvestTimes=planter[2],
+                                    nectarEst=planterNectarPercent(planter[0], planter[1], planter[2] - planterTime()),
+                                    gatherFields=planter[1] if planter[3] else "")
                         executedTasks.add(taskId)
                         return True
                     else:
@@ -2049,11 +2060,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if (planterData["planters"][i] and planterTime() > planterData["harvestTimes"][i]
                                     and slotMayAct(i, planterData["fields"][i], placing=False)):
                                 if runTask(macro.collectPlanter, args=(planterData["planters"][i], planterData["fields"][i]), capFailures=True, resetAfter=False):
-                                    planterData["harvestTimes"][i] = 0
-                                    planterData["planters"][i] = ""
-                                    planterData["fields"][i] = ""
-                                    planterData["gatherFields"][i] = ""
-                                    planterData = saveManualPlanterData(planterData)
+                                    planterData = saveManualPlanterSlot(i, planterData, harvestTimes=0, planters="", fields="", gatherFields="")
                                     updateGUI.value = 1
                         
                         for i in range(3):
@@ -2079,13 +2086,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             nextField = nextPlanterField(i, planterData)
                             planter = runTask(macro.placePlanterInCycle, args = (i, nextCycle, nextField),resetAfter=False, allowAFB=False, capFailures=True)
                             if planter:
-                                planterData["cycles"][i] = nextCycle
-                                planterData["planters"][i] = planter[0]
-                                planterData["fields"][i] = planter[1]
-                                planterData["harvestTimes"][i] = planter[2]
-                                planterData["nectarEst"][i] = planterNectarPercent(planter[0], planter[1], planter[2] - planterTime())
-                                planterData["gatherFields"][i] = planter[1] if planter[3] else ""
-                                planterData = saveManualPlanterData(planterData)
+                                planterData = saveManualPlanterSlot(
+                                    i, planterData, cycles=nextCycle, planters=planter[0], fields=planter[1], harvestTimes=planter[2],
+                                    nectarEst=planterNectarPercent(planter[0], planter[1], planter[2] - planterTime()),
+                                    gatherFields=planter[1] if planter[3] else "")
                                 updateGUI.value = 1
                         executedTasks.add(taskId)
                         return True
