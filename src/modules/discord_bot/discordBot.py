@@ -34,6 +34,7 @@ from modules.submacros.tadAltSync import record_alt_buff_state
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
+from modules.gather_session import gather_entries, gather_task_id
 from modules.quest_planning import FIELDS
 
 # Global settings cache to avoid frequent file reads
@@ -623,7 +624,7 @@ def _recent_log_chunks(entries, limit=5500):
     return chunks
 
 def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
-    """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
+    """Point a gather slot at another field. The slot takes its settings for that field, not the old field's."""
     try:
         if current is None:
             settingsManager.ensureGatherEntry(slot_index)
@@ -982,7 +983,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     return
                 settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
-                settingsManager.setGatherEntryField(0, value)
+                settingsManager.setGatherEntryField(0, value, restore=False)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
                 settingsManager.saveProfileSetting("alt_mode_field_pending", True)
                 clear_settings_cache()
@@ -1735,7 +1736,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
 
-        if macro_mode == "normal" and task_id.startswith("gather_"):
+        if task_id.startswith("gather_"):
             # One priority task represents all slots for that field, unlike a slot toggle.
             field_name = task_id[7:].replace("_", " ")
             return any(
@@ -1747,7 +1748,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     def _get_enabled_task_order(settings: Dict) -> List[str]:
         task_list_order = _get_task_list_order(settings)
-        enabled_tasks = [task_id for task_id in task_list_order if _is_task_enabled(task_id, settings)]
+        enabled_tasks = []
+        for key in task_list_order:
+            task_id = gather_task_id(key, settings)
+            # an entry with its own place in the order isn't part of its field's task
+            if task_id.startswith("gather_") and not gather_entries(settings, {}, queue_key=key, order=task_list_order):
+                continue
+            # each field is listed once: the status doesn't say which of its entries is running
+            if task_id not in enabled_tasks and _is_task_enabled(task_id, settings):
+                enabled_tasks.append(task_id)
 
         macro_mode = settings.get("macro_mode", "normal")
 
@@ -2692,7 +2701,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def tasklist(interaction: discord.Interaction):
         try:
             settings = get_cached_settings()
-            queue_order = _get_task_list_order(settings)
+            queue_order = [gather_task_id(key, settings) for key in _get_task_list_order(settings)]
             enabled_tasks = _get_enabled_task_order(settings)
 
             current_task_raw = status.value if hasattr(status, 'value') and status.value else ""

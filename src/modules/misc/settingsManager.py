@@ -16,6 +16,7 @@ from .macro_profile import (
     readFile,
     replaceFile,
     setting_problem,
+    switch_entry_field,
     _parse_setting,
 )
 
@@ -974,8 +975,11 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-def setGatherEntryField(index, field, current=None, allow_extend=False):
-    """Point a gather-list entry at another field. It starts from that field's settings.
+MIN_GATHER_ENTRIES = 3  # as in gather.js
+
+def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
+    """Point a gather-list entry at another field. It gets back the settings it last had there, or
+    starts from that field's settings if it had none or restore is off.
     Refused if current is given and the entry is no longer in that field."""
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise MacroProfileValidationError("fields", "invalid gather slot index")
@@ -1003,9 +1007,12 @@ def setGatherEntryField(index, field, current=None, allow_extend=False):
             enabled.extend([False] * (size - len(enabled)))
             result["fields_enabled"] = enabled[:size]
         entries.extend({} for _ in range(size - len(entries)))
+        remembered = list(settings.get("fields_remembered") or [])
+        entries[index] = switch_entry_field(remembered, index, fields[index], entries[index], field,
+                                            profile["fields"], restore)
         fields[index] = field
-        entries[index] = profile["fields"][field]
         result["fields"] = fields
+        result["fields_remembered"] = remembered
         result["fields_settings"] = entries[:size]
         return result
 
@@ -1029,6 +1036,74 @@ def ensureGatherEntry(index):
     loadCurrentProfile()
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 
+def addGatherEntry():
+    """Add a gather-list entry in pine tree, turned off. Returns how many entries there are."""
+    loadCurrentProfile()
+    pine_tree = _getMacroProfileStore().load(profileName)["fields"]["pine tree"]
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = list(settings.get("fields") or [])
+        count = len(fields) + 1
+
+        def padded(setting, filler, new):
+            values = list(settings.get(setting) or [])[:len(fields)]
+            return values + [copy.deepcopy(filler) for _ in range(len(fields) - len(values))] + [new]
+
+        return {
+            "fields": fields + ["pine tree"],
+            "fields_enabled": padded("fields_enabled", False, False),
+            "fields_settings": padded("fields_settings", {}, pine_tree),
+            "fields_remembered": padded("fields_remembered", {}, {}),
+        }
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
+def _rearrangeGatherEntries(index, current, to=None):
+    """Move a gather-list entry to another place, or remove it if to is None. Everything saved by position
+    goes with it, including its own place in the task order. Returns how many entries there are."""
+    loadCurrentProfile()
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = settings.get("fields") or []
+        if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != current:
+            raise MacroProfileError(f"The field to {'remove' if to is None else 'move'} is no longer {current}")
+        places = list(range(len(fields)))
+        places.remove(index)
+        if to is None:
+            if len(fields) <= MIN_GATHER_ENTRIES:
+                raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+        elif isinstance(to, int) and 0 <= to < len(fields):
+            places.insert(to, index)
+        else:
+            raise MacroProfileError("That place is not in the gather list")
+        count = len(places)
+        result = {}
+        for setting, filler in (("fields", None), ("fields_enabled", False), ("fields_settings", {}), ("fields_remembered", {})):
+            values = settings.get(setting) or []
+            result[setting] = [values[i] if i < len(values) else copy.deepcopy(filler) for i in places]
+        order = settings.get("task_priority_order") or []
+        slots = {f"slot:{old}": f"slot:{new}" for new, old in enumerate(places)}
+        if any(task.startswith("slot:") for task in order):
+            result["task_priority_order"] = [slots.get(task, task) for task in order
+                                             if not task.startswith("slot:") or task in slots]
+        return result
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
+def removeGatherEntry(index, current):
+    """Remove a gather-list entry. Refused if it is no longer in the current field or too few would be left."""
+    return _rearrangeGatherEntries(index, current)
+
+def moveGatherEntry(index, current, to):
+    """Move a gather-list entry to another place. Refused if it is no longer in the current field."""
+    return _rearrangeGatherEntries(index, current, to)
+
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
     loadCurrentProfile()
@@ -1039,7 +1114,9 @@ def updateGatherEntries(field, changes):
         for index, name in enumerate(settings["fields"]):
             if name == field and index < len(entries) and entries[index]:
                 entries[index] = {**entries[index], **changes}
-        return {"fields_settings": entries}
+        remembered = [{**kept, field: {**kept[field], **changes}} if kept.get(field) else kept
+                      for kept in settings.get("fields_remembered") or []]
+        return {"fields_settings": entries, "fields_remembered": remembered}
 
     _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})

@@ -541,7 +541,7 @@ async function updateFieldEnable(ele) {
   renderGatherTabs(await loadSettings());
 }
 
-//point this entry at the field selected in the dropdown; it starts from that field's default settings
+//point this entry at the field selected in the dropdown; it gets back the settings it last had there, or starts from the field's defaults
 async function loadAndSaveField(ele) {
   try {
     await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
@@ -615,61 +615,39 @@ function drawOpenGatherCard() {
   drawGatherCard(fieldNo, getSelectedGatherField(), document.getElementById("field_enable").checked, activeGatherFieldData);
 }
 
-//the lists are saved in one write so a running macro never reads them with different lengths
-async function saveGatherFields(fields, fields_enabled, fields_settings, priority = {}) {
+//remove the entry, or move it to another place in the list
+async function changeGatherOrder(from, to) {
+  const { fields } = await loadSettings();
+  const moving = to !== undefined;
+  if (moving ? !(to in fields) || from === to : fields.length <= MIN_GATHER_FIELD_COUNT) return;
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings, ...priority })();
-    return true;
+    if (moving) await eel.moveGatherEntry(from, fields[from], to)();
+    else await eel.removeGatherEntry(from, fields[from])();
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
-    return false;
+    await switchGatherTab(document.getElementById(`field-${fieldNo}`));
+    return;
   }
-}
-
-// Keep the settings, enabled flag and any separate Home priority with their card.
-async function changeGatherOrder(from, to) {
-  const settings = await loadSettings();
-  const indices = settings.fields.map((_, i) => i);
-  if (!indices.includes(from)) return;
-  if (to === undefined) {
-    if (indices.length <= MIN_GATHER_FIELD_COUNT) return;
-    indices.splice(from, 1);
-  } else {
-    if (!indices.includes(to) || from === to) return;
-    indices.splice(to, 0, indices.splice(from, 1)[0]);
-  }
-  const priority = {};
-  const saved = settings.task_priority_order || [];
-  if (saved.some((id) => id.startsWith("slot:"))) {
-    priority.task_priority_order = saved.flatMap((id) => {
-      if (!id.startsWith("slot:")) return [id];
-      const index = indices.indexOf(Number(id.slice(5)));
-      return index < 0 ? [] : [`slot:${index}`];
-    });
-  }
-  if (!(await saveGatherFields(
-    indices.map((i) => settings.fields[i]),
-    indices.map((i) => settings.fields_enabled[i]),
-    indices.map((i) => settings.fields_settings?.[i] || {}),
-    priority
-  ))) return;
-  const current = indices.indexOf(Number(fieldNo) - 1);
-  const next = current < 0 ? Math.min(from, indices.length - 1) : current;
-  await switchGatherTab(document.getElementById(`field-${next + 1}`));
-  if (to !== undefined) document.getElementById(`field-${to + 1}`).focus({ preventScroll: true });
+  //keep the same entry open
+  const order = fields.map((_, i) => i);
+  order.splice(from, 1);
+  if (moving) order.splice(to, 0, from);
+  const open = order.indexOf(Number(fieldNo) - 1);
+  await switchGatherTab(document.getElementById(`field-${(open < 0 ? Math.min(from, order.length - 1) : open) + 1}`));
+  if (moving) document.getElementById(`field-${to + 1}`).focus({ preventScroll: true });
   await loadTasks();
 }
 
 async function addGatherField() {
-  const settings = await loadSettings();
-  const fields = [...settings.fields, "pine tree"];
-  const fields_enabled = [...settings.fields_enabled, false];
-  //the new entry starts from its field's default settings
-  const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
-  fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
-  renderGatherTabs({ fields, fields_enabled, fields_settings });
-  await switchGatherTab(document.getElementById(`field-${fields.length}`));
+  let count;
+  try {
+    count = await eel.addGatherEntry()();
+  } catch (error) {
+    await rejectSettingChange("fields", String(error?.errorText || error));
+    return;
+  }
+  renderGatherTabs(await loadSettings());
+  await switchGatherTab(document.getElementById(`field-${count}`));
 }
 
 async function switchGatherTab(target) {
