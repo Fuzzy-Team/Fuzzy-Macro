@@ -34,6 +34,10 @@ class ReportMixin:
             and not self.setdat.get("only_send_hourly_report", False)
         )
 
+    def liveQuestProgressReportEnabled(self):
+        # Quest watching is not a Live Gather Report: its panel screenshots follow Only Send Reports alone.
+        return not self.setdat.get("only_send_hourly_report", False)
+
     def _live_report_args(self, route_category):
         return (
             logModule.get_default_delivery_route(self.setdat),
