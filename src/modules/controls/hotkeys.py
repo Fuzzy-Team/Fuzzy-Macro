@@ -178,7 +178,12 @@ def watch_for_hotkeys(run):
                     last_stuck_key_reset = time.time()
 
                 settings = get_settings()
-                pressed_keys.add(listener_key_name(key))
+                name = listener_key_name(key)
+                pressed_keys.add(name)
+                if sys.platform == "darwin" and name == "\x03":
+                    name = "Enter"
+                if name in ("/", "Enter", "Escape"):
+                    gui_call("hotbarChatKey", name)
 
                 if gui_call("isKeybindRecording"):
                     return

@@ -20,6 +20,7 @@ import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
+from modules.controls.hotbar_input import HotbarInput
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -376,6 +377,7 @@ class HotbarBuffRunner:
         self._thread = None
         self._status = self._fresh_status()
         # When the tool started, for the slots' start delays, and when it was paused, if it is.
+        self.input = HotbarInput()
         self._started_at = 0.0
         self._paused_at = None
 
@@ -519,6 +521,9 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
+    def _can_press(self):
+        return not self.input.waiting_for() and not self._stop_event.is_set() and self._paused_at is None
+
     def _buff_conditions_met(self, conditions):
         if self._buff_detector is None:
             self._buff_detector = BuffDetector(RobloxWindowBounds())
@@ -532,6 +537,11 @@ class HotbarBuffRunner:
                 if self._paused_at is not None:
                     if self._stop_event.wait(0.2):
                         break
+                    continue
+                reason = self.input.waiting_for()
+                if reason:
+                    self._update_status(state="running", message=reason)
+                    self._stop_event.wait(0.25)
                     continue
                 settings = settingsManager.loadAllSettings()
                 timings = self._load_timings()
@@ -558,13 +568,18 @@ class HotbarBuffRunner:
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
+                    sent = False
                     for _ in range(2):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        keyboardModule.keyboard.pagPress(str(slot))
+                        if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
+                            break
+                        sent = True
                         if self._stop_event.wait(0.4):
                             break
 
+                    if not sent:
+                        break
                     # reload under the lock so a pause that was resumed meanwhile keeps its shift
                     with self._lock:
                         timings = self._load_timings()
@@ -613,6 +628,10 @@ class HotbarBuffRunner:
 
 
 _hotbar_buff_runner = HotbarBuffRunner()
+
+
+def hotbarChatKey(name):
+    _hotbar_buff_runner.input.key(name)
 
 
 def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
