@@ -959,6 +959,9 @@ class MobMixin:
 
     def coconutCrab(self):
         self.set_task_status("coconut_crab", activity="coconut_crab")
+        # One scan can read the death and the defeat message together, and the death is handled first, so a
+        # defeat confirmed on any attempt has to outlive the retry that follows it.
+        confirmedDefeat = False
         try:
             for attempt in range(2):
                 if not self.travelToField("coconut", "Coconut Crab"):
@@ -1001,6 +1004,8 @@ class MobMixin:
                     # Bounded join so a stalled OCR call cannot block interrupt handling
                     cocoThread.join(timeout=5)
 
+                if self.bossStatus == "defeated":
+                    confirmedDefeat = True
                 if is_stopped():
                     return
                 if self.died:
@@ -1026,9 +1031,9 @@ class MobMixin:
         if is_stopped():
             return
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
-        if self.bossStatus == "defeated":
+        if confirmedDefeat:
             self.saveTiming("coconut_crab")
-        self._setBossRetry("coconut_crab", self.bossStatus == "defeated")
+        self._setBossRetry("coconut_crab", confirmedDefeat)
         self.reset()
 
     def _collectKingBeetleLoot(self):

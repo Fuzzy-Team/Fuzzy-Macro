@@ -257,6 +257,29 @@ def test_a_kill_starts_the_cooldown(fight, mob, label, runner):
     assert fight.hasRespawned(mob, BOSS_COOLDOWNS[mob], applyMobRespawnBonus=True) is False
 
 
+def test_a_defeat_read_together_with_a_death_survives_the_retry_it_forces(fight):
+    """One scan of the Coconut Crab screen can read the death and the defeat message together, and the
+    death is handled first, so the retry it starts must not lose the kill the first attempt confirmed."""
+    screen = Screen(defeated=True, deaths=1)
+    # The defeat message is on the screen with the death message: once the death has been read, every
+    # later screen is a clean one, so the retry ends without a defeat.
+    screen.onRead = lambda reads: setattr(screen, "defeated", screen.deaths > 0)
+    fight.screen = screen
+
+    fight.coconutCrab()
+
+    # the kill counts for the timing and the hold, exactly as in test_a_kill_starts_the_cooldown
+    assert saved(fight)["coconut_crab"] == pytest.approx(fight.clock.now, abs=2)
+    assert not getattr(fight, "bossRetryState", {})
+    assert fight.bossHeld("coconut_crab") is False
+    assert fight.hasRespawned("coconut_crab", BOSS_COOLDOWNS["coconut_crab"], applyMobRespawnBonus=True) is False
+    # the retry still ran, and the fight's own ending is the same as before
+    assert fight.resets == [{"convert": False}, {}]
+    assert messages(fight).count("Died to Coconut Crab") == 1
+    assert messages(fight)[-1] == "Time Limit: Coconut Crab"
+    assert ("bosses", 1) not in fight.stats
+
+
 @pytest.mark.parametrize("mob, label, runner", BOSSES)
 def test_a_missed_defeat_message_without_a_popup_starts_no_cooldown(fight, mob, label, runner):
     fight.screen = Screen()
