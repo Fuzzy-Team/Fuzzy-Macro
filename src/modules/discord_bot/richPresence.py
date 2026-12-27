@@ -2,13 +2,14 @@ import json
 import os
 import time
 from threading import Thread
+from modules.logging import terminal
 
 try:
     from pypresence import Presence
     PYPRESENCE_AVAILABLE = True
 except ImportError:
     PYPRESENCE_AVAILABLE = False
-    print("pypresence not installed - Discord Rich Presence will not be available")
+    terminal.warn("pypresence not installed - Discord Rich Presence will not be available")
 
 
 def withOverrides(activity, overrides):
@@ -99,7 +100,7 @@ class RichPresenceManager:
             self.rpc.connect()
             self.connected = True
             self.last_activity = ""  # resend the current status on the new connection
-            print("Discord Rich Presence connected")
+            terminal.info("Discord Rich Presence connected")
             return True
         except Exception:
             # Silently fail if Discord client isn't running
@@ -118,7 +119,7 @@ class RichPresenceManager:
                 pass
         self.connected = False
         self.rpc = None
-        print("Discord Rich Presence disconnected")
+        terminal.info("Discord Rich Presence disconnected")
 
     def parse_activity(self, status_str: str) -> dict:
         """Parse status string into Rich Presence data"""

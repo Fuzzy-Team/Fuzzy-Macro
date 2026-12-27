@@ -1,13 +1,20 @@
-"""The detection overlay: how its boxes are drawn on Windows, and on a real desktop its window."""
+"""The detection overlay: when its helper runs and redraws, how its boxes are drawn on Windows,
+and on a real desktop its window."""
 import ctypes
+import io
+import json
 import os
+import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageChops, ImageFont, ImageGrab
 
+from modules.controls import sleep
+from modules.misc import ai_gather_common as agc
 from modules.screen import overlay
 
 windowsOnly = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
@@ -16,10 +23,202 @@ BOXES = [(100, 100, 160, 150, "Haste", "target"), (300, 200, 340, 240, "Focus", 
 
 @pytest.fixture
 def helper(monkeypatch):
-    monkeypatch.setattr(overlay, "_helper", {"directory": None, "process": None, "failed": False})
+    monkeypatch.setattr(overlay, "_helper", {"directory": None, "process": None, "failed": False, "reader": None, "errors": []})
     yield overlay._helper
-    if overlay._helper["process"]:
-        overlay._stop()
+    overlay._stop()
+
+
+class FakeHelper:
+    """Stands in for the helper process. `hangs` is how many waits time out before it is gone."""
+
+    def __init__(self, hangs=0):
+        self.hangs, self.calls, self.code = hangs, [], None
+        self.stderr = io.BytesIO()
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.calls.append("terminate")
+
+    def kill(self):
+        self.calls.append("kill")
+
+    def wait(self, timeout):
+        if self.hangs:
+            self.hangs -= 1
+            raise subprocess.TimeoutExpired("overlay", timeout)
+        self.code = 0
+
+
+@pytest.fixture
+def started(monkeypatch, helper):
+    """Every helper process that was started, none of them real."""
+    processes = []
+
+    def popen(*args, **kwargs):
+        processes.append(FakeHelper())
+        return processes[-1]
+    monkeypatch.setattr(overlay.subprocess, "Popen", popen)
+    return processes
+
+
+@pytest.fixture
+def run_state(monkeypatch):
+    """The macro's shared run state: 2 running, 6 paused, 0 stopping."""
+    state = SimpleNamespace(value=2)
+    monkeypatch.setattr(sleep, "_run_state", state)
+    yield state
+    state.value = 2
+    sleep.is_paused()  # close the pause the test left in sleep's records
+
+
+def scan(runtime):
+    agc.publish_live_overlay(runtime, True, [], {"box": None}, {}, set())
+
+
+def published(helper):
+    with open(os.path.join(helper["directory"], overlay.FILE)) as handle:
+        return json.load(handle)
+
+
+def gather_runtime():
+    return {"capture": {"backend": "mss", "monitor": {"left": 0, "top": 0}, "width": 640, "height": 360},
+            "scanner_stop_event": threading.Event()}
+
+
+def test_the_helper_runs_only_during_a_gather(helper, started, run_state):
+    runtime = gather_runtime()
+    for _ in range(3):
+        scan(runtime)
+    assert len(started) == 1
+    folder = helper["directory"]
+    agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
+    assert started[0].calls == ["terminate"] and helper["process"] is None and not os.path.exists(folder)
+    scan(runtime)  # a scan that outlived its gather
+    assert len(started) == 1 and helper["process"] is None
+    runtime["scanner_stop_event"] = threading.Event()  # the next gather
+    scan(runtime)
+    assert len(started) == 2 and published(helper)
+
+
+@pytest.mark.parametrize("state", [6, 0])
+def test_nothing_is_published_while_paused_or_stopping(helper, started, run_state, state):
+    runtime = gather_runtime()
+    scan(runtime)
+    before = published(helper)["time"]
+    run_state.value = state
+    time.sleep(0.02)
+    scan(runtime)
+    assert published(helper)["time"] == before
+    run_state.value = 2  # Resume
+    scan(runtime)
+    assert published(helper)["time"] > before and len(started) == 1
+
+
+# seconds between the files' times. 0: every scan lands in the same second on a disk that only keeps whole seconds
+@pytest.mark.parametrize("apart", [1, 0])
+def test_the_helper_only_redraws_when_what_it_shows_changes(monkeypatch, tmp_path, apart):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(overlay, "time", SimpleNamespace(time=lambda: clock.now))
+    box, moved = [0, 0, 10, 10, "Haste", "token"], [5, 0, 15, 10, "Haste", "token"]
+    # what is published before each tick, and None for no new scan
+    scans = iter([None, [box], [box], [box], [moved], [], [], [box], None, "stale", "stale"])
+    ticks, stamp = [], [10**18]
+
+    def tick(seconds):
+        ticks.append(seconds)
+        boxes = next(scans, "exit")
+        if boxes == "stale":
+            clock.now += overlay.HOLD
+        elif boxes not in (None, "exit"):
+            path, new = tmp_path / overlay.FILE, tmp_path / (overlay.FILE + ".tmp")
+            new.write_text(json.dumps({"time": clock.now, "x": 0, "y": 0, "w": 640, "h": 360, "boxes": boxes}))
+            stamp[0] += apart * 10**9
+            os.utime(new, ns=(stamp[0], stamp[0]))
+            os.replace(new, path)
+
+    directory = str(tmp_path)
+    frames = overlay._frames(directory, tick, lambda: len(ticks) <= 11)
+    drawn = [frame and frame["boxes"] for frame in frames]
+    assert drawn == [[box], [moved], None, [box], None]
+    assert ticks[0] == overlay.IDLE_TICK and ticks[2] == overlay.TICK and ticks[-1] == overlay.IDLE_TICK
+    assert not os.path.exists(directory)
+
+
+@pytest.mark.parametrize("platform, failed", [("win32", False), ("darwin", True)])
+def test_a_temp_file_windows_refuses_to_open_only_skips_that_scan(monkeypatch, helper, started, platform, failed):
+    monkeypatch.setattr(overlay.sys, "platform", platform)
+    monkeypatch.setattr(overlay.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    overlay.publish((0, 0), (640, 360), BOXES)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("in use")
+    monkeypatch.setattr(overlay, "open", refuse, raising=False)
+    overlay.publish((0, 0), (640, 360), BOXES)
+    assert helper["failed"] is failed
+    monkeypatch.delattr(overlay, "open")
+
+
+def test_turning_off_ends_the_helper(monkeypatch, helper, started, capsys):
+    overlay.publish((0, 0), (640, 360), BOXES)
+    folder = helper["directory"]
+
+    def full(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(overlay.os, "replace", full)
+    overlay.publish((0, 0), (640, 360), BOXES)
+    assert helper["failed"] and started[0].calls == ["terminate"] and not os.path.exists(folder)
+    assert "turned off: disk full" in capsys.readouterr().out
+
+
+def test_an_old_helpers_late_line_stays_out_of_the_next_ones_error(helper, started):
+    overlay.publish((0, 0), (640, 360), BOXES)
+    old = helper["errors"]
+    overlay.stop()
+    assert helper["reader"] is None
+    overlay.publish((0, 0), (640, 360), BOXES)
+    helper["reader"].join(5)
+    overlay._read_errors(io.BytesIO(b"from the old helper\n"), old)
+    assert overlay._helper_errors() == ""
+
+
+def test_no_thread_to_read_the_errors_turns_the_overlay_off(monkeypatch, helper, started, capsys):
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(overlay.threading.Thread, "start", refuse)
+    overlay.publish((0, 0), (640, 360), BOXES)
+    assert helper["failed"] and started[0].calls == ["terminate"] and helper["process"] is None
+    assert "turned off: can't start new thread" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code, reported", [(1, True), (0, False)])
+def test_stop_reports_a_helper_that_already_crashed(helper, started, capsys, code, reported):
+    overlay.publish((0, 0), (640, 360), BOXES)
+    started[0].code = code
+    overlay.stop()
+    assert helper["failed"] is reported and helper["process"] is None
+    assert ("turned off: the helper exited" in capsys.readouterr().out) is reported
+
+
+@pytest.mark.parametrize("hangs", [1, 2])
+def test_a_helper_that_ignores_terminate_is_killed(helper, hangs):
+    process = FakeHelper(hangs)
+    helper["process"] = process
+    overlay.stop()
+    assert process.calls == ["terminate", "kill"] and helper["process"] is None
+
+
+def test_an_error_before_the_helper_runs_is_reported(monkeypatch, helper, tmp_path, capsys):
+    broken = tmp_path / "broken.py"
+    broken.write_text("import no_such_module_for_the_overlay\n")
+    monkeypatch.setattr(overlay, "__file__", str(broken))
+    end = time.time() + 20
+    while not helper["failed"] and time.time() < end:
+        overlay.publish((0, 0), (640, 360), BOXES)
+        time.sleep(0.05)
+    assert "no_such_module_for_the_overlay" in capsys.readouterr().out
+    assert helper["process"] is None and helper["directory"] is None
 
 
 def test_boxes_are_drawn_with_the_opacity_multiplied_in():
@@ -34,10 +233,7 @@ def test_boxes_are_drawn_with_the_opacity_multiplied_in():
 
 
 def test_a_file_the_helper_is_reading_only_skips_that_scan(monkeypatch, helper, tmp_path):
-    class Running:
-        def poll(self):
-            return None
-    helper.update(directory=str(tmp_path), process=Running())
+    helper.update(directory=str(tmp_path), process=FakeHelper())
     monkeypatch.setattr(overlay.sys, "platform", "win32")
     replace = os.replace
 
@@ -49,7 +245,6 @@ def test_a_file_the_helper_is_reading_only_skips_that_scan(monkeypatch, helper, 
     monkeypatch.setattr(overlay.os, "replace", replace)
     overlay.publish((0, 0), (640, 360), BOXES)
     assert (tmp_path / overlay.FILE).exists()
-    helper["process"] = None
 
 
 @pytest.mark.parametrize("build, real, tooOld", [
@@ -102,5 +297,6 @@ def test_the_window_shows_over_everything_but_not_in_a_screenshot(helper):
     assert ImageChops.difference(edge, drawn).getbbox() is not None
     time.sleep(overlay.HOLD + 0.5)
     assert shown() is None  # no new boxes, so it hides
-    overlay._stop()
-    assert not os.path.exists(helper["directory"])
+    folder = helper["directory"]
+    overlay.stop()
+    assert not os.path.exists(folder)

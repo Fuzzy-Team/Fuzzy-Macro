@@ -4,6 +4,7 @@ import os
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
+from modules.misc.pattern_names import resolve_pattern_name
 from modules.quest_planning import FIELDS
 
 
@@ -258,4 +259,10 @@ class GatherPatternRunner:
         name = os.path.basename(str(pattern))
         if name != pattern or name in ("", ".", ".."):
             raise ValueError("invalid pattern name")
-        return os.path.join(directory, f"{name}.py")
+        filename = f"{name}.py"
+        try:
+            filenames = os.listdir(directory)
+        except OSError:
+            # Let stat report the original path's error if the directory can't be listed.
+            filenames = ()
+        return os.path.join(directory, resolve_pattern_name(filename, filenames) or filename)

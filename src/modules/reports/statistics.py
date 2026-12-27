@@ -14,6 +14,7 @@ from collections import deque
 from datetime import date, datetime, timedelta
 
 from modules.controls.sleep import is_stopped, pauses_since
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 
@@ -56,7 +57,7 @@ def record(stat, amount):
             if stat in COUNTS or is_stopped() or time.monotonic() - _lastFlush >= FLUSH_SECONDS:
                 flush()
     except Exception as error:
-        print(f"Could not record statistics: {error}")
+        terminal.warn(f"Could not record statistics: {error}")
 
 
 def _add(day, stat, amount):
@@ -139,7 +140,7 @@ def _read(path, quarantine):
     except FileNotFoundError:
         return _empty()
     except ValueError as error:
-        print(f"Statistics file is damaged: {error}")
+        terminal.warn(f"Statistics file is damaged: {error}")
         if quarantine:
             replaceFile(path, path + ".corrupt")
         return _empty()
@@ -195,7 +196,7 @@ def flush():
         try:
             _update(_addPending)
         except Exception as error:
-            print(f"Could not save statistics: {error}")
+            terminal.warn(f"Could not save statistics: {error}")
             return
         _pending.clear()
 
@@ -215,7 +216,7 @@ def startSession():
         try:
             _update(change)
         except Exception as error:
-            print(f"Could not start a statistics session: {error}")
+            terminal.warn(f"Could not start a statistics session: {error}")
 
 
 def load():
@@ -225,7 +226,7 @@ def load():
     except NewerVersion:
         return {**_empty(), "newer": True}
     except OSError as error:
-        print(f"Could not read statistics: {error}")
+        terminal.warn(f"Could not read statistics: {error}")
         return {**_empty(), "unreadable": True}
 
 

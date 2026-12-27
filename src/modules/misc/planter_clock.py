@@ -11,6 +11,7 @@ import json
 import threading
 import time
 
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc.macro_profile import fileLock
 
@@ -108,7 +109,7 @@ def start(run):
         except Exception as error:
             # tried again at the next beat, so only say it once
             if str(error) != lastError:
-                print(f"Could not update the planter clock: {error}")
+                terminal.warn(f"Could not update the planter clock: {error}")
                 lastError = str(error)
 
     def loop():

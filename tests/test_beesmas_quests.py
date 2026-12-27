@@ -144,7 +144,7 @@ def questReader(monkeypatch, screens):
     macro.readQuestScreen = lambda screen: texts[id(screen)]
     macro.questMenuOpen, macro.questGiverSteps, macro.questItemUses = False, {}, {}
     macro.questMenuStep = None
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [])
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [])
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
     monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0))
@@ -195,12 +195,22 @@ def test_a_normal_title_cut_down_to_the_givers_name_is_not_the_beesmas_one(giver
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
 def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, giver, normal, beesmas):
-    watched, whole = [logScreen(beesmas)], [logScreen(beesmas), logScreen()]
-    macro = questReader(monkeypatch, watched + whole)
+    macro, setCards, find = openList(monkeypatch, [beesmas], [])
+    watched, readLive = [logScreen(beesmas)], macro.readQuestScreen
+    macro.readQuestScreen = lambda screen: watched[0][1] if screen is watched[0][0] else readLive(screen)
     assert titleRead(macro, giver, watched, wholeList=False) is None
-    # once the whole list has shown only the Beesmas card, the watched screen is enough
-    assert titleRead(macro, giver, whole) == beesmas
+    # once a search of the whole list has shown only the Beesmas card, the watched screen is enough
+    assert find(giver)[0] == beesmas
     assert titleRead(macro, giver, watched, wholeList=False) == beesmas
+
+
+def listScroller(screens, position):
+    """Scrolls a list where every notch is 50 pixels and brings up the next screen."""
+    def scroll(screen, notches):
+        before = position[0]
+        position[0] = max(0, min(before + notches, len(screens) - 1))
+        return screens[position[0]][0], (position[0] - before) * 50
+    return scroll
 
 
 @pytest.mark.parametrize("cards, wanted, endsAt", [
@@ -216,27 +226,104 @@ def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card
     macro.toggleInventory = lambda state: None
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
     macro._scrollQuestsToTop = lambda: not position.__setitem__(0, 0)
-    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
-        0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
 
-    class ListEnd:  # like the real one, it takes scrolls past the end to notice it
-        last, still = None, 0
-        ended = property(lambda self: self.still >= 2)
-
-        def moved(self, screen):
-            self.still = self.still + 1 if screen is self.last else 0
-            self.last = screen
-
-    monkeypatch.setattr(quests, "ListEnd", ListEnd)
+    macro.scrollQuestList = listScroller(screens, position)
     # where the list stood when the title was picked, before reading its rows scrolls on
     pickedAt = []
     macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
         pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
     macro.findQuest("panda bear", keepQuestMenuOpen=True)
     assert macro._last_quest_title["panda bear"] == wanted
-    assert macro.questGiverSteps["panda bear"] == endsAt
+    assert macro.questGiverSteps["panda bear"] == endsAt * 50
     assert pickedAt == [endsAt]
+
+
+def openList(monkeypatch, *cards):
+    """A live quest list with these titles on its screens. Closing the menu goes through the real toggleQuest."""
+    screens = [logScreen(*titles) for titles in cards]
+    macro = questReader(monkeypatch, screens)
+    position, trips, pickedAt = [0], [], []
+    # where the list stood when the title was picked, before reading its rows scrolls on
+    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
+        pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
+    macro.toggleInventory = lambda state: setattr(macro, "questMenuOpen", False)
+    macro.moveMouseToDefault = lambda: None
+    macro._scrollQuestsToTop = lambda: trips.append("top") or not position.__setitem__(0, 0)
+    macro.scrollQuestList = listScroller(screens, position)
+    macro.questNotch, macro.questMostNotches = 50, 1
+    macro.questScrollStep = lambda screen: 1
+    for name in ("moveTo", "moveBy", "click"):
+        monkeypatch.setattr(quests.mouse, name, lambda *args: None)
+    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
+
+    def setCards(*cards):
+        screens[:] = [logScreen(*titles) for titles in cards]
+        texts = {id(image): boxes for image, boxes in screens}
+        macro.readQuestScreen = lambda screen: texts[id(screen)]
+
+    def find(giver):
+        macro._last_quest_title = {}
+        trips.clear()
+        macro.findQuest(giver, keepQuestMenuOpen=True)
+        return macro._last_quest_title.get(giver), pickedAt[-1], len(trips)
+    return macro, setCards, find
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_a_recorded_beesmas_card_is_returned_to_without_searching(monkeypatch, giver, normal, beesmas):
+    macro, setCards, find = openList(monkeypatch, [], [], [beesmas], [], ["polar bear: beetle brew"])
+    assert find(giver) == (beesmas, 2, 2)  # to the top to search, then again to go back to the card
+    assert find("polar bear")[1] == 4
+    assert find(giver) == (beesmas, 2, 0)
+    assert macro.questGiverSteps[giver] == 100 and giver in macro.beesmasOnlyGivers
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("cards", ["normal below", "normal above"])
+def test_a_normal_card_beside_a_recorded_beesmas_one_wins(monkeypatch, giver, normal, beesmas, cards):
+    macro, setCards, find = openList(monkeypatch, [], [beesmas], [])
+    find(giver)
+    setCards([], [beesmas, normal] if cards == "normal below" else [normal, beesmas], [])
+    assert find(giver) == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 1, 0)
+    assert giver not in macro.beesmasOnlyGivers
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("where", [0, 3])
+def test_a_normal_quest_taken_after_the_beesmas_card_was_recorded_is_found(monkeypatch, giver, normal, beesmas, where):
+    macro, setCards, find = openList(monkeypatch, [], [beesmas], [], [])
+    assert find(giver)[0] == beesmas
+    macro.closeQuestMenu()  # every trip to a quest giver starts with a reset, which does this
+    cards = [[], [beesmas], [], []]
+    cards[where] = [normal]
+    setCards(*cards)
+    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), where)
+
+
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_saved_screens_that_miss_the_normal_title_do_not_hide_it_from_the_live_read(monkeypatch, giver, normal, beesmas):
+    macro, setCards, find = openList(monkeypatch, [normal], [], [beesmas], [])
+    saved = [logScreen(), logScreen(), logScreen(beesmas), logScreen()]  # no title read on the first, and no rows
+    texts, readLive = {id(image): boxes for image, boxes in saved}, macro.readQuestScreen
+    macro.readQuestScreen = lambda screen: texts[id(screen)] if id(screen) in texts else readLive(screen)
+    macro.questMenuOpen, macro.questMenuStep, macro.questScanSteps = True, 0, [0, 50, 100, 150]
+    assert macro.findQuest(giver, questScreens=[image for image, _ in saved], logDetection=False) is None
+    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 0)
+
+
+def test_a_beesmas_card_that_moved_is_searched_for_from_the_top(monkeypatch):
+    macro, setCards, find = openList(monkeypatch, [], [], ["panda bear's snowbear"], [])
+    find("panda bear")
+    setCards(["panda bear's snowbear"], [], [], [])
+    assert find("panda bear") == ("panda bear's snowbear", 0, 2)
+
+
+def test_a_beesmas_card_at_a_place_recorded_for_a_normal_one_does_not_count(monkeypatch):
+    macro, setCards, find = openList(monkeypatch, [], ["panda bear: lesson on ladybugs"], [], [])
+    find("panda bear")
+    setCards([], ["panda bear's snowbear"], [], ["panda bear: lesson on ladybugs"])
+    assert find("panda bear")[:2] == ("lesson on ladybugs", 3)
 
 
 @pytest.mark.parametrize("scale", [1, 2])
@@ -260,7 +347,7 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
     actions = quest_data["science bear"]["science bear's beesmas lights"]
     monkeypatch.setitem(quest_data["science bear"], "science bear's beesmas lights", actions[:2])
     # the screen is BGR by the time it is read: the green bar reads as finished, the red row as not
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [[None, (
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [[None, (
         "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
     # the second row is off screen, and the title bar must not stand in for it
     assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None
@@ -274,9 +361,7 @@ def test_a_stop_on_the_way_back_to_the_beesmas_card_records_nothing(monkeypatch)
     macro.toggleQuest = macro.moveMouseToDefault = lambda: None
     macro._scrollQuestsToTop = lambda: trips.append("top") or len(trips) == 1
     monkeypatch.setattr(quests, "is_stopped", lambda: len(trips) > 1)
-    monkeypatch.setattr(quests.mouse, "scroll", lambda amount, *args: position.__setitem__(
-        0, max(0, min(position[0] - amount, len(screens) - 1))))
     monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-    monkeypatch.setattr(quests, "ListEnd", lambda: SimpleNamespace(ended=False, moved=lambda screen: True))
+    macro.scrollQuestList = listScroller(screens, position)
     assert macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False) is None
     assert len(trips) == 2 and macro.questGiverSteps == {}

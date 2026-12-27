@@ -30,12 +30,16 @@ def box(top):
 
 
 def fakeOcr(offsets, view=VIEW):
-    def read(image):
+    def read(image, *, bgr=False):
         pixels = np.array(image)
+        assert bgr == (pixels.ndim == 3 and pixels.shape[2] == 3)
         if pixels.shape[0] == view + len(FLOOR):
             offset = next(o for o in offsets if np.array_equal(pixels, np.array(screenAt(o, view))))
             top = TITLE - offset
             return [(box(top), ("Polar Bear: Petal Tabbouleh", 0.9))] if 0 <= top < view - 8 else []
+        # a crop of a title bar, which keeps the screen's color order
+        if np.array_equal(LOG[TITLE - 6:TITLE - 6 + len(pixels)], pixels):
+            return [(box(6), ("Polar Bear: Petal Tabbouleh", 0.9))]
         # a crop of one row: find where in the log it was taken from
         start = next((y for y in range(len(LOG) - len(pixels) + 1)
                       if np.array_equal(LOG_BGR[y:y + len(pixels), :pixels.shape[1]], pixels[..., :3])), None)
@@ -109,3 +113,36 @@ def test_rows_are_not_told_by_place_across_a_missed_row(monkeypatch, macro):
                                             310: ["Unreadable", "Complete!"]})
     monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets))
     assert macro.findQuest("polar bear", questScreens=[screenAt(offset) for offset in offsets]) is None
+
+
+def splitTitle(left, right):
+    """A text engine that reads the title bar as two boxes and no rows."""
+    def read(image, *, bgr=False):
+        if image.height > 40:
+            return []
+        return [([[40, 6], [120, 6], [120, 22], [40, 22]], (left, 0.9)),
+                ([[130, 6], [240, 6], [240, 22], [130, 22]], (right, 0.9))]
+    return read
+
+
+def test_a_title_read_as_two_boxes_is_matched_whole(monkeypatch, macro):
+    monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle("Bucko Bee:", "Medley"))
+    macro.findQuest("bucko bee", questScreens=[screenAt(100)], logDetection=False)
+    assert macro._last_quest_title["bucko bee"] == "medley"
+
+
+def test_half_a_beesmas_title_is_not_the_givers_own_quest(monkeypatch, macro):
+    monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle("Black Bear's", "Honey Wreath"))
+    assert macro.findQuest("black bear", questScreens=[screenAt(100)], logDetection=False) is None
+    assert "black bear" not in getattr(macro, "_last_quest_title", {})
+
+
+@pytest.mark.parametrize("giver, left, right, title", [
+    ("science bear", "Science Bear's Beesmas", "Lights", "science bear's beesmas lights"),
+    ("onett", "Onett's Yard Art", "on the Lid", "onett's yard art on the lid"),
+    ("panda bear", "Panda Bear's", "Snowbear", "panda bear's snowbear"),
+])
+def test_half_a_beesmas_card_title_does_not_name_a_normal_quest(monkeypatch, macro, giver, left, right, title):
+    monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle(left, right))
+    macro.findQuest(giver, questScreens=[screenAt(100)], logDetection=False)
+    assert macro._last_quest_title[giver] == title

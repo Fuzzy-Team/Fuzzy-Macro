@@ -11,6 +11,23 @@ import zipfile
 import shutil
 import tempfile
 from modules.misc.messageBox import msgBox, msgBoxOkCancel
+try:
+    from modules.logging import terminal
+except ImportError:  # a version from before terminal.py is updating itself with this file
+    class terminal:
+        @staticmethod
+        def info(message, source=None):
+            print(f"[updater] {message}")
+
+        warn = error = info
+
+        @staticmethod
+        def progress(done, total, message, source=None, step=None):
+            print(f"\rUpdate progress {message}", end="", flush=True)
+
+        @staticmethod
+        def endProgress(source=None):
+            print()
 
 
 # These are shipped patterns whose implementation must stay in sync with the
@@ -95,18 +112,15 @@ def _release_zip_link(release):
             and link.startswith(RELEASE_DOWNLOAD_PREFIX)
         ):
             return link
-    print(f"[updater] {tag} has no built release zip; using the source archive")
+    terminal.info(f"{tag} has no built release zip; using the source archive", "updater")
     return f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/refs/tags/{tag}.zip"
 
 
 def _report_update_progress(progress_callback, percent, message):
     percent = max(0, min(100, int(percent)))
-    bar_width = 24
-    filled = int(bar_width * percent / 100)
-    bar = "#" * filled + "-" * (bar_width - filled)
-    print(f"\rUpdate progress [{bar}] {percent:3d}% {message}", end="", flush=True)
+    terminal.progress(percent, 100, f"{percent:3d}% {message}", "updater", step=message)
     if percent >= 100 or "failed" in message.lower() or "aborted" in message.lower():
-        print()
+        terminal.endProgress("updater")
     if progress_callback is not None:
         try:
             progress_callback(percent, message)
@@ -350,7 +364,7 @@ def _read_ignore_rules(extracted, destination=None):
         response.raise_for_status()
         origin_lines = response.text.splitlines()
     except Exception as exc:
-        print(f"[updater] Could not download origin .gitignore ({exc}); using the installed one")
+        terminal.info(f"Could not download origin .gitignore ({exc}); using the installed one", "updater")
         origin_lines = _read_gitignore_lines(destination, "installed")
 
     def parse(lines):
@@ -420,8 +434,35 @@ def _load_ignore_rules(extracted, destination=None):
     try:
         return _read_ignore_rules(extracted, destination)
     except Exception as exc:
-        print(f"[updater] Skipping obsolete-file cleanup: could not read .gitignore rules: {exc}")
+        terminal.warn(f"Skipping obsolete-file cleanup: could not read .gitignore rules: {exc}", "updater")
         return None
+
+
+_PROFILE_EXPORT_READ_LIMIT = 1024 * 1024
+
+
+def _profile_export_status(path):
+    """Return whether this is a profile export, or None if classification ran out of budget."""
+    # The updater can be refreshed ahead of the installed settings code.
+    with open(path, "rb") as fh:
+        content = fh.read(_PROFILE_EXPORT_READ_LIMIT + 1)
+    if len(content) > _PROFILE_EXPORT_READ_LIMIT:
+        return None
+    try:
+        # Some editors add a byte order mark, and the profile import still accepts such a file.
+        data = json.loads(content.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    except (ValueError, RecursionError):
+        return None
+    return (
+        isinstance(data, dict)
+        and all(isinstance(data.get(key), str) and data[key] for key in ("profile_name", "export_date", "version"))
+        and all(isinstance(data.get(key), dict) for key in ("settings", "fields"))
+        # The first exporter used the literal version "1.0" and omitted generalsettings.
+        and (isinstance(data.get("generalsettings"), dict)
+             or (data["version"] == "1.0" and "generalsettings" not in data))
+    )
 
 
 def _remove_obsolete_files(
@@ -440,10 +481,10 @@ def _remove_obsolete_files(
         os.path.join(extracted, "src", "modules", "misc", "update.py"),
     )
     if not all(os.path.isfile(path) and not os.path.islink(path) for path in required):
-        print("[updater] Skipping obsolete-file cleanup: extracted release is incomplete")
+        terminal.warn("Skipping obsolete-file cleanup: extracted release is incomplete", "updater")
         return
     if os.path.lexists(os.path.join(destination, ".git")):
-        print("[updater] Skipping obsolete-file cleanup in a git checkout")
+        terminal.info("Skipping obsolete-file cleanup in a git checkout", "updater")
         return
 
     previously_installed = _read_installed_files_manifest(destination)
@@ -454,18 +495,24 @@ def _remove_obsolete_files(
             relative_path.split("/")[0] in USER_EXTENSIBLE_FOLDERS
             and previously_installed.get(relative_path) != old_manifest[relative_path]
         ):
-            print(f"[updater] Kept user file {relative_path}")
+            terminal.info(f"Kept user file {relative_path}", "updater")
             continue
         current_path = _safe_regular_file(destination, relative_path, protected_folders)
         if current_path is None:
             continue
         try:
+            if "/" not in relative_path and relative_path.lower().endswith(".json"):
+                profile_export = _profile_export_status(current_path)
+                if profile_export is not False:
+                    kind = "exported profile" if profile_export else "unclassified JSON"
+                    terminal.info(f"Kept {kind} {relative_path}", "updater")
+                    continue
             # A file may have changed since the pre-copy scan. Leave it alone.
             if _git_blob_sha(current_path) != old_manifest[relative_path]:
-                print(f"[updater] Kept file changed during update {relative_path}")
+                terminal.info(f"Kept file changed during update {relative_path}", "updater")
                 continue
             os.remove(current_path)
-            print(f"[updater] Removed obsolete file {relative_path}")
+            terminal.info(f"Removed obsolete file {relative_path}", "updater")
             _remove_empty_directories(current_path, destination, protected_folders)
             _report_update_progress(
                 progress_callback,
@@ -473,7 +520,7 @@ def _remove_obsolete_files(
                 f"Removed obsolete file {index} of {len(stale)}",
             )
         except OSError as exc:
-            print(f"[updater] Could not remove obsolete file {relative_path}: {exc}")
+            terminal.warn(f"Could not remove obsolete file {relative_path}: {exc}", "updater")
 
 
 def _write_json_atomically(path, value):
@@ -490,7 +537,7 @@ def _write_json_atomically(path, value):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
         except OSError as exc:
-            print(f"[updater] Could not remove temporary file {tmp_path}: {exc}")
+            terminal.warn(f"Could not remove temporary file {tmp_path}: {exc}", "updater")
 
 
 def _read_installed_files_manifest(destination):
@@ -502,7 +549,7 @@ def _read_installed_files_manifest(destination):
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        print(f"[updater] Ignoring unreadable installed-files manifest: {exc}")
+        terminal.warn(f"Ignoring unreadable installed-files manifest: {exc}", "updater")
         return {}
     return manifest if isinstance(manifest, dict) else {}
 
@@ -524,11 +571,11 @@ def _finish_file_update(
             ignore_rule_sets, progress_callback,
         )
     except Exception as exc:
-        print(f"[updater] Obsolete-file cleanup failed; continuing update: {exc}")
+        terminal.warn(f"Obsolete-file cleanup failed; continuing update: {exc}", "updater")
     try:
         _write_installed_files_manifest(destination, new_manifest)
     except Exception as exc:
-        print(f"[updater] Could not write installed-files manifest: {exc}")
+        terminal.warn(f"Could not write installed-files manifest: {exc}", "updater")
 
 
 def _apply_update_files(
@@ -606,7 +653,7 @@ def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
     try:
         _refresh_updater(destination, kwargs.get("progress_callback"))
     except Exception as exc:
-        print(f"[updater] Could not refresh updater; continuing with current version: {exc}")
+        terminal.warn(f"Could not refresh updater; continuing with current version: {exc}", "updater")
         return None
 
     current_module = sys.modules.get(__name__)
@@ -630,12 +677,12 @@ def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
         original_refresh = refreshed_module._refresh_updater
         refreshed_module._refresh_updater = lambda *unused_args, **unused_kwargs: None
         try:
-            print("[updater] Running refreshed updater")
+            terminal.info("Running refreshed updater", "updater")
             return True, getattr(refreshed_module, entry_point)(*args, **kwargs)
         finally:
             refreshed_module._refresh_updater = original_refresh
     except Exception as exc:
-        print(f"[updater] Could not reload refreshed updater; continuing with current version: {exc}")
+        terminal.warn(f"Could not reload refreshed updater; continuing with current version: {exc}", "updater")
         return None
     finally:
         _UPDATER_HANDOFF_ACTIVE = False
@@ -883,7 +930,7 @@ def delete_backup_if_pending():
                         os.remove(backup)
                 break
         except Exception as e:
-            print(f"[delete_backup_if_pending] Error: {e}", file=sys.stderr)
+            terminal.warn(f"Could not check for an old backup: {e}", "updater")
 
 
 
@@ -933,7 +980,7 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
             _report_update_progress(progress_callback, 84, "Checking AI models")
             _check_ai_models()
         except Exception as e:
-            print(f"[models] Could not check/download AI models: {e}")
+            terminal.warn(f"Could not check or download AI models: {e}", "updater")
 
         # Merge patterns from shipped defaults into the user's patterns folder.
         # settings/patterns is protected above so user edits survive the generic
@@ -1004,7 +1051,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
     try:
         destination = _installation_root()
     except OSError as exc:
-        print(f"[updater] Refusing update: {exc}")
+        terminal.error(f"Refusing update: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
@@ -1057,7 +1104,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
         _create_backup(destination, backup_path, [], _UPDATE_PROTECTED_FILES)
         _mark_backup_pending(destination)
     except Exception as exc:
-        print(f"[updater] Backup failed: {exc}")
+        terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
@@ -1095,7 +1142,7 @@ def update_from_commit(commit_hash, progress_callback=None):
     try:
         destination = _installation_root()
     except OSError as exc:
-        print(f"[updater] Refusing update: {exc}")
+        terminal.error(f"Refusing update: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
@@ -1121,7 +1168,7 @@ def update_from_commit(commit_hash, progress_callback=None):
         _create_backup(destination, backup_path, [], _UPDATE_PROTECTED_FILES)
         _mark_backup_pending(destination)
     except Exception as exc:
-        print(f"[updater] Backup failed: {exc}")
+        terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
@@ -1182,5 +1229,5 @@ def check_for_updates_silent(update_channel="stable"):
             'latest_version': remote_version
         }
     except Exception as e:
-        print(f"Error checking for updates: {e}")
+        terminal.warn(f"Could not check for updates: {e}", "updater")
         return None

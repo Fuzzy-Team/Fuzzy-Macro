@@ -14,7 +14,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from modules.controls.sleep import is_stopped
+from modules.controls.sleep import is_paused, is_stopped
+from modules.logging import app_log, terminal
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
@@ -159,12 +160,17 @@ def check_missing_models(tag, model_names):
 
         result = ensure_missing_models(model_names)
         if result.get("downloaded"):
-            print(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
-        elif result.get("missing_remote"):
-            print(f"[{tag}] Missing AI model(s) were not found remotely: {', '.join(result['missing_remote'])}")
+            terminal.info(f"[{tag}] Downloaded missing AI model(s): {', '.join(result['downloaded'])}")
+            app_log.tell(tag, "Downloaded the AI models it needs.", "bright green")
+        failures = result.get("failures")
+        if failures:
+            terminal.warn(f"[{tag}] Could not download AI model(s): {'; '.join(f'{name}: {reason}' for name, reason in failures.items())}")
+            app_log.tell(tag, f"Could not download {'some' if result.get('downloaded') else 'any'} of the AI models it needs."
+                              f" The reason is in {app_log.detailsPlace()}.", "orange", every=3600)
         return result
     except Exception as exc:
-        print(f"[{tag}] Could not check missing AI models: {exc}")
+        terminal.warn(f"[{tag}] Could not check missing AI models: {exc}")
+        app_log.tell(tag, "Could not download the AI models it needs. Check your internet connection.", "orange", every=3600)
         return {"failures": {"model download": str(exc)}}
 
 
@@ -181,7 +187,7 @@ def debug_log(tag, message, debug_mode, min_interval=0.0, key=None, log_times=No
         return
 
     log_times[log_key] = now
-    print(f"[{tag}][debug] {message}", flush=True)
+    terminal.info(f"[{tag}][debug] {message}")
 
 
 def get_runtime_state(owner, attr_name, global_name, globals_dict):
@@ -1533,33 +1539,33 @@ def movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
     return segments
 
 
-def tile_walk(keyboard, key, tiles, **wait_options):
+def tile_walk(keyboard, key, tiles, *, report_completion=False, **wait_options):
     if tiles <= 0:
         return False
 
     try:
         keyboard.keyDown(key, False)
-        keyboard.tileWait(tiles, **wait_options)
+        finished = keyboard.tileWait(tiles, **wait_options)
     finally:
         keyboard.keyUp(key, False)
-    return True
+    return finished if report_completion else True
 
 
-def tile_multi_walk(keyboard, keys, tiles, **wait_options):
+def tile_multi_walk(keyboard, keys, tiles, *, report_completion=False, **wait_options):
     if tiles <= 0:
         return False
 
     try:
         for key in keys:
             keyboard.keyDown(key, False)
-        keyboard.tileWait(tiles, **wait_options)
+        finished = keyboard.tileWait(tiles, **wait_options)
     finally:
         for key in reversed(keys):
             try:
                 keyboard.keyUp(key, False)
             except Exception:
                 pass
-    return True
+    return finished if report_completion else True
 
 
 def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
@@ -1880,6 +1886,7 @@ def parse_size_and_width(size, sizeword, width):
 def shutdown_runtime(runtime, debug_log_fn):
     workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    stop_live_overlay()
     # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
     if any(worker is not None and worker.is_alive() for worker in workers):
         runtime["_retired"] = True
@@ -2082,7 +2089,9 @@ def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_
 
 
 def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-    """Walk the (tx, ty) tile offset and add it to the tracked position. Returns whether any key was walked."""
+    """Record progress toward (tx, ty). Return True only for a completed, nonempty move."""
+    if is_stopped():
+        return False
     history = runtime.get("_walk_history") if runtime.get("pose_tracking_enabled") else None
     if runtime.get("pose_tracking_enabled") and history is None:
         history = _WalkHistory()
@@ -2091,40 +2100,59 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
         # The first read after a rest waits on the screen. With the keys down, the player would move before any
         # position is recorded.
         keyboard.currentSpeed()
-    moved = False
+
+    def on_progress(value):
+        nonlocal fraction
+        fraction = min(value, 1.0)
+        if history is not None:
+            history.progress(fraction)
+
+    fraction = moved_x = moved_y = 0.0
+    completed = False
     runtime["movement_active"] = True
     try:
         for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
+            if is_stopped():
+                completed = False
+                break
+            fraction = 0.0
+            seg_dx, seg_dy = _segment_delta(tx, ty, segment_type, distance)
             if history is not None:
-                seg_dx, seg_dy = _segment_delta(tx, ty, segment_type, distance)
                 history.begin_segment(seg_dx, seg_dy)
             try:
-                wait_options = {"on_progress": history.progress} if history is not None else {}
                 if segment_type == "diagonal":
-                    tile_multi_walk(keyboard, keys, distance, **wait_options)
+                    finished = tile_multi_walk(keyboard, keys, distance, report_completion=True, on_progress=on_progress)
                 else:
-                    tile_walk(keyboard, keys[0], distance, **wait_options)
+                    finished = tile_walk(keyboard, keys[0], distance, report_completion=True, on_progress=on_progress)
             except BaseException:
                 if history is not None:
                     history.cancel_walk()
                 raise
-            if history is not None:
-                history.progress(1.0)
-            moved = True
-        if moved:
+            if finished:
+                on_progress(1.0)
+            moved_x += seg_dx * fraction
+            moved_y += seg_dy * fraction
+            # Stop can arrive on the final sleep or while releasing a key.
+            completed = finished and not is_stopped()
+            if not completed:
+                break
+        if completed:
+            moved_x, moved_y = tx, ty
+        if moved_x or moved_y:
             if history is not None:
                 with history.lock:
-                    runtime["current_x"] = runtime.get("current_x", 0.0) + tx
-                    runtime["current_y"] = runtime.get("current_y", 0.0) + ty
+                    runtime["current_x"] = runtime.get("current_x", 0.0) + moved_x
+                    runtime["current_y"] = runtime.get("current_y", 0.0) + moved_y
                     history.counted_x = history.cum_x
                     history.counted_y = history.cum_y
             else:
-                runtime["current_x"] += tx
-                runtime["current_y"] += ty
+                runtime["current_x"] += moved_x
+                runtime["current_y"] += moved_y
+        if completed:
             runtime["movement_count"] += 1
     finally:
         runtime["movement_active"] = False
-    return moved
+    return completed
 
 
 def move_if_far_enough(tx, ty, min_distance, move_fn):
@@ -2158,7 +2186,7 @@ def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey,
     dist = math.hypot(x, y)
     if not (SPRINKLER_RETURN_MIN_TILES < dist <= SPRINKLER_RETURN_MAX_TILES):
         return False
-    print(f"[AI Gather] Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot")
+    terminal.info(f"Returning ({-x + 0.0:.1f}, {-y + 0.0:.1f}) tiles to start spot", "ai")
     moved = False
     for segment_type, keys, distance in movement_segments(-x, -y, tcfbkey, afcfbkey, tclrkey, afclrkey):
         if is_stopped is not None and is_stopped():
@@ -2312,9 +2340,22 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
         if sprinkler:
             name = str(seen.get("label") or "Sprinkler")
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
-        overlay.publish(capture_origin(capture), (width, height), boxes)
+        stop_event = runtime.get("scanner_stop_event")
+        # The scanner carries on through a pause, so the boxes are held back here and time out.
+        overlay.publish(capture_origin(capture), (width, height), boxes,
+                        wanted=lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused()))
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
+        pass
+
+
+def stop_live_overlay():
+    """End the overlay's helper process, if this gather started one."""
+    try:
+        from modules.screen import overlay
+        overlay.stop()
+    except Exception:
+        # The overlay is cosmetic; failing to close it must not break the gather's cleanup.
         pass
 
 

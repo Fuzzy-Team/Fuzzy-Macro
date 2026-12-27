@@ -23,7 +23,8 @@ def opened(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "website_player", lambda: WEBSITE)
     monkeypatch.setattr(launcher, "store_link_class", lambda: "AppXstore")
     monkeypatch.setattr(launcher, "_open_with_class", lambda link, name: calls.append(("store", [name, link])))
-    monkeypatch.setattr(launcher, "subprocess", SimpleNamespace(Popen=lambda args, **kwargs: calls.append(("website", args))))
+    monkeypatch.setattr(launcher, "subprocess", SimpleNamespace(
+        DEVNULL=subprocess.DEVNULL, Popen=lambda args, **kwargs: calls.append(("website", args))))
     monkeypatch.setattr(launcher.os, "startfile", lambda link: calls.append(("default", link)), raising=False)
     return calls
 

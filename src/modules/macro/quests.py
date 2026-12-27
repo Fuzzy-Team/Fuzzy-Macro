@@ -5,7 +5,6 @@ import re
 import fuzzywuzzy.process
 from modules.misc.imageManipulation import average_hash
 import numpy as np
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from difflib import SequenceMatcher
@@ -13,12 +12,13 @@ import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
-from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
+from modules.logging import terminal
 
 
 # What the OCR tends to read in place of the number at the end of a numbered title ("Star Journey 3").
@@ -33,6 +33,8 @@ def screenshotQuest(window):
 def findLogEnd(scanScreen):
     """Return the y offset where the quest log ends and the game world starts, or None when no log is on screen."""
     height = scanScreen.shape[0]
+    if not height:
+        return None
     pixels = scanScreen[:, :, :3]
     # BGR: the log's background and its title bars, then a Beesmas card's body and title bar
     masks = []
@@ -92,31 +94,41 @@ def beesmasCardBody(pixels):
     return np.all(np.abs(pixels - BEESMAS_BODY_BGR) <= 8, axis=2)
 
 
-class ListEnd:
-    """Tells when scrolling has stopped moving the quest list.
-    A list only counts as ended after two scrolls in a row left the screen unchanged, since a
-    run of near-identical rows can look unchanged for one scroll while the list carries on."""
+def findTitleBars(scanScreen):
+    """The (top, bottom) of every whole quest title bar on screen, or None when no quest log is on screen."""
+    logEnd = findLogEnd(scanScreen)
+    if logEnd is None:
+        return None
+    pixels = scanScreen[:logEnd, :, :3]
+    isTitle = np.zeros(pixels.shape[:2], dtype=bool)
+    for color in (np.array([247, 240, 229]), BEESMAS_TITLE_BGR):
+        isTitle |= cv2.inRange(pixels, np.clip(color - 10, 0, 255).astype(np.uint8), np.clip(color + 10, 0, 255).astype(np.uint8)) > 0
+    # A long title leaves little of the bar's own color in the rows its text runs through
+    isBar = np.concatenate(([False], np.mean(isTitle, axis=1) > 0.1, [False]))
+    edges = np.flatnonzero(isBar[1:] != isBar[:-1])
+    # A bar is 30 points tall. One cut off by the edge of the log is whole on the next or previous screen.
+    minHeight = 25 * pixels.shape[1] / 300
+    return [(int(top), int(bottom)) for top, bottom in zip(edges[::2], edges[1::2]) if bottom - top >= minHeight]
 
-    def __init__(self):
-        self.last = None
-        self.still = 0
 
-    def moved(self, frame):
-        """Feed the whole screen after each scroll. Returns whether the list moved since the last one."""
-        frame = np.array(frame)
-        # Only the quest log counts: the game world below it changes all the time.
-        frame = cv2.cvtColor(frame, cv2.COLOR_RGBA2BGR)
-        frame = frame[:findLogEnd(frame) or 100]
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        moved = self.last is None or frame.shape != self.last.shape or np.mean(
-            np.abs(frame.astype(np.int16) - self.last) > 16) > 0.002
-        self.last = frame.astype(np.int16)
-        self.still = 0 if moved else self.still + 1
-        return moved
+def listText(screen):
+    """Where the quest log's dark text is, squeezed to 60 columns. Unlike its colors, the text doesn't
+    change while the list stands still: finished rows pulse between shades of green."""
+    pixels = cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)
+    # Only the quest log counts: the game world below it changes all the time.
+    pixels = cv2.cvtColor(pixels[:findLogEnd(pixels) or 100], cv2.COLOR_BGR2GRAY)
+    dark = cv2.inRange(pixels, 0, 90)
+    return cv2.resize(dark, (60, dark.shape[0]), interpolation=cv2.INTER_AREA)
 
-    @property
-    def ended(self):
-        return self.still >= 2
+
+def listShift(before, after):
+    """How many pixels the list went down between two listText results. Swap them for a list that went up:
+    cards that look alike can match the wrong way round, so the direction has to be known."""
+    height = min(len(before), len(after))
+    # A strip thinner than a fifth of the log can match the wrong card by chance.
+    minOverlap = min(height, max(20, height // 5))
+    return int(np.argmin([cv2.mean(cv2.absdiff(before[offset:height], after[:height - offset]))[0]
+                          for offset in range(height - minOverlap + 1)]))
 
 
 # Field nouns that make a bloom-petal sentence field-specific. Colours do not:
@@ -174,6 +186,9 @@ def matchQuestTitle(giver, text):
 
 
 class QuestMixin:
+    questNotch = None  # pixels one scroll notch moves the quest list, once a scroll has been measured
+    questMostNotches = 1  # the most to scroll at once, doubled by every scroll of that many
+
     def recordQuestObjectives(self, giver, title, actions, statuses, remaining=None):
         if not hasattr(self, "questObservations"):
             self.questObservations = {}
@@ -335,10 +350,11 @@ class QuestMixin:
         if reposition:
             # findQuest scrolls the open panel back to this giver's quest.
             found = self.findQuest(objective["giver"], keepQuestMenuOpen=True, logDetection=False)
-            if found is None:
-                # It closed the panel; the watch keeps reading, so open it again.
-                self.toggleQuest()
-            self.moveMouseToDefault()
+            if not is_stopped():
+                if found is None:
+                    # It closed the panel; the watch keeps reading, so open it again.
+                    self.toggleQuest()
+                self.moveMouseToDefault()
         else:
             found = self.findQuest(objective["giver"], questScreens=[self.captureQuestWatchScreen()], logDetection=False,
                                    wholeList=False)
@@ -412,7 +428,7 @@ class QuestMixin:
             except InterruptRequested:
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching a quest")
                 if self.questMenuOpen and not is_stopped():
                     self.toggleQuest()
                     self.moveMouseToDefault()
@@ -466,7 +482,7 @@ class QuestMixin:
         except InterruptRequested:
             raise
         except Exception:
-            print(traceback.format_exc())
+            terminal.exception("Could not check a watched quest")
         finally:
             if not is_stopped():
                 if self.questMenuOpen:
@@ -516,22 +532,24 @@ class QuestMixin:
 
         sleep(0.4)
         screens = []
-        listEnd = ListEnd()
+        step = 0
+        self.questNotch, self.questMostNotches = None, 1  # measured again by the first scrolls of every scan
+        self.questScanSteps = []  # how many pixels down the list each screen was taken
         # Read each screen while the scan carries on, so findQuest finds the text waiting
         self.questReads = {}  # id(screen) -> (screen, its read); holding the screen keeps its id from being reused
         reader = ThreadPoolExecutor(max_workers=1)
         try:
+            screen = screenshotQuest(self.robloxWindow)
             for _ in range(maxScreens):
                 if is_stopped():
                     break
-                screen = screenshotQuest(self.robloxWindow)
-                if listEnd.moved(screen):
-                    screens.append(screen)
-                    self.questReads[id(screen)] = (screen, reader.submit(ocr.ocrRead, screen))
-                elif listEnd.ended:
+                screens.append(screen)
+                self.questScanSteps.append(step)
+                self.questReads[id(screen)] = (screen, reader.submit(self.readQuestTitles, screen))
+                screen, moved = self.scrollQuestList(screen, self.questScrollStep(screen))
+                if not moved:
                     break
-                mouse.scroll(-1, True)
-                time.sleep(0.06)
+                step += moved
         finally:
             # Reading on past the scan would only compete with the work that follows
             for _, read in self.questReads.values():
@@ -541,27 +559,130 @@ class QuestMixin:
         if is_stopped():
             return screens
         if keepOpen:
-            self.questMenuStep = len(screens) - 1
+            self.questMenuStep = step
         else:
             self.toggleQuest()
         self.moveMouseToDefault()
         return screens
 
+    def scrollQuestList(self, screen, notches):
+        """Scroll the quest list down by a number of notches, or up when negative, and wait until it rests.
+        screen: the list before the scroll. Returns the list after it and how many pixels down it moved,
+        which is 0 at the end of the list and when the macro is stopped."""
+        direction = 1 if notches > 0 else -1
+        before = last = listText(screen)
+        scrolled = moved = 0
+        # Movement left over from a scroll that was still gliding would count as this one's
+        restedBefore, self.questListRested = getattr(self, "questListRested", True), False
+        # The game can miss a scroll, so the list has only ended when one more notch doesn't move it either
+        for retry in (False, True):
+            turns = 1 if retry else abs(notches)
+            for left in range(turns, 0, -1):
+                if wait_while_paused():
+                    return screen, 0
+                # One event per notch: an app can scale a single event of several notches differently
+                mouse.scroll(-direction, left == 1)
+            scrolled += turns
+            # The list glides to its place, and a screenshot can still show it from before the scroll.
+            # It rests once two in a row match. If it moved less than it should have, it is at its end
+            # or the screenshots are behind, so a few more have to match. One that hasn't moved at all
+            # gets the whole wait, before the retry and after it: the game can stop drawing for a moment.
+            matches, rested = 0, False
+            for _ in range(25 if retry else 20):
+                if is_stopped():
+                    return screen, 0
+                time.sleep(0.04)
+                screen = screenshotQuest(self.robloxWindow)
+                text = listText(screen)
+                matches = 0 if listShift(*(last, text)[::direction]) else matches + 1
+                last = text
+                moved = listShift(*(before, text)[::direction])
+                rested = matches >= 3 or matches and moved > 0.75 * scrolled * (self.questNotch or 0)
+                if rested and moved:
+                    break
+            if moved:
+                self.questListRested = rested
+                if rested and restedBefore:  # a list that was still gliding doesn't tell how far a notch goes
+                    self.questNotch = max(self.questNotch or 0, moved / scrolled)
+                    # One scroll can measure short, so don't trust it with a much longer one right away
+                    self.questMostNotches = min(8, max(self.questMostNotches, 2 * abs(notches)))
+                break
+        else:
+            self.questListRested = rested
+        return screen, moved * direction
+
+    def scrollQuestListTo(self, step):
+        """Scroll to a place in the list, in pixels from its top. Each scroll is measured on the screen:
+        counting notches instead drifts further off the longer the list is."""
+        screen = screenshotQuest(self.robloxWindow)
+        closest, misses = None, 0
+        for _ in range(150):
+            distance = step - self.questMenuStep
+            if is_stopped() or abs(distance) <= (self.questNotch or 0) / 2:
+                return
+            # A late screenshot makes a scroll go too far, and the way back can go too far as well.
+            # Two in a row that get no closer would go on like that, so stay near the place instead.
+            if closest is None or abs(distance) < closest:
+                closest, misses = abs(distance), 0
+            else:
+                misses += 1
+                if misses == 2:
+                    return
+            most = self.questScrollStep(screen)
+            notches = round(distance / self.questNotch) if self.questNotch else distance
+            screen, moved = self.scrollQuestList(screen, max(-most, min(most, notches)))
+            if not moved:
+                return
+            self.questMenuStep += moved
+
+    def questScrollStep(self, screen):
+        """How many notches to scroll so that every title and row is whole on at least one screen."""
+        if self.questNotch is None:
+            return 1
+        logHeight = findLogEnd(cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR)) or 0
+        return max(1, min(self.questMostNotches, int(0.4 * logHeight / self.questNotch)))
+
+    def readQuestTitles(self, screen):
+        """The text of the title bars on a quest screen. Reading only those takes a small part of the
+        time the whole screen does, and a bar that was read before is not read again."""
+        bars = findTitleBars(cv2.cvtColor(np.array(screen), cv2.COLOR_RGBA2BGR))
+        if not hasattr(self, "questTitleReads"):
+            self.questTitleReads = {}  # title bar pixels -> what was read from them
+        if not bars and (bars is None or not self.questTitleReads):
+            return ocr.ocrRead(screen)  # the log's colors are not recognised here, so look for titles everywhere
+        found = []
+        for top, bottom in bars:
+            bar = screen.crop((0, top, screen.width, bottom))
+            key = bar.tobytes()
+            lines = self.questTitleReads.get(key)
+            if lines is None:
+                lines = [(box, line) for box, line in ocr.ocrRead(bar) if line[0]]
+                if lines:
+                    if len(self.questTitleReads) >= 100:
+                        self.questTitleReads.clear()
+                    self.questTitleReads[key] = lines
+            found += [([(x, y + top) for x, y in box], line) for box, line in lines]
+        return found
+
     def readQuestScreen(self, screen):
-        """The text on a quest screen, from the scan's background read if that one was started."""
+        """The titles on a quest screen, from the scan's background read if that one was started."""
         _, read = getattr(self, "questReads", {}).pop(id(screen), (None, None))
-        return ocr.ocrRead(screen) if read is None or read.cancelled() else read.result()
+        return self.readQuestTitles(screen) if read is None or read.cancelled() else read.result()
 
     def _scrollQuestsToTop(self):
         """Scroll until the quest list stops moving. Returns False if a stop was requested first."""
-        listEnd = ListEnd()
+        last, still = None, 0
         for _ in range(200):
             if is_stopped():
                 return False
             mouse.scroll(100)
             sleep(0.08)
-            listEnd.moved(screenshotQuest(self.robloxWindow))
-            if listEnd.ended:
+            text = listText(screenshotQuest(self.robloxWindow))
+            still = still + 1 if last is not None and not listShift(text, last) else 0
+            last = text
+            # A run of near-identical rows can look unchanged for one scroll, and the game can stop
+            # drawing for a moment, so the list has to stay in place for about a second
+            if still == 12:
                 break
         return True
 
@@ -898,7 +1019,7 @@ class QuestMixin:
 
                 textImg = Image.fromarray(parseScreen[y:y+h, x:x+w])
                 textChunk = []
-                for line in ocr.ocrRead(textImg):
+                for line in ocr.ocrRead(textImg, bgr=True):
                     textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
                 textChunk = ' '.join(textChunk).strip()
                 if textChunk:
@@ -956,14 +1077,20 @@ class QuestMixin:
                         break
                 else:
                     rows.append({"center": center, "height": bottom - top, "boxes": [(min(point[0] for point in bbox), bbox, line)]})
-            lines = list(observations)
+            lines = []
             for row in rows:
                 if len(row["boxes"]) < 2:
                     continue
                 row["boxes"].sort(key=lambda item: item[0])
                 mergedBbox = [point for _x, bbox, _line in row["boxes"] for point in bbox]
-                lines.append((mergedBbox, " ".join(line for _x, _bbox, line in row["boxes"])))
-            for bbox, line in lines:
+                mergedLine = " ".join(line for _x, _bbox, line in row["boxes"])
+                lines.append((mergedBbox, mergedLine))
+                if isBeesmasTitle(mergedLine) or any(phrase in mergedLine for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
+                    # "Black Bear's" is no quest of the giver's own when "Honey Wreath" is next to it
+                    halves = [(bbox, line) for _x, bbox, line in row["boxes"]]
+                    observations = [observation for observation in observations if observation not in halves]
+            # Whole rows first: "Bucko Bee:" on its own scores as well as "Bucko Bee: Medley" but names no quest.
+            for bbox, line in lines + observations:
                 if (questGiver in FIXED_LINE_GIVERS or questGiver == "black bear") and questGiver not in line:
                     # A short title loses too much to one misread character, so it may have one.
                     score = 0.0
@@ -999,6 +1126,8 @@ class QuestMixin:
             return bestMatches
         
         manageQuestUi = questScreens is None
+        if manageQuestUi and is_stopped():
+            return None  # a caller can try again right after a stop, and must not move the mouse
         # A scan or watcher may have left the menu open; only open it when it is not.
         reuseMenu = manageQuestUi and self.questMenuOpen
         if manageQuestUi and not reuseMenu:
@@ -1021,11 +1150,8 @@ class QuestMixin:
         positioned = recordedStep is not None
         if manageQuestUi and not positioned:
             scrollToTop()
-        while positioned and not is_stopped() and self.questMenuStep != recordedStep:
-            direction = -1 if recordedStep > self.questMenuStep else 1
-            mouse.scroll(direction, True)
-            time.sleep(0.06)
-            self.questMenuStep -= direction
+        if positioned:
+            self.scrollQuestListTo(recordedStep)
         #scroll down, note the best match
         if manageQuestUi:
             sleep(0.4)
@@ -1064,18 +1190,25 @@ class QuestMixin:
             questGiverTemplates.extend(buildScaledTemplates(fallbackImg, fallbackScales, fallbackDisplayType))
         except Exception:
             pass
-        listEnd = ListEnd()
+        nextScreen = None  # the screen the last scroll brought up
         screenSource = questScreens if questScreens is not None else range(150)
         # A Beesmas card can sit above the giver's normal one, so it is only used when the list has no other
         beesmasFound = None
+        # At a recorded place the list above is not searched, so a Beesmas card there only counts when the
+        # search that recorded it found no other. Taking a quest closes the menu, which forgets the places.
+        beesmasCounts = not positioned or questGiver in self.beesmasOnlyGivers
         for i, screenEntry in enumerate(screenSource):
             if is_stopped():
                 break
-            screen = screenEntry if questScreens is not None else screenshotQuest(self.robloxWindow)
+            if questScreens is not None:
+                screen = screenEntry
+            elif nextScreen is not None:
+                screen = nextScreen
+            else:
+                screen = screenshotQuest(self.robloxWindow)
 
             ocrMatch, beesmasMatch = ocrQuestTitleFromScreen(screen)
-            # not while returning to a recorded step: the list above it is not being searched
-            if beesmasMatch and beesmasFound is None and not positioned:
+            if beesmasMatch and beesmasFound is None and beesmasCounts:
                 beesmasFound = (i, screen, beesmasMatch[1], beesmasMatch[2], self.questMenuStep if manageQuestUi else None)
             if ocrMatch:
                 _score, questTitleRaw, questTitleYPos = ocrMatch
@@ -1112,12 +1245,12 @@ class QuestMixin:
                         break
                 else:
                     if questGiver != "brown bear" and isBeesmasTitle(text):
-                        if beesmasFound is None and not positioned:
+                        if beesmasFound is None and beesmasCounts:
                             beesmasFound = (i, screen, text, ry, self.questMenuStep if manageQuestUi else None)
                     else:
                         questTitleYPos = ry
                         if logDetection:
-                            print(questTitleYPos)
+                            terminal.debug(f"Quest title at y {questTitleYPos}")
                         if questGiver == "brown bear":
                             questTitle = text
                         else:
@@ -1127,34 +1260,29 @@ class QuestMixin:
                         break
                 
             if manageQuestUi and positioned:
-                positioned = False
+                if beesmasFound:
+                    break
+                positioned, beesmasCounts = False, True
                 scrollToTop()
                 sleep(0.4)
-                listEnd = ListEnd()
             elif manageQuestUi:
                 if is_stopped():
                     break
-                mouse.scroll(-1, True)
-                self.questMenuStep += 1
-                time.sleep(0.06)
-                listEnd.moved(screenshotQuest(self.robloxWindow))
-                if listEnd.ended:
+                nextScreen, moved = self.scrollQuestList(screen, self.questScrollStep(screen))
+                if not moved:
                     break
+                self.questMenuStep += moved
 
         usedBeesmas = False
         searchedList = wholeList or questGiver in self.beesmasOnlyGivers
         if questTitle is None and beesmasFound and searchedList and not is_stopped():
             usedBeesmas = True
             i, screen, titleText, questTitleYPos, step = beesmasFound
-            if manageQuestUi:
+            if manageQuestUi and not positioned:
                 # From the top, since the scrolls that found the end of the list did not all move it
                 scrollToTop()
-                for _ in range(step):
-                    if is_stopped():
-                        break
-                    mouse.scroll(-1, True)
-                    self.questMenuStep += 1
-                    time.sleep(0.06)
+                if not is_stopped():
+                    self.scrollQuestListTo(step)
                 sleep(0.4)
             if not is_stopped():
                 questTitle = matchQuestTitle(questGiver, titleText.split(":", 1)[-1].strip())
@@ -1175,7 +1303,8 @@ class QuestMixin:
             return None
 
         # A scan shows many screens; a single watch screen is read where this giver was already recorded.
-        step = self.questMenuStep if manageQuestUi else (i if len(questScreens) > 1 else None)
+        scanSteps = getattr(self, "questScanSteps", [])
+        step = self.questMenuStep if manageQuestUi else (scanSteps[i] if len(questScreens) == len(scanSteps) > 1 else None)
         if step is not None:
             self.questGiverSteps[questGiver] = step
         # The screens after the title's, for a quest that runs past the bottom of the screen it was found on.
@@ -1214,7 +1343,7 @@ class QuestMixin:
                 if not scrolledMatch or scrolledMatch[2] >= questTitleYPos:
                     break  # the list is at its end or the title scrolled out of view
                 if manageQuestUi:
-                    self.questMenuStep += 1
+                    self.questMenuStep += questTitleYPos - scrolledMatch[2]
                     self.questGiverSteps[questGiver] = self.questMenuStep
                 screen, questTitleYPos = scrolledScreen, scrolledMatch[2]
                 titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
@@ -1279,7 +1408,7 @@ class QuestMixin:
                     x, y, w, h = panel["bbox"]
                     textImg = Image.fromarray(parseScreen[y:y+h, x:x+w])
                     textChunk = []
-                    for line in ocr.ocrRead(textImg):
+                    for line in ocr.ocrRead(textImg, bgr=True):
                         textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
                     textChunk = ' '.join(textChunk).strip()
                     brownItems.append({
@@ -1494,40 +1623,17 @@ class QuestMixin:
             return row
 
         def screensBelowTitle():
-            """Scroll on from the title's screen, one notch at a time, until the list stops moving."""
+            """Scroll on from the title's screen until the list stops moving."""
             if questScreens is not None:
                 yield from screensAfterTitle
                 return
-            listEnd = ListEnd()
-            listEnd.moved(screenshotQuest(self.robloxWindow))
+            scrolledScreen = titleScreenFull
             for _ in range(60):
-                if is_stopped():
+                scrolledScreen, moved = self.scrollQuestList(scrolledScreen, self.questScrollStep(scrolledScreen))
+                if not moved:
                     return
-                mouse.scroll(-1, True)
-                time.sleep(0.06)
-                scrolledScreen = screenshotQuest(self.robloxWindow)
-                if not listEnd.moved(scrolledScreen):
-                    if listEnd.ended:
-                        return
-                    continue
-                self.questMenuStep += 1
+                self.questMenuStep += moved
                 yield scrolledScreen
-
-        def notchHeight(before, after, titleY):
-            """How far one scroll notch moved the list: the offset that lines the two screens up.
-            titleY is where the title was on the screen before, or None once it has scrolled off."""
-            # The title moves up by exactly the notch, when it is still on screen.
-            a = cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2GRAY).astype(np.int16)
-            b = cv2.cvtColor(np.array(after), cv2.COLOR_RGBA2GRAY).astype(np.int16)
-            titleNow = ocrQuestTitleFromScreen(after)[usedBeesmas] if titleY is not None else None
-            if titleNow and 0 < titleY - titleNow[2] < a.shape[0] // 2:
-                return titleY - titleNow[2]
-            # Only the rows of the log count: the game world under it moves on its own.
-            logEnd = findLogEnd(cv2.cvtColor(np.array(before), cv2.COLOR_RGBA2BGR)) or a.shape[0]
-            def mismatch(offset):
-                top = logEnd - offset
-                return np.abs(a[offset:offset + top] - b[:top]).mean() if top >= 20 else 255
-            return min(range(1, a.shape[0] // 2), key=mismatch)
 
         rowsRead = {}  # objective row -> (pixels, status), rows read from other screens, shown under the title screen in the debug image
         unidentifiedPanels = 0
@@ -1575,17 +1681,19 @@ class QuestMixin:
             nonlocal cardEndSeen, unidentifiedPanels, wholeTitle
             seen = set()
             rowsTop = questTitleYPos + endIndex  # where the quest's rows start on the title's screen
-            previousScreen, titleY = titleScreenFull, questTitleYPos
+            previousText, titleY = listText(titleScreenFull), questTitleYPos
             screensWithoutNewRows = 0
             for nextScreen in screensBelowTitle():
-                notch = notchHeight(previousScreen, nextScreen, titleY)
-                previousScreen = nextScreen
-                titleY = titleY - notch if titleY is not None and titleY > notch else None
-                rowsTop -= notch
+                nextText = listText(nextScreen)
+                shift = listShift(previousText, nextText)
+                previousText = nextText
+                titleY = titleY - shift if titleY is not None and titleY > shift else None
+                rowsTop -= shift
                 if wholeTitle is None and titleY is not None and titleCutOff:
                     titleBar = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)[titleY:]
-                    firstRow = detectObjectivePanels(titleBar, 1)[:1]
-                    wholeTitle = titleBar[:firstRow[0]["y"]] if firstRow else None
+                    # A Beesmas title bar is green like a finished row, so a panel at the very top is the title
+                    firstRow = next((panel["y"] for panel in detectObjectivePanels(titleBar) if panel["y"]), None)
+                    wholeTitle = titleBar[:firstRow] if firstRow else None
                 below = cv2.cvtColor(np.array(nextScreen), cv2.COLOR_RGBA2BGR)
                 # Under the log is the game world, which can look like rows or like the card's end.
                 logTop = max(rowsTop, 0)
@@ -1611,7 +1719,7 @@ class QuestMixin:
                     if rowKey in seen:
                         continue
                     seen.add(rowKey)
-                    lines = [self.convertCyrillic(line[1][0].strip().lower()) for line in ocr.ocrRead(Image.fromarray(panelPixels))]
+                    lines = [self.convertCyrillic(line[1][0].strip().lower()) for line in ocr.ocrRead(Image.fromarray(panelPixels), bgr=True)]
                     text = ' '.join(lines)
                     status = panel["status"]
                     if re.search(r"\bcomplete(?:d)?\b", text, re.IGNORECASE):
@@ -1645,12 +1753,12 @@ class QuestMixin:
                 x, y, w, h = panel["bbox"]
                 textImg = Image.fromarray(screen[y:y+h, x:x+w])
                 textChunk = []
-                for line in ocr.ocrRead(textImg):
+                for line in ocr.ocrRead(textImg, bgr=True):
                     textChunk.append(self.convertCyrillic(line[1][0].strip().lower()))
                 completionText = ' '.join(textChunk)
                 textChunk = ''.join(textChunk)
                 if logDetection:
-                    print(textChunk)
+                    terminal.debug(f"Quest row reads: {textChunk}")
 
                 # A missed panel shifts the later rows up, so only read a feed
                 # quantity from the row this panel's text identifies (or from
@@ -1723,7 +1831,7 @@ class QuestMixin:
                 textImg = Image.fromarray(screen[y:y+h, x:x+w])
                 textParts = [
                     self.convertCyrillic(line[1][0].strip().lower())
-                    for line in ocr.ocrRead(textImg)
+                    for line in ocr.ocrRead(textImg, bgr=True)
                 ]
                 completionText = ' '.join(textParts)
                 textChunk = ''.join(textParts)
@@ -1739,7 +1847,7 @@ class QuestMixin:
                 if cutOffTop is not None and y >= cutOffTop:
                     continue
                 if logDetection:
-                    print(textChunk)
+                    terminal.debug(f"Quest row reads: {textChunk}")
 
                 #detect amount of items to feed
                 # A missing row shifts the later contours up, so only read a feed
@@ -1777,8 +1885,6 @@ class QuestMixin:
                 
                 #draw bounding boxes and add the quest text
                 drawY = y+endIndex
-                if logDetection:
-                    print(drawY)
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, objectives[i], (x, drawY-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
@@ -1807,6 +1913,10 @@ class QuestMixin:
                                 for action, status in zip(objectives, observedStatuses)]
 
         if questScreens is not None and "unknown" in observedStatuses:
+            if usedBeesmas and wholeList:
+                # The caller's own read has to look for a normal card again: this one may have missed its title
+                self.beesmasOnlyGivers.discard(questGiver)
+                self.questGiverSteps.pop(questGiver, None)
             return None  # the captured screens never showed all the rows; the caller reads this giver on its own
 
         completedObjectives = [action for action, status in zip(objectives, observedStatuses) if status == "complete"]
@@ -1832,8 +1942,6 @@ class QuestMixin:
                 cv2.rectangle(row, (0, 0), (row.shape[1] - 1, row.shape[0] - 1), color, 2)
                 screenOriginal = np.vstack([screenOriginal, row])
             cv2.imwrite(questImgPath, screenOriginal)
-            print(completedObjectives)
-            print(incompleteObjectives)
             self.logger.webhook(f"Detected {questGiver.title()} Quest: {questTitle.title()}",
                                 formatQuestReport(completedObjectives, incompleteObjectives, unreadObjectives),
                                 "light blue", imagePath=questImgPath)
@@ -1932,7 +2040,7 @@ class QuestMixin:
         else:
             if mustFindDialog:
                 return
-            print("unable to locate dialog position")
+            terminal.warn("Could not find the dialog's Click to Continue line, clicking where it usually is")
             # fast-mode OCR can misread the line completely ("Cllck to ccfitlrxjg"). The dialog box
             # always sits at the same place, with that line at 83% of the window height, so aim there
             xr = 0
@@ -1980,12 +2088,12 @@ class QuestMixin:
                 checkChoice = False
                 talk = self.findTalkChoice()
                 if talk is False:
-                    print("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
+                    terminal.warn("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
                     return False
                 if is_stopped():
                     break
                 if talk:
-                    print("Give Present choice: picking Talk to")
+                    terminal.info("Give Present choice: picking Talk to")
                     # not a Yes click, which can be refused while a quest giver is talking
                     mouse.moveTo(*talk)
                     time.sleep(0.2)

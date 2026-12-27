@@ -6,6 +6,7 @@ import pickle
 import tempfile
 import threading
 import time
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports import statistics
 from modules.misc.formatting import millify
@@ -68,7 +69,7 @@ def loadReportPlanterData(setdat):
                 "fields": [p["field"] for p in planters],
             }
     except Exception as e:
-        print(f"Error loading planter data: {e}")
+        terminal.warn(f"Error loading planter data: {e}")
     return ""
 
 
@@ -374,13 +375,8 @@ class HourlyReport():
         honeyPerMin = FinalReport._buildHoneyPerSec(cumulativeHoney)
         
         onlyValidHourlyHoney = [x for x in cumulativeHoney if x] or cumulativeHoney.copy()
-        # a start honey of 0 means the first read failed, so there is no session total to report
         startHoney = self.hourlyReportStats["start_honey"]
-        # honey spent in an earlier hour is only visible in the session's own readings
-        sessionReads = self.sessionReportStats.get("honey_per_min")
-        latestHoney = (FinalReport._normalizeCumulativeHoneySeries(sessionReads, baseline=startHoney)
-                       if sessionReads else onlyValidHourlyHoney)[-1]
-        sessionHoney = max(0, latestHoney - startHoney) if startHoney else 0
+        sessionHoney = self.sessionHoney(onlyValidHourlyHoney[-1])
         startTime = self.hourlyReportStats["start_time"]
         sessionTime = time.time()-startTime if startTime else 0
         honeyThisHour = max(0, onlyValidHourlyHoney[-1] - onlyValidHourlyHoney[0])
@@ -462,7 +458,7 @@ class HourlyReport():
         try:
             self.loadHourlyReportData()
         except Exception as exc:
-            print(f"Could not load previous report statistics: {exc}")
+            terminal.warn(f"Could not load previous report statistics: {exc}")
         from modules.reports.interactive import archiveSession
         archiveSession(self)
         from modules.reports.vicious import METRICS
@@ -512,6 +508,27 @@ class HourlyReport():
         if honey > start and (not start or start >= 10 ** 9 and start % 1000 and (
                 str(honey).endswith(str(start)) or str(honey).startswith(str(start)))):
             self.setSessionStats(honey, self.hourlyReportStats["start_time"])
+
+    def sessionHoney(self, latest=0):
+        """Honey made since the start. latest: the last reading, for when the session has none of its own."""
+        # a start honey of 0 means the first read failed, so there is no session total to report
+        startHoney = self.hourlyReportStats["start_honey"]
+        if not startHoney:
+            return 0
+        # honey spent in an earlier hour is only visible in the session's own readings
+        sessionReads = self.sessionReportStats.get("honey_per_min")
+        if sessionReads:
+            from modules.reports.final import FinalReport  # lazy: final imports this module
+            latest = FinalReport._normalizeCumulativeHoneySeries(sessionReads, baseline=startHoney)[-1]
+        return max(0, latest - startHoney)
+
+    def sessionProgress(self):
+        """How the session is going, in one line for the app's log. Empty until there is honey to show."""
+        honey, startTime = self.sessionHoney(), self.hourlyReportStats["start_time"]
+        seconds = time.time() - startTime if startTime else 0
+        if not honey or seconds < 300:
+            return ""
+        return f"{millify(honey)} honey in {terminal.duration(seconds)}, about {millify(honey * 3600 / seconds)} an hour"
 
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey
@@ -618,13 +635,13 @@ class HourlyReport():
                     series[key] = [capUptimeStacks(key, value) for value in values]
             self.snapshotSavedAt = savedAt
         except Exception as exc:
-            print(f"Warning: Could not load hourly report data: {exc}")
+            terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
                 # a reader that is not the writer must not move a file the macro may just have replaced
                 if quarantine:
                     os.replace(path, corruptPath)
-                    print(f"Moved corrupt hourly report data to {corruptPath}")
+                    terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
-                print(f"Warning: Could not quarantine hourly report data: {moveError}")
+                terminal.warn(f"Could not quarantine hourly report data: {moveError}")
             self._resetStats()

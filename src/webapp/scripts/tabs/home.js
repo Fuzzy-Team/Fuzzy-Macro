@@ -95,9 +95,9 @@ function createLogEntry(time = "", msg = "", color = "") {
   const logEntry = document.createElement("div");
   logEntry.className = "log-msg";
   logEntry.innerHTML = `<span style="background-color: #${color}; align-self: start"></span>`;
-  // Python joins title and description with <br>; everything else is plain text.
+  // Python joins title and description with <br>, and a description can have several lines.
   logEntry.append(`${timeText} `);
-  msg.split("<br>").forEach((part, i) => {
+  msg.split(/<br>|\n/).forEach((part, i) => {
     if (i) logEntry.append(document.createElement("br"));
     // Only our own docs links become buttons; the rest stays plain text.
     part.split(DOCS_LINK).forEach((piece, index) => {
@@ -1020,21 +1020,11 @@ $("#home-placeholder")
   })
   .on("click", "#export-logs-btn", async (event) => {
     try {
-      const recentLogs = await eel.getRecentLogs()();
-      if (!recentLogs || recentLogs.length === 0) {
+      const logText = await eel.exportLogs()();
+      if (!logText) {
         alert("No logs to export.");
         return;
       }
-
-      let logText = "Fuzzy Macro Logs\n";
-      logText += "================\n\n";
-
-      recentLogs.forEach((logEntry) => {
-        const time = logEntry.time || "";
-        const title = logEntry.title || "";
-        const desc = logEntry.desc ? logEntry.desc.replace(/<br>/g, "\n") : "";
-        logText += `[${time}] ${title}\n${desc}\n\n`;
-      });
 
       const blob = new Blob([logText], { type: "text/plain" });
       const url = window.URL.createObjectURL(blob);
