@@ -118,6 +118,7 @@ def release_inputs():
 
 def watch_for_hotkeys(run):
     """Return a function that starts the hotkey listener. Call it on the main thread."""
+    material_key_down = False
     pressed_keys = set()
     key_lock = threading.Lock()
     last_trigger_time = defaultdict(float)
@@ -170,7 +171,7 @@ def watch_for_hotkeys(run):
         gui_call("toggleStartStop")
 
     def on_press(key):
-        nonlocal last_stuck_key_reset
+        nonlocal last_stuck_key_reset, material_key_down
         with key_lock:
             try:
                 if time.time() - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
@@ -216,6 +217,12 @@ def watch_for_hotkeys(run):
                             show_message(title, result.get("message", f"Could not start {title}."))
                         return
 
+                if not material_key_down and keys_match_keybind(settings.get("alt_material_keybind")):
+                    from modules.submacros.tadAltSync import TadAltSync
+                    material_key_down = True
+                    threading.Thread(target=TadAltSync(settings).request_materials, daemon=True).start()
+                    return
+
                 # an alarm's key silences it and counts down again, whatever the macro is doing
                 alarms = settings.get("alarms")
                 for alarm in alarms if isinstance(alarms, list) else []:
@@ -242,8 +249,11 @@ def watch_for_hotkeys(run):
                 terminal.warn(f"Error in on_press: {e}")
 
     def on_release(key):
+        nonlocal material_key_down
         with key_lock:
             pressed_keys.discard(listener_key_name(key))
+            if material_key_down and not keys_match_keybind(get_settings().get("alt_material_keybind")):
+                material_key_down = False
 
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS

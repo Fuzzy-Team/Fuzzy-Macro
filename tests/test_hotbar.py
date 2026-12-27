@@ -454,3 +454,40 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     assert host.convert() is True
     assert seen == expected
     assert host.convertingBalloon is False
+
+
+def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
+    from modules.submacros import tadAltSync as sync
+
+    states = {}
+    monkeypatch.setattr(sync, "time", core.time)
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
+    monkeypatch.setattr(settingsManager, "getCurrentProfile", lambda: "alt")
+    monkeypatch.setattr(sync, "_load_alt_buff_states", lambda: states)
+    save = settingsManager.saveUserLiteral
+    monkeypatch.setattr(settingsManager, "saveUserLiteral", lambda name, value:
+                        states.update(value) if name == sync.ALT_BUFF_STATES_FILE else save(name, value))
+    host = makeMacro(macro_mode="alt", alt_material_webhook_id="123", hotbar1_use_when="main_materials",
+                     hotbar1_use_every_value=5)
+    sync.record_material_request(host.setdat, 456, clock.now)
+    sync.record_material_request(host.setdat, 123, clock.now - 31)
+    host.useHotbar()
+    assert not pressed
+    sync.record_material_request(host.setdat, 123, clock.now)
+    host.useHotbar()
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 30
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+
+
+def test_request_materials_only_contacts_enabled_alts(monkeypatch):
+    from modules.submacros.tadAltSync import TadAltSync
+
+    sent = []
+    sync = TadAltSync(dict(tad_alt_sync_enabled=True, tad_alt_1_enabled=True, tad_alt_1_webhook="first",
+                           tad_alt_2_webhook="disabled", account_role="main", field_alt_webhook="field"))
+    monkeypatch.setattr(sync, "_post_command", lambda url, message: sent.append((url, message)))
+    sync.request_materials()
+    assert sent == [("first", "?materials"), ("field", "?materials")]

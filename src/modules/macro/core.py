@@ -590,6 +590,8 @@ class macro(
             return False
         elif slotUseWhen == "attacking" and not self.status.value == "attacking":
             return False
+        elif slotUseWhen == "main_materials" and "materials" not in mainBuffs:
+            return False
         elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
             return False
         # If 'always', or matches any of the above, allow
