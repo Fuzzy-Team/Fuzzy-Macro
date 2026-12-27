@@ -1,6 +1,7 @@
 import json
 import os
 import requests
+import time as clock
 from discord_webhook import DiscordEmbed, DiscordWebhook
 from modules.logging import app_log, terminal
 from modules.misc.formatting import timestampedEmbedText
@@ -77,9 +78,13 @@ def sendAsBot(token, data):
     if data.get("ping_user_id"):
         payload["content"] = f"<@{data['ping_user_id']}>"
     try:
-        response = requests.post(f"https://discord.com/api/v10/channels/{data['channel_id']}/messages",
-                                 headers={"Authorization": f"Bot {token}"},
-                                 data={"payload_json": json.dumps(payload)}, files=files or None, timeout=20)
+        for attempt in range(3):
+            response = requests.post(f"https://discord.com/api/v10/channels/{data['channel_id']}/messages",
+                                     headers={"Authorization": f"Bot {token}"},
+                                     data={"payload_json": json.dumps(payload)}, files=files or None, timeout=20)
+            if response.status_code != 429 or attempt == 2:
+                break
+            clock.sleep(min(float(response.headers.get("Retry-After", 1)), 5))
     except requests.RequestException as error:
         terminal.warn(f"Discord bot message error: {type(error).__name__}")
         return

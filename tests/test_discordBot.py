@@ -1037,6 +1037,7 @@ def _runBotMessage(monkeypatch, error, image, send):
     module.discordBot("token", None, None, None, discord_message_queue=queue)
     asyncio.run(drain())
     assert queue.empty()
+    return queue
 
 
 def test_a_refused_message_goes_through_the_webhook_without_holding_up_the_queue(monkeypatch, tmp_path):
@@ -1094,3 +1095,20 @@ def test_macromode_refreshes_the_app(monkeypatch):
 
     assert saved == [("macro_mode", "field")]
     assert updateGUI.value == 1
+
+
+def test_a_closing_app_waits_for_the_fallback_webhook(monkeypatch, tmp_path):
+    import threading
+    import discord
+
+    image = tmp_path / "report.png"
+    image.write_bytes(b"png")
+    release = threading.Event()
+    refusal = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+    queue = _runBotMessage(monkeypatch, refusal, image, lambda *args: release.wait(10))
+    assert queue.unfinished_tasks == 1  # the app's join() is still waiting
+    release.set()
+    waiting = threading.Thread(target=queue.join, daemon=True)
+    waiting.start()
+    waiting.join(10)
+    assert queue.unfinished_tasks == 0

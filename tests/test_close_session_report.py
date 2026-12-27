@@ -42,12 +42,13 @@ def app():
         settingsManager=SimpleNamespace(saveSettingFile=lambda *args: None, getUserDataPath=lambda name: name),
         logModule=SimpleNamespace(finishMessages=note("webhooks sent")),
         discordMessageQueue=queue.Queue(), richPresenceManager=None, terminal=SimpleNamespace(warn=note("warning")),
-        sessionWatch=SimpleNamespace(end=note("helper dismissed")), setdat={}, logger=None,
-        session_end=SimpleNamespace(sendSessionReport=note("report")),
+        sessionWatch=SimpleNamespace(active=True, end=note("helper dismissed")), setdat={}, queue=queue,
+        logger=SimpleNamespace(discordMessageQueue=None),
+        session_end=SimpleNamespace(sendSessionReport=note("report"), sendBotMessages=note("sent without the bot")),
         discordBotProc=SimpleNamespace(is_alive=lambda: "bot stopped" not in events, terminate=note("bot stopped"),
                                        join=lambda timeout=None: None),
     )
-    exec(compileFunctions("finishDiscordMessages", "onExit"), scope)
+    exec(compileFunctions("finishDiscordMessages", "botCanSend", "onExit"), scope)
     return SimpleNamespace(scope=scope, events=events, close=lambda: scope["onExit"]())
 
 
@@ -59,23 +60,38 @@ def test_closing_during_a_session_sends_the_report_after_the_macro_stops(app, st
                           "helper dismissed", "bot stopped"]
 
 
-@pytest.mark.parametrize("change", [
-    {"macroProc": None}, {"nightHopRun": True}, {"standbyState": SimpleNamespace(active=True)}])
-def test_no_report_where_a_normal_stop_sends_none(app, change):
-    app.scope.update(change)
+def test_no_report_without_a_session(app):
+    app.scope["sessionWatch"].active = False
     app.close()
     assert "report" not in app.events
     assert "webhooks sent" in app.events  # the report of a Stop just before may still be on its way
 
 
-def test_the_report_is_sent_when_the_shared_state_is_already_gone(app):
-    class Gone:
-        def __getattr__(self, name):
-            raise EOFError
+def brokenQueue():
+    raise EOFError
 
-    app.scope["standbyState"] = Gone()
+
+@pytest.mark.parametrize("gone", [
+    {"discordBotProc": None}, {"discordMessageQueue": SimpleNamespace(qsize=brokenQueue, join=brokenQueue)}])
+def test_the_report_is_sent_without_the_bot_when_the_bot_is_gone(app, gone):
+    app.scope.update(gone)
     app.close()
-    assert "report" in app.events
+    assert isinstance(app.scope["logger"].discordMessageQueue, queue.Queue)
+    assert app.events.index("report") < app.events.index("sent without the bot") < app.events.index("helper dismissed")
+
+
+def test_a_session_is_open_until_its_report_is_sent(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError
+
+    monkeypatch.setattr(session_end.subprocess, "Popen", refuse)
+    watch = session_end.SessionWatch()
+    assert not watch.active
+    with pytest.raises(OSError):
+        watch.begin()
+    assert watch.active  # closing the app normally still sends the report without the helper
+    watch.end()
+    assert not watch.active
 
 
 def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
@@ -118,7 +134,7 @@ def test_standby_dismisses_the_helper():
         sessionWatch=SimpleNamespace(end=lambda: events.append("helper dismissed")))
     exec(compile(outer, str(APP), "exec"), scope)
     scope["build"]()()
-    assert events == ["macro stopped", "helper dismissed"]
+    assert events == ["helper dismissed", "macro stopped"]
 
 
 @pytest.mark.parametrize("settings, expected", [({"webhook_time_format": 12}, 12), ({}, 24)])
@@ -197,3 +213,12 @@ def test_the_report_goes_to_the_bots_channel_without_the_bot(monkeypatch, tmp_pa
     assert payload["embeds"][0]["image"]["url"] == "attachment://screenshot.png"
     assert options["files"]["files[0]"] == ("screenshot.png", b"png")
     assert bool(fallbacks) == fallback
+
+
+def test_a_rate_limited_report_is_sent_again(monkeypatch):
+    answers = [SimpleNamespace(status_code=429, ok=False, headers={"Retry-After": "2.5"}), SimpleNamespace(status_code=200, ok=True)]
+    waits = []
+    monkeypatch.setattr(webhook.requests, "post", lambda url, **options: answers.pop(0))
+    monkeypatch.setattr(webhook.clock, "sleep", waits.append)
+    webhook.sendAsBot("token", dict(channel_id="12", title="Session Complete", desc="", time="00:13:02", color="A020F0", time_format=24))
+    assert not answers and waits == [2.5]

@@ -5,6 +5,7 @@ import gevent
 import json
 import multiprocessing
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -262,15 +263,21 @@ def runApp(macroTarget):
             waiting.start()
             waiting.join(max(0, deadline - time.monotonic()))
 
+    def botCanSend():
+        """run_macro.command stops the bot and the queue's process together with the app."""
+        try:
+            discordMessageQueue.qsize()
+            return bool(discordBotProc and discordBotProc.is_alive())
+        except (EOFError, OSError, NameError):
+            return False
+        except NotImplementedError:
+            return True
+
     def onExit():
         for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
             if sig is not None:
                 signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
-        try:
-            # Same rule as a normal Stop. A paused macro still has its process.
-            sessionOpen = bool(macroProc) and not nightHopRun and not standbyState.active
-        except Exception:
-            sessionOpen = bool(macroProc) and not nightHopRun  # the shared state is already gone
+        sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
         try:
             # before the children go, so they can hand over their last capture totals
             diagnostics.stop("app closed", wait=True)
@@ -300,10 +307,15 @@ def runApp(macroTarget):
         except Exception:
             pass
         # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
+        botMessages = None
+        if not botCanSend():
+            botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
         if sessionOpen:
             session_end.sendSessionReport(logger, setdat, time.time())
         try:
             finishDiscordMessages()
+            if botMessages is not None:
+                session_end.sendBotMessages(logger, setdat, botMessages)
         except Exception as error:
             terminal.warn(f"Could not finish sending Discord messages: {error!r}")
         sessionWatch.end()  # after the report, so being killed while it is sent still leaves the helper to send it
@@ -678,9 +690,9 @@ def runApp(macroTarget):
             except Exception:
                 pass
             if run.value != 3:
+                sessionWatch.end()
                 run.value = 0
                 stopApp()
-                sessionWatch.end()
                 run.value = 3
                 gui.setRunState(3)
             elif stream.streaming and not stream.videoEnabled:

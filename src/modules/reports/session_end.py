@@ -82,14 +82,27 @@ def sendSessionReport(logger, setdat, stoppedAt):
         app_log.tell("Session report", f"It could not be made. The reason is in {app_log.detailsPlace()}.", "red")
 
 
+def sendBotMessages(logger, setdat, messages):
+    """Send what was queued for the Discord bot when the bot isn't running."""
+    from modules.logging.webhook import sendAsBot
+    while not messages.empty():
+        data = messages.get()
+        try:
+            sendAsBot(str(setdat.get("discord_bot_token") or "").strip(), data)
+        finally:
+            logger._cleanup_temp_image(data.get("_temporaryImage"))
+
+
 class SessionWatch:
     """The helper for one session. end() sends it away; without that, it sends the report when the app is gone."""
 
     def __init__(self):
+        self.active = False
         self._goodbye = None
 
     def begin(self):
         self.end()
+        self.active = True
         # The first process starts the helper and exits, so closing the app's process tree doesn't include it.
         # The hidden console keeps it open when the app's own console window is closed.
         starter = subprocess.Popen(
@@ -99,6 +112,7 @@ class SessionWatch:
         self._starter, self._goodbye = starter, starter.stdin
 
     def end(self):
+        self.active = False
         if self._goodbye is None:
             return
         try:
@@ -116,20 +130,13 @@ def _sendAfterAppClosed():
     import queue
     import modules.logging.log as logModule
     import modules.misc.settingsManager as settingsManager
-    from modules.logging.webhook import sendAsBot
     setdat = settingsManager.loadAllSettings()
     botMessages = queue.Queue()  # the bot went with the app
     logger = logModule.log(queue.Queue(), False, None, False, discordMessageQueue=botMessages)
     applySettings(logger, setdat)
     sendSessionReport(logger, setdat, closedAt)
     logModule.finishMessages(60)
-    while not botMessages.empty():
-        data = botMessages.get()
-        try:
-            sendAsBot(str(setdat.get("discord_bot_token") or "").strip(), data)
-        finally:
-            logger._cleanup_temp_image(data.get("_temporaryImage"))
-    logModule.finishMessages(60)
+    sendBotMessages(logger, setdat, botMessages)
 
 
 if __name__ == "__main__":
