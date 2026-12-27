@@ -590,7 +590,7 @@ class log:
 
     def _warn_no_route(self, title, desc):
         # Without Discord set up this is true of every message, and each is already on its own line.
-        if self.enableWebhook or self.enableDiscordBot:
+        if self.enableDiscordBot or self.webhookURL or any(value for key, value in self.routeSettings.items() if key != "_delivery_mode"):
             terminal.warn(f"No Discord channel is set for this message. Skipping message: {title} {desc}", key="no-route", every=3600)
             app_log.tell("Discord", "Some messages have no channel, so they were not sent. Pick one for them in Config.", "orange", every=3600)
 
