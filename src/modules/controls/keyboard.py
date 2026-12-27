@@ -217,7 +217,15 @@ class keyboard:
     def pagPress(k, allowed=None):
         if not virtual_display.input_allowed("key") or (allowed is not None and not allowed()):
             return False
-        keys.press(k)
+        if allowed is None:
+            keys.press(k)
+        else:
+            # keys.press adds about 0.3 s of pauses on Windows, which would stretch the caller's own spacing
+            try:
+                keys.keyDown(k, _pause=False)
+                time.sleep(0.03)
+            finally:
+                keys.keyUp(k, _pause=False)
         return True
     @staticmethod
     def keyDown(k, pause = True, kind = "key"):

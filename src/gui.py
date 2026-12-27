@@ -549,8 +549,12 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
+    def _macro_started(self):
+        # Discord starts the macro without asking the app, so the tool has to give way itself
+        return run is not None and run.value in (1, 2, 6)
+
     def _can_press(self):
-        return not self.input.waiting_for() and not self._stop_event.is_set() and self._paused_at is None
+        return not self._macro_started() and not self.input.waiting_for() and not self._stop_event.is_set() and self._paused_at is None
 
     def _buff_conditions_met(self, conditions):
         if self._buff_detector is None:
@@ -562,6 +566,9 @@ class HotbarBuffRunner:
         self._buff_detector = None
         try:
             while not self._stop_event.is_set():
+                if self._macro_started():
+                    self._update_status(running=False, state="finished", message="Hotbar buff tool stopped because the macro started.")
+                    break
                 if self._paused_at is not None:
                     if self._stop_event.wait(0.2):
                         break
@@ -601,7 +608,7 @@ class HotbarBuffRunner:
                     with self._lock:
                         self._waiting_buffs.discard(slot)
                     count, gap = press_options(settings, slot)
-                    sent = False
+                    pressed_at = None
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
@@ -609,16 +616,16 @@ class HotbarBuffRunner:
                             break
                         with self._lock:
                             self._presses[slot] = self._presses.get(slot, 0) + 1
-                        sent = True
+                        pressed_at = time.time()
                         if index + 1 < count and self._stop_event.wait(gap):
                             break
 
-                    if not sent:
+                    if pressed_at is None:
                         break
                     # reload under the lock so a pause that was resumed meanwhile keeps its shift
                     with self._lock:
                         timings = self._load_timings()
-                        timings[slot] = self._paused_at if self._paused_at is not None else time.time()
+                        timings[slot] = pressed_at
                         self._save_timings(timings)
                     used_slot = slot
                     self._update_status(

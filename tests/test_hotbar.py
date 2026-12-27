@@ -483,6 +483,14 @@ def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
     host.useHotbar()
     assert pressed == ["1", "1"]
 
+    # the request runs out during the first press, so the second press and the next slot are dropped
+    host.setdat.update(hotbar2_use_when="main_materials", hotbar2_use_every_value=5)
+    sync.record_material_request(host.setdat, 123, clock.now)
+    clock.now += 29.9
+    monkeypatch.setattr(core.time, "sleep", lambda secs: setattr(clock, "now", clock.now + secs))
+    host.useHotbar()
+    assert pressed == ["1", "1", "1"]
+
 
 def test_request_materials_only_contacts_enabled_alts(monkeypatch):
     from modules.submacros.tadAltSync import TadAltSync

@@ -13,7 +13,11 @@ class HotbarInput:
         self.chat = False
 
     def key(self, name):
-        if name in ("/", "Enter", "Escape") and player_in_front():
+        if name not in ("/", "Enter", "Escape"):
+            return
+        front = player_in_front()
+        # If the front window can't be read, assume chat is open: a missed press is better than typing in chat.
+        if front or (front is None and name == "/"):
             self.chat = name == "/"
 
     def waiting_for(self):

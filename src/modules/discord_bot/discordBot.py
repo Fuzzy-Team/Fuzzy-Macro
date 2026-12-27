@@ -945,7 +945,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if message.webhook_id is not None:
             if message.content.strip().lower() == "?materials":
                 if run.value == 2:
-                    record_material_request(get_cached_settings(), message.webhook_id, message.created_at.timestamp())
+                    record_material_request(settingsManager.loadAllSettings(), message.webhook_id, message.created_at.timestamp())
                 return
             sync_message = patternSync.parse(message.content)
             if sync_message is not None:
