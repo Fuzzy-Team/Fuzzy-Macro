@@ -635,3 +635,40 @@ def test_the_setup_checks_run_on_the_first_hop_only(monkeypatch, done):
     assert macro.startDetect.call_count == (0 if done else 1)
     assert macro.moveMouseToDefault.call_count == (1 if done else 0)
     macro.viciousSkyIsNight.assert_called_once()
+
+
+def kick_after_the_sky_check(monkeypatch, macro, message):
+    """A kick box that opens while the sky is being checked, after the read that follows loading."""
+    opened = []
+    macro.viciousSkyIsNight.side_effect = lambda: opened.append(True) and False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "disconnect" and bool(opened))
+    macro.adjustImage.side_effect = lambda folder, name: name
+    error = message and rejoin.RejoinMixin._joinErrorFromText(message)
+    macro._joinErrorFromDialog.side_effect = lambda dialog: error if opened else None
+    macro._applyJoinError.return_value = False
+    macro.checkPauseAndWait.return_value = False
+
+
+@pytest.mark.parametrize("message", ["still saving on the previous server (Error Code: 267)", None])
+def test_a_kick_that_opens_late_is_not_taken_for_a_day_server(monkeypatch, message):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    kick_after_the_sky_check(monkeypatch, macro, message)
+
+    assert not rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True, "server")
+    assert macro.lastJoinLoaded is False
+    assert macro._applyJoinError.call_count == (1 if message else 0)
+    assert not any("Daytime" in text for text in messages(macro))
+
+
+@pytest.mark.parametrize("claim_hive", [False, True])
+def test_other_rejoins_keep_every_check(monkeypatch, claim_hive):
+    """Hive Hub travel and /finditem walk on a timer afterwards, so they keep the settling time."""
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.startChecksDone = True
+    macro._hotbarSprinklerShowing = lambda image: True
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: (3, None))
+
+    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, claim_hive, True, False, True)
+    macro.startDetect.assert_called_once()
+    assert macro._robloxHomeShowing.call_count >= 3

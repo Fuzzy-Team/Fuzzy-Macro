@@ -551,6 +551,8 @@ class RejoinMixin:
         if serverId:
             attempts = [("public", "")]
         firstPublicAttempt = privateAttemptBudget
+        # Night Hop, Vic Hop and Server Hop, which join over and over. Other rejoins keep every check and wait.
+        hop = nightOnly or (bool(serverId) and not claimHive)
         invalidServerLinks = set()
         shareLinkSkipped = False
         privateLinkTried = False
@@ -717,7 +719,7 @@ class RejoinMixin:
                         rejoinSuccess = False
                         break
                     # Skipped once the watcher has seen the load end: this read is slow, and the checks below repeat it.
-                    if robloxOpenTime and time.time() - robloxOpenTime > 5 and not watchedLoad.is_set():
+                    if robloxOpenTime and time.time() - robloxOpenTime > 5 and not (hop and watchedLoad.is_set()):
                         if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False
@@ -775,7 +777,7 @@ class RejoinMixin:
                     try:
                         self.setRobloxWindowInfo(setYOffset=False)
                         # Reading for the home screen's text takes seconds on slow Macs, and a visible hotbar rules it out.
-                        homeShowing = not self._hotbarSprinklerShowing(sprinklerImg) and self._robloxHomeShowing()
+                        homeShowing = not (hop and self._hotbarSprinklerShowing(sprinklerImg)) and self._robloxHomeShowing()
                     except InterruptRequested:
                         raise
                     except Exception:
@@ -922,16 +924,38 @@ class RejoinMixin:
             self.lastJoinLoaded = True
             backOnline(self)
 
-            # Hops join over and over, and the setup checks take seconds that can't find anything new.
-            if (nightOnly or not claimHive) and self.startChecksDone:
+            # The setup checks take seconds, and a later hop can't find anything new with them.
+            if hop and self.startChecksDone:
                 self.moveMouseToDefault()
             else:
                 self.startDetect()
+            night = True
             if nightOnly:
                 self.recordVicStat("servers")
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
-                if not self.viciousSkyIsNight():
+                night = self.viciousSkyIsNight()
+            # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
+            # before leaving or keeping this server. A hive claim that follows has its own check.
+            if hop and not (night and claimHive):
+                disconnected, joinError = False, None
+                try:
+                    disconnected = bool(locateImageOnScreen(disconnectImage, self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, self.robloxWindow.mh, 0.75))
+                    if disconnected:
+                        joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                except (virtual_display.DisplayError, InterruptRequested):
+                    raise
+                except Exception:
+                    pass # a failed capture is not evidence of a disconnect
+                if disconnected:
+                    self.lastJoinLoaded = False
+                    if not joinError:
+                        self.logger.webhook("", "Roblox disconnected after loading; retrying rejoin", "orange", "screen")
+                    elif self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                        return self._finish_rejoin(False)
+                    continue
+            if nightOnly:
+                if not night:
                     self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
                 self.recordVicStat("nights")
