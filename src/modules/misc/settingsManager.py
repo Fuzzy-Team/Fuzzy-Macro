@@ -973,6 +973,8 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
+MIN_GATHER_ENTRIES = 3  # as in gather.js
+
 def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
     """Point a gather-list entry at another field. It gets back the settings it last had there, or
     starts from that field's settings if it had none or restore is off.
@@ -1031,6 +1033,51 @@ def ensureGatherEntry(index):
 
     loadCurrentProfile()
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+
+def addGatherEntry():
+    """Add a gather-list entry in pine tree, turned off. Returns how many entries there are."""
+    loadCurrentProfile()
+    pine_tree = _getMacroProfileStore().load(profileName)["fields"]["pine tree"]
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = list(settings.get("fields") or [])
+        count = len(fields) + 1
+
+        def padded(setting, filler, new):
+            values = list(settings.get(setting) or [])[:len(fields)]
+            return values + [copy.deepcopy(filler) for _ in range(len(fields) - len(values))] + [new]
+
+        return {
+            "fields": fields + ["pine tree"],
+            "fields_enabled": padded("fields_enabled", False, False),
+            "fields_settings": padded("fields_settings", {}, pine_tree),
+            "fields_remembered": padded("fields_remembered", {}, {}),
+        }
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
+def removeGatherEntry(index, current):
+    """Remove a gather-list entry. Refused if it is no longer in the current field or too few would be left.
+    Returns how many entries there are."""
+    loadCurrentProfile()
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = settings.get("fields") or []
+        if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != current:
+            raise MacroProfileError(f"The field to remove is no longer {current}")
+        if len(fields) <= MIN_GATHER_ENTRIES:
+            raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+        count = len(fields) - 1
+        return {setting: [value for i, value in enumerate((settings.get(setting) or [])[:len(fields)]) if i != index]
+                for setting in ("fields", "fields_enabled", "fields_settings", "fields_remembered")}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
 
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""

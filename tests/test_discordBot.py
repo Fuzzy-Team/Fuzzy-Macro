@@ -348,6 +348,108 @@ def test_edits_made_before_they_were_recorded_are_kept(profile, tmp_path):
         assert settingsManager.loadGatherEntry(slot)["mins"] == mins
 
 
+def leaveAndReturn(slot, field):
+    settingsManager.setGatherEntryField(slot, "bamboo")
+    settingsManager.setGatherEntryField(slot, field)
+    return settingsManager.loadGatherEntry(slot)["mins"]
+
+
+def test_saving_an_unchanged_gather_form_is_not_an_edit(profile):
+    """The page sends dropdown values in lowercase, such as pixel for Pixel."""
+    settingsManager.setGatherEntryField(0, "clover")
+    form = {key: value.lower() if isinstance(value, str) else value
+            for key, value in settingsManager.loadGatherEntry(0).items()}
+    assert form["pine_dupe_detection"] == "pixel"
+    settingsManager.saveGatherEntry(0, "clover", form)
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    assert leaveAndReturn(0, "clover") == 33
+
+
+def test_an_unchanged_save_keeps_what_the_slot_remembers(profile):
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.updateGatherEntrySetting(0, "rose", "mins", 77)
+    for field in ("clover", "rose"):  # Alt Sync puts the slot on the field's settings
+        settingsManager.setGatherEntryField(0, field, restore=False)
+    entry = settingsManager.loadGatherEntry(0)
+    settingsManager.saveBasicGatherSlot(0, "rose", "rose", False, shift_lock=entry["shift_lock"],
+                                        field_drift_compensation=entry["field_drift_compensation"])
+    assert leaveAndReturn(0, "rose") == 77
+
+
+def test_an_unchanged_save_after_save_as_field_defaults_keeps_the_edit(profile):
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.updateGatherEntrySetting(0, "rose", "mins", 77)
+    settingsManager.saveField("rose", settingsManager.loadGatherEntry(0))
+    settingsManager.saveGatherEntry(0, "rose", settingsManager.loadGatherEntry(0))
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    assert leaveAndReturn(0, "rose") == 77
+
+
+def test_changing_a_setting_and_back_is_not_an_edit(profile):
+    settingsManager.setGatherEntryField(0, "clover")
+    mins = settingsManager.loadGatherEntry(0)["mins"]
+    for value in (77, mins):
+        settingsManager.saveGatherEntry(0, "clover", {**settingsManager.loadGatherEntry(0), "mins": value})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    assert leaveAndReturn(0, "clover") == 33
+
+
+@pytest.mark.parametrize("change", [lambda: settingsManager.addGatherEntry(),
+                                    lambda: settingsManager.removeGatherEntry(1, "clover")])
+def test_adding_or_removing_a_slot_keeps_an_edit_saved_at_the_same_moment(profile, monkeypatch, change):
+    settingsManager.saveProfileSetting("fields", ["clover", "clover", "rose", "rose"])
+    settingsManager.setGatherEntryField(2, "rose")
+    store = settingsManager._getMacroProfileStore()
+    apply_changes = store.apply_changes
+
+    def edit_first(*args):
+        monkeypatch.setattr(store, "apply_changes", apply_changes)
+        settingsManager.updateGatherEntrySetting(2, "rose", "mins", 77)
+        return apply_changes(*args)
+
+    monkeypatch.setattr(store, "apply_changes", edit_first)
+    count = change()
+    saved = settingsManager.loadSettings()
+    assert count == len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"])
+    slot = 2 if count == 5 else 1
+    assert settingsManager.loadGatherEntry(slot)["mins"] == 77
+    assert leaveAndReturn(slot, "rose") == 77
+
+
+def test_an_added_slot_starts_from_the_fields_settings(profile):
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], "mins": 33})
+    index = settingsManager.addGatherEntry() - 1
+    assert settingsManager.loadGatherEntry(index) == settingsManager.loadFields()["pine tree"]
+    assert settingsManager.loadSettings()["fields_enabled"][index] is False
+
+
+def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile):
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "bamboo", "rose"])
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.removeGatherEntry(0, "clover")
+    assert settingsManager.removeGatherEntry(0, "rose") == 3
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.removeGatherEntry(0, "clover")
+    assert settingsManager.loadSettings()["fields"] == ["clover", "bamboo", "rose"]
+
+
+@pytest.mark.parametrize("remembered", ["[None]", "[{'clover': None}]", "[3]", "{'rose': 1}", "[{}]"])
+def test_a_damaged_or_short_remembered_list_is_repaired(profile, tmp_path, remembered):
+    settingsManager.saveProfileSetting("fields", ["rose", "rose"])
+    for slot in (0, 1):
+        settingsManager.resetGatherEntry(slot, "rose", {**settingsManager.loadFields()["rose"], "mins": 77})
+    folder = tmp_path / "profiles" / "test"
+    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
+    (folder / "settings.txt").write_text("\n".join(
+        f"fields_remembered={remembered}" if line.startswith("fields_remembered=") else line for line in lines),
+        encoding="utf-8")
+    (folder / ".migration_version").unlink()  # an imported profile runs every migration
+    settingsManager._macro_profile_store = None
+    settingsManager.initializeMacroProfile("test")
+    assert leaveAndReturn(0, "clover") == settingsManager.loadFields()["clover"]["mins"]
+    assert leaveAndReturn(1, "rose") == 77
+
+
 def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})

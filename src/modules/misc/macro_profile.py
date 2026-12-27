@@ -147,6 +147,19 @@ def setting_problem(key, value):
     return None
 
 
+def repair_remembered(remembered):
+    """Remembered gather-list settings with anything unreadable dropped, such as an edited settings file or import."""
+    return [{field: entry for field, entry in kept.items() if isinstance(entry, dict)} if isinstance(kept, dict) else {}
+            for kept in remembered] if isinstance(remembered, list) else []
+
+
+def _entry_values(settings):
+    """A gather-list entry's settings to compare. The Gather page saves dropdown values in lowercase,
+    and pattern_presets change on saves that change nothing else."""
+    return {key: value.lower() if isinstance(value, str) else value
+            for key, value in settings.items() if key != "pattern_presets"}
+
+
 def _kept_fields(remembered, index):
     remembered.extend({} for _ in range(index + 1 - len(remembered)))
     return remembered[index]
@@ -154,11 +167,14 @@ def _kept_fields(remembered, index):
 
 def mark_entry_edited(remembered, index, field, before, entry, field_settings):
     """Record in remembered that a gather-list entry was edited in field: {} until it leaves the field.
-    A save that changes nothing isn't an edit, and one that matches the field's settings undoes it."""
+    A save that changes nothing isn't an edit, and one that goes back to the field's settings undoes it."""
     kept = _kept_fields(remembered, index)
-    if entry == field_settings:
+    entry = _entry_values(entry)
+    if entry == _entry_values(before):
+        return
+    if entry == _entry_values(field_settings):
         kept.pop(field, None)
-    elif any(before.get(key) != entry.get(key) for key in {*before, *entry} - {"pattern_presets"}):
+    else:
         kept[field] = {}
 
 
@@ -460,6 +476,8 @@ class MacroProfileStore:
             for key in missing:
                 data[key] = copy.deepcopy(defaults[key])
             changed.append(bool(missing))
+        if "fields_remembered" in profile_data:
+            profile_data["fields_remembered"] = repair_remembered(profile_data["fields_remembered"])
         return profile_data, general_data, tuple(changed)
 
     def _migrate_legacy_settings(self, profile_data, general_data, fields_data):
@@ -571,12 +589,12 @@ class MacroProfileStore:
     @staticmethod
     def _migrate_edited_gather_entries(profile_data, general_data, fields_data):
         """Edits to gather-list entries weren't recorded before, so an entry that differs from its field counts as edited."""
-        if profile_data.get("fields_remembered"):
-            return False, False
-        profile_data["fields_remembered"] = [
-            {field: {}} if entry and entry != fields_data.get(field) else {}
-            for field, entry in zip(profile_data.get("fields") or [], profile_data.get("fields_settings") or [])]
-        return bool(profile_data["fields_remembered"]), False
+        remembered = profile_data.get("fields_remembered") or []
+        entries = list(zip(profile_data.get("fields") or [], profile_data.get("fields_settings") or []))
+        added = [{field: {}} if entry and _entry_values(entry) != _entry_values(fields_data.get(field, {})) else {}
+                 for field, entry in entries[len(remembered):]]
+        profile_data["fields_remembered"] = remembered + added
+        return bool(added), False
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""
