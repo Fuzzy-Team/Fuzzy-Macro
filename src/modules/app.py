@@ -936,6 +936,15 @@ def runApp(macroTarget):
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
             # The window and the hotkey refuse to start beside a tool, but Discord and Alt Sync only set run.value.
             gui.stopAllTools()
+            # Asking a tool to stop is not the same as it stopping: its worker keeps sending input
+            # until it finishes the step it is on, so the macro waits for the workers to be gone.
+            if not gui.waitForToolsToStop():
+                text = "A tool is still finishing its current step and has not stopped yet.\n\nThe macro was not started, so it cannot fight the tool over Roblox. Start it again once the tool has stopped."
+                logger.webhook("Tool Still Running", text, "red", route_category="system")
+                showMessageBox(title="Tool Still Running", text=text)
+                run.value = 3
+                showRunState(3)
+                continue
             disconnectDetected = False
             robloxClosedRestarts = 0
             missingPerms = missingPermissions()

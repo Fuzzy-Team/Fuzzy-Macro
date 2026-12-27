@@ -1666,6 +1666,20 @@ def stopAllTools():
     }
     return {"ok": True, "results": results}
 
+# A stop only asks a tool to stop; its worker finishes the step it is on first, and some steps
+# never check (the Auto Gifted Basic Bee scroll scan reads the screen 40 times in a row).
+TOOL_STOP_WAIT_SECONDS = 15.0
+
+def waitForToolsToStop(timeout=TOOL_STOP_WAIT_SECONDS):
+    """Wait for the tools that were asked to stop to actually exit, so none of them still owns input.
+    False means a worker is still alive after `timeout` seconds, and the caller must not take over Roblox."""
+    deadline = time.monotonic() + timeout
+    while isAnyToolRunning():
+        if time.monotonic() >= deadline:
+            return False
+        gevent.sleep(0.05)  # the app loop calls this, so the window and Discord still get a turn
+    return True
+
 @eel.expose
 def syncToolSession(session_id):
     """Reset GUI-scoped manual tools when the frontend is reloaded."""
