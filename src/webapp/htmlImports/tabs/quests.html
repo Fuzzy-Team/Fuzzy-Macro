@@ -69,6 +69,7 @@
         settingSwitch("quest_use_field_dice", "Field Dice", "Use Field Dice while converting when a quest asks for it"),
         settingSwitch("quest_use_cloud_vials", "Cloud Vials", "Use Cloud Vials while gathering when a quest asks for it"),
         settingSwitch("quest_use_extracts", "Red and Blue Extracts", "Use Extracts before gathering when a quest asks for it"),
+        settingSwitch("quest_give_items", "Give Items to Bears", "Press Yes when a bear asks to take your stickers or items to complete a quest. This gives them away for good. Some quests take items without asking, even with this off"),
         settingSwitch("quest_play_memory_match", "Memory Match", "Play Memory Match for quest pairs, even if the Memory Matches are off"),
         settingSwitch("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
         settingSwitch("quest_donate_wind_shrine", "Wind Shrine Donations", "Donate when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way"),
@@ -104,9 +105,9 @@
       document.getElementById("objective-gather-settings").parentElement.style.display = "none";
 
       // Saved by the popup's Save button, so these rows have no trigger of their own.
-      const questGatherRow = (property, title, desc, data) => ({
+      const questGatherRow = (property, title, desc, data, length = 12) => ({
         id: `quest_mapping_${property}`, title, desc,
-        type: { name: "dropdown", data, triggerFunction: "", length: 12 },
+        type: { name: "dropdown", data, triggerFunction: "", length },
       });
       const questGatherToggle = (property, title, desc) => questGatherRow(property, title, desc, ["Auto", "On", "Off"]);
       const questGatherModal = document.createElement("div");

@@ -15,6 +15,10 @@
         <img class="item-icon" src="assets/items/tasks/wealth_clock.png" alt="" draggable="false">
         <div class="split-card-text split-wide"><span class="tab-name">Alarms</span><small></small></div>
       </button>
+      <button type="button" id="tools-compare-patterns" class="tools-tab-item split-card">
+        <img class="item-icon" src="assets/items/tasks/honey.png" alt="" draggable="false">
+        <div class="split-card-text split-wide"><span class="tab-name">Compare Patterns</span><small></small></div>
+      </button>
       <h3 class="split-group">Roll and hop</h3>
       <button type="button" id="tools-auto-gifted-basic-bee" class="tools-tab-item split-card">
         <img class="item-icon" src="assets/items/royal_jelly.png" alt="" draggable="false">
@@ -57,6 +61,35 @@
         settingTextbox("autoclicker-interval-ms", "Click Interval", "Milliseconds between clicks. Lower is faster", "int", 4, "onAutoClickerIntervalChange(this)"),
         settingTextbox("autoclicker-start-delay-seconds", "Start Delay", "Seconds to wait before the first click", "int", 2, "onAutoClickerStartDelayChange(this)"),
       ]);
+    </script>
+  </div>
+
+  <div id="tools-compare-patterns-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Compare Patterns</h2>
+    </div>
+    <div class="split-settings"></div>
+    <script>
+      const comparePatternsParent = document.querySelector("#tools-compare-patterns-tab .split-settings");
+      buildStandardContainer(comparePatternsParent, "", "Times complete trips for the fields in your Gather tab, including travel, gathering, conversion and configured waits. Paused time is left out. You can turn it on or off while the macro runs, and it applies from the next gather.", [
+        withSubSettings(settingSwitch("compare_patterns", "Compare Patterns", "Quest, boosted field, planter, sprout, infinite and alt gathers are left alone. Fields that return with Reset can't be compared, because resetting empties the bag without making honey", saveGeneralTriggerFunction), true, [
+          withSubSettings(settingDropdown("compare_patterns_mode", "Mode", "Record Trips keeps using each field's own pattern. Pick the Best collects 3 trips per pattern in each field, including saved trips, then mostly uses the one that makes the most honey. Clear Results starts the trials again", [
+            { value: "record", label: "Record Trips" },
+            { value: "auto", label: "Pick the Best" },
+          ], saveGeneralTriggerFunction), "auto", [
+            {
+              id: "compare_patterns_candidates",
+              title: "Patterns to Try",
+              desc: "Each field's own pattern is always one of them. A pattern uses the size, width and camera it last had in that field, and is skipped in fields it wasn't made for",
+              type: { name: "dropdown", data: [], triggerFunction: saveGeneralTriggerFunction, multiple: true },
+            },
+          ]),
+        ]),
+      ]);
+      buildStandardContainer(comparePatternsParent, "Results", "", [
+        settingDropdown("compare-patterns-field", "Field", "Which field's results to show", gatherFields.map(fieldLabel), "refreshPatternResults()"),
+      ]);
+      comparePatternsParent.lastElementChild.insertAdjacentHTML("beforeend", `<div id="pattern-results" class="pattern-results poppins-regular"></div>`);
     </script>
   </div>
 

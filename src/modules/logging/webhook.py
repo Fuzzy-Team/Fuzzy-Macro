@@ -3,8 +3,7 @@ from discord_webhook import DiscordEmbed, DiscordWebhook
 from modules.misc.formatting import timestampedEmbedText
 from modules.misc.settingsManager import getMacroVersion
 
-# Global variable to store message ID for pinning
-last_message_id = None
+# Channel of the last sent message, used for pinning
 last_channel_id = None
 
 
@@ -12,7 +11,7 @@ def response_footer():
     return f"Fuzzy Macro - Version {getMacroVersion()}"
 
 def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None, time_format=24, fields = None):
-    global last_message_id, last_channel_id
+    global last_channel_id
 
     if not url or not url.strip():
         print(f"Warning: Webhook URL is empty. Skipping webhook message: {title} {desc}")
@@ -42,10 +41,9 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         if response is not None and not response.ok:
             print(f"Webhook Error: Discord rejected the message (HTTP {response.status_code}). Check the webhook URL.")
             return None
-        # Store message ID and channel ID for potential pinning
+        # Store the channel ID for potential pinning
         if response and hasattr(response, 'json'):
             response_data = response.json()
-            last_message_id = response_data.get('id')
             last_channel_id = response_data.get('channel_id')
         return response
     except Exception as e:

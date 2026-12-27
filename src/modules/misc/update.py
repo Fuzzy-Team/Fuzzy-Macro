@@ -217,19 +217,13 @@ def _build_installed_files_manifest(
     manifest = {}
     excluded_root = os.path.realpath(excluded_root) if excluded_root else None
     compiled_rule_sets = tuple(_compile_ignore_rules(rules) for rules in ignore_rule_sets)
-    normalized_protected = tuple(
-        protected.replace(os.sep, "/").strip("/") for protected in protected_folders
-    )
 
     def skipped(relative_path, is_directory=False):
-        return _is_protected_path(relative_path, normalized_protected) or any(
+        return _is_protected_path(relative_path, protected_folders) or any(
             _is_gitignored(relative_path, rules, is_directory) for rules in compiled_rule_sets
         )
 
-    def raise_walk_error(exc):
-        raise exc
-
-    for root, dirs, files in os.walk(root_path, followlinks=False, onerror=raise_walk_error):
+    for root, dirs, files in os.walk(root_path, followlinks=False, onerror=_raise_walk_error):
         rel_root = os.path.relpath(root, root_path)
         rel_root = "" if rel_root == "." else rel_root.replace(os.sep, "/")
         dirs[:] = [
@@ -356,8 +350,6 @@ def _read_ignore_rules(extracted, destination=None):
         response.raise_for_status()
         origin_lines = response.text.splitlines()
     except Exception as exc:
-        if destination is None:
-            raise
         print(f"[updater] Could not download origin .gitignore ({exc}); using the installed one")
         origin_lines = _read_gitignore_lines(destination, "installed")
 
@@ -432,6 +424,33 @@ def _load_ignore_rules(extracted, destination=None):
         return None
 
 
+_PROFILE_EXPORT_READ_LIMIT = 1024 * 1024
+
+
+def _profile_export_status(path):
+    """Return whether this is a profile export, or None if classification ran out of budget."""
+    # The updater can be refreshed ahead of the installed settings code.
+    with open(path, "rb") as fh:
+        content = fh.read(_PROFILE_EXPORT_READ_LIMIT + 1)
+    if len(content) > _PROFILE_EXPORT_READ_LIMIT:
+        return None
+    try:
+        # Some editors add a byte order mark, and the profile import still accepts such a file.
+        data = json.loads(content.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    except (ValueError, RecursionError):
+        return None
+    return (
+        isinstance(data, dict)
+        and all(isinstance(data.get(key), str) and data[key] for key in ("profile_name", "export_date", "version"))
+        and all(isinstance(data.get(key), dict) for key in ("settings", "fields"))
+        # The first exporter used the literal version "1.0" and omitted generalsettings.
+        and (isinstance(data.get("generalsettings"), dict)
+             or (data["version"] == "1.0" and "generalsettings" not in data))
+    )
+
+
 def _remove_obsolete_files(
     extracted, destination, protected_folders, old_manifest, new_manifest,
     ignore_rule_sets, progress_callback=None,
@@ -468,6 +487,12 @@ def _remove_obsolete_files(
         if current_path is None:
             continue
         try:
+            if "/" not in relative_path and relative_path.lower().endswith(".json"):
+                profile_export = _profile_export_status(current_path)
+                if profile_export is not False:
+                    kind = "exported profile" if profile_export else "unclassified JSON"
+                    print(f"[updater] Kept {kind} {relative_path}")
+                    continue
             # A file may have changed since the pre-copy scan. Leave it alone.
             if _git_blob_sha(current_path) != old_manifest[relative_path]:
                 print(f"[updater] Kept file changed during update {relative_path}")
@@ -588,7 +613,6 @@ def _refresh_updater(destination, progress_callback=None):
 
     target_update = os.path.join(destination, "src", "modules", "misc", "update.py")
     compile(response.text, target_update, "exec")
-    os.makedirs(os.path.dirname(target_update), exist_ok=True)
     tmp_path = target_update + ".tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as fh:
@@ -619,8 +643,6 @@ def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
         return None
 
     current_module = sys.modules.get(__name__)
-    if current_module is None:
-        return None
 
     try:
         _UPDATER_HANDOFF_ACTIVE = True
@@ -713,12 +735,11 @@ def _resolve_update_pattern_source(extracted):
 def _clean_new_duplicates(dst_patterns):
     """Resolve `.newN` files left by a pattern merge: drop the copy when the base
     file exists, otherwise rename it to the base name."""
-    import re as _re
     if not os.path.exists(dst_patterns):
         return
     for root, dirs, files in os.walk(dst_patterns):
         for f in files:
-            m = _re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
+            m = re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
             if not m:
                 continue
             src_new = os.path.join(root, f)
@@ -739,7 +760,6 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
     - New pattern files are added.
     - Existing user patterns are left alone (manual edits preserved).
     - Files in overwrite_exceptions are always replaced (built-in AI patterns).
-    - Conflicting updates are written as name.newN.ext as a non-destructive fallback.
     """
     if not src_patterns or not os.path.isdir(src_patterns):
         return
@@ -767,20 +787,6 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
                     shutil.copy2(src_file, dest_file)
                 except Exception:
                     pass
-            else:
-                # create a non-destructive alternative name
-                base, ext = os.path.splitext(f)
-                suffix = 1
-                while True:
-                    new_name = f"{base}.new{suffix}{ext}"
-                    new_path = os.path.join(dest_root, new_name)
-                    if not os.path.exists(new_path):
-                        try:
-                            shutil.copy2(src_file, new_path)
-                        except Exception:
-                            pass
-                        break
-                    suffix += 1
 
 
 # Create a zip backup of `destination`, excluding protected folders/files.
@@ -867,12 +873,9 @@ def _mark_backup_pending(destination):
 
 
 # Public helper: delete backup if pending (call from macro run)
-def delete_backup_if_pending(destination=None):
-    import sys
+def delete_backup_if_pending():
     # Try both root and /src for marker and backup
     paths_to_check = []
-    if destination is not None:
-        paths_to_check.append(destination)
     cwd = os.getcwd()
     # Windows starts the macro from <root>\src, where a "/src" suffix never matches,
     # so drop a trailing "src" component by name on every platform.
@@ -910,10 +913,7 @@ def delete_backup_if_pending(destination=None):
                     if os.path.exists(marker):
                         os.remove(marker)
                     if os.path.exists(backup):
-                        if os.path.isdir(backup):
-                            shutil.rmtree(backup)
-                        else:
-                            os.remove(backup)
+                        os.remove(backup)
                 break
         except Exception as e:
             print(f"[delete_backup_if_pending] Error: {e}", file=sys.stderr)
@@ -941,8 +941,6 @@ _GITHUB_HEADERS = {
 def _read_local_version(destination):
     local_version = "0.0.0"
     local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
-    if not os.path.exists(local_version_path):
-        local_version_path = os.path.join(destination, "version.txt")
     try:
         if os.path.exists(local_version_path):
             with open(local_version_path, "r") as fh:

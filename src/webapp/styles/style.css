@@ -1931,6 +1931,14 @@ select:focus {
   color: var(--text-dim);
 }
 
+.pattern-results > p {
+  margin-top: 1rem;
+}
+
+.pattern-results .bar-button {
+  margin-top: 0.75rem;
+}
+
 .ticket-calc-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }

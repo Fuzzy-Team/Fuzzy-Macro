@@ -78,7 +78,7 @@
         {
           id: "hive_exclude_slot",
           title: "Hive Slots to Skip",
-          desc: "Never claim these when rejoining a private server. Your preferred hive slot is never skipped",
+          desc: "Never claim these when rejoining a private server. Pick as many as you want, and click one again to remove it. Your preferred hive slot is never skipped",
           type: {
             name: "dropdown",
             multiple: true,
@@ -216,6 +216,9 @@
           settingTextbox("inactive_honey_timeout", "Timeout", "Seconds a gather can go without making honey", "int", 3, saveGeneralTriggerFunction),
         ]),
         settingTextbox("full_bag_timeout", "Full Bag Timeout", "Seconds an infinite gather can go on with a full backpack. 0 keeps gathering. Alt gathers never end this way", "int", 4, saveGeneralTriggerFunction),
+        withSubSettings(settingSwitch("pause_when_unfocused", "Pause Gathering When Roblox Isn't in Front", "Pause a gather while you use another window, then continue with the time it had left", saveGeneralTriggerFunction), true, [
+          settingTextbox("pause_when_unfocused_limit", "Longest Pause", "Minutes before the macro brings Roblox back and continues, so a popup can't stop it overnight. 0 waits until you return", "float", 4, saveGeneralTriggerFunction),
+        ]),
         settingTextbox("auto_stop_after", "Stop Macro After", "Hours after starting. 0 never stops it", "float", 5, saveGeneralTriggerFunction),
       ]);
 
@@ -259,7 +262,7 @@
       ]);
 
       buildStandardContainer(configDisplay, "Detection Overlay", "", [
-        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather", saveGeneralTriggerFunction),
+        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
       ]);
 
       // the Mac runs these models through Core ML
@@ -474,7 +477,7 @@
         {
           id: "discord_user_id",
           title: "Discord User ID",
-          desc: "The account to ping",
+          desc: "The account to ping. This is a long number, not your username. To get it, use /id in the Fuzzy Macro Discord server. Or turn on Developer Mode in Discord's settings, then right-click your name and choose Copy User ID",
           type: {
             name: "textbox",
             inputType: "string",

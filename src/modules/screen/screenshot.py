@@ -1,8 +1,4 @@
-import mss
 import sys
-if sys.platform == "darwin":
-    import mss.darwin
-    mss.darwin.IMAGE_OPTIONS = 0
 from PIL import Image
 import mss.tools
 import time
@@ -139,7 +135,10 @@ def benchmarkMSS():
         return True
     try:
         sct = get_mss()
-        x, y = virtual_display.to_global(0, 0)
+        try:
+            x, y = virtual_display.to_global(0, 0)
+        except virtual_display.DisplayError:
+            x = y = 0  # the hops start before a game is open, and any screen shows the speed
         monitor = {"left": x, "top": y, "width": 100, "height": 100}
         start = time.time()
         sct.grab(monitor)

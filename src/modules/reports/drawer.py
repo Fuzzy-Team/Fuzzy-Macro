@@ -9,9 +9,9 @@ from modules.reports.buffs import (
     DEFAULT_HOURLY_BUFFS,
     DEFAULT_UPTIME_BUFFS,
     HOURLY_BUFF_ASSETS,
-    MAX_HOURLY_BUFF_OPTIONS,
     MAX_UPTIME_BUFF_OPTIONS,
     normalizeHourlyBuffSelection,
+    normalizeUptimeBuffSelection,
     uptimeChartMax,
 )
 from modules.reports.card_layout import CardLayoutMixin
@@ -43,7 +43,6 @@ class HourlyReportDrawer(CardLayoutMixin):
     def __init__(self, time_format=24, theme=DEFAULT_THEME, cardLayout=True):
         self.cardLayout = cardLayout
         t = THEMES.get(theme, THEMES[DEFAULT_THEME])
-        self.backgroundColor = t["bg"]
         self.bodyColor = t["text_primary"]
         self.subtleColor = t["text_secondary"]
         self.gatherColor = t["gather"]
@@ -60,34 +59,12 @@ class HourlyReportDrawer(CardLayoutMixin):
         self.itemCardColor = t["item_card"]
         self.itemCardTopColor = t["item_card_top"]
 
-        # initial width; each layout sets its own canvas size (card layout sizes the height to its content up front)
-        self.canvasW = 5800
-        self.sidebarWidth = 1650
-        self.leftPadding = 150
-        self.sidebarPadding = 110
         self.time_format = time_format
-        self.hour = datetime.now().hour
-        if self.hour == 0:
-            self.hour = 23
-        else:
-            self.hour -= 1
         self.assetPath = "hourly_report/assets"
         #planter and nectar icons are the web app's copies
         self.iconPath = "webapp/assets/icons"
         self.canvas = None
         self.draw = None
-
-    def normalizeUptimeBuffList(self, buffList):
-        seen = set()
-        normalized = []
-        for buff in buffList or []:
-            key = str(buff).strip().lower().replace(" ", "_")
-            if key in BUFF_RENDER_CONFIG and key not in seen:
-                normalized.append(key)
-                seen.add(key)
-            if len(normalized) >= MAX_UPTIME_BUFF_OPTIONS:
-                break
-        return normalized or DEFAULT_UPTIME_BUFFS[:MAX_UPTIME_BUFF_OPTIONS]
 
     def _fitText(self, text, maxWidth, weight="semibold", size=60, minSize=28):
         size = int(size)
@@ -99,17 +76,13 @@ class HourlyReportDrawer(CardLayoutMixin):
             size -= 4
         return self.getFont(weight, minSize)
 
-    def _drawPanelTitle(self, box, title, titleSize=64):
-        x, y, w, _ = box
-        font = self.getFont("bold", titleSize)
-        bbox = self.draw.textbbox((0, 0), title, font=font)
-        self.draw.text((x + (w - (bbox[2] - bbox[0])) / 2, y + 16), title, font=font, fill=self.bodyColor)
-
-    def _drawPanel(self, box, title=None, titleSize=64):
+    def _drawPanel(self, box, title=None):
         x, y, w, h = box
         self.draw.rounded_rectangle((x, y, x + w, y + h), radius=20, fill=self.panelColor, outline=self.panelOutline, width=10)
         if title:
-            self._drawPanelTitle(box, title, titleSize)
+            font = self.getFont("bold", 64)
+            bbox = self.draw.textbbox((0, 0), title, font=font)
+            self.draw.text((x + (w - (bbox[2] - bbox[0])) / 2, y + 16), title, font=font, fill=self.bodyColor)
 
     def _compositeRGBA(self, overlay, box):
         """Alpha-composite an RGBA overlay onto the canvas at `box` (x0, y0, x1, y1).
@@ -122,16 +95,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         x0, y0, x1, y1 = box
         if x1 <= x0 or y1 <= y0:
             return
-        if overlay.mode != "RGBA":
-            overlay = overlay.convert("RGBA")
-        if self.canvas.mode == "RGBA":
-            # Composite onto the canvas region directly instead of copying it out and back.
-            self.canvas.alpha_composite(overlay, (x0, y0))
-            return
-        region = self.canvas.crop((x0, y0, x1, y1))
-        if region.mode != "RGBA":
-            region = region.convert("RGBA")
-        self.canvas.paste(Image.alpha_composite(region, overlay), (x0, y0))
+        self.canvas.alpha_composite(overlay, (x0, y0))
 
     def _drawGraphGrid(self, graph, xTicks=6, yTicks=4, timelineTicks=True):
         x, y, w, h = graph
@@ -179,15 +143,14 @@ class HourlyReportDrawer(CardLayoutMixin):
                 labels.append(f"{seconds // 60:02d}:{seconds % 60:02d}")
         return labels
 
-    def _drawTimeLabels(self, graph, y, labels=None):
+    def _drawTimeLabels(self, graph, y, labels):
         x, _, w, _ = graph
         font = self.getFont("bold", 44)
-        labels = labels or self._timeLabels()
         for i, label in enumerate(labels):
             bbox = self.draw.textbbox((0, 0), label, font=font)
             self.draw.text((x + w * i / max(len(labels) - 1, 1) - (bbox[2] - bbox[0]) / 2, y), label, font=font, fill=self.bodyColor)
 
-    def _drawAreaSeries(self, graph, data, color, maxY=None, minY=0, width=6, alpha=115, smooth=False):
+    def _drawAreaSeries(self, graph, data, color, maxY=None, minY=0, width=6, alpha=115):
         x, y, w, h = graph
         values = [float(v or 0) for v in (data or [0])]
         if len(values) == 1:
@@ -215,12 +178,7 @@ class HourlyReportDrawer(CardLayoutMixin):
                 [(px - x0, py - y0) for px, py in poly], fill=fill
             )
             self._compositeRGBA(overlay, (x0, y0, x1, y1))
-        if len(pts) > 1:
-            line_color = color[:3]
-            if smooth:
-                self.draw.line(pts, fill=line_color, width=width, joint="curve")
-            else:
-                self.draw.line(pts, fill=line_color, width=width)
+        self.draw.line(pts, fill=color[:3], width=width)
 
     def _drawYAxisLabels(self, graph, values, fontSize=40, rightGap=120, maxWidth=None):
         x, y, _, h = graph
@@ -350,10 +308,9 @@ class HourlyReportDrawer(CardLayoutMixin):
         self._drawPanel(region, "BUFFS")
         x, y, w, _ = region
         iconKeys = normalizeHourlyBuffSelection(hourlyBuffList)
-        iconCount = max(1, min(MAX_HOURLY_BUFF_OPTIONS, len(iconKeys)))
         iconSize = 220
         for i, key in enumerate(iconKeys):
-            iconX = x + 48 + i * ((w - 96 - iconSize) / max(iconCount - 1, 1))
+            iconX = x + 48 + i * ((w - 96 - iconSize) / max(len(iconKeys) - 1, 1))
             iconY = y + 124
             asset = HOURLY_BUFF_ASSETS.get(key, key + "_buff")
             img = _loadIcon(f"{self.assetPath}/{asset}.png", (iconSize, iconSize))
@@ -427,19 +384,11 @@ class HourlyReportDrawer(CardLayoutMixin):
         self._drawPanel(region)
         x, y, w, _ = region
         cx = x + w / 2
-        try:
-            versionText = f"v{getMacroVersion()}"
-        except Exception:
-            versionText = "version"
-        try:
-            profileText = getCurrentProfile()
-        except Exception:
-            profileText = "unknown"
         lines = [
             (reportTitle, (255, 218, 61), 56),
-            (f"Fuzzy Macro - {versionText}", (255, 255, 255), 56),
+            (f"Fuzzy Macro - v{getMacroVersion()}", (255, 255, 255), 56),
             (f"Runtime: {formatHMS(sessionTime)}", (79, 223, 38), 56),
-            (f"Profile: {profileText}", self.accentColor, 56),
+            (f"Profile: {getCurrentProfile()}", self.accentColor, 56),
             ("Made by Logan :)", (4, 180, 228), 56),
         ]
         yy = y + 34
@@ -449,7 +398,7 @@ class HourlyReportDrawer(CardLayoutMixin):
             self.draw.text((cx - (bbox[2] - bbox[0]) / 2, yy), text, font=font, fill=color)
             yy += 74
 
-    def _drawUptimeRows(self, region, uptimeBuffList, uptimeBuffsValues, buffGatherIntervals, reportKind, timeLabels=None):
+    def _drawUptimeRows(self, region, uptimeBuffList, uptimeBuffsValues, timeLabels):
         self._drawPanel(region, "BUFF UPTIME")
         x, y, w, h = region
         graphX = x + 320
@@ -470,15 +419,9 @@ class HourlyReportDrawer(CardLayoutMixin):
             if img is not None:
                 self.canvas.paste(img, (x + 75, gy + max(0, (gh - 110) // 2)), img)
             labelFont = self.getFont("bold", 36 if len(uptimeBuffList) > 12 else 44)
-            if chartType == "multi":
-                colors = colorInfo
-                for dataKey, rgb in colors:
-                    data = uptimeBuffsValues.get(dataKey, [0] * 600)
-                    self._drawAreaSeries(graph, data, rgb, maxY=maxY, width=4, alpha=80)
-            else:
-                rgb = colorInfo
-                data = uptimeBuffsValues.get(key, [0] * 600)
-                self._drawAreaSeries(graph, data, rgb, maxY=maxY, width=4, alpha=115)
+            series, alpha = (colorInfo, 80) if chartType == "multi" else ([(key, colorInfo)], 115)
+            for dataKey, rgb in series:
+                self._drawAreaSeries(graph, uptimeBuffsValues.get(dataKey, [0] * 600), rgb, maxY=maxY, width=4, alpha=alpha)
             label = f"x0-{maxY}" if chartType != "binary" else "x0-1"
             self.draw.text((x + 74, gy + gh - 38), label, font=labelFont, fill=self.bodyColor)
         self._drawTimeLabels((graphX, top, graphW, h - 260), y + h - 85, timeLabels)
@@ -486,14 +429,12 @@ class HourlyReportDrawer(CardLayoutMixin):
     def _drawStatMonitorReport(self, reportTitle, hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
                                honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
                                uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None,
-                               configuredHourlyBuffs=None, sessionStats=None, itemMonitorData=None):
+                               configuredHourlyBuffs=None, sessionStats=None):
         if self.cardLayout:
             return self._drawCardReport(reportTitle, hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
                                         honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
                                         uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs,
                                         configuredHourlyBuffs, sessionStats)
-        self.canvasW = 6000
-        self.canvasSize = (6000, 5800)
         regions = {
             "honey/sec": (120, 120, 4080, 1080),
             "stats": (4320, 120, 1560, 5560),
@@ -508,7 +449,7 @@ class HourlyReportDrawer(CardLayoutMixin):
             "stats": (4420, 4440, 1360, 620),
             "info": (4420, 5160, 1360, 420),
         }
-        self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
+        self.canvas = Image.new("RGBA", (6000, 5800), (*self.baseBackgroundColor, 255))
         try:
             self.draw = ImageDraw.Draw(self.canvas)
             # Each card draws its own panel background, so only the backdrop behind the
@@ -532,10 +473,9 @@ class HourlyReportDrawer(CardLayoutMixin):
             self._drawAreaSeries(backpackGraph, hourlyReportStats.get("backpack_per_min", [0]), (65, 255, 128), maxY=100, alpha=130)
             self._drawTimeLabels(backpackGraph, regions["backpack"][1] + regions["backpack"][3] - 85, timeLabels)
 
-            uptimeList = self.normalizeUptimeBuffList(configuredUptimeBuffs)
-            self._drawUptimeRows(regions["buffs"], uptimeList, uptimeBuffsValues, buffGatherIntervals, reportTitle, timeLabels)
+            uptimeList = normalizeUptimeBuffSelection(configuredUptimeBuffs)[:MAX_UPTIME_BUFF_OPTIONS]
+            self._drawUptimeRows(regions["buffs"], uptimeList, uptimeBuffsValues, timeLabels)
 
-            totalBreakdown = max(1, sessionTime)
             hourRows = self._activityRows(hourlyReportStats)
             sessionSource = sessionStats or {}
             sessionRows = self._activityRows(sessionSource, hourlyReportStats)
@@ -559,7 +499,7 @@ class HourlyReportDrawer(CardLayoutMixin):
                 self.draw.polygon([(x + 1020, y + 119), (x + 995, y + 161), (x + 1045, y + 161)], fill=(0, 255, 0))
             else:
                 self.draw.polygon([(x + 995, y + 119), (x + 1045, y + 119), (x + 1020, y + 161)], fill=(255, 60, 60))
-            avg = max(0, sessionHoney / (totalBreakdown / 3600)) if totalBreakdown else 0
+            avg = max(0, sessionHoney / (max(1, sessionTime) / 3600))
             self.draw.text((x + 170, y + 180), "Hourly Average", font=topFont, fill=self.bodyColor)
             self.draw.text((x + 720, y + 180), millify(avg, "report"), font=topFont, fill=self.bodyColor)
 

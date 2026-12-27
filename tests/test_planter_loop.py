@@ -235,3 +235,47 @@ def test_a_failed_nectar_reading_is_tried_again(monkeypatch, tmp_path):
 
     assert len(reads) == 2
     assert planter_plan.loadNectarReading()
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+def test_an_error_while_gathering_in_a_planter_field_is_not_hidden(monkeypatch, tmp_path, mode):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": mode, "auto_max_planters": 0,
+    }
+    later = real_time.time() + 9 * HOUR
+    (tmp_path / "manualplanters.txt").write_text(str({
+        "cycles": [1, 1, 1], "planters": ["paper", "", ""], "fields": ["dandelion", "", ""],
+        "harvestTimes": [later, 0, 0], "gatherFields": ["dandelion", "", ""], "nectarEst": [0, 0, 0]}))
+    (tmp_path / "auto_planters.json").write_text(json.dumps(
+        {"gather": True, "planters": [{"planter": "paper", "field": "dandelion", "harvest_time": later}]}))
+
+    def gather(*_args):
+        raise OSError("the display is gone")
+
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, calls, _webhooks = _make_stub_macro(
+        monkeypatch, settings, {"on_pass": on_pass, "gather": gather})
+    from modules import macro as macro_module
+
+    def start(self):
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
+            getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
+
+    monkeypatch.setattr(macro_module.macro, "start", start)
+    monkeypatch.setattr(macro_module.macro, "getTiming", lambda self, name: 0, raising=False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(macro_loop.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(macro_loop, "idle_wait", lambda *_args: None)
+
+    with pytest.raises(OSError, match="the display is gone"):
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    assert ("gather", "dandelion") in calls

@@ -33,6 +33,7 @@ from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
 from modules.macro.hotbar import isSprinklerSlot
+from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
@@ -805,6 +806,17 @@ def getPatterns():
 
 
 @eel.expose
+def getPatternResults(field):
+    """Honey per minute of every pattern compared in the field, best first."""
+    return pattern_trips.results(field)
+
+
+@eel.expose
+def clearPatternResults(field):
+    pattern_trips.clear(field)
+
+
+@eel.expose
 def getDefaultPatterns():
     """Return installed patterns that are also shipped in defaults/patterns."""
     defaults_dir = os.path.join(settingsManager.getProjectRoot(), "settings", "defaults", "patterns")
@@ -984,8 +996,8 @@ def getPlanterForecast():
     now = time.time()
     try:
         held = planterClock.heldSeconds()
-        planters = [(name, field, due + held - now, gain)
-                    for name, field, due, gain in planterPlan.placedPlanters(settingsManager.loadSettings())]
+        planters = [(name, field, due + held - now, gain) for name, field, due, gain in
+                    planterPlan.placedPlanters(settingsManager.loadSettings(), projectGrowth=True)]
     except Exception as error:
         print(f"Could not forecast nectar: {error}")
         planters = []

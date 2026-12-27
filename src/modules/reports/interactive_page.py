@@ -41,7 +41,6 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .tabs button:hover, .tools button:hover, .seg button:hover, .link:hover { background: var(--outline); color: var(--text); }
 .tabs button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
 .tools button { padding: 6px 11px; }
-.tools button[hidden] { display: none; }
 .status { color: var(--dim); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
 .dot.live { background: var(--gather); }
@@ -61,7 +60,6 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 canvas { display: block; width: 100%; background: var(--graph); border-radius: 8px; touch-action: pan-y; cursor: crosshair; }
 canvas.big { height: 230px; }
 canvas.bp { height: 150px; }
-canvas.mini { height: 70px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--outline); background: var(--graph); }
@@ -72,7 +70,6 @@ canvas.mini { height: 70px; }
 .link { padding: 4px 8px; font-size: .85rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .card { background: var(--graph); border: 1px solid var(--outline); border-radius: 10px; padding: 8px; min-width: 0; }
-.card[hidden] { display: none; }
 .card canvas { background: transparent; height: 64px; }
 .bhead { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 4px; }
 .bname { font-weight: 600; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -107,7 +104,6 @@ select { background: var(--graph); color: var(--text); border: 1px solid var(--o
   background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px;
   box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: .82rem; font-variant-numeric: tabular-nums;
 }
-#tip[hidden] { display: none; }
 #tip .t { font-weight: 700; margin-bottom: 4px; }
 #tip .r { display: flex; justify-content: space-between; gap: 12px; }
 #tip .r span:first-child { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -188,7 +184,7 @@ canvas.st-act { height: 170px; }
       <button type="button" role="tab" id="tab-compare" data-kind="compare" aria-selected="false">Compare</button>
       <button type="button" role="tab" id="tab-statistics" data-kind="statistics" aria-selected="false">Statistics</button>
     </div>
-    <div class="tools" role="group" aria-label="Zoom" id="zoom">
+    <div class="tools" role="group" aria-label="Zoom" id="zoom" hidden>
       <button type="button" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
       <button type="button" id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button type="button" id="zreset" hidden>Reset Zoom</button>
@@ -770,7 +766,7 @@ function refresh() {
   const r = rep();
   $("#compare").hidden = !comparing;
   $("#stats").hidden = !stats;
-  $("#zoom").hidden = stats;
+  $("#zoom").hidden = stats || (!comparing && !r);
   $("#empty").hidden = comparing || stats || !!r;
   $("#main").hidden = comparing || !r;
   $("#zreset").hidden = !zoom;
@@ -1293,8 +1289,9 @@ const ocharts = [];
 const liveKey = () => (cmp.scope === "sessions" ? "session" : "hourly");
 const dateFmt = {};
 function dateLabel(epoch) {
-  dateFmt.f = dateFmt.f || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: DATA.timeFormat === 12 ? "h12" : "h23" });
-  return dateFmt.f.format(new Date(epoch * 1000));
+  const hourCycle = DATA.timeFormat === 12 ? "h12" : "h23";
+  dateFmt[hourCycle] = dateFmt[hourCycle] || new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle });
+  return dateFmt[hourCycle].format(new Date(epoch * 1000));
 }
 function liveSummary(key) {
   const r = DATA && DATA.hasData ? DATA.reports[key] : null;
@@ -1564,6 +1561,7 @@ function track(canvas) {
   });
 }
 function setZoom(z) {
+  if (kind !== "compare" && !rep()) return;
   const full = fullRange();
   if (z) {
     const a = Math.max(full[0], z[0]), b = Math.min(full[1], z[1]);
@@ -1572,6 +1570,7 @@ function setZoom(z) {
   zoom = z; refresh();
 }
 function zoomBy(factor) {
+  if (kind !== "compare" && !rep()) return;
   const [v0, v1] = view(), mid = hover !== null && hover >= v0 && hover <= v1 ? hover : (v0 + v1) / 2;
   const span = (v1 - v0) * factor, f = (mid - v0) / (v1 - v0);
   setZoom([mid - span * f, mid + span * (1 - f)]);

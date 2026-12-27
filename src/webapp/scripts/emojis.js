@@ -6,7 +6,7 @@ function fieldLabel(field){
 
 //ways to get back to the hive, for dropdowns
 const returnOptions = [
-    '<img src="./assets/stickers/red-wailing-cry.png" class="icon-img">Reset',
+    { label: '<img src="./assets/stickers/red-wailing-cry.png" class="icon-img">Reset (loses pollen)', value: "reset" },
     '<img src="./assets/stickers/yellow-walking-wiggly-person.png" class="icon-img">Walk',
     '<img src="./assets/icons/config/rejoin.svg" class="icon-img">Rejoin',
     '<img src="./assets/icons/whirligig.png" class="icon-img">Whirligig',

@@ -44,6 +44,8 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
         monkeypatch.setattr(macro_loop.time, "time", hooks["time"])
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
     monkeypatch.setattr(macro_loop.mouse, "click", (hooks or {}).get("click", lambda: None))
+    monkeypatch.setattr(macro_loop.appManager, "isRobloxPlayerFocused", lambda: True)
+    monkeypatch.setattr(macro_loop.virtual_display, "active", lambda: False)
     import modules.macro as real_macro_module
     fake = real_macro_module.macro
     if "mobs" in (hooks or {}):

@@ -78,6 +78,47 @@ def profiles(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("method", ["create", "duplicate", "fuzzy_import", "natro_import"])
+def test_new_profiles_reject_dot_prefixed_names(profiles, method):
+    assert settingsManager.createProfile("source")[0]
+    if method == "create":
+        result = settingsManager.createProfile("  .Evening  ")
+    elif method == "duplicate":
+        result = settingsManager.duplicateProfile("source", ".evening")
+    elif method == "fuzzy_import":
+        ok, content, _ = settingsManager.exportProfile("source")
+        assert ok
+        result = settingsManager.importProfileContent(content, ".evening")
+    else:
+        ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n"
+        result = settingsManager.importNatroConfig(ini, ".evening")
+
+    ok, message = result
+    assert (ok, message, sorted(p.name for p in profiles.iterdir())) == (
+        False, "Profile name cannot start with a dot", ["source"],
+    )
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_new_profiles_still_reject_special_directory_names(profiles, name):
+    assert settingsManager.createProfile(name) == (False, "Invalid profile name")
+    assert not list(profiles.iterdir())
+
+
+def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
+    settingsManager.ensureProfileFiles(".legacy")
+    settings_file = profiles / ".legacy" / "settings.txt"
+    original = settings_file.read_bytes()
+
+    assert not settingsManager.loadMacroProfile(".legacy")["errors"]
+    assert settingsManager.listProfiles() == []
+    ok, message = settingsManager.duplicateProfile(".legacy", " Evening.v2 ")
+    assert ok, message
+    assert settingsManager.listProfiles() == ["evening.v2"]
+    assert (profiles / "evening.v2" / "settings.txt").read_bytes() == original
+    assert settings_file.read_bytes() == original
+
+
 def import_profile(**sections):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
@@ -137,6 +178,39 @@ def test_natro_import_keeps_one_line_per_setting(profiles):
     ok, message = settingsManager.importNatroConfig(ini, "shared")
     assert ok, message
     assert not settingsManager._getMacroProfileStore().load("shared")["settings"]["webhook_link"]
+
+
+@pytest.mark.parametrize("collect, enabled, loot, wait, warned", [
+    pytest.param("MondoAction=Buff\nMondoSecs=90", True, False, 1.5, False, id="timed-buff"),
+    pytest.param("MondoAction=Buff\nMondoSecs=0", True, False, 0, False, id="zero-second-buff"),
+    pytest.param("MondoAction=Buff", True, False, 2, False, id="default-buff-duration"),
+    pytest.param("MondoSecs=45", True, False, 0.75, False, id="default-action"),
+    pytest.param("MondoAction=Kill\nMondoLootDirection=Random\nMondoSecs=90", True, True, 2, False, id="kill-with-loot"),
+    pytest.param("MondoAction=Kill\nMondoLootDirection=Ignore", False, False, 2, True, id="kill-without-loot"),
+    pytest.param("MondoAction=Tag", False, False, 2, True, id="tag"),
+    pytest.param("MondoAction=Guid", False, False, 2, True, id="guid"),
+])
+def test_natro_mondo_choice_survives_profile_reload(profiles, monkeypatch, collect, enabled, loot, wait, warned):
+    ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n[Collect]\nMondoBuffCheck=1\n" + collect + "\n"
+    ok, message = settingsManager.importNatroConfig(ini, "shared")
+    assert ok, message
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    loaded = settingsManager.loadMacroProfile("shared")
+    assert not loaded["errors"]
+    settings = loaded["settings"]
+    assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (enabled, loot, wait)
+    assert settings["mondo_buff_damage"] is False
+    assert ("Not carried over: Mondo Buff" in message) is warned
+
+
+def test_natro_disabled_mondo_keeps_fuzzy_defaults(profiles, monkeypatch):
+    ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n[Collect]\nMondoBuffCheck=0\nMondoAction=Guid\n"
+    ok, message = settingsManager.importNatroConfig(ini, "shared")
+    assert ok, message
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    settings = settingsManager.loadMacroProfile("shared")["settings"]
+    assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (False, True, 2)
+    assert "Mondo Buff" not in message
 
 
 @pytest.mark.parametrize("key,value", [("note", f"1\u2028webhook_link={URL}"), ("x\nwebhook_link", URL),

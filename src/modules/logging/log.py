@@ -432,11 +432,6 @@ class webhookQueue:
                 except queue.Empty:
                     self.worker_thread = None
                     break
-                if data is None:
-                    self.queue.task_done()
-                    self.worker_thread = None
-                    print("Webhook queue stopped.")
-                    break
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
@@ -502,7 +497,6 @@ class log:
         if self.robloxWindow:
             robloxWindow = self.robloxWindow
         else:
-            print("new window bounds")
             robloxWindow = RobloxWindowBounds()
             try:
                 robloxWindow.setRobloxWindowBounds()
@@ -524,6 +518,9 @@ class log:
                 return mssScreenshot(*screenshotRegions[ss], hide_notifications=True)
             except mss.exception.ScreenShotError:
                 timeModule.sleep(0.5)
+            except virtual_display.DisplayError:
+                # Roblox has no window here, or the display failed and the next input or check reports it.
+                break
         return None
 
     @staticmethod

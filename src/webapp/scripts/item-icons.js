@@ -136,6 +136,7 @@ const TASK_ICONS = {
   quest_play_memory_match: "tasks/memory_match",
   quest_hunt_vicious: "tasks/stinger",
   quest_donate_wind_shrine: "tasks/wind_shrine",
+  quest_give_items: "tasks/brown_bear",
   badge_goo: "tasks/goo",
   badge_honey: "tasks/honey",
 };

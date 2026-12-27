@@ -40,7 +40,7 @@ def test_presets_cover_every_token_and_only_use_their_hives():
         ranking = hive_colors.preset_ranking(color)
         preferred = ranking["preferred_tokens"].split(",")
         assert set(preferred) | set(ranking["ignored_tokens"].split(",")) == names
-        assert all(color in hive_colors.hives_for_token(name) for name in preferred)
+        assert not set(preferred) & set(hive_colors.other_hive_tokens(color))
         assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 

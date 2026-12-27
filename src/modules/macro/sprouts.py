@@ -14,6 +14,15 @@ from modules.macro.game_data import (
 )
 
 
+def _clampedInt(setdat, key, default, low, high, blank=None):
+    """A whole number setting kept within low..high. A blank or 0 value reads as blank, or the default."""
+    try:
+        value = int(setdat.get(key, default) or (default if blank is None else blank))
+    except Exception:
+        value = default
+    return max(low, min(high, value))
+
+
 class SproutMixin:
     def isStickerSproutSpawnMessage(self, text):
         if "sticker" not in text or "sprout" not in text:
@@ -147,35 +156,17 @@ class SproutMixin:
         if configuredPriority:
             return configuredPriority
         normalizedField = str(field or "").replace("_", " ").strip().lower()
-        priority = []
-        for token in SPROUT_FIELD_TOKEN_PRIORITY.get(normalizedField, []):
-            if token not in priority:
-                priority.append(token)
-        for token in SPROUT_BASE_TOKEN_PRIORITY:
-            if token not in priority:
-                priority.append(token)
-        return ",".join(priority)
+        priority = [*SPROUT_FIELD_TOKEN_PRIORITY.get(normalizedField, []), *SPROUT_BASE_TOKEN_PRIORITY]
+        return ",".join(dict.fromkeys(priority))
 
     def _sproutBeanLimit(self):
-        try:
-            value = int(self.setdat.get("sprouts_max_beans", 500) or 500)
-        except Exception:
-            value = 500
-        return max(1, min(500, value))
+        return _clampedInt(self.setdat, "sprouts_max_beans", 500, 1, 500)
 
     def _sproutGatherBeanLimit(self):
-        try:
-            value = int(self.setdat.get("sprouts_max_beans_per_gather", 500) or 500)
-        except Exception:
-            value = 500
-        return max(1, min(500, value))
+        return _clampedInt(self.setdat, "sprouts_max_beans_per_gather", 500, 1, 500)
 
     def _sproutFinalLootSeconds(self):
-        try:
-            value = int(self.setdat.get("sprouts_final_loot_seconds", 60) or 0)
-        except Exception:
-            value = 60
-        return max(0, min(999, value))
+        return _clampedInt(self.setdat, "sprouts_final_loot_seconds", 60, 0, 999, blank=0)
 
     def logSproutBeanLimitReached(self, message, color="light blue"):
         now = time.time()
@@ -212,10 +203,7 @@ class SproutMixin:
         gatherLimit = self._sproutGatherBeanLimit()
         if self.setdat.get("moon_sprouts_enable", False):
             # Moon sprouts only appear at night: wait for the night detector, then plant the chosen amount.
-            try:
-                moonLimit = max(1, min(500, int(self.setdat.get("moon_sprouts_count", 5) or 5)))
-            except Exception:
-                moonLimit = 5
+            moonLimit = _clampedInt(self.setdat, "moon_sprouts_count", 5, 1, 500)
             moonLeft = moonLimit - (self.sproutBeansUsed - self.moonSproutsStart)
             if not self.night or moonLeft <= 0:
                 return False
@@ -224,15 +212,8 @@ class SproutMixin:
         field = str(self.setdat.get("sprouts_field", "sunflower") or "sunflower").replace("_", " ").strip().lower()
         if field not in startLocationDimensions:
             field = "sunflower"
-        reuseCurrentPosition = self.location == field
-        try:
-            slot = max(1, min(7, int(self.setdat.get("sprouts_magic_bean_slot", 1) or 1)))
-        except Exception:
-            slot = 1
-        try:
-            sproutPatternWidth = max(1, min(10, int(self.setdat.get("sprouts_pattern_width", 5) or 5)))
-        except Exception:
-            sproutPatternWidth = 5
+        slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
+        sproutPatternWidth = _clampedInt(self.setdat, "sprouts_pattern_width", 5, 1, 10)
 
         sproutOverride = {
             "shape": "fuzzy_ai_gather",
@@ -244,7 +225,7 @@ class SproutMixin:
             "turn": "none",
             "turn_times": 0,
             "goo": False,
-            "skip_travel": reuseCurrentPosition or self.location == field,
+            "skip_travel": self.location == field,
             "infinite_gather": True,
             "plant_sprout": True,
             "sprout_magic_bean_slot": slot,
@@ -266,10 +247,7 @@ class SproutMixin:
     def collectStickerSprout(self):
         if not self.stickerSproutReady():
             return False
-        try:
-            gatherMinutes = max(1, min(30, int(self.setdat.get("sticker_sprout_gather_minutes", 8) or 8)))
-        except Exception:
-            gatherMinutes = 8
+        gatherMinutes = _clampedInt(self.setdat, "sticker_sprout_gather_minutes", 8, 1, 30)
         timingAnchor = self.stickerSproutTimingAnchor()
         self.stickerSproutDetectedAt = 0
         self.stickerSproutInterruptRequested = False
@@ -277,7 +255,6 @@ class SproutMixin:
         noteWork = getattr(self, "noteWork", None)
         if callable(noteWork):
             noteWork("sticker_sprout")
-        self.collectCooldowns["sticker_sprout"] = 3 * 60 * 60
         self.logger.webhook(
             "Sticker Sprout",
             f"Travelling to Hive Hub to collect for {gatherMinutes} minutes",

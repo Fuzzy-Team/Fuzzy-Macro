@@ -207,18 +207,8 @@ def normalizeUptimeBuffSelection(rawBuffs, fallback=None):
 
 
 def expandUptimeBuffDataKeys(buffList):
-    dataKeys = []
-    seen = set()
-    for key in normalizeUptimeBuffSelection(buffList):
-        cfg = BUFF_RENDER_CONFIG.get(key)
-        keys = [key]
-        if cfg and cfg[0] == "multi":
-            keys = [dataKey for dataKey, _ in cfg[2]]
-        for dataKey in keys:
-            if dataKey not in seen:
-                dataKeys.append(dataKey)
-                seen.add(dataKey)
-    return dataKeys
+    return [dataKey for key in normalizeUptimeBuffSelection(buffList) for dataKey in
+            ([name for name, _ in BUFF_RENDER_CONFIG[key][2]] if BUFF_RENDER_CONFIG[key][0] == "multi" else [key])]
 
 
 DEFAULT_HOURLY_BUFFS = [
@@ -332,7 +322,6 @@ class BuffDetector():
     def __init__(self, robloxWindow: RobloxWindowBounds):
 
         self.robloxWindow = robloxWindow
-        self.y = 33
 
         self.buffSize = 76 if self.robloxWindow.isRetina else 39
 
@@ -495,7 +484,7 @@ class BuffDetector():
                 return edge
         return right
 
-    def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, buff=None, intOnly=False, _blankReads=None):
+    def getBuffQuantityFromImg(self, bgrImg, transform, crop=True, _blankReads=None):
         #tile is ~76px on Retina, ~39px at 1x (self.buffSize)
         cacheKey = self._tileCacheKey("std", bgrImg, bool(transform), bool(crop))
         mask = self._getCachedTile(cacheKey)
@@ -506,7 +495,6 @@ class BuffDetector():
 
             mask = cv2.cvtColor(bgrImg, cv2.COLOR_BGR2HLS)
             if crop:
-                #crop the text area
                 h, w, *_ = mask.shape
                 mask = mask[int(h * 0.58):, :]
             if transform:
@@ -521,36 +509,10 @@ class BuffDetector():
             self._putCachedTile(cacheKey, mask)
 
         ocrText = self._readText(mask, _blankReads).replace(":", ".")
-        buffCount = ''.join([x for x in ocrText if x.isdigit() or (not intOnly and x == ".")])
+        buffCount = ''.join([x for x in ocrText if x.isdigit() or x == "."])
 
-        # Clean up the buffCount to ensure it's a valid number format
-        # Remove leading/trailing dots and handle multiple dots
-        if not intOnly:
-            buffCount = buffCount.lstrip('.')
-            buffCount = buffCount.rstrip('.')
-            # Replace multiple consecutive dots with single dot
-            import re
-            buffCount = re.sub(r'\.\.+', '.', buffCount)
-            
-            # Validate that the result is a valid number (handle cases like "5.3.7" or ".")
-            if buffCount:
-                try:
-                    float(buffCount)
-                except ValueError:
-                    # If not a valid float, try to extract just the first valid number
-                    # Split by '.' and take first two parts to make a valid decimal
-                    parts = buffCount.split('.')
-                    if len(parts) > 2:
-                        # Multiple dots: take first integer part and first decimal part
-                        buffCount = f"{parts[0]}.{parts[1]}" if parts[1] else parts[0]
-                    elif buffCount == '.':
-                        # Just a dot, default to 1
-                        buffCount = ''
-
-        if buff:
-            print(buff)
-            print(ocrText)
-            print(f"Filtered buffCount: '{buffCount}'")
+        # Keep the first two numbers around the dots, so "5.3.7" reads as 5.3
+        buffCount = ".".join([part for part in buffCount.split(".") if part][:2])
 
         return buffCount if buffCount else '1'
     
@@ -778,7 +740,6 @@ class BuffDetector():
                 buffQuantity.append(self.getFillTileStacks(screen, buff))
                 continue
 
-            #find the buff
             try:
                 buffTemplate = adjustImage("./images/buffs", buff, self.robloxWindow.display_type)
             except FileNotFoundError:
@@ -806,7 +767,6 @@ class BuffDetector():
                     finalBuffValues.append(0)
                     break
 
-                #get a screenshot of the buff
                 rx, ry = res[1]
                 h,w = buffTemplate.shape[:-1]
                 if templatePosition == "bottom": 
@@ -849,31 +809,17 @@ class BuffDetector():
                 if save:
                     cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
 
-                # Match the hourly report detector from the provided reference file:
-                # crop the full buff tile and OCR the stack text from that tile.
                 buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
                     break
             
-            maxFinalBuffValue = "0"
-            for val in finalBuffValues:
-                try:
-                    val_float = float(val)
-                    max_float = float(maxFinalBuffValue)
-                    if val_float > max_float:
-                        maxFinalBuffValue = val
-                except (ValueError, TypeError) as e:
-                    # If we can't convert to float, skip this value or use a default
-                    print(f"Warning: Could not convert buff value '{val}' to float: {e}")
-                    continue
-            buffQuantity.append(maxFinalBuffValue)
+            buffQuantity.append(max(["0", *finalBuffValues], key=float))
 
         return buffQuantity
 
     def detectBuffColorInImage(self, screen, hex, minSize, x1=0, y1=0, x2=None, y2=None, variation=0, show=False, searchDirection=1, instances=1):
         
-        #convert hex to bgr and setup the color range
         r = (hex >> 16) & 0xFF
         g = (hex >> 8) & 0xFF
         b = hex & 0xFF
@@ -958,14 +904,12 @@ class BuffDetector():
         col, offsetCoords = vals
         offsetX, offsetY = offsetCoords
 
-        #find the buff
         if screen is None:
             screen = self.screenshotBuffArea()
         buffTemplate = adjustImage("./images/buffs", nectar, self.robloxWindow.display_type)
         res = locateTransparentImage(buffTemplate, screen, 0.5) #get the best match first. At high nectar levels, it becomes hard to detect the nectar icon
         if not res: 
             return 0
-        #get a screenshot of the buff
         rx, ry = res[1]
         screenH, screenW, *_ = screen.shape
         cropX = max(0, int(rx+offsetX*self.robloxWindow.multi))
@@ -976,7 +920,6 @@ class BuffDetector():
         h,w, *_ = fullBuffImg.shape
         if h <= 0 or w <= 0:
             return 0
-        #get the buff level
         fullBuffImg = cv2.cvtColor(fullBuffImg, cv2.COLOR_RGBA2BGR)
         mask = cv2.cvtColor(fullBuffImg, cv2.COLOR_BGR2HLS)
         mask = cv2.inRange(mask, col[0], col[1])

@@ -105,9 +105,10 @@
     </div>
     <div class="split-settings"></div>
     <script>
+      const bossAmulet = (id, boss, note = "") => settingDropdown(`${id}_amulet`, "Amulet", `What to do with the ${boss} amulet.${note}<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)`, ["Keep", "Replace", "Stop", "Wait for command"]);
       const killStumpSnailParent = document.querySelector("#kill-stump_snail-tab .split-settings");
       buildTaskPage(killStumpSnailParent, "", settingSwitch("stump_snail", "Stump Snail", "Kill the Stump Snail"), [
-        settingDropdown("stump_snail_amulet", "Amulet", "What to do with the stump snail amulet.<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)", ["Keep", "Replace", "Stop", "Wait for command"], saveProfileTriggerFunction, 12),
+        bossAmulet("stump_snail", "Stump Snail"),
         settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
         settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every", "Minutes of attacking before going back to the Pine Tree field to regain balloons. 0 never does", "int", 3),
         settingSwitch("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert when your backpack fills up, then return to the Stump Snail"),
@@ -138,7 +139,9 @@
     <div class="split-settings"></div>
     <script>
       const killKingBeetleParent = document.querySelector("#kill-king_beetle-tab .split-settings");
-      buildTaskPage(killKingBeetleParent, "", settingSwitch("king_beetle", "King Beetle", "Kill the King Beetle. The macro's ability to kill it depends on your hive level, attack and lag"), []);
+      buildTaskPage(killKingBeetleParent, "", settingSwitch("king_beetle", "King Beetle", "Kill the King Beetle. The macro's ability to kill it depends on your hive level, attack and lag"), [
+        bossAmulet("king_beetle", "King Beetle", " Only some kills drop one."),
+      ]);
     </script>
   </div>
 

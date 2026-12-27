@@ -158,8 +158,6 @@ class EventDetectionMixin:
             self.logger.webhook("", "Beesmas is off, so its collect tasks are skipped. Turn on Force Beesmas On in Config if it is running", "orange")
         return True
 
-    #TODO:
-    # MAYBE this doesnt actually need to be a thread? Check for night after each reset, when converting and when gathering
     def detectNight(self):
 
         def isNightSky(bgr):
@@ -535,8 +533,6 @@ class EventDetectionMixin:
             return
 
         rarity = rarity.title()
-        if not rarity:
-            return
 
         if now - self.unusualSproutLastAnnounced.get(rarity, 0) < 10 * 60:
             return

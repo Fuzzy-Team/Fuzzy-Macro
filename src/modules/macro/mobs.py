@@ -56,7 +56,8 @@ class MobMixin:
                 return False    #too late; the main loop takes us back to the private server
             servers += 1
             if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False):
-                return True
+                #the rejoin can wait out an outage, and mondo despawns at minute 15
+                return datetime.now(timezone.utc).minute < 15
         return False
 
     #after the last hopped mondo, go back to the private server (if there is one; otherwise stay where we are)
@@ -79,7 +80,7 @@ class MobMixin:
         finally:
             self.atMondo = False
 
-    def collectMondoBuff(self, gatherInterrupt = False, deathRetries = 0):
+    def collectMondoBuff(self, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
         if not self.travelViaCannon("Mondo Buff"):
@@ -128,11 +129,11 @@ class MobMixin:
                 # Shift Lock on, since only the returns below turn it back off. Keep the original
                 # error even if the press fails in this cleanup path.
                 with contextlib.suppress(Exception):
-                    self.keyboard.press("shift")
+                    self.releaseShiftLock()
                 raise
             if result == "died":
                 self.died = True
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
                 self.reset(convert=False)
                 if is_stopped():
@@ -150,12 +151,12 @@ class MobMixin:
                 self.keyboard.press(",")
                 time.sleep(0.5)
                 self.logger.webhook("", "Time Limit (15 minutes)\n Mondo may have despawned. Resetting", "light green", "screen")
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.saveTiming("mondo")
                 self.reset(convert=True)
                 return False
             if is_stopped():
-                self.keyboard.press("shift")   # the loot exits below turn Shift Lock off; a stop returns before them
+                self.releaseShiftLock()   # the loot exits below turn Shift Lock off; a stop returns before them
                 self.clear_task_status()
                 return False
             if result == "defeated":
@@ -169,7 +170,7 @@ class MobMixin:
                 time.sleep(0.1)
                 self.keyboard.walk("d",1,False)
                 time.sleep(0.1)
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self.keyboard.walk("s",3.15,False)
                 self.logger.webhook("", "Looting: Mondo Chick", "yellow", "screen")
                 if mondo_loot_times == 1:
@@ -177,24 +178,15 @@ class MobMixin:
                 else:
                     self.logger.webhook("", f"Looping {mondo_loot_times} times", "light green")
                 self.keyboard.walk("a",3.55)
-                for loops in range(mondo_loot_times):
+                for step in "ws" * mondo_loot_times:
                     if is_stopped():
                         break
                     for looting in range(6):
                         if is_stopped():
                             break
-                        self.keyboard.walk("w",0.20)
+                        self.keyboard.walk(step,0.20)
                         self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("w",0.20)
-                        self.keyboard.walk("a",2.65)
-                    if is_stopped():
-                        break
-                    for looting in range(6):
-                        if is_stopped():
-                            break
-                        self.keyboard.walk("s",0.20)
-                        self.keyboard.walk("d",2.65)
-                        self.keyboard.walk("s",0.20)
+                        self.keyboard.walk(step,0.20)
                         self.keyboard.walk("a",2.65)
             else:
                 self.disableShiftLock()
@@ -446,7 +438,6 @@ class MobMixin:
                 self.goToField(field, "north")
             except InterruptRequested:
                 self.mobRunStatus = "done"
-                if attackThread.is_alive(): attackThread.join()
                 self.clear_task_status()
                 raise
             if is_stopped():
@@ -803,9 +794,6 @@ class MobMixin:
             nextVisionCheck = 0.0
             while keepOldData is None and not is_stopped():
                 backpackFull = False
-                if self.checkPauseAndWait():
-                    self.clear_task_status()
-                    return
                 while True:
                     if self.checkPauseAndWait():
                         self.clear_task_status()
@@ -862,6 +850,12 @@ class MobMixin:
         self.hourlyReport.addHourlyStat("bosses", 1)
         self.logger.webhook("","Stump Snail Killed","bright green", "screen", ping_category="ping_mob_events")
         self.saveTiming("stump_snail")
+        self._answerAmulet(self.setdat["stump_snail_amulet"], keepOldData)
+
+        self.clear_task_status()
+
+    def _answerAmulet(self, amulet, keepOldData):
+        """Answer an open Keep Old / Replace popup the way the boss's Amulet setting says."""
         def keepOld():
             time.sleep(0.5)
             if is_stopped():
@@ -884,10 +878,8 @@ class MobMixin:
                 mouse.moveTo(x + ix + 5, y + iy + 5)
                 mouse.click()
                 return
-            if keepOldData is not None:
-                mouse.moveTo(keepOldData[0] + 170, keepOldData[1])
-                mouse.click()
-        amulet = self.setdat["stump_snail_amulet"]
+            mouse.moveTo(keepOldData[0] + 170, keepOldData[1])
+            mouse.click()
         if amulet == "keep":
             keepOld()
         elif amulet == "replace":
@@ -914,8 +906,6 @@ class MobMixin:
                     keepOld()
                 elif self.status.value == "amulet_replace":
                     replace()
-
-        self.clear_task_status()
 
     #implementation of natro's nm_loot function
     def nmLoot(self, length, reps, dirKey):
@@ -947,19 +937,14 @@ class MobMixin:
             stopEvent.wait(0.25)
 
     def coconutCrab(self):
-        self.bossStatus = None
         self.set_task_status("coconut_crab", activity="coconut_crab")
-        st = time.time()
         try:
             for attempt in range(2):
                 if not self.travelToField("coconut", "Coconut Crab"):
-                    self.bossStatus = "travel_failed"
-                    self.clear_task_status()
                     return
                 self.logger.webhook("","Travelling: Coconut Crab","light blue")
                 self.goToField("coconut")
                 if is_stopped():
-                    self.clear_task_status()
                     return
                 self.keyboard.walk("s", 1)
                 self.keyboard.walk("d", 3)
@@ -996,14 +981,12 @@ class MobMixin:
                     cocoThread.join(timeout=5)
 
                 if is_stopped():
-                    self.clear_task_status()
                     return
                 if self.died:
                     self.logger.webhook("", "Died to Coconut Crab", "red", ping_category="ping_character_deaths")
                     if attempt == 0:
                         self.reset(convert=False)
                         if is_stopped():
-                            self.clear_task_status()
                             return
                     self.died = False
                 elif self.bossStatus is not None:
@@ -1014,17 +997,12 @@ class MobMixin:
                 self.hourlyReport.addHourlyStat("bosses", 1)
                 self.keyboard.walk("a", 2)
                 self.logger.webhook("", "Defeated: Coconut Crab", "bright green", "screen", ping_category="ping_mob_events")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
-                self.nmLoot(9, 4, "d")
-                self.nmLoot(9, 4, "a")
+                for direction in "da" * 3:
+                    self.nmLoot(9, 4, direction)
         finally:
             mouse.mouseUp()
             self.clear_task_status()
         if is_stopped():
-            self.clear_task_status()
             return
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
         self.saveTiming("coconut_crab")
@@ -1045,7 +1023,7 @@ class MobMixin:
         self.keyboard.walk("a", 5)
         sleep(1)
 
-    def _runSimpleBoss(self, field, field_key, label, path, timeout, timing_key, collect_loot):
+    def _runSimpleBoss(self, field, field_key, label, path, timeout, timing_key, collect_loot, amulet=None):
         st = time.time()
         for attempt in range(2):
             if not self.travelToField(field, label):
@@ -1106,10 +1084,22 @@ class MobMixin:
             self.logger.webhook("", f"Defeated: {label}", "bright green", "screen", ping_category="ping_mob_events")
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
         self.saveTiming(timing_key)
+        if amulet is not None:
+            # Only some kills drop an amulet. Check after a time limit too, in case the defeat message was missed.
+            for _ in range(3):
+                keepOldData = self.keepOldCheck()
+                if keepOldData is not None:
+                    self._answerAmulet(amulet, keepOldData)
+                    break
+                sleep(0.5)
+            if is_stopped():
+                self.clear_task_status()
+                return
         self.reset()
 
     def kingBeetle(self):
-        self._runSimpleBoss("blue flower", "blue_flower", "King Beetle", "boss/king_beetle", 15*60, "king_beetle", self._collectKingBeetleLoot)
+        self._runSimpleBoss("blue flower", "blue_flower", "King Beetle", "boss/king_beetle", 15*60, "king_beetle", self._collectKingBeetleLoot,
+                            amulet=self.setdat["king_beetle_amulet"])
 
     def tunnelBear(self):
         self._runSimpleBoss("pineapple", "pineapple", "Tunnel Bear", "boss/tunnel_bear", 150, "tunnel_bear", self._collectTunnelBearLoot)

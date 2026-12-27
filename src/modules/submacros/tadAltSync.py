@@ -175,7 +175,6 @@ class TadAltSync:
                     entry = data.get(str(number))
                     data[str(number)] = {**(entry if isinstance(entry, dict) else {}), **change}
                 path = status_path()
-                os.makedirs(os.path.dirname(path), exist_ok=True)
                 temp = f"{path}.{os.getpid()}.tmp"
                 with open(temp, "w", encoding="utf-8") as file:
                     json.dump(data, file)
@@ -300,8 +299,6 @@ class TadAltSync:
         return {} if pattern.lower() == "default" else {"shape": pattern}
 
     def _generation_is_current(self, generation):
-        if generation is None:
-            return True
         with self._lock:
             return generation == self._generation
 
@@ -326,7 +323,7 @@ class TadAltSync:
         if failures:
             self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
-    def restart_after_cancel(self, webhooks, restart_delay=None):
+    def restart_after_cancel(self, webhooks, restart_delay):
         """Start alts a cancelled Stop restart left stopped, without sending them to a field.
 
         Alt Mode never runs the initialize_alts that every other mode runs on Stop, and a replacement
@@ -336,8 +333,6 @@ class TadAltSync:
         """
         if not webhooks:
             return
-        if restart_delay is None:
-            restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
         wait = max(0.0, float(restart_delay)) + START_HOLD_SECONDS
         with self._lock:
             scheduled = self._generation
@@ -380,7 +375,7 @@ class TadAltSync:
 
         threading.Thread(target=start, name="tad-alt-sync-recover", daemon=True).start()
 
-    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None, manual_alt=None, manual_held_at=None):
+    def _change_field(self, webhooks, field, generation, apply_default_settings=False, held_since=None, manual_alt=None, manual_held_at=None):
         """Send stop/set/start as one command block; return None if a newer generation takes over.
         The block runs under a lock shared with the other process, so a manual send and a boost or restore never
         interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held.
@@ -419,8 +414,6 @@ class TadAltSync:
                 self._last_stop_at = stopped_at
                 if not self._wait_for_command_delay(restart_delay, generation):
                     return None
-                if not self._generation_is_current(generation):
-                    return None
                 failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
                 if not self._generation_is_current(generation):
                     return None
@@ -434,8 +427,6 @@ class TadAltSync:
                     if not self._generation_is_current(generation):
                         return None
                 if not self._wait_for_command_delay(START_HOLD_SECONDS, generation):
-                    return None
-                if not self._generation_is_current(generation):
                     return None
                 restart_stopped = False  # this block starts the alts itself
                 failures.extend(self._send_all(webhooks, "?start"))

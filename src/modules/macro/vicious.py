@@ -2,10 +2,12 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import json
 import os
+import time as raw_time
 import modules.controls.mouse as mouse
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import check_run_state, is_paused, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.logging.log import finishMessages
 from modules.macro.game_data import MAIN_GAME_PLACE_ID
+from modules.macro.rejoin import backOnline, waitOutOffline
 from modules.macro.vicious_sense import SenseFight
 from modules.server_list import HopHistory, ServerList, ServerListError
 
@@ -158,6 +160,14 @@ class ViciousMixin:
         # another message means the popup's field was misread, and the field further on belongs to that message.
         # Only whole phrases count as another message, because a player can be called WindyBee123.
         match = re.search(r"vicious\s*bee\s*is\s*attacking\s*((?:(?!vicious\s*bee\s*(?:is\s*attacking|has\s*been|defeated)|found\s*windy\s*bee|sprout\s*(?:has\s*)?appeared|planted\s*an?\s*\w+\s*sprout)[^:]){1,30}?)[\s\d]*in[\s\d]*the[\s\d]*(pepper|mountain[\s\d]*top|spider|cactus|rose|clover)[\s\d]*(?:field|patch)", text.lower())
+        calls = re.findall(r"vicious[\s\d]*bee[\s\d]*(is[\s\d]*attacking|has[\s\d]*been[\s\d]*defeated)", text.lower())
+        defeats = sum(call.endswith("defeated") for call in calls)
+        # Only a defeat that was not there last time ends a fight: the popup reads above the corner messages,
+        # so a new attack can sit above the defeat of the bee before it.
+        defeated = defeats > getattr(self, "_viciousDefeatsShown", 0) and calls[-1].endswith("defeated")
+        self._viciousDefeatsShown = defeats
+        if defeated:
+            self._viciousAttackTarget = None
         if match is None:
             self._viciousLastAttack = None
             return
@@ -166,7 +176,7 @@ class ViciousMixin:
         # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
         last = getattr(self, "_viciousLastAttack", None)
         if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
-            if self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields):
+            if not defeated and (self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields)):
                 self._viciousAttackTarget = (field, now)
         self._viciousLastAttack = (player, field)
 
@@ -195,8 +205,18 @@ class ViciousMixin:
         if not self.goToField(field, "north"):
             return False
         result = self.viciousFight()
-        self.logger.webhook("Vicious Bee", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
+        self.viciousReportFight("Vicious Bee", result)
+        return result
+
+    def viciousReportFight(self, title, result):
+        self.logger.webhook(title, "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
         self.viciousNoteFight(result)
+
+    def viciousApproach(self, approach):
+        self.viciousActivateChat()
+        self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
+        result = self.runPath(approach)
+        self.viciousReportFight("Vic Hop", result)
         return result
 
     def viciousNoteFight(self, result):
@@ -261,12 +281,7 @@ class ViciousMixin:
                 return None
             self.recordVicStat("sightings")
             self.logger.webhook("Vic Hop", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath(approach)
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach(approach)
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
@@ -283,17 +298,13 @@ class ViciousMixin:
         # Detect before rotating toward the next field.
         enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
         found = enabled and self.detectViciousBee()
-        self.viciousRotate("right", 1)
+        self.keyboard.press(".")
+        sleep(0.05)
         if found:
             self.recordVicStat("sightings")
             self.viciousField = "mountain top"
             self.logger.webhook("Vic Hop", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
-            self.viciousActivateChat()
-            self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
-            result = self.runPath("vic/kill_vic/mountain top")
-            self.logger.webhook("Vic Hop", "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-            self.viciousNoteFight(result)
-            return result
+            return self.viciousApproach("vic/kill_vic/mountain top")
         self.logger.webhook("Vic Hop", "Mountain Top: no Vicious Bee detected", "dark brown", "screen")
         self.runPath("vic/travel/mountain_top_to_edge")
         self.runPath("vic/travel/edge_to_spider")
@@ -322,14 +333,6 @@ class ViciousMixin:
         return result or False
 
 
-    def viciousRotate(self, direction, amount):
-        """Rotate the camera in discrete steps separated by 50 ms."""
-        key = {"left": ",", "right": ".", "up": "pageup", "down": "pagedown"}[direction]
-        for _ in range(amount):
-            self.keyboard.press(key)
-            sleep(0.05)
-
-
     def viciousJump(self):
         try:
             self.keyboard.keyDown("space", False)
@@ -352,14 +355,25 @@ class ViciousMixin:
         delta = math.floor(amount / sensitivity + 0.5)
         dx, dy = {"down": (0, -delta), "left": (-delta, 0)}[direction]
         win = self.robloxWindow
-        mouse.moveTo(win.mx + win.mw / 2, win.my + win.mh / 2)
-        mouse.pynputMouse.press(mouse.Button.right)
-        try:
-            sleep(0.1)
-            mouse.rightDragBy(dx, dy)
-            sleep(0.1)
-        finally:
-            mouse.pynputMouse.release(mouse.Button.right)
+        # Retry after a pause rather than holding the right button until resume.
+        while not wait_while_paused():
+            mouse.moveTo(win.mx + win.mw / 2, win.my + win.mh / 2)
+            if not mouse.virtual_display.input_allowed("pointer"):
+                if is_paused():
+                    continue
+                return
+            mouse.pynputMouse.press(mouse.Button.right)
+            try:
+                # Not pause-aware: a pause or Stop must not find the right button still held.
+                raw_time.sleep(0.1)
+                if not mouse.virtual_display.active() and any(check_run_state()):
+                    continue
+                turned = mouse.rightDragBy(dx, dy)
+                raw_time.sleep(0.1)
+            finally:
+                mouse.pynputMouse.release(mouse.Button.right)
+            if turned is not False or not is_paused():
+                return
 
 
     def viciousRecoverCannon(self, frame=None):
@@ -442,9 +456,7 @@ class ViciousMixin:
                 self.viciousWalk("d", 1.5)
                 if self.viciousBitmapPosition("redcannon", region, 2) is None:
                     continue
-                for correction in range(1, 11):
-                    if correction == 10:
-                        break
+                for _ in range(9):
                     sleep(0.5)
                     if self.viciousBitmapPosition("redcannon", region, 2) is not None:
                         sleep(1)
@@ -545,8 +557,6 @@ class ViciousMixin:
         return counts
 
     def viciousNotification(self, name, frame=None):
-        if name not in ("vicsummon", "vicdead"):
-            raise ValueError("Unknown Vicious notification")
         counts = self._viciousAnnouncementCounts(frame, includePopup=name == "vicsummon")
         count = counts[name]
         if name == "vicsummon":
@@ -576,7 +586,6 @@ class ViciousMixin:
     def _loadViciousModel(self):
         from modules.misc import ort_backend
         from modules.misc.modelManager import MODEL_DIR, VICIOUS_MODEL, ensure_missing_models
-        import os
 
         if not hasattr(self, "_viciousModel"):
             result = ensure_missing_models((VICIOUS_MODEL,))
@@ -715,8 +724,10 @@ class ViciousMixin:
         try:
             target = self._serverHopList.findTarget(options["order"], history.excluded())
         except ServerListError as error:
-            failed(str(error), max(error.retryAfter, 15))
+            if not waitOutOffline(self): # an outage isn't one of the failures in a row
+                failed(str(error), max(error.retryAfter, 15))
             return
+        backOnline(self)
         if target is None:
             finish("No other public server with room to hop to")
             return
@@ -726,6 +737,10 @@ class ViciousMixin:
         if is_stopped():
             return
         if not self.lastJoinLoaded:
+            if self.joinWasSaving:
+                # The kick was about the server before this one, so this one can be picked again.
+                failed("The game was still saving on the last server, trying again", 2)
+                return
             history.markFailed(serverId)
             failed("Couldn't join that server, trying another", 2)
             return

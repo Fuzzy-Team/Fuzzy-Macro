@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from modules.misc import update
+from modules.misc import settingsManager, update
 
 ROOT = Path(__file__).parents[1]
 
@@ -53,6 +54,117 @@ def test_an_update_that_stops_partway_is_offered_again(folders, monkeypatch):
     monkeypatch.setattr(update.shutil, "copy2", copy)
     apply(folders)
     assert {path.read_text() for path in installed.rglob("*") if path.is_file() and path.suffix != ".json"} == {"new"}
+
+
+@pytest.fixture
+def standalone_update(folders, monkeypatch):
+    def no_network(*args, **kwargs):
+        raise update.requests.ConnectionError("offline")
+
+    monkeypatch.setattr(update.requests, "get", no_network)
+    for root in folders:
+        (root / ".gitignore").write_text("")
+    return folders
+
+
+@pytest.fixture
+def exported_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    settingsManager.initializeMacroProfile("Saved Profile")
+    ok, content, filename = settingsManager.exportProfile("Saved Profile")
+    assert ok
+    return filename, content
+
+
+@pytest.mark.parametrize("rename", [None, "my profile copy.json", "my profile copy.JSON"],
+                         ids=["download-name", "renamed", "uppercase-extension"])
+def test_update_preserves_profile_exports_beside_launcher(standalone_update, exported_profile, rename):
+    installed, _ = standalone_update
+    filename, content = exported_profile
+    export = installed / (rename or filename)
+    export.write_bytes(content.encode("utf-8"))
+
+    apply(standalone_update)
+
+    assert export.is_file()
+    assert export.read_bytes() == content.encode("utf-8")
+
+
+def test_update_preserves_a_profile_export_resaved_with_a_byte_order_mark(standalone_update, exported_profile):
+    installed, _ = standalone_update
+    filename, content = exported_profile
+    export = installed / filename
+    export.write_bytes(content.encode("utf-8-sig"))
+
+    apply(standalone_update)
+
+    assert export.read_bytes() == content.encode("utf-8-sig")
+
+
+def test_update_preserves_the_original_profile_export_format(standalone_update):
+    installed, _ = standalone_update
+    # The first exporter (2572c5e9) wrote version 1.0 without generalsettings.
+    original = {
+        "profile_name": "a", "export_date": "2025-02-10T15:05:00", "version": "1.0",
+        "settings": {"movespeed": 29}, "fields": {"sunflower": {"gather_time": 5}},
+    }
+    export = installed / "Legacy.json"
+    content = json.dumps(original).encode("utf-8")
+    export.write_bytes(content)
+
+    apply(standalone_update)
+
+    assert export.is_file()
+    assert export.read_bytes() == content
+
+
+def test_update_leaves_json_it_cannot_classify_within_the_budget(standalone_update, exported_profile, monkeypatch):
+    installed, _ = standalone_update
+    filename, content = exported_profile
+    original = content.encode("utf-8")
+    monkeypatch.setattr(update, "_PROFILE_EXPORT_READ_LIMIT", len(original) - 1, raising=False)
+    export = installed / filename
+    export.write_bytes(original)
+    notes = installed / "notes.json"
+    notes.write_bytes(b'{"notes":"' + b'a' * len(original) + b'"}')
+    write(installed, {"src/obsolete.txt": "retired"})
+
+    apply(standalone_update)
+
+    assert export.read_bytes() == original
+    assert notes.is_file()
+    assert not (installed / "src/obsolete.txt").exists()
+
+
+@pytest.mark.parametrize("case", ["unrelated-json", "invalid-json", "invalid-metadata", "invalid-section",
+                                  "missing-modern-section", "invalid-legacy-section", "nested"])
+def test_update_still_removes_other_obsolete_files(standalone_update, exported_profile, case):
+    installed, _ = standalone_update
+    filename, content = exported_profile
+    if case == "unrelated-json":
+        content = '{"feature_enabled": true}'
+    elif case == "invalid-json":
+        content = '{"feature_enabled":'
+    elif case != "nested":
+        data = json.loads(content)
+        if case == "invalid-metadata":
+            data["version"] = 1
+        elif case == "invalid-section":
+            data["fields"] = []
+        elif case == "missing-modern-section":
+            del data["generalsettings"]
+        else:
+            data.update(version="1.0", generalsettings=[])
+        content = json.dumps(data)
+    else:
+        filename = f"src/{filename}"
+    write(installed, {filename: content, "src/obsolete.txt": "retired"})
+
+    apply(standalone_update)
+
+    assert not (installed / filename).exists()
+    assert not (installed / "src/obsolete.txt").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
