@@ -774,7 +774,7 @@ def _queue_fallback(data):
         _fallbackSlots.release()
         return False
     sent.add_done_callback(lambda _: _fallbackSlots.release())
-    return True
+    return sent
 
 
 def send_with_fallback_webhook(data):
@@ -1013,14 +1013,20 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 while discord_message_queue and not discord_message_queue.empty():
                     try:
                         data = discord_message_queue.get_nowait()
+                        fallback = None
                         try:
-                            await send_logger_message(data)
+                            fallback = await send_logger_message(data)
                         finally:
                             if data.get("_temporaryImage"):
                                 try:
                                     os.remove(data["_temporaryImage"])
                                 except OSError:
                                     pass  # the copy is already gone
+                            # a closing app waits for this
+                            if fallback:
+                                fallback.add_done_callback(lambda _: discord_message_queue.task_done())
+                            else:
+                                discord_message_queue.task_done()
                     except Exception as e:
                         terminal.warn(f"Error processing Discord logger message: {e}")
             except Exception as e:
@@ -1055,8 +1061,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
-                if _queue_fallback(dict(data)):
+                fallback = _queue_fallback(dict(data))
+                if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
+                    return fallback
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
