@@ -47,6 +47,10 @@ STUDS_PER_FLOWER = 3.908
 #sprinklers can't be placed within 8 tiles of each other unless placed middair. One more tile covers walking error
 MIN_SPRINKLER_GAP = 9
 
+#a death this soon after arriving means something was waiting there, and how long quests then avoid the field
+QUICK_DEATH_SECONDS = 60
+DEADLY_FIELD_SECONDS = 30*60
+
 #where to place each sprinkler so every one covers its own part of the field
 #the field is split into equal zones, one per sprinkler: 2 and 3 sprinklers are strips along the longer side, 4 is a square
 #fieldDimensions is the [length, width] from startLocationDimensions
@@ -78,6 +82,17 @@ def sprinklerSpots(count, fieldDimensions, start=(0, 0), spacing=0):
 
 
 class GatherMixin:
+    deadlyFields = {} #field: when quests may gather there again
+
+    def noteDeadlyField(self, field):
+        self.deadlyFields = {**self.deadlyFields, field: time.time() + DEADLY_FIELD_SECONDS}
+        self.logger.webhook("", f"Died soon after arriving: no quest gathering in {field.title()} for {DEADLY_FIELD_SECONDS//60} minutes",
+                            "orange", route_category="quests")
+
+    def questFieldSettings(self):
+        """The field settings quests may pick from."""
+        return {field: settings for field, settings in self.fieldSettings.items() if self.deadlyFields.get(field, 0) <= time.time()}
+
     #hold jump and spam place sprinklers for the given seconds
     def jumpAndPlaceSprinklers(self, sprinklerSlot, seconds):
         try:
@@ -768,6 +783,25 @@ class GatherMixin:
                     inactive.update(False, time.time())
                 time.sleep(1)
 
+        def deathWatchThread():
+            #a death puts the character back at the hive, where the held click can open a bee's window
+            while not gatherStopped and not is_stopped():
+                time.sleep(1)
+                try:
+                    if gatherStopped or isGatherPaused() or not self.blueTextImageSearch("died"):
+                        continue
+                    time.sleep(0.5)
+                    #twice in a row, so one close match of other blue text doesn't end the gather
+                    if not self.blueTextImageSearch("died"):
+                        continue
+                    with self._gatherInputLock:
+                        if not gatherStopped and not isGatherPaused():
+                            self.died = True
+                            mouse.mouseUp()
+                            return
+                except Exception:
+                    terminal.exception("Could not look for a death")
+
         mouse.moveBy(10,5)
         self.keyboard.releaseMovement()
 
@@ -876,6 +910,7 @@ class GatherMixin:
             clickWarned = False
             if focusWatcher:
                 focusWatcher.start()
+            threading.Thread(target=deathWatchThread, daemon=True).start()
             while keepGathering:
                 if self.checkPauseAndWait():
                     # Stop was requested while paused
@@ -1099,6 +1134,8 @@ class GatherMixin:
                     self.clear_task_status()
                     stopGather()
                     self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
+                    if getGatherTime() <= QUICK_DEATH_SECONDS:
+                        self.noteDeadlyField(normalized_field)
                     time.sleep(0.4)
                     self.reset()
                     break

@@ -1132,7 +1132,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if giver not in completedQuestGivers():
                     turnedIn.discard(giver)
             pending = [obj for obj in gatherObjectives() if obj["id"] not in attempted]
-            selected = choose_quest_gather(pending, macro.setdat, macro.fieldSettings, currentField)
+            selected = choose_quest_gather(pending, macro.setdat, macro.questFieldSettings(), currentField)
             if selected is None:
                 break
             objective = selected["objective"]
@@ -1979,7 +1979,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 questObjectives = gatherObjectives()
                 if any(obj["field"] == fieldName for obj in questObjectives):
                     return False
-                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
+                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.questFieldSettings())
                 if selectedQuestGather and selectedQuestGather["field"] == fieldName:
                     return False
 

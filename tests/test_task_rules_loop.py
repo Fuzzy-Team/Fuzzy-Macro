@@ -85,6 +85,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
         self.collectCooldowns = {"honey_dispenser": 3600, "wealth_clock": 3600, "red_booster": 3600}
 
     monkeypatch.setattr(fake, "start", start)
+    monkeypatch.setattr(fake, "questFieldSettings", lambda self: self.fieldSettings, raising=False)
     try:
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
     except _StopAfterPasses:
