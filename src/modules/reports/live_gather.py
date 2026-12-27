@@ -28,6 +28,11 @@ class LiveGatherReport:
             self.route, self.route_category, self.route_kind = resolve_route(route_settings or {}, route_category, "")
             if not self.route:
                 self.route, self.route_category, self.route_kind = resolve_webhook_route(route_settings or {}, route_category, webhook_url)
+            if not self.route:
+                # the saved Channel ID is where the logger sends a message with no route of its own
+                self.route, self.route_category, self.route_kind = resolve_bot_route(
+                    route_settings or {}, route_category, (route_settings or {}).get("_default_channel_id", "")
+                )
         else:
             self.route, self.route_category, self.route_kind = resolve_webhook_route(route_settings or {}, route_category, webhook_url)
         self.webhook_url = self.route if self.route_kind == "webhook" else ""
