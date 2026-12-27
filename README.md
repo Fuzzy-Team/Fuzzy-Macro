@@ -48,9 +48,24 @@ Fuzzy Macro gathers pollen, does quests, grows planters, fights mobs and collect
 | **Mac with Apple silicon** | macOS 13 or newer |
 | **Mac with Intel** | macOS 10.12 or newer |
 
-1. Download the [Fuzzy Macro Launcher](https://github.com/Fuzzy-Team/Fuzzy-Macro-Launcher/releases/latest). Get the `.dmg` on macOS or `Windows-Setup.exe` on Windows.
+### Windows
+
+1. Right-click the Start button and open **Terminal (Admin)** or **Windows PowerShell (Admin)**. If it opens Command Prompt, type `powershell` and press Enter.
+2. Paste this command and press Enter:
+
+   ```ps1
+   & ([ScriptBlock]::Create((irm "https://raw.githubusercontent.com/Fuzzy-Team/macro-auto-install/refs/heads/main/windows/install.ps1"))) stable
+   ```
+
+3. When the second window finishes installing Python and the libraries, double-click **Fuzzy Macro** on your Desktop.
+
+### macOS
+
+1. Download the `.dmg` for the [Fuzzy Macro Launcher](https://github.com/Fuzzy-Team/Fuzzy-Macro-Launcher/releases/latest).
 2. Open it, press **New Instance**, choose a version and press **Create**.
 3. Press **Launch** when the install finishes.
+
+### Before your first run
 
 The [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-install) covers permissions and the warnings macOS and Windows show the first time. Before your first run, set up your [display](https://www.fuzzymacro.com/docs/setup/display-settings) and check the [important settings](https://www.fuzzymacro.com/docs/first-run/important-settings).
 
@@ -58,7 +73,7 @@ The [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-
 > Already use another macro? You can [move over from Existance Macro](https://www.fuzzymacro.com/docs/getting-started/migrating-from-existance-macro) or [import your Natro Macro settings](https://www.fuzzymacro.com/docs/using-the-macro/importing-a-profile).
 
 <details>
-<summary><b>Install without the launcher</b></summary>
+<summary><b>Other ways to install</b></summary>
 <br>
 
 Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started/command-line-installer), or download the source from the [latest release](https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest) and run these two files in order:
