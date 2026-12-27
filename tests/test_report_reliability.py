@@ -200,6 +200,14 @@ def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
     assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] is None
 
 
+# a comma that was read, or a digit other than a 5, is not the reader taking a comma for a digit
+@pytest.mark.parametrize("plain, clean", [("1234,567,890", "34,567,890"), ("349315789", "34,315,789"),
+                                          ("123567890", "12,567,890")])
+def test_a_shorter_read_without_the_outline_keeps_the_first(monkeypatch, plain, clean):
+    honey = int(plain.replace(",", ""))
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] == honey
+
+
 @pytest.mark.parametrize("boxes, honey", [
     # split over two boxes, listed right one first
     ([textBox(",338 ", 215, 250, top=6), textBox("Honey", 0, 40), textBox("39,644,257", 50, 218)], 39644257338),
@@ -207,6 +215,10 @@ def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
     # the rate lost its "(+", and popups sit on their own line
     ([textBox("533,110/sec", 190, 240), textBox("5,038,974", 50, 150)], 5038974),
     ([textBox("15", 0, 30, top=34), textBox("49,644,882", 50, 150)], 49644882),
+    ([textBox("15", 0, 30, top=17), textBox("49,644,882", 50, 150)], 49644882),
+    # the end of the number boxed twice
+    ([textBox("349,315", 50, 150), textBox("315", 110, 150)], 349315),
+    ([textBox("349,315", 50, 150), textBox("315", 111, 152)], 349315),
 ])
 def test_text_boxes_are_read_left_to_right(monkeypatch, boxes, honey):
     assert readHoney(monkeypatch, boxes)[0] == honey

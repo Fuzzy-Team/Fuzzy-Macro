@@ -1,4 +1,5 @@
 import cv2
+import re
 import numpy as np
 import traceback
 from datetime import datetime
@@ -109,13 +110,10 @@ class ReportMixin:
 
     @staticmethod
     def _dropsOnlyCommas(honeyText, clean):
-        """Whether clean is honeyText without the digits its commas were read as. A comma sits inside the number,
-        so the last three digits match and a comma at the end means the rest is missing. Anything else is another
-        misread, such as a popup over the number."""
-        digits, cleanDigits = (text.replace(",", "") for text in (honeyText, clean))
-        remaining = iter(digits)
-        return (not honeyText.endswith(",") and 3 * len(digits) <= 4 * len(cleanDigits) and cleanDigits[-3:] == digits[-3:]
-                and all(digit in remaining for digit in cleanDigits))
+        """Whether clean is honeyText with only its comma misreads undone. A missing comma may have been read as a 5,
+        and a comma that was read can have a stray digit beside it. Any other difference is another misread, such as
+        a popup over the number."""
+        return re.fullmatch(clean.replace(",", r"(?:,\d?|\d,|5)?"), honeyText) is not None
 
     @staticmethod
     def _withoutOutline(cap):
@@ -133,7 +131,7 @@ class ReportMixin:
             boxes.append((min(ys), max(ys), min(xs), max(xs), text))
         lines = []
         for box in sorted(boxes, key=lambda box: box[0]):
-            if lines and box[0] < (lines[-1][0][0] + lines[-1][0][1]) / 2:
+            if lines and box[0] - lines[-1][0][0] < (lines[-1][0][1] - lines[-1][0][0]) * 0.4:
                 lines[-1].append(box)
             else:
                 lines.append([box])
@@ -141,6 +139,9 @@ class ReportMixin:
         for line in lines:
             previous = None
             for top, bottom, left, right, text in sorted(line, key=lambda box: box[2]):
+                # the reader can box the end of a number twice
+                if previous and left >= previous[2] and right < previous[3] + (previous[1] - previous[0]) / 4:
+                    continue
                 # one number can be split over two boxes that touch, while the rate is further off
                 split = previous and any(c.isdigit() for c in previous[4]) and left - previous[3] < (previous[1] - previous[0]) / 4
                 if result and not split:
