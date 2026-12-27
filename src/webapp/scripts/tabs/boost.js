@@ -168,6 +168,7 @@ function sprinklerSlot() {
 //is skipped too, even if Sprinkler Slot names another one
 function timersSkipSlot(slot) {
     const item = document.getElementById(`hotbar${slot}_item`)
+    if (!item) return false //Boost hasn't loaded yet; it redraws the Hotbar Buff slots when it does
     return slot === sprinklerSlot() || (item.dataset.filled ? item.dataset.saved : getDropdownValue(item)) === sprinklerItem
 }
 
