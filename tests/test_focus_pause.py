@@ -177,7 +177,7 @@ def test_which_window_is_in_front_on_macos(monkeypatch, front, running, answer):
     from modules.misc import appManager
     window = {"kCGWindowBounds": {"Width": 800, "Height": 600}, "kCGWindowLayer": 0, "kCGWindowAlpha": 1, "kCGWindowOwnerName": front}
     monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *args: [window] if front else [])
-    monkeypatch.setattr(appManager.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0 if running else 1))
+    monkeypatch.setattr(appManager, "isRobloxPlayerRunningMac", lambda: running)
     assert appManager.robloxInFrontMac() is answer
 
 
