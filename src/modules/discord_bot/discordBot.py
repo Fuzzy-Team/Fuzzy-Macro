@@ -1735,6 +1735,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
 
+        if macro_mode == "normal" and task_id.startswith("gather_"):
+            # One priority task represents all slots for that field, unlike a slot toggle.
+            field_name = task_id[7:].replace("_", " ")
+            return any(
+                enabled and configured_field == field_name
+                for configured_field, enabled in zip(settings.get("fields", []), settings.get("fields_enabled", []))
+            )
+
         return _is_task_toggle_enabled(task_id, settings)
 
     def _get_enabled_task_order(settings: Dict) -> List[str]:
