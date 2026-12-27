@@ -95,6 +95,15 @@ def convert(text):
     settings["walk_to_fields"] = word("MoveMethod") == "walk"
 
     notes = [name for key, name in MISSING.items() if on(key)]
+    if settings["mondo_buff"]:
+        mondo_action = word("MondoAction", "buff")
+        if mondo_action == "buff":
+            settings["mondo_buff_loot"] = False
+            settings["mondo_buff_wait"] = _number(natro.get("MondoSecs"), 120, 0, 999) / 60
+        elif mondo_action != "kill" or word("MondoLootDirection") == "ignore":
+            # Fuzzy's fight-until-defeat mode always loots.
+            settings["mondo_buff"] = settings["mondo_buff_loot"] = False
+            notes.append("Mondo Buff: Fuzzy has no equivalent for the selected action and loot settings; task left off")
     if on("StingerCheck") and on("StingerCloverCheck"):
         notes.append("Stinger Hunt in Clover")
     if on("ShrineCheck") and any(word(f"ShrineItem{number}") != "none" for number in (1, 2)):
