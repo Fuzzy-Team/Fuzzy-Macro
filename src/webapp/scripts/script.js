@@ -717,7 +717,8 @@ Utils
 //keypress filter for numeric textboxes: enforces data-input-limit and int/float characters
 function textboxRestriction(ele, evt) {
   var charCode = evt.which ? evt.which : evt.keyCode;
-  if (ele.dataset.inputLimit != 0 && ele.value.length >= ele.dataset.inputLimit)
+  const selected = (ele.selectionEnd ?? 0) - (ele.selectionStart ?? 0);
+  if (ele.dataset.inputLimit != 0 && ele.value.length - selected >= ele.dataset.inputLimit)
     return false;
   if (ele.dataset.inputType == "float") {
     //a minus sign is only allowed first, and only on inputs that opt in

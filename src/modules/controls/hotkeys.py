@@ -180,6 +180,8 @@ def watch_for_hotkeys(run):
                 settings = get_settings()
                 name = listener_key_name(key)
                 pressed_keys.add(name)
+                if sys.platform == "darwin" and name == "\x03":
+                    name = "Enter"
                 if name in ("/", "Enter", "Escape"):
                     gui_call("hotbarChatKey", name)
 
