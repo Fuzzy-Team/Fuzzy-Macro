@@ -1338,6 +1338,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
+                    if item == "sprouts" and macro.sproutBeansReady():
+                        return True
                     if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
@@ -1844,7 +1846,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 collectName = taskId.replace("collect_", "")
 
                 if collectName == "sprouts":
-                    if macro.setdat.get("sprouts_enable", False):
+                    # A task run with nothing to plant still counts as work, which would keep the cooldown field waiting.
+                    if macro.sproutBeansReady():
                         if runTask(macro.collectSprouts, resetAfter=False):
                             executedTasks.add(taskId)
                             return True
