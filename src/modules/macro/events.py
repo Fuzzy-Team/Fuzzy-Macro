@@ -101,6 +101,9 @@ class EventDetectionMixin:
         """Whether Beesmas is on: the "Force Beesmas On" setting, else the value this version ships with."""
         return game_data.BEESMAS_ON or bool(self.setdat.get("beesmas_override"))
 
+    # Target Sense reads this, and updates keep the copies of it that users already have
+    beesmas = property(beesmasOn)
+
     def beesmasSkips(self, item):
         """True for a Beesmas-only collect task while Beesmas is off."""
         if item not in BEESMAS_COLLECTS or self.beesmasOn():

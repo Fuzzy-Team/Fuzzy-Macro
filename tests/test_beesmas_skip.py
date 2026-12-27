@@ -44,6 +44,12 @@ def test_force_beesmas_on_works_in_a_running_macro(makeMacro):
     assert macro.beesmasSkips("feast") and not macro.beesmasOn()
 
 
+@pytest.mark.parametrize("on, override", [(True, False), (False, True), (False, False)])
+def test_target_sense_can_still_read_beesmas(makeMacro, on, override):
+    assert "self.macro.beesmas)" in (ROOT / "settings/defaults/patterns/target_sense.py").read_text(encoding="utf-8")
+    assert makeMacro(on, override).beesmas is (on or override)
+
+
 def test_every_beesmas_task_is_covered():
     page = (Path(__file__).parents[1] / "src/webapp/htmlImports/tabs/collect.html").read_text(encoding="utf-8")
     section = page.split('buildStandardContainer(parentCollectSeasonal, "Beesmas', 1)[1].split("]);", 1)[0]
