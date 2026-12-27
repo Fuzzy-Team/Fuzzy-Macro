@@ -46,6 +46,12 @@ def test_counts_the_digits_cannot_settle_go_to_the_text_reader():
     assert [detector._readDigits(screen, slot * 38) for slot in range(10)] == [2, 4, 3, None, 6, 7, 9, 10, None, 8]
 
 
+def test_an_x10_with_its_1_missed_is_not_read_as_a_3():
+    screen = cv2.imread(str(TESTS / "buff-stacks-misread-standard.png"))
+    screen[29:41, 62:65] = 39  # paints over the 1 on the x10 tile
+    assert reader(1)._readDigits(screen, 38) is None
+
+
 @pytest.mark.parametrize("first, enlarged, count, extraReads", [
     ("100", "x1000", "1000", 1),
     ("1", "x1000", "1000", 1),

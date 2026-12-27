@@ -217,7 +217,10 @@ class HasteCompensationRevamped():
             digits, masks, oneWidth = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4
         if len(digits) == 1:
             count = self._countFromDigits(digits, masks, oneWidth)
-            return count if count != 1 else None
+            # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit
+            if count == 1 or (count != 8 and self._closestDigit(digits[0], masks) == 0):
+                return None
+            return count
         # two digits are 10 to 13, and there is no 1 or 3 to tell 13 apart, so only 10, 11 and 12 are settled here
         if len(digits) != 2 or digits[0].shape[1] > oneWidth:
             return None
