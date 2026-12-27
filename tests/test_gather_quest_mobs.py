@@ -157,7 +157,7 @@ def test_a_dead_player_resets_instead_of_walking_home_or_fighting(monkeypatch):
     owner, events = macro(monkeypatch)
     owner.died = True
     end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home"), LADYBUGS,
-                  getGatherTime=lambda: 300, normalized_field="pine tree")
+                  diedAfter=300, normalized_field="pine tree")
     assert events == ["stop gather", ("reset", True)]
 
 

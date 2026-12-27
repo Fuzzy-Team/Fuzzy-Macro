@@ -107,7 +107,9 @@ class InventoryMixin:
                     with self._inventoryGatherInput() as active:
                         if active:
                             self.moveMouseToDefault()
-                            mouse.mouseDown()
+                            # a death during the search ends the gather, so the click stays up
+                            if not getattr(self, "died", False):
+                                mouse.mouseDown()
 
     @contextmanager
     def _inventoryGatherInput(self):

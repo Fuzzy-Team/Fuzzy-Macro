@@ -783,7 +783,10 @@ class GatherMixin:
                     inactive.update(False, time.time())
                 time.sleep(1)
 
+        diedAfter = 0 #seconds of gathering when the death was seen
+
         def deathWatchThread():
+            nonlocal diedAfter
             #a death puts the character back at the hive, where the held click can open a bee's window
             while not gatherStopped and not is_stopped():
                 time.sleep(1)
@@ -796,6 +799,7 @@ class GatherMixin:
                         continue
                     with self._gatherInputLock:
                         if not gatherStopped and not isGatherPaused():
+                            diedAfter = getGatherTime()
                             self.died = True
                             mouse.mouseUp()
                             return
@@ -945,7 +949,7 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
-                    held = self.holdGatherClick()
+                    held = self.died or self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()
                 if not held and not clickWarned:
@@ -954,7 +958,8 @@ class GatherMixin:
                                         "red", "screen", route_category="gathering")
 
                 try:
-                    pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
+                    if not self.died:
+                        pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
                 except Exception:
                     # The handler around the whole gather stops the rest of it.
                     self.keyboard.releaseMovement()
@@ -967,7 +972,7 @@ class GatherMixin:
                 #field drift compensation — AI patterns already manage sprinkler
                 # anchoring / idle patrol themselves, so skip the post-cycle nudge
                 # that would fight a continuous square walk around the sprinkler.
-                if fieldSetting["field_drift_compensation"] and pattern not in aiPatternLabels:
+                if fieldSetting["field_drift_compensation"] and pattern not in aiPatternLabels and not self.died:
                     self.fieldDriftCompensation.run(startLocationDimensions.get(normalized_field))
 
                 #cycle ends
@@ -1134,7 +1139,7 @@ class GatherMixin:
                     self.clear_task_status()
                     stopGather()
                     self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
-                    if getGatherTime() <= QUICK_DEATH_SECONDS:
+                    if diedAfter <= QUICK_DEATH_SECONDS:
                         self.noteDeadlyField(normalized_field)
                     time.sleep(0.4)
                     self.reset()

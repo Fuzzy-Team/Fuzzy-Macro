@@ -1090,9 +1090,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Item rows only need a trip while there is something to use.
                 and (objective["kind"] != "use" or (objective["status"] == "incomplete" and macro.questItemsLeft(objective) > 0))]
 
+    def questGathersSkipped():
+        """Whether every quest gather left is in a field quests are keeping out of after a death."""
+        objectives = gatherObjectives()
+        return bool(objectives) and choose_quest_gather(objectives, macro.setdat, macro.questFieldSettings()) is None \
+            and choose_quest_gather(objectives, macro.setdat, macro.fieldSettings) is not None
+
     def runQuestGathers():
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        if not gatherObjectives():
+        # Scanning the quests again counts as a task, so it would keep the idle wait and cooldown gather from running.
+        if not gatherObjectives() or questGathersSkipped():
             return []
         attempted = set()
         gathered = []
@@ -1423,7 +1430,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     or (taskId.startswith("badge_") and macro.setdat.get(setting_key(badge_id_from_task(taskId))))
                     or (taskId == "ant_challenge" and macro.setdat.get("ant_challenge")))]
 
+            skipped = questGathersSkipped()
+
             def nextTaskReady():
+                if skipped and not questGathersSkipped():
+                    return True  # the field can be gathered in again
                 return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()
 
             macro.logger.webhook("Cooldown gathering", f"Waiting for tasks in {field.title()}.", "light blue", route_category="gathering")
