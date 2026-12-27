@@ -119,6 +119,7 @@ def _refresh_tool_logger_settings():
     _tool_logger.routeSettings = logModule.build_route_settings(settings)
     _tool_logger.sendScreenshots = settings.get("send_screenshot", True)
     _tool_logger.discordUserID = settings.get("discord_user_id", "")
+    _tool_logger.webhookTimeFormat = settings.get("webhook_time_format", 24)
     _tool_logger.pingSettings = {
         key: value for key, value in settings.items() if str(key).startswith("ping_")
     }
