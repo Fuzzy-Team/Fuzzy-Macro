@@ -491,6 +491,13 @@ def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
     host.useHotbar()
     assert pressed == ["1", "1", "1"]
 
+    # this computer's clock is 5 seconds behind Discord's
+    clock.now += 60
+    sync.record_material_request(host.setdat, 123, clock.now + 5)
+    assert states["alt"]["materials"] == clock.now
+    sync.record_material_request(host.setdat, 123, clock.now + 31)
+    assert states["alt"]["materials"] == clock.now
+
 
 def test_request_materials_only_contacts_enabled_alts(monkeypatch):
     from modules.submacros.tadAltSync import TadAltSync

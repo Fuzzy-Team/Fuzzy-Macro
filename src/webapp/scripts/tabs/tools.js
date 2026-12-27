@@ -854,6 +854,8 @@ function refreshBuffItems() {
       search.setAttribute("aria-label", `Search items for slot ${slot}`);
       search.style.width = "100%";
       search.onclick = event => event.stopPropagation();
+      // Enter would submit the form, which reloads the page and stops the running tools
+      search.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
       search.oninput = () => {
         for (const option of menu.querySelectorAll(".option")) {
           option.style.display = option.dataset.value.includes(search.value.trim().toLowerCase()) ? "" : "none";

@@ -68,6 +68,8 @@ def test_holding_the_materials_key_asks_once(monkeypatch):
     key = hotkeys.keyboard.Key.f8
     for _ in range(40):
         callbacks["on_press"](key)
+        callbacks["on_press"](hotkeys.keyboard.Key.shift)  # the macro uses other keys meanwhile
+        callbacks["on_release"](hotkeys.keyboard.Key.shift)
         clock.now += 0.5
     assert len(sent) == 1
     callbacks["on_release"](key)

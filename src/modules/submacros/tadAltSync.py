@@ -56,8 +56,11 @@ def record_material_request(settings, webhook_id, created):
         return
     if settings.get("macro_mode") != "alt" and not is_field_alt(settings):
         return
-    if not 0 <= time.time() - created < 30:
+    now = time.time()
+    if not -30 <= now - created < 30:
+        terminal.warn(f"Ignored a material request that looks {now - created:.0f}s old. If it was just sent, check this computer's clock.")
         return
+    created = min(now, created)  # Discord's time is in the future when this computer's clock runs behind
     settingsManager.loadCurrentProfile()
     seen = _load_alt_buff_states()
     profile = settingsManager.getCurrentProfile()

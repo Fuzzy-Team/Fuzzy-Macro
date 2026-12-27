@@ -256,8 +256,9 @@ def watch_for_hotkeys(run):
     def on_release(key):
         nonlocal material_key_seen
         with key_lock:
-            pressed_keys.discard(listener_key_name(key))
-            if material_key_seen and not keys_match_keybind(get_settings().get("alt_material_keybind")):
+            name = listener_key_name(key)
+            pressed_keys.discard(name)
+            if material_key_seen and name in parse_keybind(get_settings().get("alt_material_keybind")):
                 material_key_seen = 0
 
     def start_keyboard_listener():
