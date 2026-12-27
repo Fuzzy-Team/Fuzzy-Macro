@@ -785,7 +785,7 @@ def runApp(macroTarget):
         discord_rp_enabled = setdat.get("discord_rich_presence", False)
         
         if richPresenceManager is None and discord_rp_enabled:
-            richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence)
+            richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence, run_value=run)
             richPresenceManager.start()
             terminal.info("Discord Rich Presence started")
         elif richPresenceManager is not None:
@@ -1036,9 +1036,15 @@ def runApp(macroTarget):
                 except Exception:
                     pass
             finally:
+                # A forced Stop can skip the worker's task cleanup. Retire both
+                # values before Start is accepted again, even during final reporting.
+                try:
+                    presence.value = ""
+                    status.value = ""  # Discord's /status would keep showing the last task
+                except (EOFError, OSError) as error:
+                    terminal.warn(f"Could not clear stopped macro activity: {error}")
                 run.value = 3
                 showRunState(3)
-                status.value = ""  # Discord's /status would keep showing the last task
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
