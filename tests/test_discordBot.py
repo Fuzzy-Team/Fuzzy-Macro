@@ -363,6 +363,40 @@ def test_saving_an_unchanged_gather_form_is_not_an_edit(profile):
     assert leaveAndReturn(0, "clover") == 33
 
 
+def test_a_leftover_key_the_page_does_not_send_is_not_an_edit(profile):
+    def save(**changes):
+        form = {**settingsManager.loadGatherEntry(0), **changes}
+        form.pop("leftover", None)
+        settingsManager.saveGatherEntry(0, "clover", form)
+
+    def setDefaults(mins):
+        settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": mins, "leftover": "light"})
+
+    setDefaults(8)
+    settingsManager.setGatherEntryField(0, "clover")
+    assert settingsManager.loadGatherEntry(0)["leftover"] == "light"
+    save()  # unchanged
+    setDefaults(33)
+    assert leaveAndReturn(0, "clover") == 33
+    save(mins=77)
+    assert leaveAndReturn(0, "clover") == 77
+    save(mins=33)  # changed back
+    setDefaults(44)
+    assert leaveAndReturn(0, "clover") == 44
+    save(new_setting="on")  # a key the slot did not have yet
+    setDefaults(55)
+    assert leaveAndReturn(0, "clover") == 44
+    assert settingsManager.loadGatherEntry(0)["new_setting"] == "on"
+
+
+def test_a_leftover_key_in_an_older_profile_is_not_an_edit(profile):
+    store = settingsManager._getMacroProfileStore()
+    clover = settingsManager.loadFields()["clover"]
+    settings = {"fields": ["clover", "clover"], "fields_settings": [clover, {**clover, "mins": 77}]}
+    store._migrate_edited_gather_entries(settings, {}, {"clover": {**clover, "leftover": "light"}})
+    assert settings["fields_remembered"] == [{}, {"clover": {}}]
+
+
 def test_a_pattern_that_differs_only_in_case_is_an_edit(profile):
     settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], "shape": "pineskirt"})
     settingsManager.setGatherEntryField(0, "rose")

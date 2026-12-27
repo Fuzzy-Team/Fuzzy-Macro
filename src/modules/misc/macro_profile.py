@@ -161,6 +161,13 @@ def _entry_values(settings):
             for key, value in settings.items() if key != "pattern_presets"}
 
 
+def _same_entry_values(entry, other):
+    """Whether every setting in entry has the same value in other. Keys only other has are leftovers
+    the Gather page doesn't send, so losing them isn't a change."""
+    other = _entry_values(other)
+    return all(key in other and other[key] == value for key, value in _entry_values(entry).items())
+
+
 def _kept_fields(remembered, index):
     remembered.extend({} for _ in range(index + 1 - len(remembered)))
     return remembered[index]
@@ -170,10 +177,9 @@ def mark_entry_edited(remembered, index, field, before, entry, field_settings):
     """Record in remembered that a gather-list entry was edited in field: {} until it leaves the field.
     A save that changes nothing isn't an edit, and one that goes back to the field's settings undoes it."""
     kept = _kept_fields(remembered, index)
-    entry = _entry_values(entry)
-    if entry == _entry_values(before):
+    if _same_entry_values(entry, before):
         return
-    if entry == _entry_values(field_settings):
+    if _same_entry_values(entry, field_settings):
         kept.pop(field, None)
     else:
         kept[field] = {}
@@ -592,7 +598,7 @@ class MacroProfileStore:
         """Edits to gather-list entries weren't recorded before, so an entry that differs from its field counts as edited."""
         remembered = profile_data.get("fields_remembered") or []
         entries = list(zip(profile_data.get("fields") or [], profile_data.get("fields_settings") or []))
-        added = [{field: {}} if entry and _entry_values(entry) != _entry_values(fields_data.get(field, {})) else {}
+        added = [{field: {}} if entry and not _same_entry_values(entry, fields_data.get(field, {})) else {}
                  for field, entry in entries[len(remembered):]]
         profile_data["fields_remembered"] = remembered + added
         return bool(added), False
