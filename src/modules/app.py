@@ -329,8 +329,8 @@ def runApp(macroTarget):
             reportSent = finishDiscordMessages()
             if botMessages is not None:
                 reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
-                if stopReportQueued and discordBotProc:
-                    reportSent = False  # that report was with the bot, which is gone
+            if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
+                reportSent = False  # the report was with the bot, which is gone
         except Exception as error:
             terminal.warn(f"Could not finish sending Discord messages: {error!r}")
         if reportSent:
@@ -1120,8 +1120,9 @@ def runApp(macroTarget):
             # Generate and send final report AFTER stopping inputs
             session_end.sendSessionReport(logger, setdat, time.time())
             sessionWatch.active = False
-            finishDiscordMessages(10)  # until then the helper can still send it if the app is killed
-            sessionWatch.end()
+            # The helper stays while the report may still be waiting, so /close or a kill can't lose it.
+            if finishDiscordMessages(10):
+                sessionWatch.end()
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():

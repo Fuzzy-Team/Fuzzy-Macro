@@ -109,6 +109,12 @@ def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
     assert app.events.index("bot sent") < app.events.index("bot stopped")
 
 
+def test_a_bot_that_dies_with_the_report_leaves_it_to_the_helper(app):
+    app.scope["session_end"].sendSessionReport = lambda *args: app.events.append("bot stopped")
+    app.close()
+    assert "helper dismissed" not in app.events
+
+
 def test_a_bot_that_never_sends_cannot_hold_up_closing(app):
     app.scope["discordMessageQueue"].put("stuck")
     started = time.monotonic()
@@ -244,3 +250,15 @@ def test_a_rate_limited_report_waits_as_long_as_discord_asks(monkeypatch, limit,
     data = dict(channel_id="12", title="Session Complete", desc="", time="00:13:02", color="A020F0", time_format=24)
     assert webhook.sendAsBot("token", data, time.monotonic() + limit) is sent
     assert waited == waits
+
+
+def test_the_helper_makes_its_report_without_touching_roblox(monkeypatch):
+    from modules.logging import log
+    from modules.misc import settingsManager
+    made = []
+    monkeypatch.setattr(session_end.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(settingsManager, "loadAllSettings", dict)
+    monkeypatch.setattr(log, "finishMessages", lambda timeout: True)
+    monkeypatch.setattr(session_end, "sendSessionReport", lambda *args, **options: made.append(options))
+    session_end._sendAfterAppClosed()
+    assert made == [{"readScreen": False}]

@@ -26,7 +26,7 @@ def applySettings(logger, setdat):
     logger.pingSettings = {key: value for key, value in setdat.items() if str(key).startswith("ping_")}
 
 
-def sendSessionReport(logger, setdat, stoppedAt):
+def sendSessionReport(logger, setdat, stoppedAt, readScreen=True):
     from modules.logging import app_log, terminal
     from modules.misc.formatting import millify
     try:
@@ -34,7 +34,7 @@ def sendSessionReport(logger, setdat, stoppedAt):
         from modules.reports.final import FinalReport
 
         finalReportObj = FinalReport()
-        sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=stoppedAt)
+        sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=stoppedAt, readScreen=readScreen)
         try:
             from modules.reports.vicious import send_report
             send_report(logger, finalReportObj.hourlyReport, session=True)
@@ -142,8 +142,9 @@ def _sendAfterAppClosed():
     botMessages = queue.Queue()  # the bot went with the app
     logger = logModule.log(queue.Queue(), False, None, False, discordMessageQueue=botMessages)
     applySettings(logger, setdat)
-    sendSessionReport(logger, setdat, closedAt)
-    logModule.finishMessages(60)
+    # Reading the screen would bring Roblox to the front and make it fullscreen, which nobody asked for by now.
+    sendSessionReport(logger, setdat, closedAt, readScreen=False)
+    logModule.finishMessages(600)
     sendBotMessages(logger, setdat, botMessages, 600)  # Discord can ask for waits of over a minute
 
 
