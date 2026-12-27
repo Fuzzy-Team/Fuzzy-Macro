@@ -292,9 +292,9 @@ def readBlueText(includePopups=False):
         out = ""
     return out
 
-#accept pillow img
-def ocrRead(img):
-    out = ocrFunc(img)
+def ocrRead(img, *, bgr=False):
+    """Read a Pillow image. Pass bgr=True for BGR bytes wrapped as Pillow RGB."""
+    out = ocrFunc(img, bgr=bgr)
     if out is None:
         return [[[""],["",0]]]
     return out
@@ -328,7 +328,10 @@ def lockedOcrMac(img):
     finally:
         ocrLock.release()
 
-def ocrFunc(img):
-    """Read text with whichever engine this Mac supports, loading it on first use."""
+def ocrFunc(img, *, bgr=False):
+    """Read text with the available engine, loading it on first use."""
     loadOcrEngine()
+    if bgr and ocrLib == "onnx":
+        # ONNX takes BGR as an array. Other engines still get the original Pillow image.
+        img = np.asarray(img)
     return _ocrDispatch(img)
