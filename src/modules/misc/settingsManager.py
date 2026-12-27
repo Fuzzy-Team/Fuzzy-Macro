@@ -1187,7 +1187,7 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             settings["shape"] = requested_pattern
             installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
             # Gather recognises the AI patterns by their exact ID.
-            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+            if installed_pattern is not None and installed_pattern.lower() in DEFAULT_AI_PATTERN_PRESETS:
                 settings["shape"] = installed_pattern.lower()
             if installed_pattern is None:
                 # Replace with first available pattern (default)

@@ -195,6 +195,7 @@ def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
 
 @pytest.mark.parametrize("shape, installed", [
     ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("Red_AI_Gather", "red_ai_gather"),
     ("BLOOMS_AI", "blooms_ai"),
 ])
 def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):
