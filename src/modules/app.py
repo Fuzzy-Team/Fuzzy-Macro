@@ -680,6 +680,7 @@ def runApp(macroTarget):
             if run.value != 3:
                 run.value = 0
                 stopApp()
+                sessionWatch.end()
                 run.value = 3
                 gui.setRunState(3)
             elif stream.streaming and not stream.videoEnabled:

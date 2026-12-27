@@ -100,6 +100,34 @@ def test_a_bot_that_never_sends_cannot_hold_up_closing(app):
     assert time.monotonic() - started < 2
 
 
+def test_standby_dismisses_the_helper():
+    events = []
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree) if getattr(node, "name", "") == "processStandbyCommands")
+    outer = ast.parse("def build():\n    richPresenceManager = None\n    nextRestartAt = 0\n    return processStandbyCommands")
+    outer.body[0].body.insert(2, function)
+    commands = queue.Queue()
+    commands.put({"action": "enable"})
+    quiet = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    scope = dict(
+        standbyCommandQueue=commands, startStandbyKeepAwake=lambda: True, time=time, logger=quiet,
+        standbyState=SimpleNamespace(active=False, deadline=0.0), run=SimpleNamespace(value=2), status=SimpleNamespace(value=""),
+        gui=SimpleNamespace(stopAllTools=lambda: None, setRunState=lambda state: None),
+        displaySession=SimpleNamespace(close=lambda: None), appManager=SimpleNamespace(closeApp=lambda name: None),
+        stopApp=lambda: events.append("macro stopped"),
+        sessionWatch=SimpleNamespace(end=lambda: events.append("helper dismissed")))
+    exec(compile(outer, str(APP), "exec"), scope)
+    scope["build"]()()
+    assert events == ["macro stopped", "helper dismissed"]
+
+
+@pytest.mark.parametrize("settings, expected", [({"webhook_time_format": 12}, 12), ({}, 24)])
+def test_the_report_uses_the_chosen_time_format(settings, expected):
+    logger = SimpleNamespace()
+    session_end.applySettings(logger, settings)
+    assert logger.webhookTimeFormat == expected
+
+
 def test_exit_cleanup_runs_once():
     ran = []
     scope = {"_exitHandlers": [lambda: ran.append(1)]}

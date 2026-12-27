@@ -22,6 +22,7 @@ def applySettings(logger, setdat):
     logger.sendScreenshots = setdat.get("send_screenshot", True)
     logger.hourlyReportOnly = setdat.get("only_send_hourly_report", False)
     logger.discordUserID = setdat.get("discord_user_id", "")
+    logger.webhookTimeFormat = setdat.get("webhook_time_format", 24)
     logger.pingSettings = {key: value for key, value in setdat.items() if str(key).startswith("ping_")}
 
 
