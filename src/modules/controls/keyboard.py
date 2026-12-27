@@ -6,7 +6,8 @@ import sys
 import threading
 import time
 from typing import TYPE_CHECKING
-from modules.controls.sleep import check_run_state, is_paused, is_stopped, wait_while_paused
+import modules.controls.sleep as sleepModule
+from modules.controls.sleep import begin_walk_step, check_run_state, is_paused, is_stopped, raise_if_walk_blocked, wait_while_paused, walk_on_hold
 
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
@@ -60,26 +61,36 @@ SPEED_IDLE_SECONDS = 1
 SPEED_POLL_SECONDS = 0.1
 
 
+def _noteKeyChange(key):
+    check = sleepModule.walkCheck  # another thread may clear it in between
+    if check:
+        check.keysChanged(key)
+
+
 def _pausePoint(beforeResume=None):
     """Release the held keys, wait for resume, then press them again. beforeResume() runs just before the press.
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
     start = time.perf_counter()
     held = list(_held)
-    for k in held:
-        keys.keyUp(k, _pause=False)
-    if not wait_while_paused():
-        if beforeResume: beforeResume()
-        # Stop can arrive during window validation on resume.
-        if virtual_display.input_allowed("key") and not is_stopped():
-            for k in list(_held): # as it is now, not as it was before the wait
-                _sendDown(k, False)
+    with walk_on_hold():
+        for k in held:
+            keys.keyUp(k, _pause=False)
+        if not wait_while_paused():
+            if beforeResume: beforeResume()
+            # Stop can arrive during window validation on resume.
+            if virtual_display.input_allowed("key") and not is_stopped():
+                for k in list(_held): # as it is now, not as it was before the wait
+                    _sendDown(k, False)
     return time.perf_counter() - start
 
 
-def _holdFor(duration, until=None):
+def _holdFor(duration, until=None, walkStep=True):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
-    until() is checked every 10 ms and ends the wait early when it returns True."""
+    until() is checked every 10 ms and ends the wait early when it returns True.
+    walkStep=False is for a key press, which can happen in the middle of a walk without being a step of it."""
     end = time.perf_counter() + duration
+    if walkStep:
+        begin_walk_step(duration)
     while True:
         stopped, paused = check_run_state()
         if stopped:
@@ -87,6 +98,7 @@ def _holdFor(duration, until=None):
         if paused or virtual_display.stalled():
             end += _pausePoint()
             continue  # Stop may have been requested while waiting; don't run until().
+        raise_if_walk_blocked()
         if until and until():
             return
         remaining = end - time.perf_counter()
@@ -140,6 +152,7 @@ class keyboard:
         last = time.perf_counter()
         speed = self.currentSpeed()
         total = distance
+        begin_walk_step(distance)
         while distance > 0:
             stopped, paused = check_run_state()
             if stopped:
@@ -150,6 +163,7 @@ class keyboard:
                 if on_progress:
                     on_progress(1 - distance / total)
                 continue
+            raise_if_walk_blocked()
             if until and until():
                 return False
             #a speed of zero would never get there
@@ -214,18 +228,20 @@ class keyboard:
             keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
+            _noteKeyChange(k)
         _sendDown(k, pause)
 
     @staticmethod
     def keyUp(k, pause = True):
         if k in _held:
             _held.remove(k)
+            _noteKeyChange(k)
         keys.keyUp(k, _pause = pause)
 
-    def press(self,key, delay = 0.02, cleanup = False):
+    def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
         try:
             keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
-            _holdFor(delay)
+            _holdFor(delay, walkStep=walkStep)
         finally:
             keyboard.keyUp(key, False)
 
@@ -291,7 +307,7 @@ class keyboard:
             finally:
                 self.keyUp(key, False)
         else:
-            self.press(key,(tiles/8.3)*28/self.ws)
+            self.press(key,(tiles/8.3)*28/self.ws, walkStep=True)
 
     def multiTileWalk(self, keys, tiles, applyHaste = True):
         key_list = list(keys)
