@@ -1961,7 +1961,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Return method", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "return", self.values[0])
+            success, message = _save_slot_field_setting(self.view.slot_index, "return", self.values[0], expected_field=self.view.field_name)
             await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update return method."), dropdown_key=self.view.dropdown_key)
 
     class FieldStartLocationSelect(discord.ui.Select):
@@ -1974,7 +1974,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Start location", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "start_location", self.values[0])
+            success, message = _save_slot_field_setting(self.view.slot_index, "start_location", self.values[0], expected_field=self.view.field_name)
             await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start location."), dropdown_key=self.view.dropdown_key)
 
     class FieldDistanceSelect(discord.ui.Select):
@@ -1987,7 +1987,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Start distance", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "distance", int(self.values[0]))
+            success, message = _save_slot_field_setting(self.view.slot_index, "distance", int(self.values[0]), expected_field=self.view.field_name)
             await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start distance."), dropdown_key=self.view.dropdown_key)
 
     class RefreshFieldsButton(discord.ui.Button):
@@ -2271,7 +2271,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             save_key = "shape" if self.setting_key == "shape_more" else self.setting_key
             if save_key in {"width", "turn_times"}:
                 save_value = int(raw_value)
-            success, message = _save_slot_field_setting(self.view.slot_index, save_key, save_value)
+            success, message = _save_slot_field_setting(self.view.slot_index, save_key, save_value, expected_field=self.view.field_name)
             await _update_fields_message(
                 interaction,
                 slot_index=self.view.slot_index,
@@ -2338,6 +2338,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
             field_name = fields[slot_index]
+            self.field_name = field_name  # what the panel shows; a save is refused if the slot has moved on
             field_data = _load_slot_field_data(slot_index, field_name)
 
             self.add_item(FieldsSlotSelect(current_slot=slot_index))
