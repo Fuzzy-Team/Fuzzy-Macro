@@ -817,6 +817,7 @@ class macro(
         if sys.platform == "darwin" and originalX == newX:
             messageBox.msgBox(text='It seems like terminal does not have the accessibility permission. The macro will not work properly.\n\nTo fix it, go to System Settings -> Privacy and Security -> Accessibility -> add and enable Terminal.\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always.\n\nDetailed instructions: ' + docsUrl('setup/terminal-permissions') + '\n\n NOTE: This popup might be incorrect. If the macro is able to input keypresses and interact with the game, you can dismiss this popup', title='Accessibility Permission')
         time.sleep(1)
+        self.startChecksDone = True
 
     def start(self):
         terminal.debug("macro object started")

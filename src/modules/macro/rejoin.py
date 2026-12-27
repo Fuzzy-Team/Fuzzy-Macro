@@ -162,6 +162,7 @@ class RejoinMixin:
     offline = False #an outage is being waited out
     stuckPlayers = frozenset() #Roblox players open at a failed join, until the next link closes them
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
+    startChecksDone = False #startDetect's one-off setup checks have run in this process
 
     def _loadingScreenShowing(self):
         w = self.robloxWindow
@@ -185,6 +186,11 @@ class RejoinMixin:
         text = "\n".join(x[1][0].lower() for x in ocr.ocrRead(mssScreenshot(*region)))
         # whole words: an error box's "internet connection", often cut off, and "Connecting" are not the home menu
         return bool(re.search(r"\b(connect(ions)?|charts)\b", text))
+
+    def _hotbarSprinklerShowing(self, image):
+        """True when the hotbar's sprinkler is on screen, which only happens inside a game."""
+        w = self.robloxWindow
+        return bool(locateImageOnScreen(image, w.mx, w.my + (w.mh * 3 / 4), w.mw, w.mh / 4, 0.75))
 
     def _watchLoadingScreen(self, loaded, stop_event):
         """Set `loaded` once the loading screen has been up and is gone."""
@@ -698,14 +704,7 @@ class RejoinMixin:
                             if loadingGoneChecks >= 2:
                                 gameLoaded = True
                                 break
-                        sprinklerVisible = bool(locateImageOnScreen(
-                            sprinklerImg,
-                            self.robloxWindow.mx,
-                            self.robloxWindow.my + (self.robloxWindow.mh * 3 / 4),
-                            self.robloxWindow.mw,
-                            self.robloxWindow.mh / 4,
-                            0.75,
-                        ))
+                        sprinklerVisible = self._hotbarSprinklerShowing(sprinklerImg)
                         if not sprinklerVisible:
                             sawSprinklerGap = True
                         elif sawSprinklerGap:
@@ -717,7 +716,8 @@ class RejoinMixin:
                         self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
                         rejoinSuccess = False
                         break
-                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
+                    # Skipped once the watcher has seen the load end: this read is slow, and the checks below repeat it.
+                    if robloxOpenTime and time.time() - robloxOpenTime > 5 and not watchedLoad.is_set():
                         if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False
@@ -774,7 +774,8 @@ class RejoinMixin:
                         break
                     try:
                         self.setRobloxWindowInfo(setYOffset=False)
-                        homeShowing = self._robloxHomeShowing()
+                        # Reading for the home screen's text takes seconds on slow Macs, and a visible hotbar rules it out.
+                        homeShowing = not self._hotbarSprinklerShowing(sprinklerImg) and self._robloxHomeShowing()
                     except InterruptRequested:
                         raise
                     except Exception:
@@ -921,7 +922,11 @@ class RejoinMixin:
             self.lastJoinLoaded = True
             backOnline(self)
 
-            self.startDetect()
+            # Hops join over and over, and the setup checks take seconds that can't find anything new.
+            if (nightOnly or not claimHive) and self.startChecksDone:
+                self.moveMouseToDefault()
+            else:
+                self.startDetect()
             if nightOnly:
                 self.recordVicStat("servers")
                 if self.checkPauseAndWait():

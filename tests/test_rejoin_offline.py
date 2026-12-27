@@ -37,6 +37,8 @@ def rejoining(monkeypatch, online, joins=None):
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
 
     macro = MagicMock(setdat={}, skipServer=None, offline=False, stuckPlayers=set())
+    macro.startChecksDone = False
+    macro._hotbarSprinklerShowing = lambda image: rejoin.RejoinMixin._hotbarSprinklerShowing(macro, image)
     rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
     monkeypatch.setattr(rejoin, "wait_while_paused", lambda: False)
     monkeypatch.setattr(rejoin, "_check", None)
@@ -605,3 +607,31 @@ def test_the_check_sends_no_netrc_login(monkeypatch, tmp_path):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     assert rejoin.robloxReachable()
     assert sent and "Authorization" not in sent[0]
+
+
+def night_hop_once(macro):
+    return rejoin.RejoinMixin._rejoin(macro, "Night Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True)
+
+
+@pytest.mark.parametrize("hotbar", [False, True])
+def test_the_home_screen_is_only_read_when_the_hotbar_is_missing(monkeypatch, hotbar):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro._hotbarSprinklerShowing = lambda image: hotbar
+    macro._robloxHomeShowing.side_effect = lambda: False
+
+    night_hop_once(macro)
+    assert macro._robloxHomeShowing.call_count == (0 if hotbar else 3)
+    # a pop-up can cover a loaded game, so it is still read
+    macro._joinErrorFromDialog.assert_called_once()
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_the_setup_checks_run_on_the_first_hop_only(monkeypatch, done):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.startChecksDone = done
+    macro.checkPauseAndWait.return_value = False
+
+    night_hop_once(macro)
+    assert macro.startDetect.call_count == (0 if done else 1)
+    assert macro.moveMouseToDefault.call_count == (1 if done else 0)
+    macro.viciousSkyIsNight.assert_called_once()
