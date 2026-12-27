@@ -286,6 +286,15 @@ def test_a_roblox_that_is_still_loading_is_not_closed(monkeypatch):
     assert rejoin.appManager.quitRobloxPlayers.call_count == 0
 
 
+@pytest.mark.parametrize("asked", [{}, {"forced_convert_balloon": True}])
+def test_a_rejoin_passes_on_the_balloon_conversion(monkeypatch, asked):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro._rejoin = lambda *args: rejoin.RejoinMixin._rejoin(macro, *args)
+
+    assert rejoin.RejoinMixin.rejoin(macro, claimHive=True, **asked)
+    macro.convert.assert_called_once_with(bypass=True, forced_convert_balloon=bool(asked))
+
+
 def test_no_roblox_is_closed_once_the_last_usable_link_is_gone(monkeypatch):
     macro, _ = rejoining(monkeypatch, online=lambda t: True)
     macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]

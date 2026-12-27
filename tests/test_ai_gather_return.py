@@ -522,6 +522,35 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
         assert host.events == []
 
 
+@pytest.mark.parametrize("setting", ["every_gather", "never", "auto"])
+@pytest.mark.parametrize("returnType, wreath", [("reset", False), ("rejoin", False), ("walk", True)])
+def test_every_gather_converts_the_balloon_on_each_way_home(returnType, wreath, setting):
+    from unittest.mock import Mock
+
+    host = _FakeOwner(FakeKeyboard(), [])
+    host.setdat = {"convert_balloon": setting}
+    host.serverGeneration = host.conversions = host.lastConvertTime = 0
+    host.getBackpack = lambda: 100
+    host.collect = host.reset = host.rejoin = Mock(return_value=True)
+
+    # Run everything after walkToHive, as gather() does once it has stopped.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    gather.body = gather.body[start + 1:]
+    env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=wreath, readyQuestMobs=[], returnType=returnType,
+               is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(time=lambda: 0),
+               endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
+               isSproutGather=False, MAIN_GAME_PLACE_ID="1")
+    exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
+    host.isBalloonEveryDue = lambda: False
+    env["gather"](host, "pine tree")
+
+    assert host.reset.call_args.kwargs["forced_convert_balloon"] is (setting == "every_gather")
+
+
 def test_wreath_claim_keeps_the_full_backpack():
     from unittest.mock import Mock
     from modules.macro import navigation
