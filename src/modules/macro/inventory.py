@@ -512,13 +512,23 @@ class InventoryMixin:
         return names[-1] if self.clickYes(detectOnly=True) else None
 
     def pressHotbarSlot(self, slot):
-        """Press a slot because the macro needs its item. The slot's own timer counts this use too, and the
-        lock keeps the background thread from pressing it on an old time."""
-        with self.hotbarLock:
-            self.keyboard.press(str(slot))
-            timings = self._loadHotbarTimings()
-            timings[int(slot)] = time.time()
-            settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+        """Press a slot because the macro needs its item. False if the macro was stopped first.
+        The slot's own timer counts this use too, and the lock keeps the background thread from
+        pressing it on an old time."""
+        while not self.checkPauseAndWait():
+            self.hotbarPressWaiting = True  # the background thread leaves its other slots for later
+            with self.hotbarLock:
+                self.hotbarPressWaiting = False
+                # A stop, pause or skip can come while waiting for the lock
+                self.raiseIfInterrupted()
+                if is_stopped() or is_paused():
+                    continue
+                self.keyboard.press(str(slot))
+                timings = self._loadHotbarTimings()
+                timings[int(slot)] = time.time()
+                settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+                return True
+        return False
 
     def useItem(self, itemName):
         """Use an item from the hotbar slot the user set it in, else find it in the inventory.
@@ -526,10 +536,9 @@ class InventoryMixin:
         slot = hotbar_slot_for(self.setdat, itemName)
         if not slot:
             return self.useItemInInventory(itemName)
-        if self.checkPauseAndWait():
+        if not self.pressHotbarSlot(slot):
             return False
-        terminal.info(f"Using {itemName} from hotbar slot {slot}")
-        self.pressHotbarSlot(slot)
+        terminal.info(f"Used {itemName} from hotbar slot {slot}")
         time.sleep(0.5)
         return True
 

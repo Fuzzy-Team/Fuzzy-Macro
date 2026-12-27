@@ -932,14 +932,12 @@ def hotbar_slot_for(settings, item):
 
 
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):
         return 1
-    if slot == 0:
-        return hotbar_slot_for(settings, "glitter")
-    return slot if 0 < slot <= 7 else 1
+    return slot if 0 <= slot <= 7 else 1
 
 
 def glitter_slot_label(slot):

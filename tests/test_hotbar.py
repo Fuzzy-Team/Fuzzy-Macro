@@ -7,7 +7,6 @@ from modules.macro import core, inventory
 from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
 from modules.misc import settingsManager
 from modules.misc.macro_profile import MacroProfileStore
-from modules.misc.settings_defaults import glitter_slot
 
 ALL_TIMERS = {name: {"every": seconds, "format": "secs"} for seconds, name in
               enumerate(("mondo", "converting", "full_bag", "returning", "travelling", "gathering"), 1)}
@@ -45,6 +44,7 @@ def makeMacro(**settings):
     host.canUseSproutBeanSlot = lambda slot: True
     host.questMenuOpen = False
     host.hotbarLock = core.threading.Lock()
+    host.hotbarPressWaiting = False
     host.inventoryTimersCheckedAt = 0
     host.inventoryRetryAt = {}
     return host
@@ -541,6 +541,8 @@ def itemHost(monkeypatch, pressed):
         host.searched = []
         host.useItemInInventory = lambda name: host.searched.append(name) or True
         return host
+    monkeypatch.setattr(inventory, "is_stopped", lambda: False)
+    monkeypatch.setattr(inventory, "is_paused", lambda: False)
     monkeypatch.setattr(inventory, "time", types.SimpleNamespace(time=lambda: 5.0, sleep=lambda secs: None))
     return make
 
@@ -566,13 +568,16 @@ def test_a_stop_presses_no_hotbar_slot(itemHost, pressed):
     assert host.useItem("whirligig") is False and pressed == []
 
 
-@pytest.mark.parametrize("settings, slot", [
-    ({"glitter_slot": 0}, 0),
-    ({"glitter_slot": 0, "hotbar2_item": "glitter"}, 2),
-    ({"glitter_slot": 4, "hotbar2_item": "glitter"}, 4),
+@pytest.mark.parametrize("slot, settings, used", [
+    (0, {}, 0),
+    (0, {"hotbar2_item": "glitter"}, 2),
+    (4, {"hotbar2_item": "glitter"}, 4),
 ])
-def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(settings, slot):
-    assert glitter_slot(settings) == slot
+def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(itemHost, pressed, slot, settings, used):
+    host = itemHost(**settings)
+    assert host.useGlitterFromSlot(slot) == used
+    assert pressed == ([str(used)] if used else [])
+    assert host.searched == ([] if used else ["glitter"])
 
 
 def test_a_needed_press_and_the_slot_timer_do_not_overlap(itemHost, pressed):
@@ -585,18 +590,50 @@ def test_a_needed_press_and_the_slot_timer_do_not_overlap(itemHost, pressed):
     assert host._loadHotbarTimings()[5] == 5.0
 
 
+def test_a_stop_while_waiting_for_the_lock_presses_nothing(itemHost, pressed, monkeypatch):
+    host = itemHost(hotbar5_item="whirligig")
+    stopped = []
+    monkeypatch.setattr(inventory, "is_stopped", lambda: bool(stopped))
+    host.checkPauseAndWait = lambda: bool(stopped)
+
+    class Lock:
+        def __enter__(self):
+            stopped.append(True)
+
+        def __exit__(self, *error):
+            return False
+
+    host.hotbarLock = Lock()
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+def test_due_slots_give_way_to_a_press_the_macro_needs(clock, pressed):
+    host = makeMacro(**{f"hotbar{slot}_{key}": value for slot in (1, 2) for key, value in
+                        {"use_when": "always", "item": "glue"}.items()})
+    host.hotbarPressWaiting = True
+    host.useHotbar()
+    assert pressed == []
+    host.hotbarPressWaiting = False
+    host.useHotbar()
+    assert pressed == ["1", "1", "2", "2"]
+
+
 @pytest.mark.parametrize("settings, remaining, short", [
     ({"hotbar4_item": "red extract"}, 10, True),   # nothing left in the slot
     ({"hotbar4_item": "red extract"}, 7, False),
     ({}, 10, False),
 ])
-def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, settings, remaining, short):
-    host = itemHost(**settings)
-    host.questItemUses, host.questItemShort = {}, {}
+def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatch, settings, remaining, short):
+    host = itemHost(quest_use_extracts=True, **settings)
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.questItemUses, host.questItemShort, host.questHotbarUses = {}, {}, {}
     quest = ("red bear", "title", ["use_redextract"], ["incomplete"])
     host.recordQuestObjectives(*quest, [10])
     [row] = host.questObservations["red bear"]
-    host.questItemUses[row["id"]] = 10
+    monkeypatch.setattr(host, "pendingQuestObjectives", lambda kind: [row])
+    host.useQuestItems("gather")
+    host.questObservations["red bear"] = None  # a live read clears this first
+    host.recordQuestObjectives(*quest, [None])  # a count that couldn't be read says nothing
     host.recordQuestObjectives(*quest, [remaining])
     assert (row["id"] in host.questItemShort) is short
 

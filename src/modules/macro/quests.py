@@ -215,11 +215,11 @@ class QuestMixin:
         if petalQuest and identified:
             observations = [observations[row] for row in identified]
         # A hotbar press can't show that the slot is empty, but a count that didn't move does
-        before = {row["id"]: row["remaining"] for row in self.questObservations.get(giver) or []}
+        hotbarUses = getattr(self, "questHotbarUses", {})
         for row in observations:
-            if (row["kind"] == "use" and row["status"] == "incomplete" and self.questItemUses.get(row["id"])
-                    and row["remaining"] is not None and row["remaining"] == before.get(row["id"])
-                    and hotbar_slot_for(self.setdat, QUEST_ITEMS[quest_item(row)][0])):
+            if row["id"] not in hotbarUses or (row["status"] != "complete" and row["remaining"] is None):
+                continue
+            if hotbarUses.pop(row["id"]) == row["remaining"] and row["status"] == "incomplete":
                 self.questItemShort[row["id"]] = time.time()
         self.questObservations[giver] = observations
         # A fresh read replaces what we counted ourselves.
@@ -287,6 +287,8 @@ class QuestMixin:
                     self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
+            if used and objective["remaining"] is not None and hotbar_slot_for(self.setdat, name):
+                self.questHotbarUses.setdefault(objective["id"], objective["remaining"])
             self.questItemUses[objective["id"]] = self.questItemUses.get(objective["id"], 0) + used
             if used:
                 self.logger.webhook("", f"Used {used} {name} for {objective['giver'].title()}", "bright green",

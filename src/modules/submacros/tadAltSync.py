@@ -636,11 +636,11 @@ class TadAltSync:
             # an alt boost nobody is on is not worth a Glitter, so skip it when every alt was moved by hand
             if self._unheld(self._enabled_webhooks(), boost_at):
                 try:
-                    self.use_glitter(glitter_slot)
+                    used_slot = self.use_glitter(glitter_slot)
                     glitter_used = True
                     self._log(
                         "Alt Sync",
-                        f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
+                        f"Used Glitter from {glitter_slot_label(used_slot)}; extending the alt boost assignment",
                         "bright green",
                     )
                 except Exception:
