@@ -473,7 +473,7 @@ class AFBMixin:
                             time.sleep(0.05)
 
                         for _ in range(8):
-                            bluetexts += ocr.readBlueText() + "\n"
+                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
 
                         if is_stopped():
                             return failedExit()
