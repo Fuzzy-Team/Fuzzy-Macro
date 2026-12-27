@@ -1420,6 +1420,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         return task_id, enabled
 
+    def _refresh_app():
+        """Make the app show a setting changed here."""
+        if updateGUI is not None:
+            updateGUI.value = 1
+
     async def _save_toggles(changes: Dict) -> bool:
         """Save all changed settings in one write, off the event loop."""
         if not changes:
@@ -1427,6 +1432,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes)
             clear_settings_cache()
+            _refresh_app()
             return True
         except Exception:
             return False
@@ -1563,6 +1569,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # when a settings file can't be read, so no placeholder is left behind by a failed update.
             settingsManager.updateGatherEntrySetting(slot_index, field_name, setting_key, setting_value, extend=can_extend)
             clear_settings_cache()
+            _refresh_app()
             return True, f"Updated {setting_key} for Gather {slot_index + 1}."
         except Exception as e:
             clear_settings_cache()
@@ -1949,6 +1956,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     current=self.current_field,
                     allow_extend=not self.slot_exists,
                 )
+                if success:
+                    _refresh_app()
             await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key)
 
     class FieldReturnSelect(discord.ui.Select):
@@ -2071,6 +2080,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     allow_extend=not self.slot_exists,
                 )
                 clear_settings_cache()
+                _refresh_app()
             except (OSError, ValueError, settingsManager.MacroProfileError):
                 clear_settings_cache()
                 save_failed = True
@@ -3019,6 +3029,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
 
             settingsManager.updateGatherEntries(fieldKey, {"goo": enabled})
+            _refresh_app()
             state = "enabled" if enabled else "disabled"
             await interaction.response.send_message(f"✅ Goo {state} for field: {fieldKey.title()}")
         except Exception as e:
@@ -3246,6 +3257,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             success, message = update_setting("private_server_link", link)
             if success:
+                _refresh_app()
                 await interaction.response.send_message(f"✅ Private server link updated.\n🔗 {link}", ephemeral=True)
             else:
                 await interaction.response.send_message(message)
@@ -3398,7 +3410,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             if field_index < len(fields_enabled):
                 fields_enabled[field_index] = enabled
-                update_setting("fields_enabled", fields_enabled)
+                if update_setting("fields_enabled", fields_enabled)[0]:
+                    _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
                 await interaction.response.send_message(f"✅ {state} field: {field_list[field_index].title()}")
             else:
@@ -3446,6 +3459,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if not success:
                     await interaction.response.send_message(message)
                     return
+                _refresh_app()
 
             await interaction.response.send_message(f"✅ Swapped field: **{original_field_name.title()}** → **{new_field.replace('_', ' ').title()}**")
 
@@ -3504,6 +3518,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(quest_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
 
     # === COLLECTIBLES MANAGEMENT COMMANDS ===
@@ -3575,6 +3591,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(collectible_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
 
     # === PLANTER MANAGEMENT COMMANDS ===
@@ -3764,6 +3782,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(mob_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
     
     @bot.tree.command(name="hiveslot", description = "Change the preferred hive slot (1-6)")

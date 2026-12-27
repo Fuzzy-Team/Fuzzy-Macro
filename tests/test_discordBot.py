@@ -724,7 +724,7 @@ def _save_slot_field_setting(get_cached_settings, get_field_slots):
     ns = {
         "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
         "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
-        "clear_settings_cache": lambda: None,
+        "clear_settings_cache": lambda: None, "_refresh_app": lambda: None,
     }
     exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
     return ns["_save_slot_field_setting"]
@@ -1112,3 +1112,66 @@ def test_a_closing_app_waits_for_the_fallback_webhook(monkeypatch, tmp_path):
     waiting.start()
     waiting.join(10)
     assert queue.unfinished_tasks == 0
+
+
+@pytest.fixture
+def discord_app(profile, monkeypatch):
+    """The bot's commands and settings panel on a real profile, with the app's refresh request. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots, updateGUI = [], SimpleNamespace(value=0)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+
+    def interact(callback, *args):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        return response
+
+    def choose(view, placeholder, *values):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", list(values))
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
+                          choose=choose, interact=interact, updateGUI=updateGUI)
+    discordBot.clear_settings_cache()
+
+
+@pytest.mark.parametrize("command", [
+    ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
+    ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
+    ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+], ids=lambda command: command[0])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
+    """The app kept the old switch, because these commands never asked it to refresh."""
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    if save_fails:
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+        monkeypatch.setattr(settingsManager, "setGatherEntryField", fail)
+        monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
+    discord_app.command(*command)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_the_settings_panel_refreshes_the_app(discord_app):
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    pages = {}
+    for page in ("fields", "quests", "utility"):
+        pages[page] = discord_app.choose(home, "Choose a settings category", page)
+    assert discord_app.updateGUI.value == 0
+    start = discord_app.choose(pages["fields"], "Choose field section", "start")
+    for view, choice in [
+        (pages["quests"], ("Select enabled quests", "polar_bear_quest")),
+        (pages["utility"], ("Select enabled utility tasks", "blender")),
+        (start, ("Start distance", "9")),
+        (pages["fields"], ("Set field", "clover")),
+    ]:
+        discord_app.updateGUI.value = 0
+        discord_app.choose(view, *choice)
+        assert discord_app.updateGUI.value == 1, choice
