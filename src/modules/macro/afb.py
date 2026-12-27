@@ -468,6 +468,9 @@ class AFBMixin:
                                 if diceslot == 0:
                                     self.toggleInventory("close")
                                 self.saveAFB("AFB_dice_cd")
+                                if glitter:
+                                    # Otherwise the Glitter still counts as due, and AFB is called after every task.
+                                    self.saveAFB("AFB_glitter_cd")
                                 self.AFBglitter = False
                                 return failedExit()
                             time.sleep(0.05)
