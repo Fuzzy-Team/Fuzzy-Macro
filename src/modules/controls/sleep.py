@@ -12,6 +12,9 @@ import threading
 _run_state = None
 _interrupt_action = None
 _resume_callback = None
+# The WalkCheck of the route being walked (modules/submacros/walk_check.py). It can end a walk by raising, from the
+# keyboard's waits and from the sleeps a path makes while it holds keys down.
+walkCheck = None
 # Interrupt requests are only delivered while a task is running. The task runner
 # arms them for its duration on every thread, so helper threads a task spawns
 # (AFB's glitter/field pair, mob watchers) still abort with InterruptRequested and
@@ -74,6 +77,32 @@ def interrupt_cleanup(error, slot):
         yield
     finally:
         _cleaning_interrupt.set(previous)
+
+
+def begin_walk_step(amount):
+    """Tell the walk check that a wait of this many seconds or studs starts with the keys now held."""
+    check = walkCheck  # another thread may clear it in between
+    if check:
+        check.begin(amount)
+
+
+def raise_if_walk_blocked():
+    check = walkCheck
+    if check:
+        check.check()
+
+
+@contextlib.contextmanager
+def walk_on_hold():
+    """The walk check doesn't count time in here. For waits that let go of the walking keys, until they are pressed again."""
+    check = walkCheck
+    if check:
+        check.hold()
+    try:
+        yield
+    finally:
+        if check:
+            check.release()
 
 
 def set_run_state(run):
@@ -257,27 +286,27 @@ def is_stopped():
 
 def wait_while_paused():
     """Wait while the macro is paused, return True if stop was requested"""
-    was_paused = False
-    while True:
-        stopped, paused = check_run_state()
-        if stopped:
-            return True
-        if not paused:
-            break
-        was_paused = True
-        time.sleep(0.1)
-    # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
-    # the main thread only. Every waiting thread used to run it, so one pause redetected the
-    # window once per waiter.
-    on_main_thread = threading.current_thread() is threading.main_thread()
-    if was_paused and _resume_callback is not None and on_main_thread:
-        if is_stopped():
-            return True
-        try:
-            _resume_callback()
-        except Exception:
-            pass
-        return is_stopped()
+    stopped, paused = check_run_state()
+    if stopped or not paused:
+        return stopped
+    with walk_on_hold():
+        while paused:
+            time.sleep(0.1)
+            stopped, paused = check_run_state()
+            if stopped:
+                return True
+        # The resume callback redetects the Roblox window and can toggle fullscreen, so it runs on
+        # the main thread only. Every waiting thread used to run it, so one pause redetected the
+        # window once per waiter.
+        on_main_thread = threading.current_thread() is threading.main_thread()
+        if _resume_callback is not None and on_main_thread:
+            if is_stopped():
+                return True
+            try:
+                _resume_callback()
+            except Exception:
+                pass
+            return is_stopped()
     return False
 
 def sleep(duration, get_now=time.perf_counter):
@@ -290,6 +319,7 @@ def sleep(duration, get_now=time.perf_counter):
     if wait_while_paused():
         return  # Stop was requested
 
+    begin_walk_step(duration)
     now = get_now()
     end = now + duration
     while now < end:
@@ -299,6 +329,7 @@ def sleep(duration, get_now=time.perf_counter):
             return
         if paused and wait_while_paused():
             return
+        raise_if_walk_blocked()
 
         remaining = end - now
         chunk = min(0.05, remaining)
@@ -319,14 +350,17 @@ class _PauseAwareTimeModule:
     def sleep(self, duration):
         if threading.current_thread() is not threading.main_thread():
             end = time.perf_counter() + max(0, duration)
+            begin_walk_step(duration)
             while True:
                 stopped, paused = check_run_state()
                 if paused:
-                    time.sleep(0.1)
+                    with walk_on_hold():
+                        time.sleep(0.1)
                     continue
                 remaining = end - time.perf_counter()
                 if remaining <= 0 or stopped:
                     return
+                raise_if_walk_blocked()
                 time.sleep(min(0.05, remaining))
         return sleep(duration)
 
