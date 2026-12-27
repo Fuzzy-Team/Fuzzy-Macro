@@ -315,6 +315,7 @@ window.refreshCurrentTabContent = async function (profile) {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab
@@ -335,6 +336,7 @@ window.refreshCurrentTabContent = async function (profile) {
       const hiddenTabs = {
         gather: loadActiveGatherTab,
         collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
+        boost: () => (typeof loadBoost === "function" ? loadBoost() : undefined),
         quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
         planters: () =>
           typeof loadPlanters === "function"
@@ -660,6 +662,7 @@ function updateDependentFields() {
   updateQuestProgressFields();
   updateComparePatternFields();
   updateBoostHotbarIcons();
+  refreshBuffItems();
 }
 
 function updateReturnDependentFields() {
@@ -717,7 +720,8 @@ Utils
 //keypress filter for numeric textboxes: enforces data-input-limit and int/float characters
 function textboxRestriction(ele, evt) {
   var charCode = evt.which ? evt.which : evt.keyCode;
-  if (ele.dataset.inputLimit != 0 && ele.value.length >= ele.dataset.inputLimit)
+  const selected = (ele.selectionEnd ?? 0) - (ele.selectionStart ?? 0);
+  if (ele.dataset.inputLimit != 0 && ele.value.length - selected >= ele.dataset.inputLimit)
     return false;
   if (ele.dataset.inputType == "float") {
     //a minus sign is only allowed first, and only on inputs that opt in
@@ -801,6 +805,7 @@ const keybindIds = [
   "start_keybind",
   "pause_keybind",
   "stop_keybind",
+  "alt_material_keybind",
   "hotbar_buff_start_keybind",
   "autoclicker_keybind",
   "auto_gifted_basic_bee_start_keybind",
@@ -809,6 +814,7 @@ const keybindLabels = {
   start_keybind: "Start Macro",
   pause_keybind: "Pause/Resume Macro",
   stop_keybind: "Stop Macro",
+  alt_material_keybind: "Request Alt Materials",
   hotbar_buff_start_keybind: "Start Hotbar Buff",
   autoclicker_keybind: "Start Auto Clicker",
   auto_gifted_basic_bee_start_keybind: "Start Auto Gifted Basic Bee",
@@ -1278,6 +1284,7 @@ async function updateKeybindDisplay() {
     const key = settings[id] ?? defaults[id] ?? "";
     display.textContent = key ? keybindDisplayText(key) : "Click to record";
   }
+  if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 }
 
 function stopKeybindRecording() {
@@ -1288,6 +1295,10 @@ function stopKeybindRecording() {
   if (currentKeybindElement) {
     currentKeybindElement.style.borderColor = "var(--primary)";
     currentKeybindElement.style.boxShadow = "none";
+    const saved = currentKeybindElement.dataset.keybind;
+    currentKeybindElement.querySelector(".keybind-display").textContent = saved
+      ? keybindDisplayText(saved)
+      : "Click to record";
   }
   currentKeybindElement = null;
   keybindSequence = [];
@@ -1332,10 +1343,6 @@ async function finalizeKeybind() {
   stopKeybindRecording();
   if (error) {
     alert(error);
-    const existingKeybind = normalizeKeybindString(element.dataset.keybind);
-    element.querySelector(".keybind-display").textContent = existingKeybind
-      ? keybindDisplayText(existingKeybind)
-      : "Click to record";
   } else {
     await saveKeybind(element, keybindString);
   }

@@ -9,7 +9,7 @@
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
     <script>
       const hotbarParent = document.getElementById("boost-hotbar-tab");
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", { label: "Converting Balloon", value: "converting_balloon" }, "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", { label: "Converting Balloon", value: "converting_balloon" }, "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }, { label: "Main: Materials", value: "main_materials" }];
       // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
@@ -247,6 +247,7 @@
       ]);
       buildStandardContainer(tadAltSyncParent, "Timing & Glitter Extending", "Control alt restarts, boost duration, and optional host-side Glitter use.", [
         settingDropdown("tad_alt_buff_bar_boost", "Follow Buff Bar Boosts", "Move the alts to a field boost shown on the host's buff bar, including boosts the macro did not use itself. Pick the boost colour to follow. Alts return after the Boost Duration, counted from when the boost is first seen. Spider and Pineapple boosts are not detected.", ["Off", "Blue", "White", "Red"]),
+        settingTextbox("alt_material_webhook_id", "Material Webhook ID", "On the alt, enter the digits after /webhooks/ in the host’s webhook URL. Leave blank to ignore requests. Set Use When to Main: Materials for each slot to use for 30 seconds after the host presses Request Alt Materials.", "string", 20),
         settingCheckbox("tad_alt_buff_state_sync", "Send Buff States", "Tell Fuzzy alts in Alt Mode, and the field alts when Role is Main, when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other alt sync receivers ignore this, so leave it off for them."),
         settingTextbox("tad_alt_restart_delay", "Restart Delay", "Seconds to wait after stopping the alt macro before changing its field.", "float", 4),
         settingTextbox("tad_alt_boost_duration", "Boost Duration", "Seconds before returning the alts to their default field (900 = 15 minutes).", "float", 5),

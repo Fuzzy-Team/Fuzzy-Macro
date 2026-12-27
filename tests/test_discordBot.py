@@ -724,7 +724,7 @@ def _save_slot_field_setting(get_cached_settings, get_field_slots):
     ns = {
         "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
         "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
-        "clear_settings_cache": lambda: None,
+        "clear_settings_cache": lambda: None, "_refresh_app": lambda: None,
     }
     exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
     return ns["_save_slot_field_setting"]
@@ -752,6 +752,60 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+
+@pytest.fixture
+def gather_panel(profile, monkeypatch):
+    """The real gather panel for slot 1, opened through /settings. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None)
+
+    def interact(callback):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        discordBot.clear_settings_cache()
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response)))
+        return response
+
+    def choose(view, placeholder, value):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", [value])
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    def panel(section):
+        # Views need a running loop to be made, so each step runs as its own interaction.
+        home = interact(bots[0].tree.get_command("settings").callback).send_message.await_args.kwargs["view"]
+        return choose(choose(home, "Choose a settings category", "fields"), "Choose field section", section)
+
+    yield SimpleNamespace(choose=choose, panel=panel)
+    discordBot.clear_settings_cache()
+
+
+SELECTS = [
+    ("until", "Return method", "rejoin", "return", "rejoin"),
+    ("start", "Start location", "upper right", "start_location", "upper right"),
+    ("start", "Start distance", "9", "distance", 9),
+    ("pattern", "Pattern dropdown value", "e_lol", "shape", "e_lol"),
+]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same-field", "field-changed"])
+@pytest.mark.parametrize("section,placeholder,picked,setting,saved", SELECTS, ids=[select[3] for select in SELECTS])
+def test_a_gather_dropdown_only_saves_to_the_field_it_was_opened_for(gather_panel, moved, section, placeholder, picked, setting, saved):
+    """Changing the slot's field in the GUI while the menu was open put the choice on the new field."""
+    view = gather_panel.panel(section)
+    if moved:
+        settingsManager.setGatherEntryField(0, "clover")
+    before = settingsManager.loadGatherEntry(0)
+    assert before[setting] != saved
+    gather_panel.choose(view, placeholder, picked)
+    after = settingsManager.loadGatherEntry(0)
+    assert after == before if moved else after[setting] == saved
 
 
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
@@ -1112,3 +1166,66 @@ def test_a_closing_app_waits_for_the_fallback_webhook(monkeypatch, tmp_path):
     waiting.start()
     waiting.join(10)
     assert queue.unfinished_tasks == 0
+
+
+@pytest.fixture
+def discord_app(profile, monkeypatch):
+    """The bot's commands and settings panel on a real profile, with the app's refresh request. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots, updateGUI = [], SimpleNamespace(value=0)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+
+    def interact(callback, *args):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        return response
+
+    def choose(view, placeholder, *values):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", list(values))
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
+                          choose=choose, interact=interact, updateGUI=updateGUI)
+    discordBot.clear_settings_cache()
+
+
+@pytest.mark.parametrize("command", [
+    ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
+    ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
+    ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+], ids=lambda command: command[0])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
+    """The app kept the old switch, because these commands never asked it to refresh."""
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    if save_fails:
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+        monkeypatch.setattr(settingsManager, "setGatherEntryField", fail)
+        monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
+    discord_app.command(*command)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_the_settings_panel_refreshes_the_app(discord_app):
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    pages = {}
+    for page in ("fields", "quests", "utility"):
+        pages[page] = discord_app.choose(home, "Choose a settings category", page)
+    assert discord_app.updateGUI.value == 0
+    start = discord_app.choose(pages["fields"], "Choose field section", "start")
+    for view, choice in [
+        (pages["quests"], ("Select enabled quests", "polar_bear_quest")),
+        (pages["utility"], ("Select enabled utility tasks", "blender")),
+        (start, ("Start distance", "9")),
+        (pages["fields"], ("Set field", "clover")),
+    ]:
+        discord_app.updateGUI.value = 0
+        discord_app.choose(view, *choice)
+        assert discord_app.updateGUI.value == 1, choice

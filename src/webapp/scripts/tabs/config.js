@@ -711,6 +711,7 @@ async function refreshAllSettings(profile) {
     // Update all input elements with new settings
     loadInputs(settings);
     updateDiscordUniversalRouteText();
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     // Reload gather tab (field settings)
     const currentGatherTab = document.querySelector(".gather-tab-item.active");

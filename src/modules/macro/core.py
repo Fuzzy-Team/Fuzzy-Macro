@@ -590,6 +590,8 @@ class macro(
             return False
         elif slotUseWhen == "attacking" and not self.status.value == "attacking":
             return False
+        elif slotUseWhen == "main_materials" and "materials" not in mainBuffs:
+            return False
         elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
             return False
         # If 'always', or matches any of the above, allow
@@ -632,15 +634,23 @@ class macro(
             sproutHotbarSlot = self._sproutHotbarSlot(i)
             if is_stopped() or is_paused():
                 return
-            terminal.info(f"Pressed hotbar slot {i}")
+            pressed = False
             for _ in range(2):
+                # Earlier slots or a pause can outlast the main's request, so check it again before each press
+                if self.setdat[f"hotbar{i}_use_when"] == "main_materials" and "materials" not in self._altBuffStates():
+                    break
+                if not pressed:
+                    terminal.info(f"Pressed hotbar slot {i}")
                 keyboard.pagPress(str(i))
+                pressed = True
                 # One bean is used per press that actually went out, so count it now.
                 if sproutHotbarSlot:
                     self.markSproutBeanUsed()
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
+            if not pressed:
+                continue
             if self.setdat[f"hotbar{i}_use_when"] == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
             hotbarSlotTimings[i] = time.time()

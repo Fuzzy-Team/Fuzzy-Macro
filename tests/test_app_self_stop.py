@@ -280,6 +280,17 @@ def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
     assert closed == 0  # there is no Roblox to close
 
 
+def test_tool_messages_use_the_chosen_time_format(monkeypatch):
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    import gui
+    logger = MagicMock(webhookTimeFormat=24)
+    monkeypatch.setattr(gui, "_tool_logger", logger)
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {"webhook_time_format": 12})
+    gui._refresh_tool_logger_settings()
+    assert logger.webhookTimeFormat == 12
+
+
 def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
     """The app's display check raises each failure in turn, then finds the display healthy."""
     import modules.screen.virtual_display as virtual_display
