@@ -491,6 +491,7 @@ async function persistGatherField(fieldData) {
   if (gatherEntryLoading) return;
   const field = getInputValue("field");
   try {
+    if (Object.values(fieldData).some(Number.isNaN)) throw "enter a number";
     await eel.saveGatherEntry(fieldNo - 1, field, fieldData)();
   } catch (error) {
     alert(`Field ${fieldNo} settings were not saved: ${error?.errorText || error}`);
@@ -745,7 +746,8 @@ $("#gather-placeholder")
     if (!currentFieldName) return;
     if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
     try {
-      await eel.saveField(currentFieldName, getGatherFieldDataFromInputs())();
+      const fieldData = getGatherFieldDataFromInputs();
+      await eel.saveField(currentFieldName, rememberGatherPatternPreset(fieldData, fieldData.shape))();
       alert(`Saved as the defaults for ${currentFieldName}.`);
     } catch (error) {
       alert(`The defaults for ${currentFieldName} were not saved: ${error?.errorText || error}`);
