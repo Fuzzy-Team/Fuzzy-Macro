@@ -48,6 +48,7 @@ def host(monkeypatch):
             if detectOnly:
                 return state.box
             state.answers.append("yes")
+            return True
 
         def clickNo(self):
             state.answers.append("no")

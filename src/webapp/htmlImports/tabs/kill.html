@@ -79,6 +79,7 @@
 
       buildStandardContainer(bossMobsParent, "King Beetle", "", [
         settingCheckbox("king_beetle", "Enable Task", "Kill king beetle. The macro's ability to kill it depends on your hive level, attack and lag"),
+        settingDropdown("king_beetle_amulet", "Amulet", "What to do with the king beetle amulet. Only some kills drop one.<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)", ["Keep", "Replace", "Stop", "Wait for command"], saveProfileTriggerFunction, 12),
       ]);
 
       buildStandardContainer(bossMobsParent, "Tunnel Bear", "", [

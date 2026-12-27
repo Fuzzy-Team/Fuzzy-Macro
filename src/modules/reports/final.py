@@ -1,6 +1,7 @@
 import time
 import copy
 import statistics
+from modules.logging import terminal
 from modules.reports.hourly import HourlyReport, enabledFieldPatterns, loadReportPlanterData, saveReportCanvas, sideBuffDetectors
 from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.buffs import (BuffDetector, DEFAULT_HOURLY_BUFFS, DEFAULT_UPTIME_BUFFS,
@@ -272,10 +273,14 @@ class FinalReport:
         }
 
     def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, stop_time=None):
-        """Use stop_time - start_time when available (live stop); fall back to sample count for historical reports."""
+        """Use the explicit stop or saved checkpoint, then fall back to estimating."""
         startTime = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         if startTime and stop_time:
             return max(0, stop_time - startTime)
+
+        savedAt = getattr(self.hourlyReport, "snapshotSavedAt", 0)
+        if startTime and savedAt > startTime:
+            return savedAt - startTime
 
         sampleCount = max(
             len(normalizedHoneyPerMin or []),
@@ -289,12 +294,12 @@ class FinalReport:
 
         return 0
 
-    def generateFinalReport(self, setdat, stop_time=None):
+    def generateFinalReport(self, setdat, stop_time=None, readScreen=True):
         """Generate a comprehensive final report covering the entire macro session"""
         try:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
-            print(f"Error loading hourly report data: {e}")
+            terminal.warn(f"Error loading hourly report data: {e}")
             # Try to create a minimal report if data load fails
             try:
                 self.hourlyReport.hourlyReportStats = {
@@ -352,14 +357,14 @@ class FinalReport:
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
         detector = getattr(self.hourlyReport, "buffDetector", None)
-        if not detector:
+        if not detector and readScreen:
             try:
                 from modules.screen.robloxWindow import RobloxWindowBounds
                 robloxWindow = RobloxWindowBounds()
                 robloxWindow.setRobloxWindowBounds()
                 detector = BuffDetector(robloxWindow)
             except Exception as de:
-                print(f"Could not create BuffDetector for screen read: {de}")
+                terminal.warn(f"Could not create BuffDetector for screen read: {de}")
         if detector:
             try:
                 liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
@@ -370,7 +375,7 @@ class FinalReport:
                 self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
                 self.hourlyReport.latestBuffKeys = list(liveBuffs)
             except Exception as se:
-                print(f"Could not read buffs from screen: {se}")
+                terminal.warn(f"Could not read buffs from screen: {se}")
 
         # The saved values are positional, so keep the saved detector keys with them and
         # remap into the current display order before drawing.
@@ -470,7 +475,7 @@ class FinalReport:
         drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
-        # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
+        # A checkpoint measures elapsed time without confirming when play stopped.
         drawer.sessionEndKnown = bool(stop_time)
 
         try:
@@ -489,7 +494,7 @@ class FinalReport:
             finally:
                 canvas = None
                 drawer.releaseCanvas()
-            print("Final report saved successfully to finalReport.png")
+            terminal.info("Final report saved successfully to finalReport.png")
 
             if send_embed_text:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
@@ -525,8 +530,6 @@ class FinalReport:
                     self.lastItemEmbedFields = fields
 
             return sessionStats
-        except Exception as e:
-            print(f"Error drawing final report: {e}")
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            terminal.exception("Could not draw the final report")
             return None

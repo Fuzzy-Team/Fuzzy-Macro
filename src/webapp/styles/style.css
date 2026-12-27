@@ -1274,6 +1274,14 @@ select:focus {
   color: var(--text-dim);
 }
 
+.pattern-results > p {
+  margin-top: 1rem;
+}
+
+.pattern-results .import-export-button {
+  margin-top: 0.75rem;
+}
+
 .ticket-calc-grid {
   grid-template-columns: minmax(220px, 320px) minmax(180px, 220px) minmax(220px, 320px);
 }

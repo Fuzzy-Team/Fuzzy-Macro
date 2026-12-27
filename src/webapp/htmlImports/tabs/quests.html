@@ -6,7 +6,7 @@
   <div id="quests-settings-tab" class="sub-tab-panel">
     <script>
       const questsSettingsParent = document.getElementById("quests-settings-tab");
-      const questReturnOptions = ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"];
+      const questReturnOptions = ["No Override", { label: "💀 Reset (loses pollen)", value: "reset" }, "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"];
 
       buildStandardContainer(questsSettingsParent, "Quest Scheduling", "Decide which quest objective the macro works on next", [
         settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Home page Tasks list, then the next one.<br>Optimize Quest Completion gathers in the field that helps the most quests first.", ["Quest Giver Priority", "Optimize Quest Completion"], saveProfileTriggerFunction, 16),
@@ -33,9 +33,9 @@
       document.getElementById("objective-gather-settings").parentElement.style.display = "none";
 
       // Saved by the popup's Save button, so these rows have no trigger of their own.
-      const questGatherRow = (property, title, desc, data) => ({
+      const questGatherRow = (property, title, desc, data, length = 12) => ({
         id: `quest_mapping_${property}`, title, desc,
-        type: { name: "dropdown", data, triggerFunction: "", length: 12 },
+        type: { name: "dropdown", data, triggerFunction: "", length },
       });
       const questGatherToggle = (property, title, desc) => questGatherRow(property, title, desc, ["Auto", "On", "Off"]);
       const questGatherModal = document.createElement("div");
@@ -59,7 +59,7 @@
         { id: "quest_mapping_mins", title: "Mins", desc: "0 uses the field or petal time",
           type: { name: "textbox", inputType: "float", inputLimit: 4, triggerFunction: "", length: 12 } },
         questGatherRow("backpack", "Backpack%", "Backpack limit", [{ label: "Auto", value: "auto" }, ...Array.from({length: 20}, (_, index) => ({label: `${(index + 1) * 5}%`, value: String((index + 1) * 5)}))]),
-        questGatherRow("return", "Return To Hive", "How to return after gathering", [{ label: "Auto", value: "no override" }, ...questReturnOptions.slice(1)]),
+        questGatherRow("return", "Return To Hive", "How to return after gathering", [{ label: "Auto", value: "no override" }, ...questReturnOptions.slice(1)], 16),
         questGatherToggle("use_whirlwig_fallback", "Use Whirlwig Fallback", "Try a whirligig if walking back fails"),
         { title: "Start Location", type: { name: "separator" } },
         questGatherRow("start_location", "Start Location", "Area of the field to start in", ["Auto", "Center", "Upper Right", "Right", "Lower Right", "Bottom", "Lower Left", "Left", "Upper Left", "Top"]),
@@ -109,6 +109,7 @@
         settingCheckbox("quest_use_cloud_vials", "Cloud Vials", "Use Cloud Vials while gathering when a quest asks for it"),
         settingCheckbox("quest_use_extracts", "Red and Blue Extracts", "Use Extracts before gathering when a quest asks for it"),
         settingCheckbox("quest_donate_wind_shrine", "Wind Shrine Donations", "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way"),
+        settingCheckbox("quest_give_items", "Give Items to Bears", "Press Yes when a bear asks to take your stickers or items to complete a quest. This gives them away for good. Some quests take items without asking, even with this off"),
         settingCheckbox("quest_play_memory_match", "Memory Match", "Play Memory Match for quest pairs, even if the Memory Matches are off"),
         settingCheckbox("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
         settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),

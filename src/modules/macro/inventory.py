@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.screen.ocr as ocr
+from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
 from modules.macro.planters import compactText
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
@@ -87,7 +88,7 @@ class InventoryMixin:
                         if active and detection and detection.get("state") is not None:
                             self._gatherShiftLockEnabled = bool(detection["state"])
                             if self._gatherShiftLockEnabled:
-                                self.keyboard.press("shift")
+                                self.releaseShiftLock()
                                 self._gatherShiftLockEnabled = False
                                 restoreShiftLock = True
                     if restoreShiftLock:
@@ -354,7 +355,7 @@ class InventoryMixin:
         itemOCRText = _normalizeItemOCRText(
             ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]), stripPlanter)
         if itemOCRName in itemOCRText or self.getStringSimilarity(itemOCRName, itemOCRText) > 0.7:
-            print(itemOCRText)
+            terminal.debug(f"Inventory row reads: {itemOCRText}")
             return True
         return False
 
@@ -511,6 +512,9 @@ class InventoryMixin:
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
     def useItemInInventory(self, itemName = None, x = None, y = None, closeInventoryAfter=True):
+        # A timer can get here while a quest giver is talking, when any box up may be the giver's own
+        if getattr(self, "talkingToQuestGiver", False):
+            return None
         with self.inventoryInteraction():
             search = x is None or y is None
             if search and itemName is None:
@@ -540,7 +544,14 @@ class InventoryMixin:
                 if self.checkPauseAndWait():
                     return False
                 if other is None:
-                    self.clickYes()
+                    if self.clickYes() is None:
+                        # Left alone, so nothing was used. None, not False: the item is in the inventory
+                        # A quest visit that started meanwhile answers its own box
+                        if not getattr(self, "talkingToQuestGiver", False):
+                            self.clickNo()
+                        if closeInventoryAfter:
+                            self.toggleInventory("close")
+                        return None
                     if self.checkPauseAndWait():
                         return False
                     if closeInventoryAfter:

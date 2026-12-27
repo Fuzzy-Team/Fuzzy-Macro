@@ -5,6 +5,10 @@ from modules.quest_planning import load_quest_catalog
 import cv2
 import numpy as np
 
+# getNewQuest result: the giver asked to take stickers or items, and the macro said No.
+# Kept here so the GUI, which imports macro_loop, does not load the OCR code.
+HAND_IN_DECLINED = "hand in declined"
+
 SPROUT_RARITIES = (
     "legendary",
     "supreme",

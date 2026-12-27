@@ -11,12 +11,12 @@ set "ONNX_DIR=%VENV_PATH%\onnx-download"
 set "ONNX_CPU_ONLY=%VENV_PATH%\onnx-cpu-only.txt"
 set "ONNX_PACKAGE=onnxruntime-directml"
 if exist "%ONNX_CPU_ONLY%" set "ONNX_PACKAGE=onnxruntime"
-set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
+:: The Windows bitmap matcher and DirectML wheels need an x64 Python build, even on an Arm PC.
+set "VERSION_CHECK=import sys, sysconfig; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and sysconfig.get_platform() == 'win-amd64' else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
 
-:: The bundled bitmap matcher is built for 64-bit Python 3.9 to 3.12. Use the newest one installed,
-:: and install 3.12 if there is none.
+:: Use the newest compatible Python installed, and install 3.12 if there is none.
 set "PYTHON_CMD="
 call :try_python py -3.12
 call :try_python py -3.11
@@ -25,7 +25,8 @@ call :try_python py -3.9
 if not defined PYTHON_CMD call :try_python python
 if not defined PYTHON_CMD call :install_python
 if not defined PYTHON_CMD (
-    echo Install 64-bit Python 3.12 from python.org, then run this again.
+    echo Install the Windows x64 edition of Python 3.12 from python.org, then run this again.
+    echo The bitmap matcher and DirectML wheels require x64 Python, even on an Arm PC.
     goto :failed
 )
 echo Creating virtual environment at "%VENV_PATH%"
@@ -35,7 +36,8 @@ if errorlevel 1 goto :failed
 :venv_ready
 "%PYTHON_EXE%" -c "%VERSION_CHECK%"
 if errorlevel 1 (
-    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.9 to 3.12.
+    echo The virtual environment at "%VENV_PATH%" is not Windows x64 Python 3.9 to 3.12.
+    echo The bitmap matcher and DirectML wheels require x64 Python, even on an Arm PC.
     echo Rename or delete that folder and run this again.
     goto :failed
 )
@@ -103,7 +105,11 @@ if errorlevel 1 echo Could not download the text models. The macro will try agai
 popd
 
 :: Install the tunnel binary alongside Python so no separate install is needed.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($env:VENV_PATH + '\Scripts\cloudflared.exe.download'); Move-Item -Force ($env:VENV_PATH + '\Scripts\cloudflared.exe.download') ($env:VENV_PATH + '\Scripts\cloudflared.exe') } catch { Write-Error $_; exit 1 }"
+:: Skip the 56 MB download when the latest version is already there and works. If that can't be checked in time,
+:: download it.
+:: PowerShell's progress bar makes downloads many times slower, so every download here turns it off.
+echo Checking the remote access tool (cloudflared)...
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; try { $request = [Net.WebRequest]::Create('https://github.com/cloudflare/cloudflared/releases/latest'); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $response = $request.GetResponse(); $latest = ($response.Headers['Location'] -split '/')[-1]; $response.Close(); $info = New-Object Diagnostics.ProcessStartInfo($exe, '--version'); $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $check = [Diagnostics.Process]::Start($info); if (-not $check.WaitForExit(10000)) { $check.Kill(); $null = $check.WaitForExit(5000) } elseif ($latest -and $check.ExitCode -eq 0 -and $check.StandardOutput.ReadToEnd() -like ('*version ' + $latest + ' *')) { exit 0 } } catch { }; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($exe + '.download'); Move-Item -Force ($exe + '.download') $exe } catch { Write-Error $_; exit 1 }"
 if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
@@ -118,10 +124,10 @@ exit /b %errorlevel%
 
 :install_python
 set "PY_INSTALLER=%TEMP%\python-3.12.10-amd64.exe"
-echo Python 3.9 to 3.12 not found. Downloading Python 3.12.10...
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
+echo Windows x64 Python 3.9 to 3.12 not found. Downloading Python 3.12.10 x64...
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
 if errorlevel 1 exit /b 0
-echo Installing Python 3.12.10...
+echo Installing Python 3.12.10 x64...
 start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
 del "%PY_INSTALLER%" >nul 2>&1
 call :try_python "%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
@@ -130,7 +136,7 @@ exit /b 0
 :install_vc_runtime
 set "VC_INSTALLER=%TEMP%\vc_redist.x64.exe"
 echo Installing the Microsoft Visual C++ runtime. Choose Yes if Windows asks for permission.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
 if errorlevel 1 exit /b 0
 start /wait "" "%VC_INSTALLER%" /install /quiet /norestart
 del "%VC_INSTALLER%" >nul 2>&1

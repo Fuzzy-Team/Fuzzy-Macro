@@ -9,7 +9,7 @@
   <div id="boost-hotbar-tab" class="sub-tab-panel active">
     <script>
       const hotbarParent = document.getElementById("boost-hotbar-tab");
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", { label: "Converting Balloon", value: "converting_balloon" }, "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
       // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => field.replaceAll("_", " "));
       const useEveryOptions = ["Secs", "Mins"];
@@ -62,7 +62,7 @@
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
                 <label>Use When</label>
-                <p>Choose the condition that allows this slot to be used. In Field uses it while gathering in the field below. Boost Start uses it once when a field boost from a booster or Auto Field Boost starts, while gathering in that field.</p>
+                <p>Choose the condition that allows this slot to be used. Converting Balloon waits until your bag is empty and the bees are converting the hive balloon, which suits Enzymes. In Field uses it while gathering in the field below. Boost Start uses it once when a field boost from a booster or Auto Field Boost starts, while gathering in that field.</p>
               </div>
               ${buildInput(`hotbar${slot}_use_when`, {
                 name: "dropdown",

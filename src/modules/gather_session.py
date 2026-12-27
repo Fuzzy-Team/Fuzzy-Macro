@@ -4,6 +4,7 @@ import os
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
+from modules.misc.pattern_names import resolve_pattern_name
 from modules.misc.settings_defaults import DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
 from modules.quest_planning import AI_PATTERN_FIELDS, FIELDS
 
@@ -260,4 +261,10 @@ class GatherPatternRunner:
         name = os.path.basename(str(pattern))
         if name != pattern or name in ("", ".", ".."):
             raise ValueError("invalid pattern name")
-        return os.path.join(directory, f"{PATTERN_SCRIPTS.get(name, name)}.py")
+        filename = f"{PATTERN_SCRIPTS.get(name, name)}.py"
+        try:
+            filenames = os.listdir(directory)
+        except OSError:
+            # Let stat report the original path's error if the directory can't be listed.
+            filenames = ()
+        return os.path.join(directory, resolve_pattern_name(filename, filenames) or filename)

@@ -461,6 +461,16 @@ async function saveSetting(ele, type) {
     if (inputEl) inputEl.value = n;
   }
 
+  if (id === "discord_user_id") {
+    // Discord can only ping an ID. A pasted mention such as <@123> holds one too.
+    valueToSave = String(value).trim().replace(/^<@!?(\d+)>$/, "$1");
+    if (valueToSave && !/^\d{17,20}$/.test(valueToSave)) {
+      await rejectSettingChange(id, "enter your numeric Discord user ID (17 to 20 digits), not your username. To get it, use /id in the Fuzzy Macro Discord server. Or turn on Developer Mode in Discord's settings, then right-click your name and choose Copy User ID.");
+      return false;
+    }
+    ele.value = valueToSave;
+  }
+
   if (
     (ele.dataset.inputType == "int" || ele.dataset.inputType == "float") &&
     !Number.isFinite(valueToSave)
@@ -641,13 +651,14 @@ function runWithBatchedDependentFields(fn) {
   }
 }
 
-// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar)
+// Show/hide inputs that depend on other settings (return method, rejoin schedule, Always Rejoin, quest progress, boost hotbar, Compare Patterns)
 function updateDependentFields() {
   if (dependentFieldsBatchDepth > 0) return;
   updateReturnDependentFields();
   updateScheduledRejoinDependentFields();
   updateHiveSlotFields();
   updateQuestProgressFields();
+  updateComparePatternFields();
   updateBoostHotbarIcons();
 }
 
@@ -664,6 +675,12 @@ function updateReturnDependentFields() {
   } else {
     form.style.display = "none";
   }
+}
+
+// Patterns to Try only matters while Compare Patterns picks the pattern
+function updateComparePatternFields() {
+  const form = document.getElementById("compare_patterns_candidates")?.closest("form");
+  if (form) form.style.display = getInputValue("compare_patterns_mode") === "auto" ? "flex" : "none";
 }
 
 // With Always Rejoin off the macro never claims a hive at startup, so the user sets their hive slot instead of a preferred one
@@ -874,8 +891,20 @@ function keybindFromEvent(event) {
 
 function getKeybindConflict(keybind, currentId) {
   const alarmKeybindIds = Array.from(document.querySelectorAll("[data-trigger-function^='saveAlarmKeybind']")).map((element) => element.id);
-  return [...keybindIds, ...alarmKeybindIds].find((id) => id !== currentId &&
-    normalizeKeybindString(document.getElementById(id)?.dataset.keybind) === keybind);
+  return [...keybindIds, ...alarmKeybindIds].find((id) => {
+    if (id === currentId) return false;
+    const other = normalizeKeybindString(document.getElementById(id)?.dataset.keybind);
+    if (other === keybind) return true;
+    if (!keybindIds.includes(id) || !keybindIds.includes(currentId)) return false;
+
+    // The listener ignores empty fields, including those produced by a recorded literal "+".
+    const recorded = normalizeKeybindString(keybind);
+    const stop = currentId === "stop_keybind" ? recorded : id === "stop_keybind" ? other : "";
+    const action = currentId === "stop_keybind" ? other : recorded;
+    // Stop takes priority even when extra keys for Start, Pause or a tool are held.
+    const actionKeys = action.split("+");
+    return Boolean(stop) && stop.split("+").every((key) => actionKeys.includes(key));
+  });
 }
 
 function keybindValidationError(keybind, currentId) {
@@ -884,7 +913,7 @@ function keybindValidationError(keybind, currentId) {
   if (!nonModifierKeys.length) return "Include a non-modifier key in the keybind.";
 
   const conflictId = getKeybindConflict(keybind, currentId);
-  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId] || "an alarm"}.`;
+  if (conflictId) return `That keybind conflicts with ${keybindLabels[conflictId] || "an alarm"}.`;
 
   if (nonModifierKeys.some((key) => macroReservedKeybindKeys.has(key))) {
     return "That key is used by the macro while it runs. Choose a different keybind.";

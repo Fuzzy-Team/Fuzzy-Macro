@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 
 TICK_SECONDS = 0.25
@@ -178,7 +179,7 @@ class AlarmClock:
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as error:
-            print(f"Could not play the alarm {alert}: {error}")
+            terminal.warn(f"Could not play the alarm {alert}: {error}")
             time.sleep(1)
             return
         # Cut the alert short as soon as the alarm is silenced.
