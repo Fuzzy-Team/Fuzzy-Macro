@@ -761,11 +761,14 @@ async def answer_unserved_player_requests(bot, requests, state):
     if state not in (3, 6) or requests is None or requests.empty():
         return
     from modules.submacros.player_list import takeRequests
+    from modules.screen import virtual_display
     status = "stopped" if state == 3 else "paused"
+    # /players is refused on the virtual display until the macro runs
+    again = "once the macro is running" if virtual_display.active() else "to get it now"
     for channel_id in takeRequests(requests):
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
-            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again to get it now.")
+            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again {again}.")
         except Exception as e:
             terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
 

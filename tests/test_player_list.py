@@ -1,6 +1,7 @@
 import asyncio
 import os
 import queue
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -30,6 +31,7 @@ def game(monkeypatch):
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
     monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
     monkeypatch.setattr(player_list, "_inFront", lambda: True)
+    monkeypatch.setattr(player_list, "_windowVisible", lambda: True)
     monkeypatch.setattr(player_list, "_pressTab", press)
     monkeypatch.setattr(screenshot, "screenshotRobloxWindow", lambda: SHOWN if state["open"] else HIDDEN)
     monkeypatch.setattr(player_list, "_textAmount", lambda image: 40 if image is SHOWN else 0)
@@ -98,6 +100,68 @@ def test_a_picture_taken_without_roblox_in_front_is_never_sent(game, monkeypatch
     assert game["presses"] == presses and game["open"] is False
 
 
+@pytest.mark.parametrize("visible, presses", [
+    ([False], 0), ([True, False], 0), ([True, True, False], 0),
+    ([True, True, True, False], 2), ([True, True, True, True, False], 2),
+])
+def test_the_desktop_is_never_sent_when_the_window_is_hidden(game, monkeypatch, visible, presses):
+    answers = iter(visible)
+    monkeypatch.setattr(player_list, "_windowVisible", lambda: next(answers))
+    message, images = player_list.capturePlayerList()
+    assert images == [] and "sent" in message
+    assert game["presses"] == presses and game["open"] is False
+
+
+def test_a_missing_window_is_not_mistaken_for_a_fullscreen_one(monkeypatch):
+    from modules.screen import virtual_display
+
+    windows = []
+    quartz = SimpleNamespace(
+        CGWindowListCopyWindowInfo=lambda *_: windows, kCGWindowListExcludeDesktopElements=1,
+        kCGWindowListOptionOnScreenOnly=2, kCGNullWindowID=0, kCGWindowOwnerName="owner", kCGWindowName="name")
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    assert appManager.robloxWindowVisibleMac() is False
+    windows.append({"owner": "Roblox", "name": "Roblox", "kCGWindowBounds": {"X": 1, "Y": 2, "Width": 800, "Height": 600}})
+    assert appManager.robloxWindowVisibleMac() is True
+
+    monkeypatch.setattr(appManager, "_robloxWindows", lambda: [7])
+    monkeypatch.setattr(appManager, "_clientBounds", lambda _hwnd: (0, 0, 0, 0))  # minimised
+    assert appManager.robloxWindowVisibleWin() is False
+
+
+@pytest.mark.parametrize("display, again", [(False, "to get it now"), (True, "once the macro is running")])
+def test_the_unserved_reply_says_when_the_command_will_work(monkeypatch, display, again):
+    from modules.discord_bot import discordBot
+    from modules.screen import virtual_display
+
+    monkeypatch.setattr(virtual_display, "active", lambda: display)
+    requests, channel = queue.Queue(), AsyncMock()
+    requests.put(11)
+    bot = SimpleNamespace(get_channel=lambda _id: channel)
+    asyncio.run(discordBot.answer_unserved_player_requests(bot, requests, 6))
+    assert again in channel.send.await_args.args[0]
+
+
+def test_a_picture_that_could_not_be_copied_is_not_sent_by_its_shared_name(tmp_path, monkeypatch):
+    from modules.logging import log
+
+    picture = tmp_path / "playerList1.png"
+    picture.write_bytes(b"png")
+    monkeypatch.setattr(log.tempfile, "tempdir", str(tmp_path))
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(log.shutil, "copyfile", fail)
+    messages = queue.Queue()
+    log.log(queue.Queue(), False, None, False, discordMessageQueue=messages).replyToChannel(
+        11, "Player list", "bright green", imagePath=str(picture))
+    sent = messages.get_nowait()
+    assert sent["imagePath"] is None and "again" in sent["desc"]
+    assert list(tmp_path.iterdir()) == [picture]
+
+
 def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatch):
     """The real _pressTab and pagPress, with only the key backend replaced."""
     from modules.controls import keyboard
@@ -105,6 +169,7 @@ def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatc
     paused, sent = [True], []
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
     monkeypatch.setattr(player_list, "_inFront", lambda: True)
+    monkeypatch.setattr(player_list, "_windowVisible", lambda: True)
     monkeypatch.setattr(screenshot, "screenshotRobloxWindow", lambda: calls.append("capture") or HIDDEN)
     calls = []
     monkeypatch.setattr(keyboard, "keys", SimpleNamespace(

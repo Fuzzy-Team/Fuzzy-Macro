@@ -54,13 +54,20 @@ def _focusRoblox():
     return _inFront()
 
 
+def _windowVisible():
+    """Without a game window the capture would be the whole desktop."""
+    from modules.misc import appManager
+    from modules.screen import virtual_display
+    return virtual_display.active() or appManager.robloxWindowVisible()
+
+
 def _capture():
-    """A picture of the game, or None if something else was in front, so it is never sent."""
+    """A picture of the game, or None if it could show something else, so that is never sent."""
     from modules.screen.screenshot import screenshotRobloxWindow
-    if not _inFront():
+    if not _inFront() or not _windowVisible():
         return None
     image = screenshotRobloxWindow()
-    return image if _inFront() else None
+    return image if _inFront() and _windowVisible() else None
 
 
 def _pressTab(kind="key", allowed=None):
@@ -103,6 +110,8 @@ def capturePlayerList(allowed=None):
     with _lock:
         if not _focusRoblox():
             return "Could not bring Roblox to the front, so no keys were pressed.", []
+        if not _windowVisible():
+            return "Roblox's window isn't visible, so no keys were pressed and nothing was sent.", []
         before = _capture()
         if before is None:
             return "Roblox was not in front, so no keys were pressed and nothing was sent.", []
@@ -120,7 +129,7 @@ def capturePlayerList(allowed=None):
                 terminal.exception("Could not put the player list back")
                 restored = False
     if after is None:
-        message = "Roblox left the front while the picture was being taken, so nothing was sent."
+        message = "Roblox left the front or its window was hidden while the picture was being taken, so nothing was sent."
         if not restored:
             message += " The list could not be put back; press Tab in the game to switch it."
         return message, []

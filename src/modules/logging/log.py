@@ -773,6 +773,8 @@ class log:
             imageCopy = self._snapshot_image(imagePath)
             if imageCopy != imagePath:
                 data["imagePath"] = data["_temporaryImage"] = imageCopy
+            elif imagePath: # the copy failed, and a later request can overwrite the original before it is sent
+                data.update(imagePath=None, desc="Could not attach the picture. Use the command again.", color=colors["red"])
             self.discordMessageQueue.put(data)
         except Exception as e:
             terminal.warn(f"Could not send a command reply to Discord: {e}")
