@@ -6,6 +6,8 @@ import platform
 from pathlib import Path
 import importlib.util
 import subprocess
+import sysconfig
+from modules.logging import terminal
 
 EXTENSION = ".pyd" if sys.platform == "win32" else ".so"
 ARCHITECTURES = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}
@@ -14,6 +16,9 @@ ARCHITECTURES = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "arm64", "aarch
 def find_compatible_so():
     """Return the path of the extension for this Python version and CPU, or None."""
     arch = platform.machine().lower()
+    # x64 Python 3.12 on an Arm PC reports the PC's ARM64 here, so go by the Python build.
+    if sys.platform == "win32" and sysconfig.get_platform() == "win-amd64":
+        arch = "amd64"
     arch = ARCHITECTURES.get(arch, arch)
     so_path = Path(__file__).parent / f"bitmap_matcher_py{sys.version_info.major}{sys.version_info.minor}_{arch}{EXTENSION}"
     return so_path if so_path.exists() else None
@@ -34,7 +39,7 @@ def load_bitmap_matcher():
         try:
             subprocess.run(["xattr", "-cr", str(so_path)])
         except OSError as e:
-            print(f"Warning: could not clear quarantine flag on {so_path.name}: {e}")
+            terminal.warn(f"Could not clear quarantine flag on {so_path.name}: {e}")
 
     spec = importlib.util.spec_from_file_location("bitmap_matcher", so_path)
     module = importlib.util.module_from_spec(spec)
@@ -49,8 +54,7 @@ try:
         globals()[name] = getattr(_bitmap_matcher, name)
 
 except ImportError as e:
-    print(f"Warning: {e}")
-    print("bitmap_matcher extension not available.")
+    terminal.warn(f"The image matching extension could not load: {e}")
 
     # keep imports working and fail with a clear error when a function is used
     def _unavailable(*args, **kwargs):

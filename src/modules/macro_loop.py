@@ -3,6 +3,7 @@ import json
 import sys
 import time
 from collections import Counter
+import re
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
@@ -39,6 +40,7 @@ from modules.controls.sleep import (
     paused_seconds,
     start_hang_watchdog,
 )
+from modules.logging import app_log, terminal
 
 
 # Quest titles that are primarily bloom-petal objectives and can be skipped by setting.
@@ -134,7 +136,7 @@ def canClaimTimedBearQuest(name, read_timings=None):
     timing = timings.get(timing_key)
     # Debug info to help diagnose state issues
     try:
-        print(f"canClaimTimedBearQuest: name={name}, state={state}, timing={timing}")
+        terminal.debug(f"canClaimTimedBearQuest: name={name}, state={state}, timing={timing}")
     except Exception:
         pass
     # If state is 1, we should not check until timer expires
@@ -152,6 +154,38 @@ def canClaimTimedBearQuest(name, read_timings=None):
         return False
     # state == 0 -> allow claiming
     return True
+
+
+def taskLabel(func, args):
+    """The name of a task for the terminal, such as "kill mob (ladybug, strawberry)"."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", getattr(func, "__name__", "task")).lower()
+    details = ", ".join(str(arg).replace("_", " ") for arg in args[:2] if isinstance(arg, str))
+    return f"{name} ({details})" if details else name
+
+
+# Reasons that come and go with every run of a task, so the app's log leaves them out.
+ROUTINE_HOLDS = ("cooling down", "waiting for a conversion", "waiting to retry")
+
+
+# Tasks whose setting is not named after them.
+TASK_SETTINGS = {
+    "auto_field_boost": "Auto_Field_Boost",
+    "blender": "blender_enable",
+    "collect_sprouts": "sprouts_enable",
+    "collect_sticker_sprout": "sticker_sprout_watch",
+}
+
+
+def taskIsOn(taskId, settings, fieldSettings):
+    """Whether the user turned the task on. The rules are also checked for tasks that are off."""
+    kind, _, name = taskId.partition("_")
+    if kind == "gather":
+        return bool(gather_entries(settings, fieldSettings, name.replace("_", " ")))
+    if kind == "badge":
+        return bool(settings.get(setting_key(badge_id_from_task(taskId))))
+    if taskId in TASK_SETTINGS:
+        return bool(settings.get(TASK_SETTINGS[taskId]))
+    return any(settings.get(key) for key in (taskId, name, f"{name}_quest", f"{taskId}_mode"))
 
 
 def idle_wait(seconds, run_state):
@@ -173,6 +207,7 @@ def idle_wait(seconds, run_state):
     
 def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
     from modules.screen.virtual_display import DisplayError
+    app_log.setQueue(logQueue)
     try:
         _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
     except DisplayError as error:
@@ -185,7 +220,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                 try:
                     release()
                 except Exception as releaseError:
-                    print(f"Could not release input after the display error: {releaseError}")
+                    terminal.warn(f"Could not release input after the display error: {releaseError}")
             if isinstance(error, virtual_display.DisplayWaitStopped):
                 return
             # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
@@ -209,7 +244,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
             if not rejoin:
                 run.value = 0
         if rejoin:
-            print(f"Roblox closed, rejoining: {error}")
+            terminal.warn(f"Roblox closed, rejoining: {error}")
             sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     finally:
         statistics.flush()
@@ -279,6 +314,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     except (OSError, ValueError):
         ruleHistory = {}
     ruleTracker = TaskRuleTracker(ruleHistory, getattr(macro, "conversions", 0))
+    heldBy = {}  # task -> the rule last printed as holding it
     countedRuns = Counter()  # runs of each queue task; one Stop cuts off before it did anything is left out
     finishedCalls = set()  # (function name, args) of the collects that ran to the end
     runningTask = None  # the queue task being run, so its run can be recorded while it is still going
@@ -301,8 +337,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if isQuestRequired(taskId) or not rulesFor(taskId):
             return False
         clock = time.localtime(time.time())
-        return ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
-                                  night=bool(macro.night), conversions=getattr(macro, "conversions", 0)) is not None
+        reason = ruleTracker.reason(taskId, macro.setdat, now=time.time(), minute_of_day=clock.tm_hour * 60 + clock.tm_min,
+                                    night=bool(macro.night), conversions=getattr(macro, "conversions", 0))
+        told = reason if reason and taskIsOn(taskId, macro.setdat, macro.fieldSettings) else None
+        if told and heldBy.get(taskId) != told:
+            name = taskId.replace("_", " ")
+            terminal.info(f"Holding {name} back: {reason}")
+            if reason not in ROUTINE_HOLDS:
+                app_log.tell("Task on hold", f"{name.capitalize()}: {reason}", "dark brown")
+        heldBy[taskId] = told
+        return reason is not None
 
     def waitsForGather(taskId):
         # Bug Run and Resources never gather, so the rule would stop the task from ever running there.
@@ -324,7 +368,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         try:
             settingsManager.saveUserJson("task_rule_history.json", ruleTracker.history)
         except OSError as error:
-            print(f"Could not save the task rule history: {error}")
+            terminal.warn(f"Could not save the task rule history: {error}")
 
     def noteTaskRun(taskId):
         """A gather ran this task on the side, and its limits count that like a queued run."""
@@ -624,8 +668,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     questWatchContext = None
                     return None
             # No task has asked for an answer yet, so a Yes/No box here is a stray one.
-            # The empty pass between loops has nothing to clear the way for.
-            if func is not None:
+            # The empty pass between loops has nothing to clear the way for. The hops start by joining
+            # another server, and no game may be open to look at yet.
+            if func is not None and getattr(func, "__name__", "") not in ("viciousHop", "nightHop"):
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -651,8 +696,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # a task run from inside another one hands the outer task its note back
                 outerNote = getattr(macro, "noteWork", lambda name: None)
                 macro.noteWork = noteWork
+                label = taskLabel(func, args)
+                terminal.info(f"Task started: {label}")
+                startedAt = time.time()
                 try:
                     returnVal = func(*args)
+                except Exception as error:
+                    reason = "interrupted" if isinstance(error, InterruptRequested) else type(error).__name__
+                    terminal.info(f"Task ended early: {label}, after {terminal.duration(time.time() - startedAt)} ({reason})")
+                    raise
                 finally:
                     macro.noteWork = outerNote
                     # Skip and Reset raise out of func and still count. Stop only does after some work.
@@ -660,6 +712,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         countedRuns[runningTask] += 1
                         recordRunningTask()
                 funcFinished = True
+                terminal.info(f"Task ended: {label}, after {terminal.duration(time.time() - startedAt)}")
                 funcName = getattr(func, "__name__", "")
                 if funcName.startswith("collect"):  # other tasks take arguments a set cannot hold
                     finishedCalls.add((funcName, args[:1]))
@@ -675,8 +728,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     taskFailures.pop(failureKey, None)
                 elif failureKey and not is_stopped():
                     taskFailures[failureKey] = taskFailures.get(failureKey, 0) + 1
+                    terminal.warn(f"{label} did not work, failure {taskFailures[failureKey]} of {MAX_TASK_FAILURES}")
                     if taskFailures[failureKey] == MAX_TASK_FAILURES:
-                        macro.logger.webhook("", f"{func.__name__} failed {MAX_TASK_FAILURES} times in a row, skipping it until the next gather", "orange")
+                        macro.logger.webhook("", f"{func.__name__} failed {MAX_TASK_FAILURES} times in a row, skipping it until the next gather", "orange",
+                                             appLog=("Skipping a task", f"{label.capitalize()} did not work {MAX_TASK_FAILURES} times in a row. The macro tries it again after the next gather."))
             else:
                 returnVal = None
             if questWatchContext:
@@ -1194,12 +1249,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             values = planterPlan.readNectar(macro.buffDetector)
             lastNectarRead = (time.time(), values)
         except Exception as error:
-            print(f"Could not read nectar: {error}")
+            terminal.warn(f"Could not read nectar: {error}")
             return None
         try:
             planterPlan.saveNectarReading(values)
         except Exception as error:
-            print(f"Could not save the nectar reading: {error}")
+            terminal.warn(f"Could not save the nectar reading: {error}")
         return values
 
     def refreshNectarReading():
@@ -1213,7 +1268,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if readNectar() is not None:
                     plantersAtLastReading = planters
         except Exception as error:
-            print(f"Could not update the nectar forecast: {error}")
+            terminal.warn(f"Could not update the nectar forecast: {error}")
 
     def slotMayAct(slot, field, placing):
         '''Whether the slot's rule lets the macro harvest from it, or place into it, now'''
@@ -1237,7 +1292,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 percent += sum(gain for _, otherField, _, gain in planterPlan.placedPlanters(macro.setdat)
                                if planterPlan.FIELD_NECTAR.get(otherField) == nectar)
             except Exception as error:
-                print(f"Could not count the planted nectar: {error}")
+                terminal.warn(f"Could not count the planted nectar: {error}")
         if percent < planterPlan.nectarThreshold(macro.setdat):
             return True
         if planterWaitUntil.get(slot, 0) <= time.time():
@@ -2195,7 +2250,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 currentNectarCache[nectar] = macro.buffDetector.getNectar(nectar, nectarBatchScreen)
                             except Exception:
                                 currentNectarCache[nectar] = 0.0
-                            print(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
+                            terminal.info(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
                         return currentNectarCache[nectar]
 
                     def getPriorityInfo(nectar):

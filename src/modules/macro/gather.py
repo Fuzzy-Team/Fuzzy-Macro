@@ -1,7 +1,7 @@
 import os
 import threading
-import traceback
 import modules.controls.mouse as mouse
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
@@ -287,7 +287,7 @@ class GatherMixin:
             try:
                 settings = pattern_trips.choose(field, settings, tool["compare_patterns_candidates"], self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
             except Exception as error:
-                print(f"Could not choose a pattern to compare: {error}")
+                terminal.warn(f"Could not choose a pattern to compare: {error}")
             self.logger.webhook("", f"Pattern for {field.title()}: {settings['shape']}", "light blue")
         #5 is the lowest reading of a bag with pollen in it
         atHive = self.location == "spawn" and self.getBackpack() == 0
@@ -405,7 +405,7 @@ class GatherMixin:
             except InterruptRequested:
                 raise
             except Exception as error:
-                print(traceback.format_exc())
+                terminal.exception("The AI Gather warm-up failed")
                 patternRunner.mark_failed(error)
                 pattern = patternRunner.active_pattern
 
@@ -660,7 +660,7 @@ class GatherMixin:
                         gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching the quest")
                 self.questGatherOutcome = "unreadable"
                 keepGathering = False
 
@@ -688,7 +688,7 @@ class GatherMixin:
                         gatherSession.finish(gatherNameSpace)
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching the badge")
                 self.closeQuestMenu()
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
@@ -935,7 +935,7 @@ class GatherMixin:
                     except InterruptRequested:
                         raise
                     except Exception:
-                        print(traceback.format_exc())
+                        terminal.exception("Could not check the badge")
 
                 if questMenuKeptOpen and quest_check_due(self.setdat, time.time() - lastQuestProgressCheck):
                     lastQuestProgressCheck = time.time()
@@ -955,7 +955,7 @@ class GatherMixin:
                         raise
                     except Exception:
                         questWatchFailures += 1
-                        print(traceback.format_exc())
+                        terminal.exception("Could not check the quest")
                     if questWatchFailures >= 3:
                         self.questGatherOutcome = "unreadable"
                         self.logger.webhook("Quest progress unreadable",
@@ -1096,11 +1096,12 @@ class GatherMixin:
                     keepGathering = False
                 elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
-                        backpack = self.getBackpack()
-                        if backpack >= fieldSetting["backpack"]:
+                        backpackFull = self.getBackpack() >= fieldSetting["backpack"]
+                        # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
+                        if backpackFull or getGatherTime() > maxGatherTime * 2:
                             self.logger.webhook(
                                 "Gathering: Ended",
-                                f"Time: {gatherTime} - Time Limit - Backpack Full - Return: Honey Wreath",
+                                f"Time: {gatherTime} - Time Limit - Backpack {'Full' if backpackFull else 'Not Full'} - Return: Honey Wreath",
                                 "light green",
                                 "screen"
                             )
@@ -1243,7 +1244,7 @@ class GatherMixin:
                 if is_stopped():
                     return False
                 self.logger.webhook("","Can't find hive, resetting", "orange", "screen")
-                self.reset()
+                self.hiveRecovered = self.reset()
                 return False
 
             for _ in range(7):
@@ -1270,14 +1271,14 @@ class GatherMixin:
                     return False
                 if not converted:
                     self.logger.webhook("","Whirligig fallback failed, resetting", "orange", "screen")
-                    self.reset(forced_convert_balloon=True)
+                    self.hiveRecovered = self.reset(forced_convert_balloon=True)
                 else:
                     # whirligig succeeded — perform non-converting reset behavior
-                    self.reset(convert=False)
+                    self.hiveRecovered = self.reset(convert=False)
             else:
                 self.logger.webhook("","Can't find hive, resetting", "orange", "screen")
                 # The reset empties the backpack, so wait on the balloon instead of leaving at once.
-                self.reset(forced_convert_balloon=True)
+                self.hiveRecovered = self.reset(forced_convert_balloon=True)
             return False
 
         def goHome():
@@ -1330,7 +1331,9 @@ class GatherMixin:
                 return walkToHive()
 
         server, conversions = self.serverGeneration, self.conversions
-        if goHome() and readyQuestMobs and not is_stopped():
+        #walkToHive() is False after its recovery reset or whirligig, even when that got home
+        self.hiveRecovered = False
+        if (goHome() or self.hiveRecovered) and readyQuestMobs and not is_stopped():
             #rejoin() ignores a conversion that times out and loses the server again, so a trip that rejoined must have converted
             if self.serverGeneration == server or self.conversions > conversions:
                 self.killReadyQuestMobs(readyQuestMobs)

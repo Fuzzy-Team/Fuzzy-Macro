@@ -4,7 +4,7 @@ import json
 import os
 import time as raw_time
 import modules.controls.mouse as mouse
-from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep, wait_while_paused
+from modules.controls.sleep import check_run_state, is_paused, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.logging.log import finishMessages
 from modules.macro.game_data import MAIN_GAME_PLACE_ID
 from modules.macro.rejoin import backOnline, waitOutOffline
@@ -377,7 +377,7 @@ class ViciousMixin:
         delta = math.floor(amount / sensitivity + 0.5)
         dx, dy = {"down": (0, -delta), "left": (-delta, 0)}[direction]
         win = self.robloxWindow
-        # A pause can refuse the turn on the virtual display, so it is made again after the resume.
+        # Retry after a pause rather than holding the right button until resume.
         while not wait_while_paused():
             mouse.moveTo(win.mx + win.mw / 2, win.my + win.mh / 2)
             if not mouse.virtual_display.input_allowed("pointer"):
@@ -388,6 +388,8 @@ class ViciousMixin:
             try:
                 # Not pause-aware: a pause or Stop must not find the right button still held.
                 raw_time.sleep(0.1)
+                if not mouse.virtual_display.active() and any(check_run_state()):
+                    continue
                 turned = mouse.rightDragBy(dx, dy)
                 raw_time.sleep(0.1)
             finally:

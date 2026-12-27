@@ -407,3 +407,28 @@ def test_a_failed_hop_stays_rejoining_until_the_next_one(monkeypatch):
     except _StopAfterPasses:
         pass
     assert seen == ["", "rejoining", "rejoining"]
+
+
+def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
+    # With Fuzzy Display on and no game open, reading the screen raises and the hop never starts.
+    import modules.macro as real_macro_module
+
+    def hop(name):
+        def run_hop(self):
+            hopped.append(name)
+            raise _StopAfterPasses()
+        run_hop.__name__ = name
+        return run_hop
+
+    hopped = []
+    for mode, name in (("night", "nightHop"), ("vic", "viciousHop")):
+        run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+            monkeypatch, {**_booster_settings(), "macro_mode": mode}, {})
+        monkeypatch.setattr(real_macro_module.macro, name, hop(name), raising=False)
+        monkeypatch.setattr(real_macro_module.macro, "clearBlockingPopups",
+                            mock.Mock(side_effect=RuntimeError("no verified game area")))
+        try:
+            macro_loop._run_macro(status, None, update_gui, run, skip_task)
+        except _StopAfterPasses:
+            pass
+    assert hopped == ["nightHop", "viciousHop"]

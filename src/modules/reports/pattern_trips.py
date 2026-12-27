@@ -9,6 +9,7 @@ import random
 import time
 from statistics import median
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.misc.macro_profile import fileLock, readFile
 
@@ -54,7 +55,7 @@ def _load():
         data = json.loads(content.decode("utf-8"))
         version, trips = data["version"], data["trips"]
     except Exception as error:
-        print(f"Could not read {FILENAME}, starting over: {error}")
+        terminal.warn(f"Could not read {FILENAME}, starting over: {error}")
         return []
     if version != VERSION:
         raise ValueError(f"{FILENAME} has version {version}")

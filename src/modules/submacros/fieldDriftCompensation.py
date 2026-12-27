@@ -2,6 +2,7 @@ from modules.screen.screenshot import mssScreenshotNP
 import modules.misc.settingsManager as settingsManager
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, is_stopped
+from modules.logging import terminal
 import numpy as np
 import cv2
 import time
@@ -91,7 +92,7 @@ class fieldDriftCompensation():
     def _warn_sprinkler_model(self, message):
         if self._sprinkler_warning_shown:
             return
-        print(f"[field drift compensation] {message}. Falling back to the current drift compensation method.")
+        terminal.warn(f"Field drift compensation: {message}. Falling back to the current drift compensation method.")
         self._sprinkler_warning_shown = True
 
     def _load_sprinkler_model(self):
@@ -195,7 +196,9 @@ class fieldDriftCompensation():
         scale_x = imgSRC.shape[1] / float(self._sprinkler_input_size)
         scale_y = imgSRC.shape[0] / float(self._sprinkler_input_size)
         matching = [d for d in detections if not target_label or self._sprinkler_label_map.get(d[1]) == target_label]
-        (x1, y1, x2, y2), _class_id, _confidence = max(matching or detections, key=lambda d: d[2])
+        if not matching:
+            return None
+        (x1, y1, x2, y2), _class_id, _confidence = max(matching, key=lambda d: d[2])
         return ((x1 + x2) / 2.0) * scale_x, ((y1 + y2) / 2.0) * scale_y
 
     def getSprinklerLocation(self):
@@ -321,7 +324,7 @@ class fieldDriftCompensation():
                     time.sleep(0.02)
                     #taking too long, just give up
                     if time.monotonic() >= deadline:
-                        print("give up")
+                        terminal.warn("Gave up lining up with the sprinkler")
                         keyboard.releaseMovement()
                         break
                     saturatorLocation = locator()

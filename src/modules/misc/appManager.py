@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+from modules.logging import terminal
 from modules.misc import roblox_launcher
 #A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
 #Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
@@ -128,7 +129,7 @@ def openWith(*args, timeout=30):
     try:
         return subprocess.run(["open", *args], timeout=timeout).returncode == 0
     except subprocess.TimeoutExpired:
-        print("open timed out")
+        terminal.warn("macOS took too long to open an app")
         return False
 
 def startRobloxBesideOtherAccount(cancelled=lambda: False):
@@ -297,7 +298,7 @@ def closeApp(app):
     try:
         subprocess.run(["osascript", "-e", 'quit application "{}"'.format(app)], timeout=10)
     except subprocess.TimeoutExpired:
-        print("quit application timed out")
+        terminal.warn(f"{app} took too long to quit")
     deadline = time.monotonic() + 10
     for runningApp in runningApps:
         while not runningApp.isTerminated():
@@ -392,13 +393,13 @@ def quitRobloxPlayers(players, hold, stopped):
                 except ProcessLookupError:
                     pass
                 except (OSError, subprocess.SubprocessError) as error:
-                    print(f"Could not close Roblox: {error}")
+                    terminal.warn(f"Could not close Roblox: {error}")
             if exited() or hold():
                 return
         if not stopped():
-            print("Roblox did not exit")
+            terminal.warn("Roblox did not exit")
     except (OSError, subprocess.SubprocessError) as error:
-        print(f"Could not close Roblox: {error}")
+        terminal.warn(f"Could not close Roblox: {error}")
 
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():
@@ -439,7 +440,7 @@ def enterRobloxFullscreen():
         try:
             import ApplicationServices as AX
         except ImportError:
-            print("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
+            terminal.warn("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
             return
     # The pid comes from the live window list. NSWorkspace's list goes stale in the macro's child process.
     for win in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
@@ -450,7 +451,7 @@ def enterRobloxFullscreen():
                 if err == 0 and not fullscreen:
                     err = AX.AXUIElementSetAttributeValue(windows[0], "AXFullScreen", True)
                     if err != 0:
-                        print(f"Roblox fullscreen request failed with AX error {err}; window bounds may include the title bar.")
+                        terminal.warn(f"Roblox fullscreen request failed with AX error {err}; window bounds may include the title bar.")
                     time.sleep(1.5) # the fullscreen animation
             return
 

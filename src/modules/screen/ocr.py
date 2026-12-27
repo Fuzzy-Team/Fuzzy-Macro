@@ -1,4 +1,5 @@
 from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, hang_watchdog_started
+from modules.logging import terminal
 from modules.screen.screenshot import mssScreenshot, mw, mh
 from modules.screen.vision_process import VisionProcess, run_with_limit
 import numpy as np
@@ -55,10 +56,10 @@ def loadOcrEngine():
                 try:
                     onnx_ocr.load()
                     lib = "onnx"
-                    print("Text reading: ONNX models")
+                    terminal.info("Text reading: ONNX models")
                 except ImportError as e:
                     # onnxruntime is installed but its DLLs can't load (no Visual C++ runtime)
-                    print(f"Text reading: onnxruntime could not load ({e}); using easyocr")
+                    terminal.warn(f"Text reading: onnxruntime could not load ({e}); using easyocr")
 
         if lib is None:
             try:
@@ -84,7 +85,7 @@ def loadOcrEngine():
                 ssl._create_default_https_context = functools.partial(ssl.create_default_context, cafile=certifi.where())
             except ImportError:
                 pass
-            print("Imported easyocr")
+            terminal.info("Imported easyocr")
             # torch's quantized LSTM crashes with an illegal instruction on CPUs without AVX (emulated or old x86)
             import torch
             capability = getattr(getattr(torch.backends, "cpu", None), "get_cpu_capability", lambda: "")()
@@ -96,7 +97,7 @@ def loadOcrEngine():
         useLangPref = mac_version >= (12, 0)
         if lib == "ocrmac":
             visionLevel = "accurate" if probeVision() else "fast"
-            print(f"Text reading: Vision {visionLevel} mode")
+            terminal.info(f"Text reading: Vision {visionLevel} mode")
             _ocrDispatch = lockedOcrMac
         elif lib == "onnx":
             visionLevel = "accurate"
@@ -188,7 +189,7 @@ def probeVision():
             # read fails at once while it is still alive.
             _abandonedProbe = worker
             raise RuntimeError(reason)
-        print(reason + "; using Vision fast mode")
+        terminal.warn(reason + "; using Vision fast mode")
         return False
     if "error" in outcome:
         raise outcome["error"]
@@ -231,7 +232,7 @@ def readVision(img):
             finished, result = run_with_limit(lambda: ocrmac.OCR(img, **options).recognize(px=True), VISION_READ_TIMEOUT)
             if finished:
                 return result
-            print(f"Text reading did not answer in {VISION_READ_TIMEOUT} seconds, moving it to its own process")
+            terminal.warn(f"Text reading did not answer in {VISION_READ_TIMEOUT} seconds, moving it to its own process")
             visionProcess = VisionProcess()
         heartbeat()
         return visionProcess.read(img, options)
@@ -249,7 +250,7 @@ def ocrMac_(img):
     result = readVision(img)
     if result is None and visionLevel == "accurate":
         visionLevel = "fast"
-        print("Text reading: Vision accurate mode stopped working, switched to fast mode")
+        terminal.warn("Text reading: Vision accurate mode stopped working, switched to fast mode")
         result = readVision(img)
     # Accurate mode can start failing minutes into a run, after the check at load passed. Empty reads
     # are normal when no text is on screen, so test it again on an empty read, at most once per 5
@@ -260,7 +261,7 @@ def ocrMac_(img):
         lastVisionCheck = time.monotonic()
         if not works:
             visionLevel = "fast"
-            print("Text reading: Vision accurate mode stopped working, switched to fast mode")
+            terminal.warn("Text reading: Vision accurate mode stopped working, switched to fast mode")
             result = readVision(img)
     if result is None:
         return None
@@ -292,9 +293,9 @@ def readBlueText(includePopups=False):
         out = ""
     return out
 
-#accept pillow img
-def ocrRead(img):
-    out = ocrFunc(img)
+def ocrRead(img, *, bgr=False):
+    """Read a Pillow image. Pass bgr=True for BGR bytes wrapped as Pillow RGB."""
+    out = ocrFunc(img, bgr=bgr)
     if out is None:
         return [[[""],["",0]]]
     return out
@@ -328,7 +329,10 @@ def lockedOcrMac(img):
     finally:
         ocrLock.release()
 
-def ocrFunc(img):
-    """Read text with whichever engine this Mac supports, loading it on first use."""
+def ocrFunc(img, *, bgr=False):
+    """Read text with the available engine, loading it on first use."""
     loadOcrEngine()
+    if bgr and ocrLib == "onnx":
+        # ONNX takes BGR as an array. Other engines still get the original Pillow image.
+        img = np.asarray(img)
     return _ocrDispatch(img)

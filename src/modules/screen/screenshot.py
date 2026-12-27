@@ -12,6 +12,7 @@ from modules.screen import virtual_display, screen_stream, capture_timing
 from modules.screen.mss_session import get_mss
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
+from modules.logging import terminal
 
 mw, mh = virtual_display.screen_size()
 multi = 2 if getScreenData()["display_type"] == "retina" else 1
@@ -135,22 +136,25 @@ def benchmarkMSS():
         return True
     try:
         sct = get_mss()
-        x, y = virtual_display.to_global(0, 0)
+        try:
+            x, y = virtual_display.to_global(0, 0)
+        except virtual_display.DisplayError:
+            x = y = 0  # the hops start before a game is open, and any screen shows the speed
         monitor = {"left": x, "top": y, "width": 100, "height": 100}
         start = time.time()
         sct.grab(monitor)
         duration = time.time() - start
         if duration > 1:
-            print(f"MSS took {duration:.2f}s — switching to Pillow.")
+            terminal.warn(f"Screen capture (MSS) is slow: it took {duration:.2f}s, switching to Pillow.")
             usePillow = True
         else:
-            print(f"MSS is fast enough: {duration:.2f}s")
+            terminal.info(f"Screen capture (MSS) took {duration:.2f}s")
             if not virtual_display.active():
                 screen_stream.start()
                 screen_stream.grab(0, 0, 8, 8)  # open the stream now, so a failure is known at startup
             return True
     except Exception as e:
-        print(f"[ERROR] MSS failed: {e} — switching to Pillow.")
+        terminal.warn(f"Screen capture (MSS) failed: {e}, switching to Pillow.")
         usePillow = True
     
     return False
