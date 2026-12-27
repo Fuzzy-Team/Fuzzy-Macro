@@ -692,6 +692,7 @@ for _slot in range(1, 8):
         f"hotbar{_slot}_buff_conditions": [],
         f"hotbar{_slot}_activity_timers": {},
         f"hotbar{_slot}_from_inventory": False,
+        f"hotbar_buff_tool_slot{_slot}_item": "none",
         f"hotbar_buff_tool_slot{_slot}_enabled": False,
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
         f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",

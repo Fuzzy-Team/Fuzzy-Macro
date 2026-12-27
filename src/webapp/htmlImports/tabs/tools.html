@@ -157,6 +157,20 @@
             </div>
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
+                <label>Item preset</label>
+                <p>Pick the item in this slot. Apply its timer and one press, or keep your custom settings.</p>
+              </div>
+              <div class="boost-hotbar-frequency">
+                ${buildInput(`hotbar_buff_tool_slot${slot}_item`, {
+                  name: "dropdown", length: 12, triggerFunction: "pickBuffItem(this)",
+                  data: boostHotbarItemOptions.filter(option => option.value === "none" ||
+                    boostHotbarItems.some(item => item.value === option.value && item.every)),
+                })}
+                <button type="button" class="purple-button" id="apply-buff-${slot}" onclick="applyBuffPreset(${slot})" disabled>Apply</button>
+              </div>
+            </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
                 <label>Enabled</label>
                 <p>Allow the tool to press this hotbar slot.</p>
               </div>

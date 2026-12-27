@@ -836,6 +836,43 @@ function initializeSsaRollerTool() {
   refreshSsaRollerStatus();
 }
 
+function buffItem(slot) {
+  const field = document.getElementById(`hotbar_buff_tool_slot${slot}_item`);
+  return field && boostHotbarItems.find(item => item.every && item.value === getDropdownValue(field));
+}
+
+function refreshBuffItems() {
+  for (let slot = 1; slot <= 7; slot++) {
+    const button = document.getElementById(`apply-buff-${slot}`);
+    if (!button) continue;
+    const item = buffItem(slot);
+    button.disabled = !item;
+    button.textContent = item ? `Apply ${item.every} ${item.unit}` : "Apply";
+    const id = `hotbar-buff-tool-slot-${slot}`;
+    for (const icon of document.querySelectorAll(`#${id} .boost-hotbar-slot-frame, #${id}-panel .boost-hotbar-panel-icon`)) {
+      icon.innerHTML = item ? `<img src="${item.icon}" alt="${item.name}">` : '<span class="boost-hotbar-slot-empty"></span>';
+      if (icon.classList.contains("boost-hotbar-panel-icon")) icon.classList.toggle("boost-hotbar-panel-icon-empty", !item);
+    }
+  }
+}
+
+async function pickBuffItem(field) {
+  await saveSetting(field, "profile");
+  refreshBuffItems();
+}
+
+async function applyBuffPreset(slot) {
+  const item = buffItem(slot);
+  if (!item) return;
+  const prefix = `hotbar_buff_tool_slot${slot}_`;
+  for (const [key, value] of Object.entries({ presses: 1, use_every_format: item.unit, use_every_value: item.every })) {
+    const field = document.getElementById(prefix + key);
+    if (key === "use_every_format") setDropdownValue(field, value);
+    else field.value = value;
+    if (!(await saveSetting(field, "profile"))) return;
+  }
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
