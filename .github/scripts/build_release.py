@@ -14,6 +14,7 @@ import sys
 
 # The updater refuses a release without these, so fail here instead of at install time.
 REQUIRED_FILES = (
+    "beesmas.txt",
     ".gitignore",
     "run_macro.command",
     "src/main.py",
