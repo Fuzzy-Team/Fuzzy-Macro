@@ -923,13 +923,23 @@ DEFAULT_AI_PATTERN_PRESETS = {
 }
 
 
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    for slot in range(1, 8):
+        if settings.get(f"hotbar{slot}_item") == item and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
+
+
 def glitter_slot(settings, key="glitter_slot"):
     """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):
         return 1
-    return slot if 0 <= slot <= 7 else 1
+    if slot == 0:
+        return hotbar_slot_for(settings, "glitter")
+    return slot if 0 < slot <= 7 else 1
 
 
 def glitter_slot_label(slot):

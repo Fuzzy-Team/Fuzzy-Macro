@@ -10,6 +10,7 @@ from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.misc.settings_defaults import hotbar_slot_for
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
@@ -275,7 +276,7 @@ class QuestMixin:
                 continue
             used = 0
             for _ in range(self.questItemsLeft(objective)):
-                if not self.useItemInInventory(name):
+                if not self.useItem(name):
                     self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
@@ -311,18 +312,24 @@ class QuestMixin:
             idle = 0
             while (objective and objective["status"] == "incomplete" and objective["remaining"] is not None and idle < 5
                    and time.time() < deadline and not is_stopped()):
-                # Find the beans once and use a batch, so each bean skips the inventory search.
-                with self.inventoryInteraction():
-                    spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
-                    if spot:
-                        for _ in range(max(1, min(15, objective["remaining"]))):
-                            if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
-                                break
-                    # The search opens the inventory and leaves it open when no beans were found.
-                    self.toggleInventory("close")
-                if not spot:
-                    outOfBeans = True
-                    break
+                batch = max(1, min(15, objective["remaining"]))
+                if hotbar_slot_for(self.setdat, QUEST_ITEMS["jellybean"][0]):
+                    for _ in range(batch):
+                        if not self.useItem(QUEST_ITEMS["jellybean"][0]):
+                            break
+                else:
+                    # Find the beans once and use a batch, so each bean skips the inventory search.
+                    with self.inventoryInteraction():
+                        spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
+                        if spot:
+                            for _ in range(batch):
+                                if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
+                                    break
+                        # The search opens the inventory and leaves it open when no beans were found.
+                        self.toggleInventory("close")
+                    if not spot:
+                        outOfBeans = True
+                        break
                 time.sleep(2)
                 before = objective["remaining"]
                 objective = self.readQuestObjective(objective)

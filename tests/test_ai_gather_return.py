@@ -509,7 +509,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     host.enableNightDetection = False
     host.vicFields = []
     host.hourlyReport = Mock()
-    host.useItemInInventory = Mock(return_value=used)
+    host.useItem = Mock(return_value=used)
     host.isBesideEImage = Mock(return_value=outcome != "no_prompt")
     host.isBesideE = lambda *args, **kwargs: True
     host.getTextBesideE = lambda: "pollen" if outcome == "finished" else "stop making honey"
@@ -537,7 +537,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
 
-    host.useItemInInventory.assert_called_once_with("whirligig")
+    host.useItem.assert_called_once_with("whirligig")
     host.isBesideEImage.assert_called_once_with("makehoney")
     if outcome == "inactive":
         assert any("Inactive Honey Reset (Beta)" in args for args, _ in host.logger.messages)

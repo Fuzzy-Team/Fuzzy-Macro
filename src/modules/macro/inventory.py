@@ -10,10 +10,12 @@ from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
+import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
 from modules.macro.planters import compactText
+from modules.misc.settings_defaults import hotbar_slot_for
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
@@ -508,6 +510,24 @@ class InventoryMixin:
             return None
         # The words alone could be anything in the world behind, so there has to be a box too
         return names[-1] if self.clickYes(detectOnly=True) else None
+
+    def useItem(self, itemName):
+        """Use an item from the hotbar slot the user set it in, else find it in the inventory.
+        A slot press can't be checked, so it counts as used."""
+        slot = hotbar_slot_for(self.setdat, itemName)
+        if not slot:
+            return self.useItemInInventory(itemName)
+        if self.checkPauseAndWait():
+            return False
+        terminal.info(f"Using {itemName} from hotbar slot {slot}")
+        self.keyboard.press(str(slot))
+        # The slot's own timer counts this use too
+        with self.hotbarLock:
+            timings = self._loadHotbarTimings()
+            timings[slot] = time.time()
+            settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+        time.sleep(0.5)
+        return True
 
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory

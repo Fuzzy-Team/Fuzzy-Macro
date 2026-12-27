@@ -1289,7 +1289,7 @@ class GatherMixin:
             # If configured, attempt to use a whirligig before resetting
             if fieldSetting.get("use_whirlwig_fallback", False):
                 self.logger.webhook("","Can't find hive, attempting whirligig fallback", "orange", "screen")
-                self.useItemInInventory("whirligig")
+                self.useItem("whirligig")
                 time.sleep(1)
                 if is_stopped():
                     return False
@@ -1347,7 +1347,7 @@ class GatherMixin:
             elif returnType == "rejoin":
                 return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, forced_convert_balloon=balloonSetting == "every_gather")
             elif returnType == "whirligig":
-                whirligigUsed = self.useItemInInventory("whirligig")
+                whirligigUsed = self.useItem("whirligig")
                 time.sleep(1)
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
                 if converted is None:

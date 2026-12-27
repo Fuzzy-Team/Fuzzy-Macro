@@ -2,10 +2,11 @@ import types
 
 import pytest
 
-from modules.macro import core
+from modules.macro import core, inventory
 from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
 from modules.misc import settingsManager
 from modules.misc.macro_profile import MacroProfileStore
+from modules.misc.settings_defaults import glitter_slot
 
 ALL_TIMERS = {name: {"every": seconds, "format": "secs"} for seconds, name in
               enumerate(("mondo", "converting", "full_bag", "returning", "travelling", "gathering"), 1)}
@@ -528,3 +529,46 @@ def test_request_materials_only_contacts_enabled_alts(monkeypatch):
     monkeypatch.setattr(sync, "_post_command", lambda url, message: sent.append((url, message)))
     sync.request_materials()
     assert sent == [("first", "?materials"), ("field", "?materials")]
+
+
+@pytest.fixture
+def itemHost(monkeypatch, pressed):
+    def make(**settings):
+        host = makeMacro(**settings)
+        host.keyboard = types.SimpleNamespace(press=pressed.append)
+        host.checkPauseAndWait = lambda: False
+        host.searched = []
+        host.useItemInInventory = lambda name: host.searched.append(name) or True
+        return host
+    monkeypatch.setattr(inventory, "time", types.SimpleNamespace(time=lambda: 5.0, sleep=lambda secs: None))
+    return make
+
+
+def test_an_item_in_a_hotbar_slot_is_pressed_instead_of_searched_for(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")  # Use When stays on never
+    assert host.useItem("whirligig") is True
+    assert pressed == ["5"] and host.searched == []
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+@pytest.mark.parametrize("settings", [{}, {"hotbar5_item": "glitter"},
+                                      {"hotbar5_item": "whirligig", "hotbar5_from_inventory": True}])
+def test_an_item_with_no_hotbar_slot_comes_from_the_inventory(itemHost, pressed, settings):
+    host = itemHost(**settings)
+    assert host.useItem("whirligig") is True
+    assert pressed == [] and host.searched == ["whirligig"]
+
+
+def test_a_stop_presses_no_hotbar_slot(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")
+    host.checkPauseAndWait = lambda: True
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+@pytest.mark.parametrize("settings, slot", [
+    ({"glitter_slot": 0}, 0),
+    ({"glitter_slot": 0, "hotbar2_item": "glitter"}, 2),
+    ({"glitter_slot": 4, "hotbar2_item": "glitter"}, 4),
+])
+def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(settings, slot):
+    assert glitter_slot(settings) == slot
