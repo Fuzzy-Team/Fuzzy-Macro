@@ -173,6 +173,7 @@ class macro(
         self._applySettingsState()
         self.canDetectNight = True
         self.night = False
+        self.huntedThisNight = False # one Stinger Hunt per night
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
         self.beesmas = False   # set by checkBeesmas() when the macro starts
         self.beesmasKnownOff = False # the online check answered that it is off

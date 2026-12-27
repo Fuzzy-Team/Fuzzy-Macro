@@ -767,9 +767,12 @@ class ViciousMixin:
                 return
             sleep(min(1, max(0, until - time.time())))
 
+    def stingerHuntDue(self):
+        """True when it is night, there is a field to search and this night's hunt hasn't been done."""
+        return bool(self.setdat["stinger_hunt"] and self.vicFields and self.night and not self.huntedThisNight)
+
     def stingerHunt(self, forced_convert_balloon=False):
         if not self.vicFields:
-            self.night = False
             return False
         started = time.time()
         self._viciousOpenedChat = None
@@ -790,7 +793,7 @@ class ViciousMixin:
             self.viciousSearchRoute()
         finally:
             self._viciousAttackTarget = None
-            self.night = False
+            self.huntedThisNight = True # self.night stays on for the other night tasks
             point = self._viciousOpenedChat
             self._viciousOpenedChat = None
             self.hourlyReport.addHourlyStat("bug_run_time", time.time() - started)

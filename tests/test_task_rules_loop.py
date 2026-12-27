@@ -168,6 +168,41 @@ def test_only_a_task_the_queue_would_run_ends_a_cooldown_gather(monkeypatch, tmp
     assert cooldown_gather_ends({"collect_wealth_clock": {"before_gather": True}}) == [False]
 
 
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+@pytest.mark.parametrize("night, confirmed, hunts", [(False, True, 0), (True, False, 0), (True, True, 1)],
+                         ids=["day", "shade", "night"])
+def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, night, confirmed, hunts):
+    hunted = []
+
+    def reload(self):
+        self.night = night
+        return False
+
+    def hunt(self):
+        hunted.append(1)
+        self.night = False
+
+    _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=True, macro_mode=mode),
+         stubs={"checkAndReloadSettings": reload, "confirmNight": lambda self: confirmed, "stingerHunt": hunt})
+    assert len(hunted) == hunts
+
+
+def test_the_queue_hunts_a_vicious_bee_seen_by_day(monkeypatch, tmp_path):
+    hunted = []
+
+    def reload(self):
+        self._viciousAttackTarget = ("rose", 990)  # the loop's clock starts at 1000
+        return False
+
+    def hunt(self):
+        hunted.append(1)
+        self._viciousAttackTarget = None
+
+    _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=True),
+         stubs={"checkAndReloadSettings": reload, "stingerHunt": hunt})
+    assert hunted == [1]
+
+
 def test_a_rule_lifting_ends_a_cooldown_gather_for_a_held_gather(monkeypatch, tmp_path):
     ready = []
     profile = {"profile": "p", "settings": {}, "fields": {}}

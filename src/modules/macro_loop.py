@@ -742,10 +742,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not is_stopped() and (
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
-                and macro.setdat["stinger_hunt"]
-                # Read once: the background reader can clear it at any moment.
-                and (time.time() - (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1] <= 180
-                     or (macro.night and macro.confirmNight()))
+                and viciousBeeIsOut()
             ):
                 macro.closeQuestMenu()
                 macro.stingerHunt()
@@ -1060,6 +1057,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Recheck because an earlier field run can update shared mob timings.
             if macro.hasMobRespawned(mob, field):
                 runTask(macro.killMob, args=(mob, field), convertAfter=False)
+
+    def viciousBeeIsOut():
+        # Read once: the background reader can clear it at any moment.
+        attackedAt = (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1]
+        if macro.setdat["stinger_hunt"] and macro.vicFields and time.time() - attackedAt <= 180:
+            return True
+        return macro.stingerHuntDue() and macro.confirmNight()
 
     def modeRuns(taskId):
         return settingsManager.modeRunsTask(macro.setdat.get("macro_mode", "normal"), taskId)
@@ -1633,7 +1637,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     continue
 
                 if taskId == "stinger_hunt":
-                    runTask(macro.stingerHunt, resetAfter=False)
+                    if viciousBeeIsOut():
+                        runTask(macro.stingerHunt, resetAfter=False)
                     executedTasks.add(taskId)
                     continue
 

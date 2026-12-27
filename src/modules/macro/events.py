@@ -257,6 +257,7 @@ class EventDetectionMixin:
 
         if self.canDetectNight and isNight():
             self.night = True
+            self.huntedThisNight = False
             self.moonSproutsStart = self.sproutBeansUsed
             self.logger.webhook("","Night detected","purple", "screen", ping_category="ping_night")
             self.nightEndsAt = time.time() + 200
