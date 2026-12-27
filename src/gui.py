@@ -37,7 +37,7 @@ from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
-import modules.logging.session_log as sessionLog
+from modules.logging import app_log, terminal, terminal_log
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
@@ -999,7 +999,7 @@ def getPlanterForecast():
         planters = [(name, field, due + held - now, gain) for name, field, due, gain in
                     planterPlan.placedPlanters(settingsManager.loadSettings(), projectGrowth=True)]
     except Exception as error:
-        print(f"Could not forecast nectar: {error}")
+        terminal.warn(f"Could not forecast nectar: {error}")
         planters = []
     current, steps = planterPlan.forecast(reading, planters, now)
     return {"readAgo": now - reading["time"], "now": current, "steps": steps}
@@ -1061,7 +1061,7 @@ def resetManualPlanterTimer(index):
         
         return True
     except Exception as e:
-        print(f"Error resetting manual planter {index}: {e}")
+        terminal.warn(f"Error resetting manual planter {index}: {e}")
         return False
 
 @eel.expose
@@ -1089,7 +1089,7 @@ def resetAutoPlanterTimer(index):
 
         return True
     except Exception as e:
-        print(f"Error resetting auto planter {index}: {e}")
+        terminal.warn(f"Error resetting auto planter {index}: {e}")
         return False
     
 @eel.expose
@@ -1167,10 +1167,10 @@ def resetFieldToDefault(field_name, entry_index=None):
                 settingsManager.resetGatherEntry(entry_index, field_name, default_settings)
             return True
         else:
-            print(f"Warning: Field '{field_name}' not found in default settings")
+            terminal.info(f"Field '{field_name}' not found in default settings")
             return False
     except Exception as e:
-        print(f"Error resetting field to default: {e}")
+        terminal.warn(f"Error resetting field to default: {e}")
         return False
 
 @eel.expose
@@ -1179,7 +1179,7 @@ def exportFieldSettings(field_name, entry_index=None):
     try:
         return settingsManager.exportFieldSettings(field_name, entry_index)
     except Exception as e:
-        print(f"Error exporting field settings: {e}")
+        terminal.warn(f"Error exporting field settings: {e}")
         return None
 
 
@@ -1277,7 +1277,7 @@ def startDiagnostics(minutes, capture):
     try:
         diagnostics.start(minutes, capture)
     except Exception as e:
-        print(f"Could not start performance diagnostics: {e}")
+        terminal.warn(f"Could not start performance diagnostics: {e}")
     return diagnostics.status()
 
 @eel.expose
@@ -1300,7 +1300,7 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
     try:
         return settingsManager.importFieldSettings(field_name, json_settings, entry_index)
     except Exception as e:
-        print(f"Error importing field settings: {e}")
+        terminal.warn(f"Error importing field settings: {e}")
         return False
 
 @eel.expose
@@ -1392,7 +1392,7 @@ def _download_missing_models_worker(model_names):
                 "skipped": skipped,
             }
     except Exception as exc:
-        print(f"[models] Could not download missing models: {exc}")
+        terminal.warn(f"Could not download missing models: {exc}", "models")
         _model_download_result = {"ok": False, "message": f"Could not download models: {exc}"}
     finally:
         _model_download_running = False
@@ -1426,7 +1426,7 @@ def downloadMissingModels(model_names=None):
     except RuntimeError as exc:
         _model_download_running = False
         _model_download_lock.release()
-        print(f"[models] Could not start model download: {exc}")
+        terminal.warn(f"Could not start model download: {exc}", "models")
         return {"ok": False, "message": f"Could not start model download: {exc}"}
     return {"ok": True, "started": True, "message": "Model download started."}
   
@@ -1436,7 +1436,7 @@ def exportPlanterSettings():
     try:
         return settingsManager.exportPlanterSettings()
     except Exception as e:
-        print(f"Error exporting planter settings: {e}")
+        terminal.warn(f"Error exporting planter settings: {e}")
         return None
 
 @eel.expose
@@ -1445,7 +1445,7 @@ def importPlanterSettings(json_settings):
     try:
         return settingsManager.importPlanterSettings(json_settings)
     except Exception as e:
-        print(f"Error importing planter settings: {e}")
+        terminal.warn(f"Error importing planter settings: {e}")
         return False
         
 @eel.expose
@@ -1675,7 +1675,7 @@ def checkForUpdates():
         # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
         return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
     except Exception as e:
-        print(f"Error checking for updates: {e}")
+        terminal.warn(f"Error checking for updates: {e}")
         return None
 
 @eel.expose
@@ -1686,7 +1686,7 @@ def getBeesmasOnline():
         # on a worker for the same reason as checkForUpdates
         return gevent.get_hub().threadpool.apply(readBeesmasFile) == "true"
     except Exception as e:
-        print(f"Could not check whether Beesmas is on: {e}")
+        terminal.warn(f"Could not check whether Beesmas is on: {e}")
         return None
 
 @eel.expose
@@ -1696,7 +1696,7 @@ def disableAutoUpdateCheck():
         settingsManager.saveGeneralSetting("auto_update_check_disabled", True)
         return True
     except Exception as e:
-        print(f"Error disabling auto update check: {e}")
+        terminal.warn(f"Error disabling auto update check: {e}")
         return False
 
 @eel.expose
@@ -1817,13 +1817,18 @@ def getRecentLogs():
 
 @eel.expose
 def exportLogs():
-    """Every message of this session in full, as text"""
-    return sessionLog.export()
+    """Everything the terminal has shown since the app opened or the logs were cleared, as text"""
+    # on a worker for the same reason as checkForUpdates
+    text = gevent.get_hub().threadpool.apply(terminal_log.read)
+    if text.startswith(terminal_log.MISSING):
+        app_log.tell("Export", f"{terminal_log.MISSING}, because it could not be saved. The disk may be full.", "orange")
+    return text
 
 @eel.expose
 def clearRecentLogs():
     global _recent_logs
-    sessionLog.clear()
+    if gevent.get_hub().threadpool.apply(terminal_log.clear):
+        terminal.startup(settingsManager.getMacroVersion())  # support needs it in every export
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):
@@ -1831,7 +1836,7 @@ def clearRecentLogs():
         else:
             del _recent_logs[:]
     except Exception as e:
-        print(f"Error clearing logs: {e}")
+        terminal.warn(f"Error clearing logs: {e}")
         # Fallback to re-initializing if clear fails
         _recent_logs = []
 
@@ -1899,7 +1904,7 @@ def openFullWindow():
     try:
         if not browser:
             raise OSError("no app browser")
-        subprocess.Popen(appBrowser.command(browser, start_url))
+        subprocess.Popen(appBrowser.command(browser, start_url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         webbrowser.open(start_url, new=2)
 
@@ -1958,7 +1963,7 @@ def launch():
             raise EnvironmentError("no browser found")
         eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=appBrowser.command(browser, start_url))
     except EnvironmentError:
-        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
+        terminal.warn("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
         openInDefaultBrowser()
 
 

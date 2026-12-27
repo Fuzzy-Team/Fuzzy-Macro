@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 
 # the last two are the older Store app and the Windows program that owns its window
@@ -114,7 +115,8 @@ def open_link(link):
         if version == "website":
             program = website_player()
             if program:
-                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)
+                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
         elif version == "store":
             name = store_link_class()
@@ -122,7 +124,7 @@ def open_link(link):
                 _open_with_class(link, name)
                 return
         if version in ("website", "store"):
-            print(f"The {version} version of Roblox isn't installed. Using the Windows default")
+            terminal.warn(f"The {version} version of Roblox isn't installed. Using the Windows default")
     except OSError as exc:
-        print(f"Could not open the {version} version of Roblox: {exc}. Using the Windows default")
+        terminal.warn(f"Could not open the {version} version of Roblox: {exc}. Using the Windows default")
     os.startfile(link)

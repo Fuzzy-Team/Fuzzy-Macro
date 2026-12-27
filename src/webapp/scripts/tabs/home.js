@@ -132,7 +132,7 @@ function toggleLogEntry(entry, open) {
 
 function createLogEntry(time = "", msg = "", color = "") {
   // Python joins title and description with <br>
-  const [title, ...rest] = msg.split("<br>");
+  const [title, ...rest] = msg.split(/<br>|\n/);
   const desc = rest.join("\n");
   const text = [title, desc].filter(Boolean).join(" ");
   const [action, target, detail] = readLogMessage(title, desc);
@@ -1113,7 +1113,9 @@ $("#home-placeholder")
   .on("click", "#copy-logs-btn", async (event) => {
     const label = event.currentTarget.querySelector("span");
     try {
-      if (!(await copyText(await eel.exportLogs()()))) throw new Error("the browser refused to copy");
+      const logText = await eel.exportLogs()();
+      if (!logText) return alert("No logs to copy.");
+      if (!(await copyText(logText))) throw new Error("the browser refused to copy");
       label.textContent = "Copied";
       setTimeout(() => {
         toggleLogShareMenu(false);
@@ -1124,16 +1126,26 @@ $("#home-placeholder")
       alert("Could not copy the logs. Use Export as file instead.");
     }
   })
-  .on("click", "#export-logs-btn", async () => {
+  .on("click", "#export-logs-btn", async (event) => {
     try {
-      const url = URL.createObjectURL(new Blob([await eel.exportLogs()()], { type: "text/plain" }));
+      const logText = await eel.exportLogs()();
+      if (!logText) {
+        alert("No logs to export.");
+        return;
+      }
+
+      const blob = new Blob([logText], { type: "text/plain" });
+      const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `fuzzy_macro_logs_${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.log`;
+      a.download = `fuzzy_macro_logs_${new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/:/g, "-")}.log`;
       document.body.appendChild(a);
       a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
       toggleLogShareMenu(false);
     } catch (error) {
       console.error("Error exporting logs:", error);

@@ -19,6 +19,7 @@ from .macro_profile import (
     _parse_setting,
 )
 
+from modules.logging import terminal
 from modules.misc import hive_colors
 from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
@@ -70,14 +71,14 @@ def loadCurrentProfile():
                 if saved_profile and os.path.exists(getProfilePath(saved_profile)):
                     profileName = saved_profile
     except Exception as e:
-        print(f"Warning: Could not load current profile: {e}")
+        terminal.warn(f"Could not load current profile: {e}")
 
 def saveCurrentProfile():
     """Save the current profile to persistent storage"""
     try:
         _writeAtomic(CURRENT_PROFILE_FILE, profileName)
     except Exception as e:
-        print(f"Warning: Could not save current profile: {e}")
+        terminal.warn(f"Could not save current profile: {e}")
 
 # Get the project root directory (4 levels up from this file: src/modules/misc/settingsManager.py)
 def getProjectRoot():
@@ -310,19 +311,19 @@ def migrateProfilesToGeneralSettings():
             continue
         try:
             shutil.copy2(global_generalsettings, generalsettings_file)
-            print(f"Migrated generalsettings.txt for profile: {profile_name}")
+            terminal.info(f"Migrated generalsettings.txt for profile: {profile_name}")
             migrated = True
         except Exception as e:
             migration_failed = True
-            print(f"Warning: Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
+            terminal.warn(f"Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
 
     # Every profile has its own copy now, so the global file is no longer needed
     if migrated and not migration_failed:
         try:
             os.remove(global_generalsettings)
-            print("Removed old global generalsettings.txt file")
+            terminal.info("Removed old global generalsettings.txt file")
         except Exception as e:
-            print(f"Warning: Failed to remove old global generalsettings.txt file: {e}")
+            terminal.warn(f"Failed to remove old global generalsettings.txt file: {e}")
 
 def ensureRuntimeData():
     """Create user/profile runtime directories and missing seed files."""
@@ -587,7 +588,7 @@ def loadFuzzyAITokenRankings(strict=False):
     except Exception as e:
         if strict:
             raise
-        print(f"Warning: Could not load AI token rankings: {e}")
+        terminal.warn(f"Could not load AI token rankings: {e}")
     return copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)
 
 def saveFuzzyAITokenRankings(data):
@@ -661,7 +662,7 @@ def getMacroVersion():
                 version = f.read().strip()
                 return version if version else "1.0"
     except Exception as e:
-        print(f"Warning: Could not read version.txt: {e}")
+        terminal.warn(f"Could not read version.txt: {e}")
     return "1.0"
 
 def listProfiles():
@@ -1563,7 +1564,7 @@ ensureRuntimeData()
 try:
     initializeMacroProfile()
 except Exception as exc:
-    print(f"Warning: Could not initialize Macro Profile '{profileName}': {exc}")
+    terminal.warn(f"Could not initialize Macro Profile '{profileName}': {exc}")
 
 def clearFile(filePath):
     directory = os.path.dirname(os.path.abspath(filePath))
