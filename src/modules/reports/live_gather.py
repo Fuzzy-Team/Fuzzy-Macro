@@ -37,7 +37,7 @@ class LiveGatherReport:
             self.route, self.route_category, self.route_kind = resolve_webhook_route(route_settings or {}, route_category, webhook_url)
         self.webhook_url = self.route if self.route_kind == "webhook" else ""
         self.channel_id = self.route if self.route_kind == "bot" else ""
-        self.bot_token = bot_token or ""
+        self.bot_token = str(bot_token or "").strip()
         self.ping_user_id = ping_user_id
         self.roblox_window = roblox_window
         self.interval = max(10, min(20, int(interval or 15)))
